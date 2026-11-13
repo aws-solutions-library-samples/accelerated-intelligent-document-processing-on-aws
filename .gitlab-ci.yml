@@ -1331,6 +1331,149 @@ load_probe:
       - load-probe/
     expire_in: 90 days
 
+# ---------------------------------------------------------------------------
+# GovCloud: the --govcloud transform deploy test, in a REAL GovCloud account.
+#
+# Three jobs, not one, because of the GovCloud runners' credentials. The runner
+# vends them before the repository is cloned and they last ONE hour, with no way
+# to refresh. A whole run measured 61 minutes in us-gov-west-1 (about 45 of
+# publish + deploy, 3 of document processing, 8 of teardown), so one job would
+# lose its credentials before the end. Each job here gets its own hour:
+#
+#   govcloud_deploy   (manual button)  IAM pre-stack + `idp-cli deploy --govcloud`
+#   govcloud_test     (after deploy)   structural checks + one sample document
+#   govcloud_teardown (always)         delete the stack named in the state file
+#
+# The stack name travels in transform-deploy-state.json, an artifact the deploy
+# job writes BEFORE creating anything, so the teardown job can reap a half-made
+# stack. Teardown refuses a state file naming any stack that is not this test's
+# own `idp-MMDD-HHMMSS-govcloud` shape, because it force-deletes what it reads.
+#
+# Requirements, all outside this file:
+#   - GOVCLOUD_CI_ROLE_ARN, a project CI/CD variable holding an `arn:aws-us-gov:`
+#     role ARN. Not committed: it embeds an account id, and
+#     scripts/check_account_ids.py fails on one in this public repository. With
+#     it unset these jobs are not created at all.
+#   - That role's trust policy must allow the GovCloud runner fleet's jump role
+#     with `aws:PrincipalTag/GitLab:Group` AND `GitLab:Project` conditions
+#     (`GitLab:User` too, to limit it to named people), and both sts:AssumeRole
+#     and sts:TagSession. See the internal GovCloud runners page.
+#   - The person who clicks the button must be on the GovCloud access list. A
+#     project access token or bot account is refused before the clone.
+#
+# Not a gate: allow_failure on the manual button, and absent from SHARED_GATES.
+# Not on a schedule either, deliberately: integration_tests runs on EVERY
+# scheduled pipeline, so a GovCloud schedule would also start a commercial
+# deploy, and a schedule must be owned by a person on the access list.
+.govcloud_rules_manual: &govcloud_rules_manual
+  - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+    when: never
+  - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+    when: manual
+    allow_failure: true
+  - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    when: manual
+    allow_failure: true
+  - when: never
+
+.govcloud_job: &govcloud_job
+  stage: integration_tests
+  # x86: the CI image and the AWS CLI installer below are both x86_64.
+  tags: ["gov:amd64"]
+  # A cancelled deploy or teardown leaves a stack behind; never auto-cancel.
+  interruptible: false
+  variables:
+    AWS_DEFAULT_REGION: us-gov-west-1
+    # botocore prefers AWS_REGION over AWS_DEFAULT_REGION; pin both.
+    AWS_REGION: us-gov-west-1
+    AWS_CREDS_TARGET_ROLE: $GOVCLOUD_CI_ROLE_ARN
+    GOVCLOUD_STATE_FILE: transform-deploy-state.json
+  before_script:
+    # Refuse to run anywhere but GovCloud. Without the gov: tag this job would
+    # run on the commercial runners, on whatever credentials those vend.
+    - apt-get update -y
+    - apt-get install -y curl unzip
+    - curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+    - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
+    - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
+    - echo "Caller $CALLER_ARN"
+    - |
+      case "$CALLER_ARN" in
+        arn:aws-us-gov:*) ;;
+        *) echo "❌ Not a GovCloud identity; refusing to run"; exit 1 ;;
+      esac
+    - *python_setup
+
+govcloud_deploy:
+  <<: *govcloud_job
+  # Serialise GovCloud deploys: two runs in one account contend for the shared
+  # permissions boundary and the account's IAM mutating-call rate.
+  resource_group: govcloud_deploy
+  # Bounded by the one-hour credentials regardless; this only stops a hung job.
+  timeout: 75m
+  rules: *govcloud_rules_manual
+  script:
+    # publish --from-code builds the web UI (Node) and the templates (SAM).
+    # SAM is pinned to the version the measured GovCloud run used, in its own
+    # tool environment so it cannot move a locked dependency.
+    - *node_setup
+    - uv tool install 'aws-sam-cli==1.141.0'
+    - export PATH="$HOME/.local/bin:$PATH"
+    - sam --version
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase deploy
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json
+  artifacts:
+    when: always
+    paths:
+      - transform-deploy-state.json
+      - govcloud-deploy-result.json
+    expire_in: 1 week
+
+govcloud_test:
+  <<: *govcloud_job
+  timeout: 45m
+  needs: [govcloud_deploy]
+  rules:
+    - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+      when: never
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    - when: never
+  script:
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase test
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-test-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-test-result.json
+    expire_in: 1 week
+
+govcloud_teardown:
+  <<: *govcloud_job
+  timeout: 45m
+  # Both, so this waits for the test to finish with the stack; the state file
+  # comes from govcloud_deploy's artifacts.
+  needs: [govcloud_deploy, govcloud_test]
+  rules:
+    - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+      when: never
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+      when: always
+    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+      when: always
+    - when: never
+  script:
+    # No state file means the deploy job never started: nothing to delete.
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase teardown
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-teardown-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-teardown-result.json
+    expire_in: 1 week
 
 srt_security_review:
   stage: fast_checks
