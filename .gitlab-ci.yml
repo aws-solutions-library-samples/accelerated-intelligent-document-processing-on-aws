@@ -1409,6 +1409,9 @@ govcloud_deploy:
   # Serialise GovCloud deploys: two runs in one account contend for the shared
   # permissions boundary and the account's IAM mutating-call rate.
   resource_group: govcloud_deploy
+  # Start as soon as it is clicked, not after fast_checks: a red gate there would
+  # otherwise skip this whole chain, and a deploy test does not depend on lint.
+  needs: []
   # Bounded by the one-hour credentials regardless; this only stops a hung job.
   timeout: 75m
   rules: *govcloud_rules_manual
