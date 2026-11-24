@@ -26,7 +26,7 @@ import strands
 from pydantic import ValidationError
 
 from idp_common.synthesis import catalog as catalog_mod
-from idp_common.synthesis import engine, schema_author, schema_bridge
+from idp_common.synthesis import engine, schema_author
 
 logger = logging.getLogger(__name__)
 
@@ -454,7 +454,6 @@ def request_document_generation_impl(
         )
 
     job_id = uuid.uuid4().hex
-    allowed = schema_bridge.field_names(schema)
     message = {
         "jobId": job_id,
         "prompt": "",
@@ -465,7 +464,6 @@ def request_document_generation_impl(
         "scenario": scenario or "",
         "generateDocs": True,
         "preauthoredSchema": schema,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -577,9 +575,6 @@ def generate_from_existing_config_impl(
             }
         )
 
-    schema = schema_bridge.config_class_to_generator_schema(target)
-    allowed = schema_bridge.field_names(schema)
-
     job_id = uuid.uuid4().hex
     message = {
         "jobId": job_id,
@@ -593,7 +588,6 @@ def generate_from_existing_config_impl(
         "augment": augment,
         "scenario": scenario or "",
         "generateDocs": True,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(

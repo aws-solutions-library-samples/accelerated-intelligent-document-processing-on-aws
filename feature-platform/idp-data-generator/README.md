@@ -135,6 +135,7 @@ feature-platform/idp-data-generator/
     requirements.txt        image deps: idp_common_pkg[synthesis] + AgentCore/SigV4
     runtime/handler.py       AgentCore /invocations + /ping entrypoint
   bootstrap-processor/       SQS processor: authors schema, invokes the runtime
+  contracts/                 generation-job.schema.json: the BootstrapQueue message
   ui-deployer/handler.py     copies UI bundle to host WebUIBucket + registerFeature
   feature-api/handler.py     POST /generate, /generate-from-config, /estimate-cost,
                              /suggest-scenario; GET /jobs, /jobs/{id}, /config
@@ -143,16 +144,26 @@ feature-platform/idp-data-generator/
 
 ## Entry points
 
-- **Quick Start** (host, core): the onboarding agent discovers this extension via
-  `list_available_extensions` (matches `featureId: idp-data-generator`) and
-  delegates generation to it.
+- **Quick Start** (host, core): the onboarding agent finds this extension in the
+  installed-features registry (`featureId: idp-data-generator`) and sends a
+  generation job straight to the BootstrapQueue, at the `generationQueueArn` the
+  extension registered.
 - **Test Studio → Test Sets**: a "Generate Synthetic Data" button (shown only
   when this extension is installed) opens a modal that POSTs to the feature API's
-  `/generate` or `/generate-from-config`.
+  `/generate` or `/generate-from-config`, which enqueues the job.
 
-Both hit the feature API → BootstrapQueue → BootstrapProcessor → AgentCore
-runtime → test set written to the host TestSet bucket (Test Studio auto-discovers
-the `{testSetId}/input` + `{testSetId}/baseline` layout).
+Both end on BootstrapQueue → BootstrapProcessor → AgentCore runtime → test set
+written to the host TestSet bucket (Test Studio auto-discovers the
+`{testSetId}/input` + `{testSetId}/baseline` layout).
+
+The job message is specified by `contracts/generation-job.schema.json`, which
+allows no key the processor does not read. Quick Start's tests
+(`lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py`) and the
+feature API's (`feature-api/tests/test_generation_job_contract.py`) validate every
+message they send against it, and the second also holds the processor's reads to
+it. Quick Start ships with the host and this extension ships on its own, so a key
+added, renamed or removed changes the schema, both senders and the processor in
+one change.
 
 ## Host contract this extension depends on
 

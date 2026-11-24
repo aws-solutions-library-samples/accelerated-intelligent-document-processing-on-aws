@@ -4,11 +4,27 @@
 """Unit tests for Quick Start Agent tool logic (the *_impl functions)."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import jsonschema
 import pytest
 
 pytestmark = pytest.mark.unit
+
+GENERATION_JOB_SCHEMA = (
+    Path(__file__).resolve().parents[5]
+    / "feature-platform"
+    / "idp-data-generator"
+    / "contracts"
+    / "generation-job.schema.json"
+)
+
+
+def _assert_is_generation_job(message):
+    """The message is one the generator's processor reads, and holds nothing else."""
+    schema = json.loads(GENERATION_JOB_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(message)
 
 
 SCHEMA = {
@@ -144,7 +160,8 @@ class TestRequestGenerationGuards:
         assert sent["url"] == "https://sqs/q"
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 4
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        assert sent["body"]["preauthoredSchema"] == SCHEMA
+        _assert_is_generation_job(sent["body"])
 
     @pytest.mark.parametrize(
         ("version", "listed"),
@@ -229,7 +246,7 @@ class TestGenerateFromExistingConfig:
         assert out["enqueued"] is True
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 2
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        _assert_is_generation_job(sent["body"])
         assert sent["body"]["fromExistingConfig"] is True
         assert sent["body"]["configVersion"] == "v1"
         assert sent["body"]["className"] == "Paystub"
