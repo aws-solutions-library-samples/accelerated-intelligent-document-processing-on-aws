@@ -121,6 +121,10 @@ that runs a model.
 - [ ] A capability nothing limits yet is recorded as a `finding` in the manifest and
       in `PENDING_CONTROL_FINDINGS`, not left out
 
+### Cross-feature integration
+- [ ] Changed a file under an edge's `sides` in `scripts/tests/feature_edges.yaml`? → the other participants' sides still handle the contract, and the edge's `docs`, `stories` and `flows` still match
+- [ ] Added a coupling between features (another feature's featureId in a string, a host API operation an extension calls, a pipeline hook, a host grant keyed on `idp:feature-id`, an `idp_common` import from an extension)? → it is claimed by an edge in the map (`python3 -m pytest scripts/tests/test_feature_edges.py`)
+
 ## Documentation
 - [ ] New features documented in `docs/`
 - [ ] YAML frontmatter with `title` field
