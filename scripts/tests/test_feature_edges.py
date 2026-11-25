@@ -45,9 +45,11 @@ What this gate checks:
   REST dispatcher routes, or the extension's page fails at runtime.
 * **The map resolves.** Every participant an edge names exists, and each one
   whose source is in this repository has ``sides``; every host participant is used;
-  every ``sides`` path matches a file git lists; every derived
-  site with a file lies inside one of its edge's ``sides``; every contract kind is
-  in the vocabulary and every vocabulary term is used; every doc section, test
+  every ``sides`` path matches a file git lists; the file of every ``mention``,
+  ``import`` and ``hostop`` site lies inside one of its edge's ``sides`` (a
+  ``grant`` site names a template resource and a ``hook`` site a manifest entry,
+  and neither is held to a side, so that a template every edge would otherwise list
+  stays out of them); every contract kind is in the vocabulary and every vocabulary term is used; every doc section, test
   file, story and flow an edge cites exists.
 
 **Reach is by spelling.** A featureId assembled at runtime, imported under another
