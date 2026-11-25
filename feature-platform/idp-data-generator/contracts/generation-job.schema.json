@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "idp-data-generator/generation-job",
   "title": "Test Set Generator generation job",
-  "description": "The body of a message on the generator's BootstrapQueue. Host Quick Start sends it to the queue the generator registers as generationQueueArn, and the generator's own feature API sends it for the web UI. The bootstrap processor is the only reader. feature-api/tests/test_generation_job_contract.py holds the reader and the feature API to this file, and lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py holds Quick Start to it. Nothing validates at runtime: the processor ignores a key it does not read, so a host that still sends a key removed from here keeps working.",
+  "description": "The body of a message on the generator's BootstrapQueue. Host Quick Start sends it to the queue the generator registers as generationQueueArn, and the generator's own feature API sends it for the web UI. The bootstrap processor is the only reader. feature-api/tests/test_generation_job_contract.py holds the reader and the feature API to this file, and lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py holds Quick Start to it. Nothing validates at runtime, and the processor ignores a key it does not read: a host that still sends a key removed from here keeps working, and a key added here takes effect only once the installed extension's processor reads it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["jobId", "prompt"],

@@ -813,9 +813,10 @@ Resources:
 
   ###########################################################################
   # Feature API — HttpApi + Lambda, Cognito-authorized against the host User
-  # Pool. The endpoint the host's Quick Start tools POST generation jobs to
+  # Pool. Called by the host web UI's Test Studio and configuration pages
   # (discovered via listInstalledFeatures.featureApiEndpoint). Enqueues to
-  # BootstrapQueue.
+  # BootstrapQueue. Host Quick Start does not call it: it sends jobs to
+  # BootstrapQueue directly.
   ###########################################################################
   FeatureApi:
     Type: AWS::Serverless::HttpApi

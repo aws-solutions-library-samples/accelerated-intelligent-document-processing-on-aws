@@ -164,8 +164,11 @@ message they send against it, and the second also holds the processor's reads to
 it. Quick Start ships with the host and this extension ships on its own, so a key
 added, renamed or removed changes the schema, both senders and the processor in
 one change. Nothing validates the message at runtime, and the processor ignores a
-key it does not read, so a host that still sends a key removed from the schema
-keeps working.
+key it does not read. A host that still sends a key removed from the schema keeps
+working. The other direction is silent: the extension upgrades on its own
+schedule, so a key added here takes effect only once the installed extension's
+processor reads it, and a sender must work when it is ignored, or check the
+extension's `installedVersion` first.
 
 ## Host contract this extension depends on
 
@@ -206,7 +209,7 @@ Install = the CloudFormation quick-create URL with `MainStackName=<your IDP stac
 ## Remaining validation (before release)
 - ⏳ Live install cycle: CodeBuild arm64 image build (`seed-data` +
   `idp_common[synthesis]`) → ECR → AgentCore runtime → end-to-end generate.
-- ⏳ FeatureApi request/response contract vs. the Test Studio modal + Quick Start.
+- ⏳ FeatureApi request/response contract vs. the Test Studio modal.
 - The `feature-ui` page is a landing card that points to Test Studio → Test Sets
   → Generate Synthetic Data (the host modal, with profile/class dropdowns, is the
   single source of truth); the feature bundle intentionally doesn't duplicate it.
