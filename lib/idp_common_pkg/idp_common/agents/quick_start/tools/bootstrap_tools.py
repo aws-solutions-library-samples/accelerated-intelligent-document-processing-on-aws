@@ -26,7 +26,7 @@ import strands
 from pydantic import ValidationError
 
 from idp_common.synthesis import catalog as catalog_mod
-from idp_common.synthesis import engine, schema_author
+from idp_common.synthesis import engine, schema_author, schema_bridge
 
 logger = logging.getLogger(__name__)
 
@@ -572,6 +572,15 @@ def generate_from_existing_config_impl(
                 "enqueued": False,
                 "reason": f"Class '{class_name}' not found in version '{version_name}'",
                 "availableClasses": available_classes,
+            }
+        )
+    try:
+        schema_bridge.config_class_to_generator_schema(target)
+    except ValueError as e:
+        return json.dumps(
+            {
+                "enqueued": False,
+                "reason": f"Class '{class_name}' cannot be generated from: {e}",
             }
         )
 

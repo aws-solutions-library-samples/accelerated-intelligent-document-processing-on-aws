@@ -256,6 +256,26 @@ class TestGenerateFromExistingConfig:
         assert sent["body"]["className"] == "Paystub"
         assert "preauthoredSchema" not in sent["body"]
 
+    def test_generate_from_existing_refuses_a_class_it_cannot_convert(self):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        broken = {**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/Missing"}}}
+        mgr = Mock()
+        mgr.get_raw_configuration.return_value = {"classes": [broken]}
+        enqueue = Mock()
+        with (
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.generate_from_existing_config_impl("v1", "Paystub"))
+        assert out["enqueued"] is False
+        assert "$ref target not found" in out["reason"]
+        enqueue.assert_not_called()
+
     def test_generate_from_existing_missing_class(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 
