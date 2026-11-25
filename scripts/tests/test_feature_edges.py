@@ -43,8 +43,9 @@ What this gate checks:
   emptying the universe.
 * **Host operations resolve.** Every operation an extension calls must be one the
   REST dispatcher routes, or the extension's page fails at runtime.
-* **The map resolves.** Every participant an edge names exists; every host
-  participant is used; every ``sides`` path matches a file git lists; every derived
+* **The map resolves.** Every participant an edge names exists, and each one
+  whose source is in this repository has ``sides``; every host participant is used;
+  every ``sides`` path matches a file git lists; every derived
   site with a file lies inside one of its edge's ``sides``; every contract kind is
   in the vocabulary and every vocabulary term is used; every doc section, test
   file, story and flow an edge cites exists.
@@ -54,7 +55,11 @@ name from a module that holds the literal, or written in JSX text rather than a
 string literal is not a ``mention``. Test files are outside the universe: a test
 that names another feature's id, imports the host library or calls a host operation
 exercises a coupling rather than creating one, and its fixtures would otherwise each
-need an edge. Shared host data with no featureId in it (a
+need an edge. The TypeScript and JavaScript scanner is approximate: it has no
+state for regular-expression literals or JSX text, so a quote in either can hide the
+literals after it until the next matching quote. That fails in one of two ways: a
+mention it misses is a site the gate stops requiring, and a phantom one is a site
+with no edge, which fails visibly. Shared host data with no featureId in it (a
 tracking-table record one feature writes and another reads), host UI that renders
 another feature's components, and a lookup by resource-name prefix are not derived
 at all; the map declares those edges, and their ``sides`` keep resolving or the
@@ -608,6 +613,13 @@ def test_every_edge_names_known_participants() -> None:
             for p in (edge.get("sides") or {})
             if p not in between
         ]
+        problems += [
+            (name, f"{p!r} has source in this repository but no `sides`")
+            for p in between
+            if p in known
+            and p not in catalog_only_features()
+            and not (edge.get("sides") or {}).get(p)
+        ]
         if not edge.get("summary"):
             problems.append((name, "has no summary"))
     assert not problems, problems
@@ -747,6 +759,8 @@ _IDS = {"idp-data-generator", "pii-anonymizer"}
         ("a.py", 'S = "-feature-pii-anonymizer"', set()),
         ("a.py", 'S = "pii-anonymizer-v2"', set()),
         ("a.ts", "const ID = 'idp-data-generator';", {"idp-data-generator"}),
+        ("a.tsx", "byId('pii-anonymizer');", {"pii-anonymizer"}),
+        ("a.mjs", 'export const id = "pii-anonymizer";', {"pii-anonymizer"}),
         ("a.ts", "const T = `see ${x} idp-data-generator`;", {"idp-data-generator"}),
         ("a.ts", "// idp-data-generator\nconst x = 1;", set()),
         ("a.ts", "/* 'pii-anonymizer' */ const u = 'https://x//y';", set()),

@@ -9,8 +9,10 @@
 #   contracts     the kinds of coupling an edge can declare
 #   edges         one entry per integration between two or more participants:
 #     between     the participants
+#     summary     what the integration is, in a sentence or two
 #     contract    what couples them: [{kind, detail}]
-#     sides       per participant, the paths that hold its half of the contract
+#     sides       per participant, the paths that hold its half of the contract;
+#                 every participant whose source is in this repository has one
 #     sites       coupling sites the test derives from source; each derived site
 #                 belongs to exactly one edge
 #     docs        published sections that describe the integration
@@ -19,7 +21,13 @@
 #     flows       MR UX flows (scripts/ux_flows.yaml) that cover it
 #
 # An edge with no `sites` is one the derivation cannot see; its `sides` are what
-# keeps it honest, since each path has to keep resolving.
+# keeps it honest, since each path has to keep resolving. Sites are derived only for
+# featureId mentions, host-library imports, feature-tag grants, pipeline hooks and
+# host API operations; every other contract kind here is declared by hand, so an
+# edge of that kind exists only because someone wrote it. The map holds the places
+# two features meet. The host stack exports every extension imports are the
+# platform's contract rather than one feature's, and test_cfn_export_ownership.py
+# pins them per extension.
 #
 # Reviewing a change that touches a path under an edge's `sides`: read the other
 # participants' sides and check that the contract still holds on both.
@@ -209,9 +217,10 @@ edges:
     between: [idp-auto-optimizer, test-studio, configuration]
     summary: >-
       The Auto Optimizer takes a labeled test set, runs it against configuration
-      profiles it writes, and reads the results. It is closed source: the host
-      exports it imports are recorded in test_cfn_export_ownership.py, and nothing
-      else in this repository is specific to it.
+      profiles it writes, and reads the results, through the host's tracking and
+      configuration tables. It is closed source: the host exports it imports are
+      recorded in test_cfn_export_ownership.py, and its side here is that record
+      and its catalog entry.
     contract:
       - kind: host-export
         detail: tracking and configuration tables, the customer-managed key
@@ -219,6 +228,10 @@ edges:
       idp-auto-optimizer:
         - config_library/extensions-marketplace.yaml
         - scripts/tests/test_cfn_export_ownership.py
+      test-studio:
+        - nested/api-resolvers/src/lambda/test_set_resolver/index.py
+      configuration:
+        - lib/idp_common_pkg/idp_common/config/configuration_manager.py
     docs:
       - docs/extensions/auto-optimizer.md#starting-an-optimization-run
 
