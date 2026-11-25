@@ -139,11 +139,16 @@ documentation, testing, code-review).
   contract between them (a registry lookup, a queue message, a host API operation
   an extension calls, a hook, a shared record, a prompt naming another feature) and
   each participant's `sides`. If the PR changes a file under an edge's `sides`,
-  read the other participants' sides and check that the contract still holds
-  there, with the same verdicts as for Quick Start above. If the PR changes a
-  contract or a page that an edge's `docs`, `stories` or `flows` describe, check
-  that they still match. A new coupling between features belongs in the map, and
-  `scripts/tests/test_feature_edges.py` fails without it
+  or the template resource one of its `grant:` sites names, read the other
+  participants' sides and check that the contract still holds there, with the
+  same verdicts as for Quick Start above. If the PR changes a contract or a page
+  that an edge's `docs`, `stories` or `flows` describe, check that they still
+  match. A new coupling between features belongs in the map.
+  `scripts/tests/test_feature_edges.py` fails until it is mapped only for the kinds
+  it derives: another feature's featureId in a string, an `idp_common` import from
+  an extension, a host grant keyed on `idp:feature-id`, a pipeline hook, and a host
+  API operation an extension calls. For any other kind (a shared record, a copied
+  rule, reused UI, a name convention), check that the PR adds the edge
 - No obvious race conditions, unbounded loops, or missing pagination
 - Error handling uses explicit exceptions (no bare `except:`), with `exc_info=True`
 - No removal of observability (X-Ray `patch_all`, structured logging)
