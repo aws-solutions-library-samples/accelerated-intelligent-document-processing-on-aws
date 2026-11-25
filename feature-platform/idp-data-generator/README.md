@@ -163,7 +163,9 @@ feature API's (`feature-api/tests/test_generation_job_contract.py`) validate eve
 message they send against it, and the second also holds the processor's reads to
 it. Quick Start ships with the host and this extension ships on its own, so a key
 added, renamed or removed changes the schema, both senders and the processor in
-one change.
+one change. Nothing validates the message at runtime, and the processor ignores a
+key it does not read, so a host that still sends a key removed from the schema
+keeps working.
 
 ## Host contract this extension depends on
 

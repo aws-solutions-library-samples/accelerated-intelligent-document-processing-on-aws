@@ -23,6 +23,10 @@ GENERATION_JOB_SCHEMA = (
 
 def _assert_is_generation_job(message):
     """The message is one the generator's processor reads, and holds nothing else."""
+    assert GENERATION_JOB_SCHEMA.is_file(), (
+        f"the generator's job contract is not at {GENERATION_JOB_SCHEMA}; if the "
+        "extension moved, point this at its contracts/generation-job.schema.json"
+    )
     schema = json.loads(GENERATION_JOB_SCHEMA.read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(message)
 

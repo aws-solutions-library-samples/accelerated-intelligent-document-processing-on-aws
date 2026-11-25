@@ -15,12 +15,12 @@ does not declare. This file holds the reader and this API to it:
 * the keys the processor reads from a job body, found by reading its source, are
   exactly the schema's properties, and each key it indexes with no default is
   required;
-* every message this API sends validates.
+* every message this API sends, for each request shape below, validates.
 
 Quick Start's messages are validated against the same file in
-``lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py``. Together
-these make a sender's key the reader ignores, and a reader's key no sender may
-send, fail in the change that introduces it.
+``lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py``. The reader
+is held by reading all of its source, the senders by the messages these tests make
+them build: a key only a request shape no test sends would set is not seen.
 """
 
 from __future__ import annotations
