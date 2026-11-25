@@ -66,6 +66,9 @@ participants:
   release-checks:
     name: Release and CI checks
     docs: scripts/sdlc/docs/CI_TEST_COVERAGE.md
+  profile-scoping:
+    name: Configuration-profile scoping
+    docs: docs/rbac.md
 
 contracts:
   registry-lookup: >-
@@ -82,6 +85,7 @@ contracts:
   naming-convention: One side finds the other by a resource name.
   shared-ui: One feature's pages render another feature's components.
   shared-record: One side writes records that the other side reads.
+  shared-rule: Each side implements the same rule, and they must agree.
   host-export: An extension imports the host stack's exports.
   example: Help text names another feature as an example.
   tooling: A release or CI script installs or drives the feature.
@@ -298,6 +302,33 @@ edges:
       - hostop:sample-health-insurance-review:uploadDiscoveryDocument
     docs:
       - docs/extensions/sample-health-insurance-review.md#how-it-works
+
+  anonymizer-reads-profile-scope:
+    between: [pii-anonymizer, profile-scoping]
+    summary: >-
+      The anonymizer's feature API gates the PII mapping on the caller's
+      allowedConfigVersions, read from the host's users table with the host's rule:
+      the Cognito sub first, through its pointer item, then the email, normalised the
+      same way, and failing closed. It is one of the readers of that row that must
+      agree, or a pointer can widen a scope rather than only tighten it.
+    contract:
+      - kind: shared-record
+        detail: the users-table scope row and its SUB# pointer item
+      - kind: shared-rule
+        detail: how a reader resolves and normalises allowedConfigVersions
+    sides:
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/feature-api/handler.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+        - src/lambda/user_management/index.py
+        - src/lambda/chat_with_document_processor/index.py
+        - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
+    docs:
+      - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
+      - docs/extensions/pii-anonymizer.md#rbac--how-access-works
+    tests:
+      - scripts/tests/test_scope_lookup_fail_closed.py
 
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
