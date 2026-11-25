@@ -139,7 +139,7 @@ edges:
       - mention:lib/idp_common_pkg/idp_common/agents/quick_start/agent.py:idp-auto-optimizer
       - mention:lib/idp_common_pkg/idp_common/agents/quick_start/tools/bootstrap_tools.py:idp-auto-optimizer
     docs:
-      - docs/extensions/auto-optimizer.md#what-it-does
+      - docs/extensions/auto-optimizer.md#how-it-works
 
   generator-runs-synthesis-library:
     between: [idp-data-generator, synthesis-library]
@@ -183,10 +183,12 @@ edges:
   host-ui-calls-generator-api:
     between: [test-studio, configuration, idp-data-generator]
     summary: >-
-      Test Studio's synthetic-data flow and the configuration builder find the
-      generator by its featureId and call its HTTP API at the featureApiEndpoint it
-      registered. The generator reserves the destination test set as a tracking-table
-      record, which Test Studio lists while it generates.
+      Test Studio's synthetic-data flow finds the generator by its featureId and
+      calls its HTTP API at the featureApiEndpoint it registered. The configuration
+      builder uses the same lookup to offer generation when the generator is
+      installed, and links to Test Studio to start it. The generator reserves the
+      destination test set as a tracking-table record, which Test Studio lists while
+      it generates.
     contract:
       - kind: registry-lookup
         detail: featureId idp-data-generator, field featureApiEndpoint
