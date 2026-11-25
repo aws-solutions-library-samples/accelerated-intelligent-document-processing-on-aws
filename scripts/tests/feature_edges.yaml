@@ -409,6 +409,8 @@ edges:
       - src/ui/src/components/agent-chat/__tests__/quickStartDiscoveryTarget.test.ts
     stories:
       - draft-setup-from-a-description
+    flows:
+      - QS.1
 
   test-studio-annotation-uses-review-queues:
     between: [test-studio, review-queues]
@@ -430,6 +432,9 @@ edges:
     stories:
       - find-my-review-work
       - reviewer-cannot-label-test-sets
+    flows:
+      - "4.1"
+      - "5.1"
 
   tour-follows-navigation:
     between: [guided-tour, navigation, quick-start]
@@ -455,3 +460,5 @@ edges:
       - src/ui/src/contexts/__tests__/guidedTour.quickStart.test.tsx
     stories:
       - take-the-guided-tour
+    flows:
+      - QS.1

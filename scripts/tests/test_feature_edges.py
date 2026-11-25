@@ -44,14 +44,17 @@ What this gate checks:
 * **Host operations resolve.** Every operation an extension calls must be one the
   REST dispatcher routes, or the extension's page fails at runtime.
 * **The map resolves.** Every participant an edge names exists; every host
-  participant is used; every ``sides`` path matches a tracked file; every derived
+  participant is used; every ``sides`` path matches a file git lists; every derived
   site with a file lies inside one of its edge's ``sides``; every contract kind is
   in the vocabulary and every vocabulary term is used; every doc section, test
   file, story and flow an edge cites exists.
 
 **Reach is by spelling.** A featureId assembled at runtime, imported under another
 name from a module that holds the literal, or written in JSX text rather than a
-string literal is not a ``mention``. Shared host data with no featureId in it (a
+string literal is not a ``mention``. Test files are outside the universe: a test
+that names another feature's id, imports the host library or calls a host operation
+exercises a coupling rather than creating one, and its fixtures would otherwise each
+need an edge. Shared host data with no featureId in it (a
 tracking-table record one feature writes and another reads), host UI that renders
 another feature's components, and a lookup by resource-name prefix are not derived
 at all; the map declares those edges, and their ``sides`` keep resolving or the
@@ -143,6 +146,7 @@ FILE_SITE_KINDS = frozenset({"mention", "import", "hostop"})
 
 @functools.lru_cache(maxsize=None)
 def _tracked(*globs: str) -> Tuple[str, ...]:
+    """Files git lists, new ones included, so a coupling fails before its commit."""
     return gate_premises.tracked_files(*globs, root=REPO_ROOT, include_untracked=True)
 
 
@@ -636,7 +640,7 @@ def test_every_edge_points_at_code() -> None:
         for pattern in _side_patterns(edge)
         if not _matches(pattern)
     )
-    assert not unmatched, f"`sides` paths that match no tracked file: {unmatched}"
+    assert not unmatched, f"`sides` paths that match no file git lists: {unmatched}"
 
 
 @pytest.mark.unit
@@ -652,7 +656,8 @@ def test_every_contract_kind_is_defined_and_used() -> None:
             kind = term.get("kind") if isinstance(term, dict) else None
             if kind not in vocabulary or not term.get("detail"):
                 problems.append((name, term))
-            used.add(kind)
+            else:
+                used.add(kind)
     assert not problems, (
         f"contract terms missing a defined kind or a detail: {problems}"
     )
@@ -687,7 +692,7 @@ def test_every_cited_test_exists() -> None:
         for rel in _list(edge, "tests")
         if rel not in tracked
     )
-    assert not missing, f"cited tests that are not tracked files: {missing}"
+    assert not missing, f"cited tests that git does not list: {missing}"
 
 
 @pytest.mark.unit
