@@ -86,7 +86,7 @@ contracts:
   shared-ui: One feature's pages render another feature's components.
   shared-record: One side writes records that the other side reads.
   shared-rule: Each side implements the same rule, and they must agree.
-  host-export: An extension imports the host stack's exports.
+  host-parameter: The host publishes a parameter that an extension reads at run time.
   example: Help text names another feature as an example.
   tooling: A release or CI script installs or drives the feature.
 
@@ -205,6 +205,8 @@ edges:
         - src/ui/src/hooks/use-synthetic-data-generator.ts
         - src/ui/src/components/test-studio/useGenerateSyntheticForm.tsx
         - src/ui/src/components/test-studio/GenerateSyntheticDataModal.tsx
+        - src/ui/src/components/test-studio/TestSets.tsx
+        - src/ui/src/components/test-studio/TestSetDetail.tsx
         - nested/api-resolvers/src/lambda/test_set_resolver/index.py
       configuration:
         - src/ui/src/components/configuration-layout/ConfigBuilder.tsx
@@ -228,8 +230,8 @@ edges:
       recorded in test_cfn_export_ownership.py, and its side here is that record
       and its catalog entry.
     contract:
-      - kind: host-export
-        detail: tracking and configuration tables, the customer-managed key
+      - kind: shared-record
+        detail: test-set and run records in the tracking table, and configuration profiles
     sides:
       idp-auto-optimizer:
         - config_library/extensions-marketplace.yaml
@@ -310,17 +312,23 @@ edges:
       allowedConfigVersions, read from the host's users table with the host's rule:
       the Cognito sub first, through its pointer item, then the email, normalised the
       same way, and failing closed. It is one of the readers of that row that must
-      agree, or a pointer can widen a scope rather than only tighten it.
+      agree, or a pointer can widen a scope rather than only tighten it. It reads
+      the host's tenant isolation mode and grant source at run time from the
+      parameters the host publishes, so that a change to either applies without
+      redeploying the extension.
     contract:
       - kind: shared-record
         detail: the users-table scope row and its SUB# pointer item
       - kind: shared-rule
         detail: how a reader resolves and normalises allowedConfigVersions
+      - kind: host-parameter
+        detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
     sides:
       pii-anonymizer:
         - feature-platform/pii-anonymizer/feature-api/handler.py
       profile-scoping:
         - lib/idp_common_pkg/idp_common/config_scope.py
+        - feature-platform/main-stack-extensions/template.yaml
         - src/lambda/user_management/index.py
         - src/lambda/chat_with_document_processor/index.py
         - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
