@@ -196,6 +196,30 @@ class TestRequestGenerationGuards:
         assert out["refused"] is True
         enqueue.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "schema_text,key,expected",
+        [
+            ("[1, 2]", "error", "schema_text must be a JSON object"),
+            (
+                json.dumps({**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/X"}}}),
+                "reason",
+                "$ref target not found",
+            ),
+        ],
+    )
+    def test_refuses_a_schema_it_cannot_generate_from(self, schema_text, key, expected):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        enqueue = Mock()
+        with (
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.request_document_generation_impl(schema_text, "v1"))
+        assert expected in out[key]
+        assert out.get("enqueued") is not True
+        enqueue.assert_not_called()
+
     def test_queue_url_from_arn(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 

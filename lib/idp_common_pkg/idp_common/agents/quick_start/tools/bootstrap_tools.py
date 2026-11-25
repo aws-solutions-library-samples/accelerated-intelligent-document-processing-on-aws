@@ -433,6 +433,14 @@ def request_document_generation_impl(
         schema = json.loads(schema_text)
     except json.JSONDecodeError:
         return json.dumps({"error": "schema_text is not valid JSON"})
+    if not isinstance(schema, dict):
+        return json.dumps({"error": "schema_text must be a JSON object"})
+    try:
+        schema_bridge.field_names(schema)
+    except ValueError as e:
+        return json.dumps(
+            {"enqueued": False, "reason": f"The schema cannot be generated from: {e}"}
+        )
 
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.synthesis import bootstrap as bootstrap_mod

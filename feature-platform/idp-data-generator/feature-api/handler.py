@@ -4,10 +4,10 @@
 """Test Set Generator feature API.
 
 Fronted by the host's Cognito JWT authorizer (template.yaml FeatureApi), so this
-handler only does application logic. The host web UI's Test Studio and
-configuration pages call it, at the featureApiEndpoint this feature registers.
-Host Quick Start does not: it sends jobs straight to the BootstrapQueue, in the
-shape contracts/generation-job.schema.json specifies.
+handler only does application logic. The host web UI's Test Studio calls it, at
+the featureApiEndpoint this feature registers. Host Quick Start does not: it sends
+jobs straight to the BootstrapQueue, in the shape
+contracts/generation-job.schema.json specifies.
 
 Routes
 ------
