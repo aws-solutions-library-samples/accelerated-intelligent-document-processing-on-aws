@@ -262,9 +262,29 @@ def _enqueue_job(message: Dict[str, Any]) -> str:
         raise
 
 
+def _generate_body_problem(body: Dict[str, Any]) -> Optional[str]:
+    """Why a ``/generate`` body is not a generation job's shape, or ``None``.
+
+    Checked before the destination test set is reserved, so a refused body leaves
+    nothing behind. The job contract (``contracts/generation-job.schema.json``)
+    declares ``preauthoredSchema`` an object and these fields strings.
+    """
+    schema = body.get("schema")
+    if schema is not None and not isinstance(schema, dict):
+        return "schema must be a JSON object"
+    for name in ("prompt", "className", "configVersion", "scenario"):
+        value = body.get(name)
+        if value is not None and not isinstance(value, str):
+            return f"{name} must be a string"
+    return None
+
+
 def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
     # Two shapes: a natural-language prompt (the processor authors a schema), or
     # a preauthored schema + target version. Require one or the other.
+    problem = _generate_body_problem(body)
+    if problem:
+        return _resp(400, {"error": problem})
     prompt = (body.get("prompt") or "").strip()
     schema = body.get("schema")
     if not prompt and not schema:

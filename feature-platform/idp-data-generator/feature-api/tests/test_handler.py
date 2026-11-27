@@ -147,6 +147,52 @@ class TestRbac:
         assert json.loads(resp["body"])["jobId"]
 
 
+class TestGenerateBodyShape:
+    @pytest.mark.parametrize(
+        "body,error",
+        [
+            ({"schema": [1, 2], "testSetName": "X"}, "schema must be a JSON object"),
+            ({"schema": "a W2", "testSetName": "X"}, "schema must be a JSON object"),
+            ({"prompt": 5, "testSetName": "X"}, "prompt must be a string"),
+            (
+                {"prompt": "a W2", "className": ["W2"], "testSetName": "X"},
+                "className must be a string",
+            ),
+            (
+                {"schema": {"type": "object"}, "configVersion": 1, "testSetName": "X"},
+                "configVersion must be a string",
+            ),
+            (
+                {"prompt": "a W2", "scenario": {"a": 1}, "testSetName": "X"},
+                "scenario must be a string",
+            ),
+        ],
+    )
+    def test_a_malformed_body_is_refused_before_anything_is_reserved(
+        self, mod, monkeypatch, body, error
+    ):
+        def _must_not_run(message):
+            raise AssertionError("a malformed body reached the reservation")
+
+        monkeypatch.setattr(mod, "_enqueue_job", _must_not_run)
+        resp = _post(mod, "/generate", body)
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == error
+
+    def test_a_well_formed_body_still_reaches_the_reservation(self, mod, monkeypatch):
+        sent = []
+        monkeypatch.setattr(
+            mod, "_enqueue_job", lambda message: sent.append(message) or "j"
+        )
+        resp = _post(
+            mod,
+            "/generate",
+            {"schema": {"type": "object"}, "configVersion": "v1", "testSetName": "X"},
+        )
+        assert resp["statusCode"] == 202
+        assert sent[0]["preauthoredSchema"] == {"type": "object"}
+
+
 def _make_tracking_table(mod):
     return _mocked_dynamodb(mod).create_table(
         TableName=_TRACKING_TABLE,

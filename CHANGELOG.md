@@ -9,6 +9,8 @@ SPDX-License-Identifier: MIT-0
 
 - **Revoking or creating an MCP service credential on the MCP Configuration page no longer times out while the gateway is slow to update.** A revoke now returns as soon as the credential is refused, and takes it off the gateway and deletes its app client and secret straight afterwards. A create or rotation waits up to 8 seconds for the gateway. If the gateway takes longer, the credential is kept and its secret is still shown once, with a note that it is still activating, which the credentials table also shows. It starts working when the gateway update finishes, and a rotation with no overlap keeps the old credential working until then. The daily sweep finishes any of this work that is left. Before, the request could fail even though the change had been made, and a create could lose the new secret. See [Service credentials](docs/mcp-server.md#service-credentials).
 
+- **The Test Set Generator's API refuses a `/generate` request whose `schema` is not a JSON object, or whose `prompt`, `className`, `configVersion` or `scenario` is not a string,** with a 400 and before anything is reserved. Such a request used to be accepted, reserve its test set, and then fail in the processor, leaving the set marked as generating until the host's cleanup aged it out. The extension's version is 0.1.9.
+
 ## [0.6.16]
 
 ### Added
