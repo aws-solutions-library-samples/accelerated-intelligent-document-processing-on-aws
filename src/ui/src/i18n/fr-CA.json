@@ -10384,8 +10384,8 @@
     "sourceHash": "ef683b9bf9fe1546"
   },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Les réviseurs traitent chaque jeu de tests admis par la portée de leur profil de configuration sans y être inscrits et réclament leurs propres éléments.",
-    "sourceHash": "e8fa8fc56117a9cb"
+    "message": "Les annotateurs qui traitent cette file d’attente : ils la voient dans Accueil › Files d’attente, réclament ses éléments et peuvent se les voir attribuer. Seuls les annotateurs inscrits ici traitent une file d’attente de Test Studio; les réviseurs ne traitent que les files d’attente de production.",
+    "sourceHash": "8ba75d8259f9b0e2"
   },
   "reviewQueues.queueSettings.cancel": {
     "message": "Annuler",

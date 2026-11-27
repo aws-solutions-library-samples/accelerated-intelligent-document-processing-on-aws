@@ -359,7 +359,7 @@ const messages = defineMessages<{
   annotatorsTestSetDescription: {
     id: 'reviewQueues.queueSettings.annotators.testSetDescription',
     defaultMessage:
-      'The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Reviewers work every test set their configuration-profile scope admits without being listed, and claim their own items.',
+      'The Annotators who work this queue: they see it in Home › Queues, claim its items and can be assigned them. Only the Annotators listed here work a Test Studio queue; Reviewers work Production queues only.',
     description:
       'Description of the Eligible Annotators field for a Test Studio queue. Annotator and Reviewer are user roles; Home › Queues is the navigation path to a page.',
   },
