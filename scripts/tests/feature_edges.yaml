@@ -19,6 +19,8 @@
 #     tests       test files that exercise it
 #     stories     first-time-user stories (scripts/ux_stories.toml) that cover it
 #     flows       MR UX flows (scripts/ux_flows.yaml) that cover it
+#     ux_gap      why no story or flow exercises an edge a user can see
+#                 (test_feature_edge_ux_coverage.py; only on an uncovered UI edge)
 #
 # An edge with no `sites` is one the derivation cannot see; its `sides` are what
 # keeps it honest, since each path has to keep resolving. Sites are derived only for
@@ -288,6 +290,9 @@ edges:
       - hostop:pii-anonymizer:updateConfiguration
     docs:
       - docs/extensions/pii-anonymizer.md#enabling-it--the-config-pairing-wizard
+    ux_gap: >-
+      No story or flow opens the anonymizer's Config Pairing wizard; the extension's
+      pages are not part of the story catalogue or the MR UX flows.
 
   health-review-uses-discovery:
     between: [sample-health-insurance-review, discovery, configuration]
@@ -310,6 +315,9 @@ edges:
       - hostop:sample-health-insurance-review:uploadDiscoveryDocument
     docs:
       - docs/extensions/sample-health-insurance-review.md#how-it-works
+    ux_gap: >-
+      No story or flow opens the health insurance review sample's pages, which upload
+      to Discovery and read the profile it writes.
 
   anonymizer-reads-profile-scope:
     between: [pii-anonymizer, profile-scoping]
