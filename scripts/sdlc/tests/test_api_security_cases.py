@@ -2704,3 +2704,38 @@ class TestScopedReviewerSuiteEdges:
         assert sec._token_reveals("pt1.abc.@@@", ["zzz"]) == []
         assert sec._token_reveals("pt1.abc.A", ["zzz"]) == []  # bad padding
         assert sec._parsed("not json") is None
+
+
+class TestScopedReviewerSuiteVacuity:
+    """A row that checked nothing is not a pass."""
+
+    def test_an_all_queues_listing_that_never_reaches_a_seeded_item_is_inconclusive(self):
+        api = _FakeScopedTokenApi()
+        real = api.__call__
+
+        def call(api_base, field, args, token):
+            if field == "listReviewQueueItems" and args.get("queueName") is None:
+                # Other queues' items fill every page; the seeded ones never come up.
+                return 200, json.dumps({"items": [], "nextToken": _opaque(700)})
+            return real(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(
+            CTX, rec, [], SCOPED_TOKENS, seed_fn=api.seed, call_body=call,
+            cleanup_fn=api.cleanup, claims_fn=api.claims, pointer_fn=api.pointer,
+        )
+        assert rec.outcomes("scoped-reviewer(all queues)") == ["ERROR"]
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["PASS"]
+
+    def test_a_document_token_with_no_admin_documents_to_compare_is_a_skip(self):
+        api = _FakeScopedTokenApi()
+
+        def call(api_base, field, args, token):
+            if field == "listDocuments" and token == SCOPED_TOKENS["Admin"]:
+                return 200, json.dumps({"Documents": []})
+            return api(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS, call_body=call)
+        assert rec.outcomes("scoped-author(document list token)") == ["SKIP"]
+        assert rec.outcomes("scoped-author(document list old token)") == ["PASS"]

@@ -1573,18 +1573,25 @@ def _check_paged_listing(
     else:
         keys_ok = set(mine) <= set(in_keys) and (not ended or set(mine) == set(in_keys))
     ok = keys_ok and not shown_out and not revealed and not unsealed
+    # A listing that hit the page bound having listed none of the seeded items
+    # established nothing about them: inconclusive, not a pass.
+    vacuous = ok and not ended and not mine
     record(
         results,
         "listReviewQueueItems",
         principal,
         status,
-        ok,
-        f"{SEC_SCOPED_TOKENS}: listed {len(mine)} seeded item(s) "
+        ok and not vacuous,
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — stopped at {bound} pages before listing "
+        "any seeded item"
+        if vacuous
+        else f"{SEC_SCOPED_TOKENS}: listed {len(mine)} seeded item(s) "
         f"({'ended' if ended else f'stopped at {bound} pages'}); out-of-scope shown: "
         f"{len(shown_out)}; tokens not sealed: {unsealed}; token reveals: "
         f"{sorted(set(revealed)) or 'nothing'}",
+        outcome="ERROR" if vacuous else None,
     )
-    print(f"  {principal} -> {'OK' if ok else 'FAIL'}")
+    print(f"  {principal} -> {'INCONCLUSIVE' if vacuous else ('OK' if ok else 'FAIL')}")
     return first
 
 
@@ -1603,7 +1610,7 @@ def _run_document_list_token_checks(ctx, record, results, tokens, call_body, lon
             outcome="SKIP",
         )
         return
-    st, body = call_body(api, "listDocuments", {"limit": 2}, admin)
+    admin_st, body = call_body(api, "listDocuments", {"limit": 2}, admin)
     newest = [
         str(d.get("ObjectKey"))
         for d in ((_parsed(body) or {}).get("Documents") or [])
@@ -1633,6 +1640,17 @@ def _run_document_list_token_checks(ctx, record, results, tokens, call_body, lon
             False,
             f"{SEC_SCOPED_TOKENS}: the scoped listing issued no token "
             "(too few documents) — skipped",
+            outcome="SKIP",
+        )
+    elif admin_st != 200 or not newest:
+        record(
+            results,
+            "listDocuments",
+            principal,
+            admin_st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: the Admin listing (answered {admin_st}) named no "
+            "documents to look for in the token — skipped",
             outcome="SKIP",
         )
     else:
