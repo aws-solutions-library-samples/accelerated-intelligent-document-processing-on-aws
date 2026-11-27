@@ -111,12 +111,37 @@ def _code_dir(template_path: Path, properties: dict) -> Path | None:
     return path if path.is_dir() else None
 
 
+#: The library calls that seal or open a page token on the caller's behalf. A
+#: function reaches the codec through the layer when its code calls one of
+#: these, without ever naming `page_tokens` (the review and bulk resolvers do).
+SEALING_CALLS = frozenset(
+    {
+        "list_queue_items",
+        "list_my_work",
+        "list_queues",
+        "get_job",
+        "list_jobs",
+        "encode_cursor",
+        "decode_cursor",
+    }
+)
+
+
 def _imports_the_codec(code_dir: Path) -> bool:
     for source in code_dir.rglob("*.py"):
         if source.name.startswith("test_") or source.name == "page_tokens.py":
             continue
         tree = ast.parse(source.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = (
+                    func.attr
+                    if isinstance(func, ast.Attribute)
+                    else getattr(func, "id", "")
+                )
+                if name in SEALING_CALLS:
+                    return True
             if isinstance(node, ast.Import):
                 if any(a.name.split(".")[-1] == "page_tokens" for a in node.names):
                     return True
@@ -142,6 +167,12 @@ def test_no_other_function_imports_the_codec(templates):
                 importers.add(name)
     assert scanned > len(PAGE_TOKEN_FUNCTIONS), "the scan read no function code"
     assert importers, "no function imports page_tokens; the scan reads nothing"
+    # Both routes are seen: a direct import (the document-list resolvers) and a
+    # sealing library call through the layer (the review and bulk resolvers).
+    assert {
+        "ListDocumentsGSIResolverFunction",
+        "ReviewQueuesResolverFunction",
+    } <= importers
     assert importers <= set(PAGE_TOKEN_FUNCTIONS), (
         "these functions import page_tokens but are not wired with the key and "
         f"grants; add them to PAGE_TOKEN_FUNCTIONS: {sorted(importers - set(PAGE_TOKEN_FUNCTIONS))}"

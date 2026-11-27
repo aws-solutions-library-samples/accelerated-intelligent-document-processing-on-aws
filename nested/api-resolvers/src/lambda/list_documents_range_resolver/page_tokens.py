@@ -55,8 +55,11 @@ CONTEXT_PURPOSE = "idp-page-token"
 _PAYLOAD_VERSION = 1
 _PAD_TO = 256
 _MAX_PLAINTEXT_BYTES = 2560
-_MAX_CIPHERTEXT_BYTES = 6144
 _FINGERPRINT_HEX = 12
+#: The most ciphertext a token of MAX_TOKEN_LENGTH characters can carry.
+_MAX_CIPHERTEXT_BYTES = (
+    (MAX_TOKEN_LENGTH - len(SEALED_PREFIX) - _FINGERPRINT_HEX - 1) * 3 // 4
+)
 
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{%d}$" % _FINGERPRINT_HEX)
 _BODY_RE = re.compile(r"^[A-Za-z0-9_-]+$")

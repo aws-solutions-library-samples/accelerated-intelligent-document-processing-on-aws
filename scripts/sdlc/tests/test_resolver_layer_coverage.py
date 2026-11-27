@@ -50,8 +50,9 @@ LAYER_REFS = ("IDPCommon",)
 
 # Sibling modules the two deliberately layer-free document-list resolvers vendor
 # verbatim (each guarded by its own drift test), so `from config_scope import ...`
-# and `import page_tokens` (the sealed page-token codec) are satisfied from the function's own bundle rather than the layer. This is a
-# required-file manifest for those two functions, asserted by
+# and `import page_tokens` (the sealed page-token codec) are satisfied from the
+# function's own bundle rather than the layer. This is a required-file manifest
+# for those two functions, asserted by
 # `test_the_layer_free_resolvers_only_use_vendored_modules` — NOT a general
 # allowlist of import names, and nothing here filters `_imports_idp_common`.
 #
