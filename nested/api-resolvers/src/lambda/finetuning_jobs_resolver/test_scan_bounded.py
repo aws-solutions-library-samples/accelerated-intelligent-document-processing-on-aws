@@ -38,6 +38,30 @@ def _load_index():
 
 index = _load_index()
 
+#: The verified caller every listing here pages as.
+PRINCIPAL = "sub:test"
+
+
+@pytest.fixture(autouse=True)
+def page_token_key(monkeypatch):
+    """A moto KMS key that seals this listing's page tokens (the table stays a double)."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_common import page_tokens
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto dummy
+    with mock_aws():
+        arn = boto3.client("kms", region_name="us-east-1").create_key()["KeyMetadata"][
+            "Arn"
+        ]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, arn)
+        page_tokens.clear_client_cache()
+        yield arn
+    page_tokens.clear_client_cache()
+
 
 def _load_sibling_range_resolver():
     """The date-range resolver, for the capacity-parity comparison."""
@@ -111,7 +135,7 @@ class TestTheScanIsBounded:
         """
         table = endless(rcu_per_page=113.0)
 
-        result = index.list_finetuning_jobs({}, None)
+        result = index.list_finetuning_jobs({}, None, PRINCIPAL)
 
         expected_pages = -(-index.MAX_SCAN_CAPACITY_UNITS // 113)
         assert table.calls == expected_pages
@@ -122,7 +146,7 @@ class TestTheScanIsBounded:
         """The point of measuring rather than counting: one 1 MB page is 128 units."""
         table = endless(rcu_per_page=float(index.MAX_SCAN_CAPACITY_UNITS))
 
-        result = index.list_finetuning_jobs({}, None)
+        result = index.list_finetuning_jobs({}, None, PRINCIPAL)
 
         assert table.calls == 1
         assert result["nextToken"]
@@ -130,7 +154,7 @@ class TestTheScanIsBounded:
     def test_a_cheap_page_buys_more_pages(self, endless):
         table = endless(rcu_per_page=1.0)
 
-        index.list_finetuning_jobs({}, None)
+        index.list_finetuning_jobs({}, None, PRINCIPAL)
 
         assert table.calls == index.MAX_SCAN_CAPACITY_UNITS
 
@@ -138,7 +162,7 @@ class TestTheScanIsBounded:
         table = endless()
 
         result = index.list_finetuning_jobs(
-            {}, _Context(index.SCAN_TIME_RESERVE_MS - 1)
+            {}, _Context(index.SCAN_TIME_RESERVE_MS - 1), PRINCIPAL
         )
 
         assert table.calls == 1, "should stop after the first page"
@@ -152,7 +176,7 @@ class TestTheScanIsBounded:
 
         monkeypatch.setattr(index.dynamodb, "Table", lambda _name: _OnePage())
 
-        result = index.list_finetuning_jobs({}, None)
+        result = index.list_finetuning_jobs({}, None, PRINCIPAL)
 
         assert result["nextToken"] is None
         assert result["items"] == []
@@ -160,7 +184,7 @@ class TestTheScanIsBounded:
 
     def test_the_resume_token_is_a_usable_exclusive_start_key(self, endless):
         endless()
-        first = index.list_finetuning_jobs({}, None)
+        first = index.list_finetuning_jobs({}, None, PRINCIPAL)
 
         captured = {}
 
@@ -170,13 +194,53 @@ class TestTheScanIsBounded:
                 return {"Items": []}
 
         index.dynamodb.Table = lambda _name: _Recording()  # noqa: E731
-        index.list_finetuning_jobs({"nextToken": first["nextToken"]}, None)
+        index.list_finetuning_jobs({"nextToken": first["nextToken"]}, None, PRINCIPAL)
 
         expected_pages = -(-index.MAX_SCAN_CAPACITY_UNITS // 113)
         assert captured["ExclusiveStartKey"] == {
             "PK": f"p{expected_pages}",
             "SK": "s",
         }
+
+    def test_the_resume_token_is_sealed(self, endless):
+        endless()
+        token = index.list_finetuning_jobs({}, None, PRINCIPAL)["nextToken"]
+
+        assert token.startswith("pt1.")
+        assert "PK" not in token and "doc#" not in token
+        assert '"p' not in token
+
+    def test_a_crafted_start_key_is_refused(self, endless):
+        import json
+
+        table = endless()
+        crafted = json.dumps({"PK": "doc#x", "SK": "none"})
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.list_finetuning_jobs({"nextToken": crafted}, None, PRINCIPAL)
+        assert table.calls == 0, "a crafted start key must never reach the scan"
+
+    def test_a_token_from_another_caller_is_refused(self, endless):
+        table = endless()
+        token = index.list_finetuning_jobs({}, None, PRINCIPAL)["nextToken"]
+        calls = table.calls
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.list_finetuning_jobs({"nextToken": token}, None, "sub:someone-else")
+        assert table.calls == calls
+
+    def test_the_handler_binds_the_token_to_the_verified_caller(self, endless):
+        endless()
+
+        def event(sub, **arguments):
+            return {
+                "info": {"fieldName": "listFinetuningJobs"},
+                "arguments": arguments,
+                "identity": {"claims": {"sub": sub}},
+            }
+
+        token = index.lambda_handler(event("sub-1"), None)["nextToken"]
+        assert index.lambda_handler(event("sub-1", nextToken=token), None)
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.lambda_handler(event("sub-2", nextToken=token), None)
 
 
 class TestThePageSizeIsClampedNotDefaulted:
@@ -187,7 +251,7 @@ class TestThePageSizeIsClampedNotDefaulted:
         clamp and the work done rather than on the response length."""
         table = endless(items_per_page=3)
 
-        result = index.list_finetuning_jobs({"limit": 10_000}, None)
+        result = index.list_finetuning_jobs({"limit": 10_000}, None, PRINCIPAL)
 
         assert index._clamped_limit(10_000) == index.MAX_PAGE_SIZE
         expected_pages = -(-index.MAX_SCAN_CAPACITY_UNITS // 113)
@@ -235,7 +299,7 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
         table = _EndlessTable(items_per_page=3)
         index.dynamodb.Table = lambda _name: table  # noqa: E731
 
-        result = index.list_finetuning_jobs({"limit": 4}, None)
+        result = index.list_finetuning_jobs({"limit": 4}, None, PRINCIPAL)
 
         assert result["nextToken"], "expected an outstanding token"
         # Two pages of 3 reach len(items) >= 4; all 6 must come back, not 4.
@@ -248,7 +312,7 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
         table = _EndlessTable(items_per_page=3)
         index.dynamodb.Table = lambda _name: table  # noqa: E731
 
-        index.list_finetuning_jobs({"limit": 4}, None)
+        index.list_finetuning_jobs({"limit": 4}, None, PRINCIPAL)
 
         assert table.calls == 2, (
             "kept scanning past the point the caller's page was satisfied"
@@ -281,7 +345,7 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
 
         index.dynamodb.Table = lambda _name: _OnePage()  # noqa: E731
 
-        result = index.list_finetuning_jobs({"limit": 4}, None)
+        result = index.list_finetuning_jobs({"limit": 4}, None, PRINCIPAL)
 
         assert result["nextToken"] is None
         assert len(result["items"]) == 4
@@ -293,7 +357,7 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
         list of jobs is indistinguishable from a short one to whoever is looking."""
         endless(items_per_page=1)
 
-        result = index.list_finetuning_jobs({"limit": 10_000}, None)
+        result = index.list_finetuning_jobs({"limit": 10_000}, None, PRINCIPAL)
 
         assert result["complete"] is False
         assert result["nextToken"]

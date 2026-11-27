@@ -18,10 +18,9 @@ become ``ASYNC`` jobs, advanced one step per worker invocation
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -79,23 +78,20 @@ def _condition_failed(exc: BaseException) -> bool:
     return getattr(exc, "error_code", None) == CONDITIONAL_CHECK_FAILED
 
 
-def encode_token(last_key: Optional[dict]) -> Optional[str]:
-    if not last_key:
-        return None
-    raw = json.dumps(last_key, default=str, separators=(",", ":"))
-    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+def _last_sk(response: dict[str, Any]) -> Optional[str]:
+    """The ``SK`` of a query's ``LastEvaluatedKey``, or ``None`` on the last page."""
+    lek = response.get("LastEvaluatedKey") or {}
+    sk = lek.get("SK")
+    return str(sk) if sk else None
 
 
-def decode_token(token: Optional[str]) -> Optional[dict]:
-    if not token:
-        return None
-    try:
-        value = json.loads(base64.urlsafe_b64decode(token.encode("ascii")))
-    except (ValueError, binascii.Error, UnicodeError):
-        raise ReviewValidationError("BAD_CURSOR", "the page token is invalid") from None
-    if not isinstance(value, dict):
-        raise ReviewValidationError("BAD_CURSOR", "the page token is invalid")
-    return value
+#: The operations a sealed bulk job cursor is bound to.
+OP_GET_JOB = "getBulkReviewJob"
+OP_LIST_JOBS = "listBulkReviewJobs"
+#: A non-Admin job recorded before ``RequesterIssuedEmail`` existed: submit it again.
+JOB_ERROR_RESUBMIT_REQUIRED = "resubmit_required"
+_RESULT_SK_RE = re.compile(r"^R#[0-9a-f]{32}$")
+_JOB_LIST_SK_RE = re.compile(r"^.+#brj-[0-9a-f]{24}$")
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -281,8 +277,10 @@ class BulkJobStore:
         *,
         outcome: Optional[str] = None,
         limit: int = 50,
-        next_token: Optional[str] = None,
+        start_sk: Optional[str] = None,
     ) -> Tuple[list[DocumentOutcome], Optional[str]]:
+        """A page of the job's results, and the ``SK`` of the last row read when
+        more follow (the service seals it into the caller's token)."""
         names: dict[str, str] = {}
         values: dict[str, Any] = {":pk": keys.bulk_job_pk(job_id), ":r": "R#"}
         filter_expression = None
@@ -295,7 +293,7 @@ class BulkJobStore:
             names or None,
             values,
             max(1, min(limit, 500)),
-            decode_token(next_token),
+            {"PK": keys.bulk_job_pk(job_id), "SK": start_sk} if start_sk else None,
             filter_expression=filter_expression,
         )
         out = [
@@ -307,12 +305,13 @@ class BulkJobStore:
             )
             for item in response.get("Items") or []
         ]
-        return out, encode_token(response.get("LastEvaluatedKey"))
+        return out, _last_sk(response)
 
     def list_for(
-        self, caller: ReviewCaller, *, limit: int = 25, next_token: Optional[str] = None
+        self, caller: ReviewCaller, *, limit: int = 25, start_sk: Optional[str] = None
     ) -> Tuple[list[dict[str, Any]], Optional[str]]:
-        """The caller's jobs, newest first (an Admin's lists every job)."""
+        """The caller's jobs, newest first (an Admin's lists every job), and the
+        ``SK`` of the last list entry read when more follow."""
         pk = (
             keys.BULK_ALL_INDEX_PK
             if caller.is_admin
@@ -323,7 +322,7 @@ class BulkJobStore:
             None,
             {":pk": pk},
             max(1, min(limit, 100)),
-            decode_token(next_token),
+            {"PK": pk, "SK": start_sk} if start_sk else None,
             scan_index_forward=False,
         )
         ids = [str(i["JobId"]) for i in response.get("Items") or [] if i.get("JobId")]
@@ -333,9 +332,7 @@ class BulkJobStore:
                 [keys.bulk_job_key(j) for j in ids]
             ):
                 found[str(item.get("JobId"))] = item
-        return [found[j] for j in ids if j in found], encode_token(
-            response.get("LastEvaluatedKey")
-        )
+        return [found[j] for j in ids if j in found], _last_sk(response)
 
     def delete(self, meta: dict[str, Any]) -> bool:
         """Delete a finished job's list entries and META; ``False`` when it is no
@@ -537,6 +534,10 @@ class BulkSkipService:
             "Resubmit": request.resubmit,
             "RequesterKey": caller.reviewer_key,
             "RequesterEmail": caller.email,
+            # The address as issued, for the worker's per-step scope re-check
+            # (RequesterEmail is lowercased, for display). Always written, so a job
+            # without it is one recorded before the re-check used it.
+            "RequesterIssuedEmail": caller.issued_email,
             "RequesterUsername": caller.username,
             "RequesterGroups": sorted(caller.groups),
             **({"RequesterSub": caller.sub} if caller.sub else {}),
@@ -798,9 +799,29 @@ class BulkSkipService:
             return None
         if outcome is not None:
             BulkOutcome(outcome)  # validates
-        results, token = self.jobs.results(
-            job_id, outcome=outcome, limit=limit, next_token=next_token
+        listing = {"job": job_id, "outcome": outcome}
+        start_sk = None
+        if next_token:
+            position = keys.decode_cursor(
+                next_token,
+                operation=OP_GET_JOB,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
+            start_sk = keys.position_value(
+                position, "sk", _RESULT_SK_RE, operation=OP_GET_JOB
+            )
+        results, last_sk = self.jobs.results(
+            job_id, outcome=outcome, limit=limit, start_sk=start_sk
         )
+        token = None
+        if last_sk:
+            token = keys.encode_cursor(
+                {"sk": last_sk},
+                operation=OP_GET_JOB,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
         return BulkJobResultsPage(
             job=job_view(meta, self.clock()), results=results, next_token=token
         )
@@ -870,7 +891,27 @@ class BulkSkipService:
     def list_jobs(
         self, caller: ReviewCaller, *, limit: int = 25, next_token: Optional[str] = None
     ) -> BulkJobPage:
-        metas, token = self.jobs.list_for(caller, limit=limit, next_token=next_token)
+        listing = {"all": caller.is_admin}
+        start_sk = None
+        if next_token:
+            position = keys.decode_cursor(
+                next_token,
+                operation=OP_LIST_JOBS,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
+            start_sk = keys.position_value(
+                position, "sk", _JOB_LIST_SK_RE, operation=OP_LIST_JOBS
+            )
+        metas, last_sk = self.jobs.list_for(caller, limit=limit, start_sk=start_sk)
+        token = None
+        if last_sk:
+            token = keys.encode_cursor(
+                {"sk": last_sk},
+                operation=OP_LIST_JOBS,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
         now = self.clock()
         return BulkJobPage(jobs=[job_view(m, now) for m in metas], next_token=token)
 
@@ -954,6 +995,7 @@ class BulkSkipService:
             reviewer_key=str(meta.get("RequesterKey") or ""),
             username=str(meta.get("RequesterUsername") or ""),
             email=str(meta.get("RequesterEmail") or ""),
+            issued_email=str(meta.get("RequesterIssuedEmail") or ""),
             groups=groups,
             is_admin=is_admin,
             allowed_versions=None if is_admin else allowed,
@@ -997,6 +1039,21 @@ class BulkSkipService:
             ):
                 self.jobs.release_lock(job_id)
                 return None
+        if (
+            "Admin" not in (meta.get("RequesterGroups") or [])
+            and "RequesterIssuedEmail" not in meta
+        ):
+            # Recorded before the requester's address was kept as issued: its scope
+            # cannot be re-checked reliably, so the job fails closed. Resubmitting
+            # records a job that can.
+            logger.warning(
+                "Rejecting bulk review job step job_id=%s code=%s: recorded before "
+                "the requester's address was kept as issued",
+                job_id,
+                JOB_ERROR_RESUBMIT_REQUIRED,
+            )
+            self.fail_job(job_id, JOB_ERROR_RESUBMIT_REQUIRED)
+            return None
         caller = self._caller_for(meta)
         if caller is None:
             self.fail_job(job_id, "scope_revoked")

@@ -7,6 +7,12 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **Page tokens of review queue, bulk review job, document and fine-tuning listings no longer reveal anything outside what the caller was shown.** Tokens are now sealed with the stack's KMS key and accepted only from the same user, for the same listing, for one hour. Before, a token could name documents outside a restricted user's configuration profiles or tenant. A token issued before the upgrade is refused once, and the list loads again from the start. A CLI `--next-token` must come from a call made within the hour. See [Page tokens](docs/rbac.md#page-tokens).
+
+- **Review queue and bulk review operations keep a user's configuration-profile scope when their stored email address has capital letters.** Before, such a user could, on some deployments, work on and bulk-skip the reviews of every profile. Bulk Skip All Reviews jobs requested by a non-Admin that were queued or running at the upgrade stop with `resubmit_required`; submit them again.
+
+- **Assigning a Test Studio document to an Annotator whose address has capital letters updates their existing user record** rather than creating a second one.
+
 - **Revoking or creating an MCP service credential on the MCP Configuration page no longer times out while the gateway is slow to update.** A revoke now returns as soon as the credential is refused, and takes it off the gateway and deletes its app client and secret straight afterwards. A create or rotation waits up to 8 seconds for the gateway. If the gateway takes longer, the credential is kept and its secret is still shown once, with a note that it is still activating, which the credentials table also shows. It starts working when the gateway update finishes, and a rotation with no overlap keeps the old credential working until then. The daily sweep finishes any of this work that is left. Before, the request could fail even though the change had been made, and a create could lose the new secret. See [Service credentials](docs/mcp-server.md#service-credentials).
 
 ## [0.6.16]

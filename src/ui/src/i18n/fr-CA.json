@@ -1027,6 +1027,10 @@
     "message": "Impossible de {action} : {error}",
     "sourceHash": "13b3d59836fa6edb"
   },
+  "common.apiError.pageTokenRefused": {
+    "message": "Impossible de {action} : votre position dans cette liste n’est plus valide. Rechargez la liste depuis le début.",
+    "sourceHash": "507fb53515ca7fde"
+  },
   "common.apiError.permissionDenied": {
     "message": "Vous n’avez pas la permission de {action}. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.",
     "sourceHash": "d80dedd1a576a01c"
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "message": "En savoir plus",
     "sourceHash": "1445799c033a2d17"
+  },
+  "common.listRestartAlert.body": {
+    "message": "La suite de cette liste ne peut plus être chargée.",
+    "sourceHash": "7c55013eced7743e"
+  },
+  "common.listRestartAlert.restart": {
+    "message": "Charger depuis le début",
+    "sourceHash": "3810fab669f7fbc6"
   },
   "common.loadState.retry": {
     "message": "Réessayer",

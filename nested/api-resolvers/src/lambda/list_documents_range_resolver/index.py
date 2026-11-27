@@ -23,13 +23,16 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
 
-# Vendored verbatim from idp_common/config_scope.py: this function has no
-# idp_common layer (it is on the hottest UI query and is kept dependency-free).
-# test_config_scope_vendored.py fails if the copies drift.
+# page_tokens and config_scope are vendored verbatim from idp_common/page_tokens.py
+# and idp_common/config_scope.py: this function has no idp_common layer (it is on
+# the hottest UI query and is kept dependency-free). page_tokens seals this
+# listing's nextToken. The drift tests in list_documents_gsi_resolver
+# (test_page_tokens_vendored.py, test_config_scope_vendored.py) cover both copies.
 # The sys.path insert makes the sibling import work both in Lambda (where the
 # handler directory is already on the path) and when another suite loads this
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import page_tokens  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -340,20 +343,58 @@ def _unmarshall_item(ddb_item):
     return {k: deserializer.deserialize(v) for k, v in ddb_item.items()}
 
 
-def _serialize_next_token(shard_index: int, item_offset: int) -> str:
-    """Encode pagination state as a JSON string."""
-    return json.dumps({"si": shard_index, "io": item_offset})
+#: The operation a listDocumentsByDateRange page token is bound to.
+_TOKEN_OPERATION = "listDocumentsByDateRange"
+#: The principal a direct invoke (no verified claims) pages as.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
 
-def _deserialize_next_token(token: str):
-    """Decode pagination state."""
+def _token_principal(event):
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _seal_next_token(shard_index: int, item_offset: int, *, principal, listing) -> str:
+    """A sealed token for the resume position (shard index and offset within it).
+
+    Sealed, so the offset, which counts entries the caller's scope left out, is not
+    readable by the caller.
+    """
+    return page_tokens.seal(
+        {"si": int(shard_index), "io": int(item_offset)},
+        operation=_TOKEN_OPERATION,
+        principal=principal,
+        listing=listing,
+    )
+
+
+def _open_next_token(token, *, principal, listing, shard_count: int):
+    """The resume position sealed in ``token``; ``(0, 0)`` with no token.
+
+    A token that cannot be opened, or holds a position outside this range, is a
+    bad argument (``BAD_CURSOR``), never a silent restart.
+    """
     if not token:
         return 0, 0
     try:
-        data = json.loads(token)
-        return data.get("si", 0), data.get("io", 0)
-    except (json.JSONDecodeError, AttributeError):
-        return 0, 0
+        position = page_tokens.unseal(
+            token, operation=_TOKEN_OPERATION, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
+        raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+    si, io = position.get("si"), position.get("io")
+    if (
+        type(si) is not int
+        or type(io) is not int
+        or not 0 <= si <= shard_count
+        or io < 0
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _TOKEN_OPERATION
+        )
+        raise ValueError("BAD_CURSOR: nextToken is not valid")
+    return si, io
 
 
 # ---------------------------------------------------------------------------
@@ -577,8 +618,12 @@ def handler(event, context):
         f"{len(shard_pairs)} shards to query"
     )
 
-    # Resume from pagination token
-    start_shard_idx, start_item_offset = _deserialize_next_token(next_token)
+    # Resume from the sealed pagination token, bound to the caller and the range.
+    principal = _token_principal(event)
+    listing = {"start": start_date_time, "end": end_date_time}
+    start_shard_idx, start_item_offset = _open_next_token(
+        next_token, principal=principal, listing=listing, shard_count=len(shard_pairs)
+    )
 
     # Collect list entries across shards until we have enough for a page
     collected_entries = []
@@ -618,10 +663,12 @@ def handler(event, context):
         if len(shard_items) > remaining_capacity:
             # Take only what we need and set next_token
             collected_entries.extend(shard_items[:remaining_capacity])
-            result_next_token = _serialize_next_token(
+            result_next_token = _seal_next_token(
                 current_shard_idx,
                 (start_item_offset if current_shard_idx == start_shard_idx else 0)
                 + remaining_capacity,
+                principal=principal,
+                listing=listing,
             )
             break
         else:
@@ -640,8 +687,11 @@ def handler(event, context):
     # soon as it has been applied, and the budget stop is checked before the query,
     # so an unconsumed offset is still pending against the shard being named.
     if result_next_token is None and current_shard_idx < len(shard_pairs):
-        result_next_token = _serialize_next_token(
-            current_shard_idx, current_item_offset
+        result_next_token = _seal_next_token(
+            current_shard_idx,
+            current_item_offset,
+            principal=principal,
+            listing=listing,
         )
 
     if budget_stop:

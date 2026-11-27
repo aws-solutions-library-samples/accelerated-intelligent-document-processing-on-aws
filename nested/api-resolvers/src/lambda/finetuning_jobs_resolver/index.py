@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import page_tokens
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -39,6 +40,11 @@ bedrock_client = boto3.client("bedrock", region_name=REGION)
 # DynamoDB key prefixes
 FINETUNING_JOB_PREFIX = "finetuning#"
 FINETUNING_JOBS_GSI_PK = "finetuning#jobs"
+
+#: The operation a listFinetuningJobs page token is bound to.
+_TOKEN_OPERATION = "listFinetuningJobs"
+#: The principal a direct invoke (no verified claims) pages as.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
 # Page size: a default AND a ceiling the caller cannot raise.
 DEFAULT_PAGE_SIZE = 50
@@ -128,7 +134,11 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
 
     try:
         if field_name == "listFinetuningJobs":
-            return list_finetuning_jobs(arguments, context)
+            claims = (event.get("identity") or {}).get("claims") or {}
+            principal = (
+                page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+            )
+            return list_finetuning_jobs(arguments, context, principal)
         elif field_name == "getFinetuningJob":
             return get_finetuning_job(arguments.get("jobId"))
         elif field_name == "validateTestSetForFinetuning":
@@ -147,6 +157,11 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
             return list_available_models()
         else:
             raise ValueError(f"Unknown field: {field_name}")
+    except ValueError as e:
+        # A bad argument (a refused page token among them): a 400, logged without
+        # a stack trace and without the argument's value.
+        logger.warning("Rejecting %s: %s", field_name, e)
+        raise
     except Exception as e:
         logger.error(f"Error handling {field_name}: {str(e)}", exc_info=True)
         raise
@@ -191,8 +206,41 @@ def _scan_budget_exhausted(consumed: float, context: Any) -> Optional[str]:
     return None
 
 
+def _open_start_key(next_token: str, principal: str) -> Dict[str, str]:
+    """The scan's ExclusiveStartKey sealed in ``next_token``, or ``BAD_CURSOR``.
+
+    The key must be exactly a table key (``PK`` and ``SK``, both strings), so a
+    caller cannot hand the scan a start key of its own.
+    """
+    try:
+        position = page_tokens.unseal(
+            next_token, operation=_TOKEN_OPERATION, principal=principal
+        )
+    except page_tokens.PageTokenRefused:
+        raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+    key = position.get("k")
+    if (
+        not isinstance(key, dict)
+        or set(key) != {"PK", "SK"}
+        or not all(isinstance(v, str) for v in key.values())
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _TOKEN_OPERATION
+        )
+        raise ValueError("BAD_CURSOR: nextToken is not valid")
+    return key
+
+
+def _seal_start_key(last_key: Dict[str, Any], principal: str) -> str:
+    """A sealed token for the scan's LastEvaluatedKey, bound to the caller."""
+    plain = json.loads(json.dumps(last_key, cls=DecimalEncoder))
+    return page_tokens.seal(
+        {"k": plain}, operation=_TOKEN_OPERATION, principal=principal
+    )
+
+
 def list_finetuning_jobs(
-    arguments: Dict[str, Any], context: Any = None
+    arguments: Dict[str, Any], context: Any, principal: str
 ) -> Dict[str, Any]:
     """List all fine-tuning jobs with pagination.
 
@@ -204,6 +252,10 @@ def list_finetuning_jobs(
     are collected or the entire table has been scanned, because
     DynamoDB's ``Limit`` caps items *evaluated* (before filtering),
     not items *returned*.
+
+    The ``nextToken`` is sealed and bound to ``principal``: the scan's start key can
+    name any row of the table (a document's among them), so it is never readable,
+    and a start key the caller made up is refused.
     """
     limit = _clamped_limit(arguments.get("limit"))
     next_token = arguments.get("nextToken")
@@ -223,7 +275,7 @@ def list_finetuning_jobs(
     scan_kwargs: Dict[str, Any] = {"FilterExpression": filter_expr}
 
     if next_token:
-        scan_kwargs["ExclusiveStartKey"] = json.loads(next_token)
+        scan_kwargs["ExclusiveStartKey"] = _open_start_key(next_token, principal)
 
     # TOTAL makes DynamoDB report what each page actually cost, which is what the
     # budget below is denominated in.
@@ -250,8 +302,8 @@ def list_finetuning_jobs(
         # truncating afterwards: `nextToken` resumes after the last SCANNED page, so
         # anything collected and then truncated away is returned by no page at all.
         if len(items) >= limit:
-            result_next_token = json.dumps(
-                response["LastEvaluatedKey"], cls=DecimalEncoder
+            result_next_token = _seal_start_key(
+                response["LastEvaluatedKey"], principal
             )
             break
 
@@ -264,8 +316,8 @@ def list_finetuning_jobs(
         # way to ask for less than everything.
         stop = _scan_budget_exhausted(consumed, context)
         if stop:
-            result_next_token = json.dumps(
-                response["LastEvaluatedKey"], cls=DecimalEncoder
+            result_next_token = _seal_start_key(
+                response["LastEvaluatedKey"], principal
             )
             logger.warning(
                 "listFinetuningJobs stopped after %d scan page(s) / %.0f read units "

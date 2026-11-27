@@ -17,6 +17,7 @@ import pytest
 
 from idp_common.api_adapter import ResourceNotFound
 from idp_common.review_queues import ReviewValidationError
+from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.bulk_models import (
     BulkOutcome,
     BulkSkipResult,
@@ -115,16 +116,49 @@ class TestBulkSkip:
         ]
 
     def test_an_out_of_scope_profile_is_refused_before_the_service(self, mod):
-        with patch.object(mod, "resolve_allowed_config_versions", return_value=["x"]):
+        with patch.object(
+            _caller_scope, "resolve_allowed_config_versions", return_value=["x"]
+        ):
             with pytest.raises(PermissionError):
                 mod.handler(
                     _event("bulkSkipAllReviews", PROFILE, groups=("Reviewer",)), None
                 )
         mod._SERVICES.bulk.submit.assert_not_called()
 
+    def test_the_scope_lookup_receives_the_claim_as_issued(self, mod):
+        """The lookup gets the email claim as issued; the caller carries it as
+        ``issued_email`` (for a job's re-check) beside the lowercased ``email``."""
+        recorded = []
+
+        def lookup(email, **kwargs):
+            recorded.append((email, kwargs.get("caller_sub")))
+            return ["claims"]
+
+        mod._SERVICES.bulk.submit.return_value = BulkSkipResult(
+            dry_run=True, run_mode="SYNC", sync_limit=50, counts=[], results=[]
+        )
+        with patch.object(_caller_scope, "resolve_allowed_config_versions", lookup):
+            mod.handler(
+                _event(
+                    "bulkSkipAllReviews",
+                    PROFILE,
+                    groups=("Reviewer",),
+                    email="Mixed.Case@Example.com",
+                ),
+                None,
+            )
+        assert recorded == [("Mixed.Case@Example.com", "sub-1")]
+        caller, _ = mod._SERVICES.bulk.submit.call_args.args
+        assert caller.email == "mixed.case@example.com"
+        assert caller.issued_email == "Mixed.Case@Example.com"
+        assert caller.sub == "sub-1"
+        assert caller.allowed_versions == ["claims"]
+
     def test_a_scope_lookup_failure_fails_closed(self, mod):
         with patch.object(
-            mod, "resolve_allowed_config_versions", side_effect=RuntimeError("ddb")
+            _caller_scope,
+            "resolve_allowed_config_versions",
+            side_effect=RuntimeError("ddb"),
         ):
             with pytest.raises(PermissionError, match="OUT_OF_SCOPE"):
                 mod.handler(
@@ -172,11 +206,15 @@ class TestJobs:
         view = SimpleNamespace()
         mod._SERVICES.bulk.cancel_job.return_value = view
         mod._job_shape = lambda v: {"jobId": "brj-x", "status": "CANCELLED"}
-        mod.resolve_allowed_config_versions = lambda *a, **k: ["claims"]
-        out = mod.handler(
-            _event("cancelBulkReviewJob", {"jobId": "brj-x"}, groups=("Reviewer",)),
-            None,
-        )
+        with patch.object(
+            _caller_scope,
+            "resolve_allowed_config_versions",
+            lambda *a, **k: ["claims"],
+        ):
+            out = mod.handler(
+                _event("cancelBulkReviewJob", {"jobId": "brj-x"}, groups=("Reviewer",)),
+                None,
+            )
         assert out == {"jobId": "brj-x", "status": "CANCELLED"}
         caller, job_id = mod._SERVICES.bulk.cancel_job.call_args.args
         assert (caller.email, caller.is_admin, job_id) == (

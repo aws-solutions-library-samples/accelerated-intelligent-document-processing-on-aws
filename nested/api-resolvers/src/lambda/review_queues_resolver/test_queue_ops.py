@@ -39,34 +39,66 @@ def module():
 
 
 @pytest.fixture
-def stored(module):
-    """The handler over the real queue operations and a stub queue store."""
+def stored(module, monkeypatch):
+    """The handler over the real queue operations and a stub queue store, with a
+    moto KMS key that seals the queue list's page tokens."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_common import page_tokens
+
     module._SERVICE = stub_service()
-    return module._SERVICE.directory.queue_defs
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        arn = boto3.client("kms", region_name="us-east-1").create_key()["KeyMetadata"][
+            "Arn"
+        ]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, arn)
+        page_tokens.clear_client_cache()
+        yield module._SERVICE.directory.queue_defs
+    page_tokens.clear_client_cache()
 
 
 class TestListing:
     def test_a_page_has_its_items_and_the_next_token(self, module, stored):
+        # The store says more follow after "default"; the service seals that id.
         stored.list_page.return_value = (
             [QueueDefinition(id="claims"), QueueDefinition(id="default")],
-            "after-default",
+            "default",
         )
 
         page = module.handler(event("listReviewQueues", {"limit": 2}), None)
 
         assert [q["id"] for q in page["items"]] == ["claims", "default"]
-        assert page["nextToken"] == "after-default"
+        assert page["nextToken"].startswith("pt1.")
+        assert "default" not in page["nextToken"]
         assert page["items"][1]["isDefaultQueue"] is True
 
     def test_the_limit_and_the_token_reach_the_store(self, module, stored):
+        stored.list_page.return_value = ([QueueDefinition(id="claims")], "claims")
+        token = module.handler(event("listReviewQueues", {"limit": 1}), None)[
+            "nextToken"
+        ]
         stored.list_page.return_value = ([], None)
 
         page = module.handler(
-            event("listReviewQueues", {"limit": 5, "nextToken": "after-claims"}), None
+            event("listReviewQueues", {"limit": 5, "nextToken": token}), None
         )
 
-        assert stored.list_page.call_args.args == (5, "after-claims")
+        # The sealed token opens to the last id of the page before.
+        assert stored.list_page.call_args.args == (5, "claims")
         assert page == {"items": [], "nextToken": None}
+
+    def test_a_token_the_service_did_not_issue_is_refused(self, module, stored):
+        stored.list_page.return_value = ([], None)
+
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            module.handler(
+                event("listReviewQueues", {"limit": 5, "nextToken": "after-claims"}),
+                None,
+            )
+        stored.list_page.assert_not_called()
 
     def test_a_call_with_no_arguments_gets_the_first_page(self, module, stored):
         stored.list_page.return_value = ([], None)

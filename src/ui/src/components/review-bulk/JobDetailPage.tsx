@@ -9,12 +9,13 @@ import { Alert, Box, Button, Container, Header, KeyValuePairs, ProgressBar, Spac
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
 import usePolling from '../../hooks/use-polling';
-import { describeApiError, isAuthorizationError } from '../../hooks/utils/graphql-error';
+import { describeApiError, isAuthorizationError, isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime } from '../../utils/date-time';
 import type { BulkDocumentOutcome, BulkReviewJob } from '../../graphql/generated/schema-types';
 import { getBulkJob } from './bulk-review-api';
 import { ACTIVE_JOB_STATUSES, jobModeLabel, jobTypeLabel } from './bulk-outcomes';
+import ListRestartAlert from '../common/ListRestartAlert';
 import BulkResultsTable from './BulkResultsTable';
 import { JobStatus } from './JobsPage';
 import OutcomeCounts from './OutcomeCounts';
@@ -200,6 +201,10 @@ const JobDetailPage = (): React.JSX.Element => {
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [error, setError] = useState<PageError | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // The server refused the token for the next page of results (BAD_CURSOR): the
+  // results already shown stay, and they can be loaded again from the first page.
+  const [tokenRefused, setTokenRefused] = useState(false);
+  const [restarting, setRestarting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -207,6 +212,7 @@ const JobDetailPage = (): React.JSX.Element => {
       setJob(page.job);
       setResults(page.results);
       setNextToken(page.nextToken ?? null);
+      setTokenRefused(false);
       setError(null);
     } catch (e) {
       setError(isNotFound(e) || isAuthorizationError(e) ? { message: messages.notFound } : { action: messages.loadJobAction, cause: e });
@@ -226,9 +232,23 @@ const JobDetailPage = (): React.JSX.Element => {
       setResults((prev) => [...prev, ...page.results]);
       setNextToken(page.nextToken ?? null);
     } catch (e) {
-      setError({ action: messages.loadMoreAction, cause: e });
+      if (isRefusedPageToken(e)) {
+        setTokenRefused(true);
+        setNextToken(null);
+      } else {
+        setError({ action: messages.loadMoreAction, cause: e });
+      }
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  const restartResults = async () => {
+    setRestarting(true);
+    try {
+      await load();
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -303,6 +323,7 @@ const JobDetailPage = (): React.JSX.Element => {
           <OutcomeCounts counts={job.counts} />
         </SpaceBetween>
       </Container>
+      {tokenRefused && <ListRestartAlert onRestart={() => void restartResults()} restarting={restarting} />}
       <Container>
         <BulkResultsTable
           results={results}
