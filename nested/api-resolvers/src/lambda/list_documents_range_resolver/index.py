@@ -387,7 +387,7 @@ def _open_next_token(token, *, principal, listing, shard_count: int):
     if (
         type(si) is not int
         or type(io) is not int
-        or not 0 <= si <= shard_count
+        or not 0 <= si < shard_count
         or io < 0
     ):
         logger.warning(

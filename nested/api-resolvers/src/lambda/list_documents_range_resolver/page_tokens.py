@@ -7,7 +7,7 @@ A listing that pages returns a ``nextToken`` the caller sends back for the next
 page. The token carries a store position (a sort key, or a DynamoDB start key),
 and a store position can name an item the caller was never shown: scope is
 applied after the read, so the last item read is not always the last one
-returned. This module seals the position so the caller learns nothing from it
+returned. This module seals the position so the caller learns nothing about it
 and cannot forge, alter or replay it:
 
 * :func:`seal` encrypts the position with KMS under the stack's customer-managed
@@ -144,6 +144,11 @@ def _canonical(listing: Optional[Mapping[str, Any]]) -> str:
 
 
 def _parts(operation: str, principal: str, listing: Optional[Mapping[str, Any]]):
+    # The clear fingerprint is an unauthenticated discriminator: 16 bits each of the
+    # operation, principal and listing hashes, so a refusal can name its reason
+    # without a KMS call. It lets a holder of two tokens tell whether they share a
+    # listing or a caller, and nothing else; the encryption context is what
+    # authorises.
     canonical = _canonical(listing)
     principal_hash = _hash(b"principal", principal)
     listing_hash = _hash(b"listing", canonical)

@@ -598,9 +598,11 @@ listings, the bulk review job list and job results, `listDocuments`,
   the token, and never used to restart the listing. A start key a caller made up for
   `listFinetuningJobs` is refused the same way. On a review queue's page and a bulk
   job's results, where **Load more** keeps a token across user time, the web UI says the
-  rest of the list can no longer be loaded and offers to load it from the start. The
-  Document List, Home › Jobs, Custom Models and the queue lists read every page of a
-  listing within one load, so they never hold a token long enough for it to expire. A
+  rest of the list can no longer be loaded and offers to load it from the start; Test
+  Studio's **Add processed documents** dialog does the same for **Load older
+  documents**. The Document List, Home › Jobs, Custom Models and the queue lists read
+  every page of a listing within one load, so they never hold a token long enough for
+  it to expire. A
   screen that adds a **Load more** that keeps a token across user time needs the same
   alert (`ListRestartAlert`).
 - **The caller a token is bound to.** A signed-in caller's `sub` (else their username,
