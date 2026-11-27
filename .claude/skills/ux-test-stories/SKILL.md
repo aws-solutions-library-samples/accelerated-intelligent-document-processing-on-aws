@@ -146,9 +146,10 @@ $env:UX_TEST_AWS_ACCOUNT_ID = '<12 digits>'
 
 **`UX_TEST_PERSONAS`** is base64 of a JSON object keyed by Cognito group, each entry
 `{"username": …, "password": …}`, holding every group the flows sign in as. The
-catalogue's personas use Admin, Author, Viewer and Annotator, and the
-profile-limited Annotator signs in with an entry of its own, `Annotator-scoped`,
-which its persona names as `credentials`. A flow whose entry is missing is
+catalogue's personas use Admin, Author, Viewer, Annotator and Reviewer, and the
+profile-limited Annotator and Reviewer sign in with entries of their own,
+`Annotator-scoped` and `Reviewer-scoped`, which their personas name as
+`credentials`. A flow whose entry is missing is
 `not_run (persona)`; it is never signed in with its group's entry instead. For
 **your own stack** instead of `idp-ux-nightly`, create one long-lived persona per
 entry **in your own terminal**, never through this session, because the command
@@ -159,12 +160,15 @@ python3 scripts/ux_test_session.py setup <stack> --group Author --long-lived --r
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived \
     --key Annotator-scoped --profiles <profile> --region <region>
+python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived \
+    --key Reviewer-scoped --profiles <profile> --region <region>
 ```
 
 ```powershell
 py scripts\ux_test_session.py setup <stack> --group Author --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --key Annotator-scoped --profiles <profile> --region <region>
+py scripts\ux_test_session.py setup <stack> --group Reviewer --long-lived --key Reviewer-scoped --profiles <profile> --region <region>
 ```
 
 Merge each printed `persona` entry into the JSON object, base64 it, and export that.
@@ -715,8 +719,10 @@ not redacted. Its operator, not a story run, does these once:
 
 1. **Personas.** Long-lived Admin, Author, Viewer, Annotator and Reviewer personas, created with
    `scripts/ux_test_session.py setup idp-ux-nightly --group <group> --long-lived --region us-east-1`,
-   and a second Annotator limited to the HITL fixture profile, created with
+   a second Annotator limited to the HITL fixture profile, created with
    `--group Annotator --long-lived --key Annotator-scoped --profiles ux-fixture-hitl`,
+   and a second Reviewer limited to the same profile, created with
+   `--group Reviewer --long-lived --key Reviewer-scoped --profiles ux-fixture-hitl`,
    all merged into the masked CI variable `UX_TEST_PERSONAS`, which is stored at
    environment scope `ux-review`. The story run jobs declare that environment, as
    `ai_ux_test` does, and receive nothing stored at another scope.
@@ -735,9 +741,11 @@ not redacted. Its operator, not a story run, does these once:
 | `unlabeled-documents` | the same with `--batch-id ux-fixture-unlabeled`, and no baseline | `start-test-set-from-unlabeled` |
 | `feature-platform` | the platform is on by default; install **Sample: Health Insurance Review** from **Extensions → Browse catalog**. Installing it never changes the active configuration: its pipeline hook is in the configuration profile `sample-health-insurance-review`, which is not active, at `rule_validation.postHook`, and that profile is where `change-hook-update-setting` looks for it | the two extension stories |
 | `review-queue-item` | a profile with HITL on: `idp-cli config-download --stack-name idp-ux-nightly --config-profile default --format full --output hitl.yaml`, set `hitl.enabled: true` and `hitl.confidence_threshold: 0.99` so the sample raises alerts, and `idp-cli config-upload --stack-name idp-ux-nightly --config-file hitl.yaml --config-profile ux-fixture-hitl`; list both Annotator personas in the Default queue's **Eligible Annotators** (**Review Studio › Review Management**, the queue's **Settings**); then `idp-cli process --stack-name idp-ux-nightly --dir samples --file-pattern lending_package.pdf --no-recursive --batch-id ux-fixture-hitl-pending --config-profile ux-fixture-hitl`, which leaves it `HITL_IN_PROGRESS`. `default` keeps HITL off, so no other story's document is held | `find-my-review-work`, `take-a-review`, `assign-review-work` |
-| `assigned-review-item` | the same with `--batch-id ux-fixture-hitl-assigned`, then **Assign to…** the Annotator persona from the Default queue's page | `why-is-it-in-review`, `finish-a-review`, `hand-back-a-review`, `open-an-assignment`, `who-is-reviewing` |
+| `assigned-review-item` | the same with `--batch-id ux-fixture-hitl-assigned`, then **Assign to…** the Annotator persona from the Default queue's page | `why-is-it-in-review`, `finish-a-review`, `hand-back-a-review`, `open-an-assignment`, `who-is-reviewing`, `take-over-a-held-review` |
 | `out-of-scope-review-item` | a second HITL profile, `ux-fixture-hitl-other`, uploaded the same way, and the same sample with `--batch-id ux-fixture-hitl-other --config-profile ux-fixture-hitl-other`: a queued document outside `Annotator-scoped`'s limit. No verdict can fail on it: a limited Annotator shown it reaches the same verdict, and the leak surfaces only as a **Docs vs screen** note, because the docs say such an item is not listed | the profile-limited Annotator's flows |
 | `test-set-review-queue` | a labelled test set, such as the one created from `ux-fixture-labeled` above, with at least one document nobody is assigned; list the Annotator persona in that set's queue's **Settings** › **Eligible Annotators**, in **Review Management**'s Test Studio queues | `check-test-labels` |
+| `recent-review-items` | the `review-queue-item` sample processed again under `ux-fixture-hitl` and under `ux-fixture-hitl-other`, each with a new `--batch-id` such as `ux-fixture-hitl-week-<date>`, and assigned to nobody. A by-profile skip counts only documents submitted in its date range, which starts at the past seven days, so seed it again each week | `skip-a-week-of-reviews` |
+| `reviewer-bulk-job` | a third HITL profile, `ux-fixture-hitl-jobs`, uploaded the same way, and the sample processed under it twice, `--batch-id ux-fixture-jobs-skip` and `--batch-id ux-fixture-jobs-held`; **Assign to…** the Annotator persona the `ux-fixture-jobs-held` item, from the Default queue's page; then, signed in as the Reviewer persona, run **Skip All Reviews by profile…** from the Default queue's **More actions** for `ux-fixture-hitl-jobs` and the past seven days, with a reason. The run is listed in that persona's **Home › Jobs** with one document skipped and one held by another reviewer, and is kept for 30 days, so seed it again within that. Only a background run, over more than `hitl.bulk_skip_sync_limit` documents, can be cancelled, so the story reaches its stop only while one is going | `follow-a-review-clean-up` |
 
 The HITL stories stop before they claim, assign, skip or finish anything, so these
 documents stay in review between runs.
