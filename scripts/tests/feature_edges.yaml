@@ -69,6 +69,9 @@ participants:
   profile-scoping:
     name: Configuration-profile scoping
     docs: docs/rbac.md
+  user-management:
+    name: User Management
+    docs: docs/rbac.md
 
 contracts:
   registry-lookup: >-
@@ -86,6 +89,9 @@ contracts:
   shared-ui: One feature's pages render another feature's components.
   shared-record: One side writes records that the other side reads.
   shared-rule: Each side implements the same rule, and they must agree.
+  api-permission: >-
+    One feature's page calls another feature's API operation, so the operation's
+    groups must admit every role that can reach the page.
   host-parameter: The host publishes a parameter that an extension reads at run time.
   example: Help text names another feature as an example.
   tooling: A release or CI script installs or drives the feature.
@@ -335,6 +341,73 @@ edges:
     docs:
       - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
       - docs/extensions/pii-anonymizer.md#rbac--how-access-works
+    tests:
+      - scripts/tests/test_scope_lookup_fail_closed.py
+
+  bulk-skip-lists-profiles:
+    between: [review-queues, configuration]
+    summary: >-
+      Skip All Reviews by profile offers the profiles the caller may choose from by
+      calling the configuration API's getConfigVersions. Reviewers can open the
+      dialog, so that operation's groups decide whether a Reviewer gets a list.
+    contract:
+      - kind: api-permission
+        detail: getConfigVersions, called from the bulk skip dialog that Reviewers open
+    sides:
+      review-queues:
+        - src/ui/src/components/review-bulk/BulkSkipModal.tsx
+        - nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
+      configuration:
+        - src/ui/src/hooks/use-configuration-versions.ts
+        - nested/api-resolvers/src/lambda/configuration_resolver/index.py
+        - scripts/api_rbac_expectations.yaml
+    docs:
+      - docs/human-review.md#skip-all-reviews-for-many-documents
+    flows:
+      - "4.2"
+
+  user-management-provisions-annotators:
+    between: [user-management, review-queues]
+    summary: >-
+      User Management creates Annotators and sets their profile scope and test sets.
+      Review queues let an Annotator work a production queue that lists them, with no
+      test set, so the rules User Management applies to an Annotator have to match
+      what the queues need.
+    contract:
+      - kind: shared-rule
+        detail: what an Annotator needs to work (queue eligibility, test sets, profile scope)
+    sides:
+      user-management:
+        - src/ui/src/components/user-management/UserManagementLayout.tsx
+        - src/lambda/user_management/index.py
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/queue_defs.py
+        - lib/idp_common_pkg/idp_common/review_queues/directory.py
+    docs:
+      - docs/review-queues.md#turning-review-queues-on
+      - docs/rbac.md#user-management
+
+  review-queues-apply-profile-scope:
+    between: [review-queues, profile-scoping]
+    summary: >-
+      Every review queue operation checks each item's profile against the caller's
+      allowedConfigVersions, resolved with the host's scope rule. Listings, counts,
+      page tokens, claims and assignments all have to agree with it, including for
+      the person an item is assigned to.
+    contract:
+      - kind: shared-rule
+        detail: how the caller's scope is resolved and applied to each item
+      - kind: shared-record
+        detail: the users-table scope row the resolvers read
+    sides:
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/service.py
+        - nested/api-resolvers/src/lambda/review_queues_resolver/index.py
+        - nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+    docs:
+      - docs/rbac.md#configuration-profile-scoping-use-case-isolation
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
 
