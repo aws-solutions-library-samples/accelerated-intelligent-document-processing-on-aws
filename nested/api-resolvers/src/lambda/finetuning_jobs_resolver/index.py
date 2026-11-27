@@ -42,7 +42,7 @@ FINETUNING_JOB_PREFIX = "finetuning#"
 FINETUNING_JOBS_GSI_PK = "finetuning#jobs"
 
 #: The operation a listFinetuningJobs page token is bound to.
-_TOKEN_OPERATION = "listFinetuningJobs"
+_PAGING_OPERATION = "listFinetuningJobs"
 #: The principal a direct invoke (no verified claims) pages as.
 _DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
@@ -214,7 +214,7 @@ def _open_start_key(next_token: str, principal: str) -> Dict[str, str]:
     """
     try:
         position = page_tokens.unseal(
-            next_token, operation=_TOKEN_OPERATION, principal=principal
+            next_token, operation=_PAGING_OPERATION, principal=principal
         )
     except page_tokens.PageTokenRefused:
         raise ValueError("BAD_CURSOR: nextToken is not valid") from None
@@ -225,7 +225,7 @@ def _open_start_key(next_token: str, principal: str) -> Dict[str, str]:
         or not all(isinstance(v, str) for v in key.values())
     ):
         logger.warning(
-            "Rejecting page token: operation=%s reason=unreadable", _TOKEN_OPERATION
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
         )
         raise ValueError("BAD_CURSOR: nextToken is not valid")
     return key
@@ -235,7 +235,7 @@ def _seal_start_key(last_key: Dict[str, Any], principal: str) -> str:
     """A sealed token for the scan's LastEvaluatedKey, bound to the caller."""
     plain = json.loads(json.dumps(last_key, cls=DecimalEncoder))
     return page_tokens.seal(
-        {"k": plain}, operation=_TOKEN_OPERATION, principal=principal
+        {"k": plain}, operation=_PAGING_OPERATION, principal=principal
     )
 
 

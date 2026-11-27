@@ -596,8 +596,17 @@ listings, the bulk review job list and job results, `listDocuments`,
   operation or listing, altered, expired, or issued before the upgrade, is refused as
   a bad argument (`BAD_CURSOR`, HTTP 400), logged at WARNING with a reason and never
   the token, and never used to restart the listing. A start key a caller made up for
-  `listFinetuningJobs` is refused the same way. The web UI says the rest of the list can
-  no longer be loaded and offers to load it from the start.
+  `listFinetuningJobs` is refused the same way. On a review queue's page and a bulk
+  job's results, where **Load more** keeps a token across user time, the web UI says the
+  rest of the list can no longer be loaded and offers to load it from the start. The
+  other screens read every page of a listing within one load, so they never hold a
+  token long enough for it to expire.
+- **The caller a token is bound to.** A signed-in caller's `sub` (else their username,
+  else their email). A call with no verified claims at all, which only an IAM direct
+  invoke of the function makes (the SDK and CLI path), is bound to one shared
+  `iam:direct-invoke` principal, so tokens are not separated between direct invokers.
+  That path already needs `lambda:InvokeFunction` on the resolver and is unscoped, so
+  this is not a boundary between users.
 - **What it costs.** One KMS `Encrypt` for each page that returns a token and one
   `Decrypt` for each request that carries one, through a client cached per container.
   A CLI or SDK caller passing `--next-token` must use a token from the last hour.

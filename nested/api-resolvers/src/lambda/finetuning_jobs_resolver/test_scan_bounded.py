@@ -206,9 +206,16 @@ class TestTheScanIsBounded:
         endless()
         token = index.list_finetuning_jobs({}, None, PRINCIPAL)["nextToken"]
 
+        import base64
+
         assert token.startswith("pt1.")
-        assert "PK" not in token and "doc#" not in token
-        assert '"p' not in token
+        body = token.split(".", 2)[2]
+        decoded = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+        # Markers holding a character base64url never produces (`"`, `#`), so a
+        # random ciphertext cannot match them by chance.
+        for marker in ('"PK"', '"SK"', "doc#"):
+            assert marker not in token
+            assert marker.encode() not in decoded
 
     def test_a_crafted_start_key_is_refused(self, endless):
         import json

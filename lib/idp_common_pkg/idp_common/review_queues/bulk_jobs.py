@@ -91,7 +91,10 @@ OP_LIST_JOBS = "listBulkReviewJobs"
 #: A non-Admin job recorded before ``RequesterIssuedEmail`` existed: submit it again.
 JOB_ERROR_RESUBMIT_REQUIRED = "resubmit_required"
 _RESULT_SK_RE = re.compile(r"^R#[0-9a-f]{32}$")
-_JOB_LIST_SK_RE = re.compile(r"^.+#brj-[0-9a-f]{24}$")
+#: A job list entry's SK: ``bulk_index_sk(<CreatedAt as utc_iso>, <job id>)``.
+_JOB_LIST_SK_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z#brj-[0-9a-f]{24}$"
+)
 
 
 def _int(value: Any, default: int = 0) -> int:

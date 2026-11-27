@@ -45,7 +45,7 @@ from typing import Any, Dict, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
-TOKEN_PREFIX = "pt1."
+SEALED_PREFIX = "pt1."
 MAX_TOKEN_LENGTH = 4096
 TOKEN_TTL_SECONDS = 3600
 CLOCK_SKEW_SECONDS = 60
@@ -229,9 +229,9 @@ def seal(
         .rstrip(b"=")
         .decode("ascii")
     )
-    token = f"{TOKEN_PREFIX}{fingerprint}.{blob}"
+    token = f"{SEALED_PREFIX}{fingerprint}.{blob}"
     if len(token) > MAX_TOKEN_LENGTH:
-        raise _too_large(operation, len(framed))
+        raise _too_large(operation, len(token))
     return token
 
 
@@ -243,9 +243,9 @@ def _refuse(operation: str, reason: str) -> PageTokenRefused:
 def _ciphertext(token: Any, operation: str) -> tuple:
     if not isinstance(token, str) or not 1 <= len(token) <= MAX_TOKEN_LENGTH:
         raise _refuse(operation, "malformed")
-    if not token.startswith(TOKEN_PREFIX):
+    if not token.startswith(SEALED_PREFIX):
         raise _refuse(operation, "malformed")
-    rest = token[len(TOKEN_PREFIX) :]
+    rest = token[len(SEALED_PREFIX) :]
     fingerprint, dot, body = rest.partition(".")
     if not dot or not _FINGERPRINT_RE.match(fingerprint) or not _BODY_RE.match(body):
         raise _refuse(operation, "malformed")
@@ -295,9 +295,9 @@ def unseal(
     The token must have been sealed for the same operation, caller and listing,
     and be no older than :data:`TOKEN_TTL_SECONDS` (plus a small clock skew).
     """
-    fingerprint, blob = _ciphertext(token, operation)
     if not principal:
         raise PageTokenUnavailable("a page token needs a caller identity")
+    fingerprint, blob = _ciphertext(token, operation)
     context, expected = _parts(operation, principal, listing)
     for start, reason in (
         (0, "wrong_operation"),

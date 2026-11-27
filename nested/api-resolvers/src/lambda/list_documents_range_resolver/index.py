@@ -344,7 +344,7 @@ def _unmarshall_item(ddb_item):
 
 
 #: The operation a listDocumentsByDateRange page token is bound to.
-_TOKEN_OPERATION = "listDocumentsByDateRange"
+_PAGING_OPERATION = "listDocumentsByDateRange"
 #: The principal a direct invoke (no verified claims) pages as.
 _DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
@@ -363,7 +363,7 @@ def _seal_next_token(shard_index: int, item_offset: int, *, principal, listing) 
     """
     return page_tokens.seal(
         {"si": int(shard_index), "io": int(item_offset)},
-        operation=_TOKEN_OPERATION,
+        operation=_PAGING_OPERATION,
         principal=principal,
         listing=listing,
     )
@@ -379,7 +379,7 @@ def _open_next_token(token, *, principal, listing, shard_count: int):
         return 0, 0
     try:
         position = page_tokens.unseal(
-            token, operation=_TOKEN_OPERATION, principal=principal, listing=listing
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
         )
     except page_tokens.PageTokenRefused:
         raise ValueError("BAD_CURSOR: nextToken is not valid") from None
@@ -391,7 +391,7 @@ def _open_next_token(token, *, principal, listing, shard_count: int):
         or io < 0
     ):
         logger.warning(
-            "Rejecting page token: operation=%s reason=unreadable", _TOKEN_OPERATION
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
         )
         raise ValueError("BAD_CURSOR: nextToken is not valid")
     return si, io

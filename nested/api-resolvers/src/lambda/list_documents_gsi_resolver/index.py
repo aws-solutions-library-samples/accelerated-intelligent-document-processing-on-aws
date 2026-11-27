@@ -74,7 +74,7 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 dynamodb = boto3.resource("dynamodb")
 
 #: The operation a listDocuments page token is bound to.
-_TOKEN_OPERATION = "listDocuments"
+_PAGING_OPERATION = "listDocuments"
 #: The principal a direct invoke (no verified claims) pages as.
 _DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 _TOKEN_KEYS = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
@@ -493,7 +493,7 @@ def _open_next_token(token, *, principal, listing, item_type):
     """
     try:
         position = page_tokens.unseal(
-            token, operation=_TOKEN_OPERATION, principal=principal, listing=listing
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
         )
     except page_tokens.PageTokenRefused:
         raise _bad_token() from None
@@ -506,7 +506,7 @@ def _open_next_token(token, *, principal, listing, item_type):
         or key["ItemType"] != item_type
     ):
         logger.warning(
-            "Rejecting page token: operation=%s reason=unreadable", _TOKEN_OPERATION
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
         )
         raise _bad_token()
     return key
@@ -516,7 +516,7 @@ def _seal_next_token(last_key, *, principal, listing):
     """A sealed token for the query's LastEvaluatedKey (from the caller's own read)."""
     return page_tokens.seal(
         {"k": _plain(last_key)},
-        operation=_TOKEN_OPERATION,
+        operation=_PAGING_OPERATION,
         principal=principal,
         listing=listing,
     )

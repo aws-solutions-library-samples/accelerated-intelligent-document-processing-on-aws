@@ -1134,7 +1134,7 @@ def _record_review_status(
 # 2.1 Configuration scope on the review operations, and page tokens
 # ---------------------------------------------------------------------------
 #: The prefix every sealed page token starts with (idp_common.page_tokens).
-SEALED_TOKEN_PREFIX = "pt1."
+SEALED_CURSOR_PREFIX = "pt1."
 #: What a token must never contain, beside the item markers a check passes in.
 _STORE_KEY_MARKERS = ("DOC#", "doc#", '"PK"')
 _ONE_QUEUE_PAGES = 20
@@ -1558,7 +1558,7 @@ def _check_paged_listing(
         if cursor:
             first = first or cursor
             _note_length(longest, "listReviewQueueItems", cursor)
-            if not str(cursor).startswith(SEALED_TOKEN_PREFIX):
+            if not str(cursor).startswith(SEALED_CURSOR_PREFIX):
                 unsealed += 1
             revealed.extend(_token_reveals(cursor, out_keys))
         else:
@@ -1638,7 +1638,7 @@ def _run_document_list_token_checks(ctx, record, results, tokens, call_body, lon
     else:
         _note_length(longest, "listDocuments", token)
         found = _token_reveals(token, newest)
-        ok = str(token).startswith(SEALED_TOKEN_PREFIX) and not found
+        ok = str(token).startswith(SEALED_CURSOR_PREFIX) and not found
         record(
             results,
             "listDocuments",
@@ -1714,7 +1714,7 @@ def _run_finetuning_token_checks(ctx, record, results, tokens, call_body, longes
     else:
         _note_length(longest, "listFinetuningJobs", token)
         found = _token_reveals(token, [])
-        ok = str(token).startswith(SEALED_TOKEN_PREFIX) and not found
+        ok = str(token).startswith(SEALED_CURSOR_PREFIX) and not found
         record(
             results,
             "listFinetuningJobs",

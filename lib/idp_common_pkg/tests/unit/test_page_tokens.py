@@ -99,8 +99,8 @@ class TestRoundTrip:
 
     def test_the_token_is_url_safe_and_carries_the_version_prefix(self, kms_key):
         token = _seal()
-        assert token.startswith(pt.TOKEN_PREFIX)
-        fingerprint, _, body = token[len(pt.TOKEN_PREFIX) :].partition(".")
+        assert token.startswith(pt.SEALED_PREFIX)
+        fingerprint, _, body = token[len(pt.SEALED_PREFIX) :].partition(".")
         assert len(fingerprint) == 12
         assert set(body) <= set(
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -123,7 +123,7 @@ class TestRoundTrip:
         # The arithmetic bound: the largest plaintext, a 256-byte KMS overhead
         # budget, base64url and the prefix still fit the limit.
         worst = pt._MAX_PLAINTEXT_BYTES + 256
-        assert len(pt.TOKEN_PREFIX) + 13 + (worst * 4 + 2) // 3 <= pt.MAX_TOKEN_LENGTH
+        assert len(pt.SEALED_PREFIX) + 13 + (worst * 4 + 2) // 3 <= pt.MAX_TOKEN_LENGTH
 
 
 class TestRefusals:
@@ -143,7 +143,9 @@ class TestRefusals:
         other = _seal(principal="sub:someone-else")
         # Splice the other caller's fingerprint onto this ciphertext: the clear
         # fingerprint now matches, so only the encryption context can refuse it.
-        forged = other[: len(pt.TOKEN_PREFIX) + 12] + token[len(pt.TOKEN_PREFIX) + 12 :]
+        forged = (
+            other[: len(pt.SEALED_PREFIX) + 12] + token[len(pt.SEALED_PREFIX) + 12 :]
+        )
         assert _reason(forged, principal="sub:someone-else") == "altered"
 
     def test_an_altered_ciphertext_is_refused(self, kms_key):
@@ -226,6 +228,10 @@ class TestFaults:
     def test_an_empty_principal_is_a_server_fault(self, kms_key):
         with pytest.raises(pt.PageTokenUnavailable):
             _seal(principal="")
+        # Opening, too, before the token is even read: a missing identity is the
+        # server's fault, not a bad argument from the caller.
+        with pytest.raises(pt.PageTokenUnavailable):
+            _open("not-a-token", principal="")
 
 
 class TestObservability:
@@ -239,7 +245,7 @@ class TestObservability:
         assert len(records) == 1
         assert "Rejecting page token" in records[0].getMessage()
         assert "reason=wrong_caller" in records[0].getMessage()
-        assert token[len(pt.TOKEN_PREFIX) :] not in caplog.text
+        assert token[len(pt.SEALED_PREFIX) :] not in caplog.text
 
 
 class TestContext:

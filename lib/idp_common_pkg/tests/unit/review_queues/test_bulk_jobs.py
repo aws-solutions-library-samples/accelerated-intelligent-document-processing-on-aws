@@ -192,13 +192,28 @@ class TestSealedJobTokens:
                 )
             assert refused.value.code == "BAD_CURSOR"
 
+    def test_a_job_list_position_that_is_not_a_list_entry_is_refused(self, env):
+        """The sealed position is re-validated: only `<utc_iso>#brj-<24 hex>`."""
+        token = rkeys.encode_cursor(
+            {"sk": "BRJOBS#U#other#brj-" + "a" * 24},
+            operation=bulk_jobs.OP_LIST_JOBS,
+            principal=REV.reviewer_key,
+            listing={"all": False},
+        )
+        with pytest.raises(ReviewValidationError) as refused:
+            env.service.list_jobs(REV, limit=1, next_token=token)
+        assert refused.value.code == "BAD_CURSOR"
+
     def test_the_job_list_token_is_refused_for_another_requester(self, env):
         for n in range(3):
             job_id, wake = _job(env, REV, [f"r{n}-{i}.pdf" for i in range(7)])
             env.service.run_job_step(job_id, wake, PLENTY)
         first = env.service.list_jobs(REV, limit=1)
         assert first.next_token and first.next_token.startswith("pt1.")
-        assert "brj-" not in first.next_token
+        # The full job ids hold a `#`-free 28-character string, which a random
+        # ciphertext cannot reproduce by chance, unlike a short `brj-` prefix.
+        for job in env.service.list_jobs(REV, limit=10).jobs:
+            assert job.job_id not in first.next_token
         second = env.service.list_jobs(REV, limit=1, next_token=first.next_token)
         assert second.jobs and second.jobs[0].job_id != first.jobs[0].job_id
         with pytest.raises(ReviewValidationError) as refused:
