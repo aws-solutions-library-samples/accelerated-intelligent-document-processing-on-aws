@@ -2867,17 +2867,22 @@ def _reprocess_options(command):
             type=click.Choice(_skippable_step_choices()),
             help="Optional step to leave out of the run (repeat for several)",
         ),
+        # Named --config-profile, as on `process`: main() reads `--profile`
+        # anywhere on the command line as the AWS profile and removes it before
+        # Click sees it, so an option of that name here could never be set.
         click.option(
-            "--profile",
+            "--config-profile",
+            "profile",
             help=(
                 "Configuration profile to process the documents under "
                 "(default: the profile each document was processed with)"
             ),
         ),
         click.option(
-            "--revision",
+            "--config-revision",
+            "revision",
             type=int,
-            help="Revision of --profile to process the documents under",
+            help="Revision of --config-profile to process the documents under",
         ),
         click.option(
             "--document-ids",
@@ -2958,7 +2963,7 @@ def reprocess(
       idp-cli reprocess \\
           --stack-name my-stack \\
           --step resume \\
-          --profile claims --revision 4 \\
+          --config-profile claims --config-revision 4 \\
           --batch-id cli-batch-20251015-143000-7f3a9c1e
     """
     # Call the shared implementation directly. `rerun_inference` is the
@@ -3252,7 +3257,9 @@ def _rerun_inference_impl(
             sys.exit(1)
 
         if revision is not None and not profile:
-            console.print("[red]✗ Error: --revision needs --profile[/red]")
+            console.print(
+                "[red]✗ Error: --config-revision needs --config-profile[/red]"
+            )
             sys.exit(1)
 
         from idp_sdk import IDPClient

@@ -1906,9 +1906,9 @@ class TestReprocessStepsAndProfile:
             "summarization",
             "--skip",
             "evaluation",
-            "--profile",
+            "--config-profile",
             "claims",
-            "--revision",
+            "--config-revision",
             "4",
             "--document-ids",
             "a.pdf",
@@ -1928,6 +1928,47 @@ class TestReprocessStepsAndProfile:
         )
         mock_cls.assert_called_once_with(stack_name="my-stack", region="eu-central-1")
 
+    def test_the_configuration_profile_survives_the_entry_point(self, monkeypatch):
+        """Through main(), as a user runs it, not only through Click.
+
+        main() reads ``--profile`` anywhere on the command line as the AWS profile
+        and removes it before Click parses, so the configuration profile must be
+        spelled differently or it never reaches the command.
+        """
+        import idp_cli.cli as cli_module
+
+        client = MagicMock()
+        client.batch.reprocess.return_value = reprocess_result(queued=1)
+        monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "idp-cli",
+                "reprocess",
+                "--stack-name",
+                "my-stack",
+                "--force",
+                "--step",
+                "extraction",
+                "--config-profile",
+                "claims",
+                "--config-revision",
+                "4",
+                "--document-ids",
+                "a.pdf",
+                "--profile",
+                "aws-one",
+            ],
+        )
+        with patch("idp_sdk.IDPClient", return_value=client):
+            with pytest.raises(SystemExit) as exit_info:
+                cli_module.main()
+
+        assert exit_info.value.code in (0, None)
+        assert client.batch.reprocess.call_args.kwargs["version"] == "claims"
+        assert client.batch.reprocess.call_args.kwargs["revision"] == 4
+        assert cli_module.os.environ["AWS_DEFAULT_PROFILE"] == "aws-one"
+
     def test_revision_zero_is_a_revision(self, runner):
         client = MagicMock()
         client.batch.reprocess.return_value = reprocess_result(queued=1)
@@ -1937,9 +1978,9 @@ class TestReprocessStepsAndProfile:
             client,
             "--step",
             "extraction",
-            "--profile",
+            "--config-profile",
             "claims",
-            "--revision",
+            "--config-revision",
             "0",
             "--document-ids",
             "a.pdf",
@@ -1957,14 +1998,14 @@ class TestReprocessStepsAndProfile:
             client,
             "--step",
             "extraction",
-            "--revision",
+            "--config-revision",
             revision,
             "--document-ids",
             "a.pdf",
         )
 
         assert result.exit_code == 1
-        assert "--revision needs --profile" in result.output
+        assert "--config-revision needs --config-profile" in result.output
         assert mock_cls.called is False
 
     @pytest.mark.parametrize("skip", ["extraction", "beginning", "nonsense"])
