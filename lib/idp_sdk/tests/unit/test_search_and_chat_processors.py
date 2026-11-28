@@ -849,6 +849,13 @@ class TestOrchestratorComposition:
             assert factory.calls[0]["agent_ids"] == expected
             assert proc.agent_ids == expected
 
+    def test_the_response_names_the_sessions_agents(self, aws_credentials, monkeypatch):
+        """``ChatResponse.agent_names`` is the orchestrator's agents, not the registry."""
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND):
+            reply = _chat_processor().send_message("hi")
+
+            assert reply.agent_names == ["Analytics-Agent", "Error-Analyzer-Agent"]
+
     def test_the_orchestrator_gets_the_session_gate(self, aws_credentials, monkeypatch):
         """Once a data agent has returned a result, opt-in agents are refused.
 

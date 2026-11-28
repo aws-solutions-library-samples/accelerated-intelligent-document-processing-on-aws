@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 4.0 |
-| **Last Updated** | 2026-11-17 |
+| **Document Version** | 4.1 |
+| **Last Updated** | 2026-11-28 |
 | **Applies to release** | v0.6.16 |
 | **Feature** | Model Context Protocol (MCP) Integration |
 | **Classification** | Internal |

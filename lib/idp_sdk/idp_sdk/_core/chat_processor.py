@@ -38,6 +38,7 @@ class ChatProcessor:
         self._orchestrator = None
         self._session_id = None
         self._agent_ids: list[str] = []
+        self._agent_names: list[str] = []
         self._env_ready = False
 
     def _setup_env(self):
@@ -126,8 +127,9 @@ class ChatProcessor:
         config = get_analytics_config()
         session = boto3.Session(region_name=self.region)
 
+        registered = agent_factory.list_available_agents()
         agent_ids, session_gate = orchestrator_selection(
-            agent_factory.list_available_agents(),
+            registered,
             opt_ins=requested_opt_ins(
                 enable_code_intelligence=enable_code_intelligence,
                 enable_external_mcp_agents=enable_external_mcp_agents,
@@ -138,6 +140,10 @@ class ChatProcessor:
             holds_data_results=False,
         )
         self._agent_ids = agent_ids
+        names = {
+            a["agent_id"]: a.get("agent_name") or a["agent_id"] for a in registered
+        }
+        self._agent_names = [names[agent_id] for agent_id in agent_ids]
 
         self._orchestrator = agent_factory.create_conversational_orchestrator(
             agent_ids=agent_ids,
@@ -163,7 +169,8 @@ class ChatProcessor:
             session_id: Optional session ID for conversation continuity
 
         Returns:
-            ChatResponse with response text and session_id
+            ChatResponse with response text, session_id, and the names of the
+            agents the session's orchestrator was built with
         """
         from idp_sdk._core.async_utils import run_async
         from idp_sdk.models.chat import ChatResponse
@@ -179,6 +186,7 @@ class ChatProcessor:
         return ChatResponse(
             response=text,
             session_id=self._session_id,
+            agent_names=list(self._agent_names),
         )
 
     async def _collect_response(self, prompt: str) -> str:

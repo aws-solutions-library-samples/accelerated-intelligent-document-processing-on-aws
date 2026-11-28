@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.1 |
-| **Last Updated** | 2026-11-17 |
+| **Document Version** | 3.2 |
+| **Last Updated** | 2026-11-28 |
 | **Applies to release** | v0.6.16 |
 | **Feature** | Agent Analysis (Multi-Agent AI System) |
 | **Classification** | Internal |
