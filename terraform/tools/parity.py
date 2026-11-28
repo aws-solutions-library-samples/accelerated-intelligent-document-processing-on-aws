@@ -34,10 +34,13 @@ cannot read is listed, not compared. A type whose Cloud Control identifier is
 compound (``UserPoolId|GroupName`` for a user pool group, where CloudFormation's
 physical id is the group name alone) is read with that identifier, built from
 the type's primary identifier and the resource's template properties; one it
-cannot be built for, or that Cloud Control refuses, is listed as unreadable.
+cannot be built for, or that Cloud Control refuses, is listed as refused and
+counted apart from a type Cloud Control cannot read.
 A per-target policy (``AWS::SQS::QueuePolicy``, ``AWS::IAM::Policy``) has no
 single Terraform resource, so it is compared through its targets: the queue's
-``Policy`` attribute and the role's inline ``Policies``.
+``Policy`` attribute and the role's inline ``Policies``. It counts as compared
+only when every target its template names was compared; otherwise it is a
+resource only in CloudFormation.
 
 It only reads. Offline tests drive it with recorded responses
 (``terraform/translator/tests/test_parity.py``).
@@ -78,10 +81,17 @@ TOOL_TAG_PREFIXES = ("aws:cloudformation:", "idp:stack-name", "idp:prototype")
 STACK_TYPE = "AWS::CloudFormation::Stack"
 #: Per-target policy types: Terraform writes one resource per target and no
 #: directory entry, so each is compared through what it is applied to. The value
-#: names where that comparison happens.
+#: names where that comparison happens. Each policy is decided on its own: it
+#: counts as compared only when every target its template names was compared
+#: (with its policy read, for a queue); otherwise it is one-sided.
 PER_TARGET_POLICY_TYPES = {
     "AWS::IAM::Policy": "the inline Policies Cloud Control reads with each role",
     "AWS::SQS::QueuePolicy": "the Policy attribute read with each queue",
+}
+#: The template properties that list a per-target policy's targets.
+POLICY_TARGET_PROPERTIES = {
+    "AWS::IAM::Policy": ("Roles", "Users", "Groups"),
+    "AWS::SQS::QueuePolicy": ("Queues",),
 }
 #: Cloud Control error codes that mean "this type cannot be read": the resource
 #: is listed as unreadable, and the run goes on.
@@ -484,6 +494,30 @@ def cfn_templates(cfn: Any, names: dict) -> Callable[[str], dict]:
     return template
 
 
+def policy_targets(template: dict, res: Resource) -> list[str] | None:
+    """The logical ids a per-target policy's template applies it to, or None
+    when one of them is not a ``Ref`` or ``GetAtt`` to a resource, so the
+    policy cannot be traced to what was compared."""
+    props = template.get("Resources", {}).get(res.logical_id, {}).get("Properties")
+    if not isinstance(props, dict):
+        return None
+    out: list[str] = []
+    for prop in POLICY_TARGET_PROPERTIES[res.cfn_type]:
+        items = props.get(prop, [])
+        if not isinstance(items, list):
+            return None
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("Ref"), str):
+                out.append(item["Ref"])
+            elif isinstance(item, dict) and "Fn::GetAtt" in item:
+                target = item["Fn::GetAtt"]
+                name = target.split(".", 1)[0] if isinstance(target, str) else target[0]
+                out.append(name)
+            else:
+                return None
+    return out or None
+
+
 def queue_policy(sqs: Any, url: str) -> str | None:
     """A queue's ``Policy`` attribute: Cloud Control's queue omits it."""
     return (
@@ -521,18 +555,15 @@ def compare(
         if not r.cfn_type.startswith("Custom::")
         and r.cfn_type != "AWS::CloudFormation::CustomResource"
     }
-    through_target = {"AWS::IAM::Policy"} | (
-        {"AWS::SQS::QueuePolicy"} if sqs else set()
-    )
     per_target = [
         cfn_res[k]
         for k in sorted(set(cfn_res) - set(tf_res))
-        if cfn_res[k].cfn_type in through_target
+        if cfn_res[k].cfn_type in PER_TARGET_POLICY_TYPES
     ]
     report.only_cfn = sorted(
         cfn_res[k].identity
         for k in set(cfn_res) - set(tf_res)
-        if cfn_res[k].cfn_type not in through_target
+        if cfn_res[k].cfn_type not in PER_TARGET_POLICY_TYPES
     )
     report.only_tf = sorted(tf_res[k].identity for k in set(tf_res) - set(cfn_res))
     pairs = [(cfn_res[k], tf_res[k]) for k in sorted(set(cfn_res) & set(tf_res))]
@@ -568,8 +599,10 @@ def compare(
         return side.identifier(res) if side else res.physical_id
 
     used: set[tuple[str, str]] = set()
-    compared_types: set[str] = set()
-    queue_policies_read = False
+    #: (stack, logical id) of each pair compared, and of each queue whose
+    #: policy was read on both sides.
+    compared_ids: set[tuple[str, str]] = set()
+    policy_read: set[tuple[str, str]] = set()
     for a, b in pairs:
         if a.cfn_type == STACK_TYPE:
             continue
@@ -603,14 +636,13 @@ def compare(
                 )
             except Exception:  # noqa: BLE001 - listed, the rest still compared
                 report.unreadable.append(f"{a.identity} (AWS::SQS::Queue Policy)")
-                through_target.discard("AWS::SQS::QueuePolicy")
             else:
-                queue_policies_read = True
+                policy_read.add((a.stack, a.logical_id))
                 for side, policy in zip((left, right), policies):
                     if policy:
                         side["Policy"] = policy
         report.compared += 1
-        compared_types.add(a.cfn_type)
+        compared_ids.add((a.stack, a.logical_id))
         found = diff(normalise(left, names), normalise(right, names))
         unexplained = []
         for prop, text in found:
@@ -627,14 +659,15 @@ def compare(
         )
         for _, prop, text in unexplained:
             log(f"    {prop}: {text}")
-    # A queue policy counts as compared only if a queue's policy was read and
-    # none failed, and an IAM policy only if a role, user or group was compared.
-    if not queue_policies_read:
-        through_target.discard("AWS::SQS::QueuePolicy")
-    if not compared_types & {"AWS::IAM::Role", "AWS::IAM::User", "AWS::IAM::Group"}:
-        through_target.discard("AWS::IAM::Policy")
+    templates_cfn = cfn_templates(cfn, cfn_side[1]) if cfn is not None else None
     for res in per_target:
-        if res.cfn_type in through_target:
+        done = policy_read if res.cfn_type == "AWS::SQS::QueuePolicy" else compared_ids
+        targets = (
+            policy_targets(templates_cfn(res.stack), res)
+            if templates_cfn is not None
+            else None
+        )
+        if targets and all((res.stack, t) in done for t in targets):
             report.through_target.append(
                 f"{res.identity} ({res.cfn_type}: "
                 f"{PER_TARGET_POLICY_TYPES[res.cfn_type]})"

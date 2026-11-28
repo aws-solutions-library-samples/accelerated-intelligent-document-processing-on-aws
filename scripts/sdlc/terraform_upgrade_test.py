@@ -430,7 +430,10 @@ class Settings:
     #: path this driver overrides or does not run; it is defined beside
     #: ``variant`` because the two are read together there. This test deploys
     #: the standard module and pre-creates nothing, so both hold the migration
-    #: test's base values and neither is a flag.
+    #: test's base values and neither is a flag. ``variant`` here is the
+    #: migration test's seeding variant (base, mcp, mcp-datasets); the module
+    #: variant (headless, govcloud) is read from the module URLs and recorded as
+    #: ``ctx["variant"]``.
     variant: str = field(default=tmt.BASE_VARIANT, init=False)
     upstream_iam_path: Optional[str] = field(default=None, init=False)
 

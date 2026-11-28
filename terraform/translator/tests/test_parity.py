@@ -679,6 +679,26 @@ def test_a_custom_resources_id_is_a_placeholder_though_it_is_not_compared(parity
     assert report.compared == 1
 
 
+POLICY_TEMPLATE = {
+    "Resources": {
+        "DocumentQueuePolicy": {
+            "Type": "AWS::SQS::QueuePolicy",
+            "Properties": {"Queues": [{"Ref": "DocumentQueue"}]},
+        },
+        "RolePolicy": {
+            "Type": "AWS::IAM::Policy",
+            "Properties": {"Roles": [{"Ref": "Role"}]},
+        },
+        "OtherPolicy": {
+            "Type": "AWS::IAM::Policy",
+            "Properties": {"Roles": [{"Ref": "Role"}, {"Ref": "OtherRole"}]},
+        },
+    }
+}
+#: The schemas (every type single-identifier) and the twin's template.
+POLICY_CFN = SchemaCfn({}, {"idp": POLICY_TEMPLATE})
+
+
 def _policy_sides():
     cfn_q, tf_q = queue_pair("idp-DocumentQueue-abc12345", "tfgeneratedname12345")
     props = {
@@ -717,7 +737,7 @@ def test_a_per_target_policy_is_compared_through_its_target(parity):
     tf_arn = f"{SQS_ARN}:tfgeneratedname12345"
     sqs = Sqs({cfn_q: policy(cfn_arn), tf_q: policy(tf_arn)})
     report = compare_sides(
-        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs
+        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs, cfn=POLICY_CFN
     )
     assert report.only_cfn == []
     assert [t.split(" ")[0] for t in report.through_target] == [
@@ -730,7 +750,7 @@ def test_a_per_target_policy_is_compared_through_its_target(parity):
     # A policy Terraform did not apply is a difference on the queue.
     sqs = Sqs({cfn_q: policy(cfn_arn)})
     report = compare_sides(
-        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs
+        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs, cfn=POLICY_CFN
     )
     assert [(who, prop) for who, prop, _ in report.differences] == [
         ("DocumentQueue", ".Policy")
@@ -739,22 +759,62 @@ def test_a_per_target_policy_is_compared_through_its_target(parity):
 
 def test_a_queue_policy_nothing_compared_is_still_one_sided(parity):
     cfn_side, tf_side, props, *_ = _policy_sides()
-    report = compare_sides(parity, cfn_side, tf_side, ReadingCloudControl(props))
+    report = compare_sides(
+        parity, cfn_side, tf_side, ReadingCloudControl(props), cfn=POLICY_CFN
+    )
     assert report.only_cfn == ["DocumentQueuePolicy"]
+    # Without the template no policy can be traced to its targets.
+    report = compare_sides(
+        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=Sqs({})
+    )
+    assert report.only_cfn == ["DocumentQueuePolicy", "RolePolicy"]
     # An SQS client but no queue pair: no queue policy was read.
     no_queue = (
         [r for r in cfn_side[0] if r.cfn_type != "AWS::SQS::Queue"],
         cfn_side[1],
     )
     report = compare_sides(
-        parity, no_queue, tf_side, ReadingCloudControl(props), sqs=Sqs({})
+        parity,
+        no_queue,
+        tf_side,
+        ReadingCloudControl(props),
+        sqs=Sqs({}),
+        cfn=POLICY_CFN,
     )
     assert "DocumentQueuePolicy" in report.only_cfn
     report = compare_sides(
-        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=Sqs({}, fail=True)
+        parity,
+        cfn_side,
+        tf_side,
+        ReadingCloudControl(props),
+        sqs=Sqs({}, fail=True),
+        cfn=POLICY_CFN,
     )
     assert report.only_cfn == ["DocumentQueuePolicy"]
     assert report.unreadable == ["DocumentQueue (AWS::SQS::Queue Policy)"]
+
+
+def test_each_policy_is_decided_by_its_own_targets(parity):
+    """A policy on a role that was compared is compared through it; one that
+    also names a role Cloud Control refused is not, though another role was."""
+    cfn_side, tf_side, props, *_ = _policy_sides()
+    cfn_side = (
+        [
+            *cfn_side[0],
+            parity.Resource("", "OtherRole", "AWS::IAM::Role", "oc"),
+            parity.Resource("", "OtherPolicy", "AWS::IAM::Policy", "idp-Other-1"),
+        ],
+        cfn_side[1],
+    )
+    tf_side = (
+        [*tf_side[0], parity.Resource("", "OtherRole", "AWS::IAM::Role", "ot")],
+        tf_side[1],
+    )
+    cc = ReadingCloudControl(props, errors={"oc": "ValidationException"})
+    report = compare_sides(parity, cfn_side, tf_side, cc, cfn=POLICY_CFN)
+    assert report.refused == ["OtherRole (AWS::IAM::Role)"]
+    assert [t.split(" ")[0] for t in report.through_target] == ["RolePolicy"]
+    assert report.only_cfn == ["DocumentQueuePolicy", "OtherPolicy"]
 
 
 def test_a_list_difference_names_the_elements_that_differ(parity):
@@ -777,6 +837,7 @@ def test_an_iam_policy_with_no_compared_role_is_still_one_sided(parity):
         side("idp", ("", "RolePolicy", "AWS::IAM::Policy", "idp-RolePolicy-1")),
         side("tfidp"),
         ReadingCloudControl({}),
+        cfn=POLICY_CFN,
     )
     assert report.only_cfn == ["RolePolicy"]
     assert report.through_target == []
