@@ -17,6 +17,8 @@ SPDX-License-Identifier: MIT-0
 
 - **Terraform upgrades keep every inline policy of a role.** Upgrading a Terraform deployment from 0.6.15 to 0.6.16 left the document-processing state machine's role without its permission to invoke the pipeline-hooks dispatcher until a second `terraform apply`. The module named a role's inline policies by their position in the list, so a release that added a policy renamed the later ones, and one apply both created a policy and deleted it again. Inline policies are now named by policy name, so an added or reordered policy updates the others in place, and the upgrade from the previous module moves each policy to its new address without recreating it. Apply this release's module; a deployment on 0.6.16 that is missing that permission gets it back in the same apply, and one still on 0.6.15 may need a second apply. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource) (#2259).
 
+- **A document sent back from review, or reprocessed from Assessment, now gets real confidence scores.** A document rebuilt from the tracking record for **Send back for reprocessing** or **Reprocess › Start at Assessment** now finds each page's OCR confidence and raw OCR output again, so it is assessed with the same OCR confidence as its first run, including documents processed before this change. Before, every populated field came back at 100% confidence and the document completed without the review its first run had asked for. A section whose pages supplied no OCR confidence to a prompt that asks for it now carries an `assessment_ocr_confidence_unavailable` warning. See [Troubleshooting](docs/troubleshooting.md) (#2258).
+
 ## [0.6.16]
 
 ### Added
