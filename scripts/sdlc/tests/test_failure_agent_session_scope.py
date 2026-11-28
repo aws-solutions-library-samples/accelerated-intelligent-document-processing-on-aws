@@ -42,10 +42,6 @@ from test_ai_mr_review_session_scope import _Script  # noqa: E402
 pytestmark = pytest.mark.unit
 
 
-def _pinned_version() -> str:
-    return fa._pinned_version()
-
-
 @pytest.fixture(scope="module")
 def cli() -> str:
     binary = os.environ.get("FAILURE_AGENT_CLAUDE_BIN") or ""
@@ -74,7 +70,7 @@ def cli() -> str:
             f"{version.returncode}); set FAILURE_AGENT_CLAUDE_BIN to a plain npm "
             "install"
         )
-    pinned = _pinned_version()
+    pinned = fa._pinned_version()
     if (
         found.group(0) != pinned
         and os.environ.get("FAILURE_AGENT_PROBE_ANY_VERSION") != "1"

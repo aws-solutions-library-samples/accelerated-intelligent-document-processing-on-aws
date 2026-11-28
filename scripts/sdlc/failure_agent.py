@@ -259,7 +259,12 @@ _SESSION_TOOLS = ("Read", "Grep", "Glob", "Bash")
 
 # Bare names remove the tool from the agent's context entirely. The Bash rules
 # refuse options the prefix rules above would otherwise admit, and a deny rule
-# wins over an allow rule:
+# wins over an allow rule. This does not contradict ai_mr_review.ALLOWED_TOOLS'
+# note that a Bash rule "cannot forbid an option": that is true of an allow
+# rule, which is a prefix; a deny rule with `*` inside it matches the option
+# anywhere in the command. Measured on the pinned CLI by
+# scripts/sdlc/tests/test_failure_agent_session_scope.py, where removing these
+# rules lets the `--output`, `--endpoint-url` and `file://` forms run:
 #   * `--output` / `--output=<path>` is a diff option `git log`, `git show` and
 #     `git diff` all accept, and it writes the output to that path;
 #   * `--endpoint-url` sends an `aws` request to a host other than the service's;
@@ -639,8 +644,10 @@ def _readonly_credentials() -> dict[str, str] | None:
             # credential is useless almost immediately.
             # 3600 is the role's MaxSessionDuration (sdlc-iam-role.yml); STS
             # refuses a longer request, which would skip the agent.
-            # The assume happens before the log fetch and the CLI install, so
-            # their worst case (CLI_SETUP_SECONDS) is added to the slack.
+            # The assume happens before the CLI install, so its worst case
+            # (CLI_SETUP_SECONDS) is added to the slack; the log fetch before it
+            # has no timeout and is not budgeted. Clamped at the role's ceiling,
+            # so a wall clock above ~2880s outlives the credentials.
             DurationSeconds=min(
                 3600, max(900, AGENT_WALL_CLOCK_SECONDS + 300 + CLI_SETUP_SECONDS)
             ),
@@ -798,6 +805,9 @@ def _cli_version(binary: str) -> str:
             text=True,
             timeout=60,
             check=False,
+            stdin=subprocess.DEVNULL,
+            # Not the job's environment: nothing the CLI runs sees its credentials.
+            env={"PATH": os.environ.get("PATH", os.defpath), "HOME": AGENT_HOME},
         )
     except Exception:  # noqa: BLE001
         return ""
