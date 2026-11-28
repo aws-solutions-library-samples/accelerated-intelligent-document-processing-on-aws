@@ -533,9 +533,9 @@ field highlights (see <a href="../extraction-and-confidence/">extraction-and-con
 <li>Set <strong>Confidence threshold</strong> (0.0–1.0, the <code dir="auto">hitl.confidence_threshold</code> key):
 <ul>
 <li><code dir="auto">0.8</code> = 80% confidence threshold. With the default confidence model (Amazon
-Nova Lite) a threshold in this range rarely triggers review: on the v0.6.14
-benchmark grid it scored 0 of 119,937 confidence leaves below 0.9, including
-on values that were wrong. See <a href="#threshold-optimization">Threshold Optimization</a></li>
+Nova Lite) a threshold in this range rarely triggers review: on the v0.6.16
+benchmark grid it scored about 6 of 119,951 confidence leaves below 0.9, and
+about 3 of 6,667 on the one configuration that produced wrong values. See <a href="#threshold-optimization">Threshold Optimization</a></li>
 <li>A confidence that is NaN or infinite is not a usable score and is read as 0.0, so
 it triggers review too</li>
 </ul>
@@ -707,11 +707,11 @@ queue’s skip reasons to record why work was handed back</li>
 <ul>
 <li><strong>Choose the confidence model and the threshold together</strong>: the default confidence
 model (Amazon Nova Lite) is well calibrated but does not rank wrong values below
-right ones, so with the defaults review rarely triggers — on the v0.6.14 benchmark
-grid it scored 0 of 119,937 confidence leaves below 0.9, and 0 of 6,664 on the one
-configuration whose extraction got about 0.5% of values wrong. Claude Sonnet 5 as
-the confidence model scored about 638 leaves below 0.9 over the same grid, and 173
-of 6,668 on that configuration, for $160.70 against $90.33 for the whole grid
+right ones, so with the defaults review rarely triggers — on the v0.6.16 benchmark
+grid it scored about 6 of 119,951 confidence leaves below 0.9, and about 3 of 6,667 on
+the one configuration whose extraction got about 0.4% of values wrong. Claude Sonnet 5
+as the confidence model scored about 631 leaves below 0.9 over the same grid, and about
+132 of 6,669 on that configuration, for $147.51 against $77.08 for the whole grid
 (<a href="../benchmarking/config-guidance/#54-confidence-model">config-guidance §5.4</a>,
 <a href="../benchmarking/studies/confidence-calibration/">confidence calibration study</a>).
 No measurement here supports a particular threshold: check how many known-wrong

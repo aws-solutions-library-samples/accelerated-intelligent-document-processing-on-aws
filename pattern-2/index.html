@@ -337,10 +337,11 @@ text-heavy scans, <code dir="auto">us.amazon.nova-pro-v1:0</code> for mixed layo
 </ul>
 <blockquote>
 <p>⚠️ <strong>Measured, Bedrock OCR is the one backend that gets values wrong.</strong> On the
-v0.6.14 benchmark (typed synthetic bank statements, the default OCR model Amazon
-Nova 2 Lite) it returned every row at cell accuracy <strong>0.990</strong>, where Textract
-<code dir="auto">TABLES</code>, Textract <code dir="auto">LAYOUT</code> and BDA were all at 1.000, and it perturbed fixed-width
-identifiers such as account numbers. Do not use it where identifiers or amounts
+v0.6.16 benchmark (typed synthetic bank statements, the default OCR model Amazon
+Nova 2 Lite) it returned every row at cell accuracy <strong>0.9956</strong>, where Textract
+<code dir="auto">TABLES</code>, Textract <code dir="auto">LAYOUT</code> and BDA were all at 1.000, it got the document’s account
+number and statement period right 10 times in 14 where every other configuration got
+13 or 14, and it perturbed fixed-width identifiers such as account numbers. Do not use it where identifiers or amounts
 matter (<a href="../benchmarking/config-guidance/#2a-ocr-backend-extraction-mode-and-confidence-mode">config-guidance §2a, finding 4</a>).
 Handwritten and low-quality documents were not measured.</p>
 </blockquote>
@@ -359,10 +360,12 @@ on your own documents first)</li>
 <li>Charged per input/output token rather than per page</li>
 <li>Not necessarily dearer than Textract: on the v0.6.14 benchmark statements the
 default OCR model (Amazon Nova 2 Lite) cost about $0.004 per page for OCR, the same
-as Textract <code dir="auto">LAYOUT</code> and about a quarter of Textract <code dir="auto">TABLES</code>’ $0.015, and the
-Bedrock OCR configuration was the cheapest whole-document cell of the grid
-($0.3821 against $0.5238 for <code dir="auto">TABLES</code>). The per-page figures are the OCR phase of
-<code dir="auto">benchmarks/results/v0.6.14/core/summary.json</code></li>
+as Textract <code dir="auto">LAYOUT</code> and about a quarter of Textract <code dir="auto">TABLES</code>’ $0.015 (the OCR phase
+of <code dir="auto">benchmarks/results/v0.6.14/core/summary.json</code>). On the v0.6.16 benchmark the
+Bedrock OCR configuration was the cheapest Simple-mode cell of the grid ($0.3465
+against $0.5592 for <code dir="auto">TABLES</code>), though Advanced extraction with Textract <code dir="auto">TABLES</code>
+cost less again ($0.3020)
+(<a href="../benchmarking/config-guidance/#2a-ocr-backend-extraction-mode-and-confidence-mode">config-guidance §2a</a>)</li>
 <li>Cost varies significantly by model (Nova Lite &#x3C; Nova Pro &#x3C; Claude models)</li>
 <li>Image tokens are more expensive than text tokens</li>
 </ul>
@@ -644,14 +647,16 @@ deleted</strong>. Large-list batching is its full replacement. Any leftover
 <div class="sl-heading-wrapper level-h3"><h3 id="for-large-documents-prefer-advanced-agentic-extraction">For large documents, prefer Advanced (agentic) extraction</h3><a class="sl-anchor-link" href="#for-large-documents-prefer-advanced-agentic-extraction"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “For large documents, prefer Advanced (agentic) extraction”</span></a></div>
 <p>For sections that can hold more than about 400 list rows, and for very large
 documents, prefer <strong>Advanced (agentic) extraction</strong> — it shards both extraction and
-confidence assessment. On the v0.6.14 benchmark, at the study’s control extraction
+confidence assessment. On the v0.6.16 benchmark, at the study’s control extraction
 model, it returned every row with every row confidence-scored at every size from 25
-to 3,200 rows, where Simple mode left 5–20% of rows unscored at 1,200–1,600 rows; at
-the shipped default model, Simple mode returned part of an 800-row list on 8 of 13
-runs and Advanced mode all of it on 6 of 6
+to 3,200 rows, where Simple mode left 8–77% of rows unscored at 1,200–1,600 rows
+across three runs per size; at the shipped default model, Simple mode returned part of
+an 800-row list on 7 of 13 runs and Advanced mode all of it on 6 of 6. With Textract
+<code dir="auto">TABLES</code> OCR Advanced mode was also the cheaper mode from 100 rows upward
 (<a href="../benchmarking/config-guidance/#3-scaling-limits-by-document-size">config-guidance §3</a>,
 <a href="../benchmarking/config-guidance/#55-recommendations-by-document-profile">§5.5</a>).
-On real-world forms Simple mode was as accurate at about half the cost.</p>
+On real-world forms Simple mode was as accurate at less than half the cost
+(<a href="../benchmarking/config-guidance/#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark">§2c</a>).</p>
 <div class="sl-heading-wrapper level-h3"><h3 id="comprehensive-documentation">Comprehensive Documentation</h3><a class="sl-anchor-link" href="#comprehensive-documentation"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore="">Section titled “Comprehensive Documentation”</span></a></div>
 <p>For detailed information about confidence and geometry configuration, output
 formats, confidence thresholds, UI integration, cost optimization, and

@@ -436,18 +436,25 @@ below plus activated cost-allocation tags — and confirm in Cost Explorer that
 your filter actually returns your spend before you trust a budget built on it.</p>
 <p>There is no single recommended amount, because per-document cost across the
 configurations this solution supports spans roughly two orders of magnitude.
-Measured figures from the v0.6.14 benchmark bracket it. The OCR benchmark corpus
-(20 real documents, extracted with Claude Sonnet 4.6) cost <strong>$0.02–0.04 per
-document</strong> in simple mode, as the mean of each configuration (single documents
-reached $0.07). On the synthetic grid
-of seven synthetic bank statements (from a one-page, 5-row form to 17 pages
-and 800 rows), advanced (agentic)
-mode averaged <strong>$0.60 per document</strong> with the shipped default (Claude Sonnet 5),
-<strong>$0.92</strong> with Claude Opus 5.5 and <strong>$1.17</strong> with Claude Opus 5; GPT-6 Astra
-cost at least $2.22, a lower bound because its long-context pricing band is not
-modelled. A 66-page, 3,200-row statement cost $3.76–4.20 in advanced mode with
-the shipped default. See
-<a href="../benchmarking/config-guidance/">the configuration guidance</a> for the full
+Measured figures from the v0.6.16 benchmark bracket it. The OCR benchmark corpus
+(20 real documents, extracted with Claude Sonnet 4.6) cost <strong>$0.02–0.03 per
+document</strong> in simple mode, as the mean of each configuration
+(<code dir="auto">benchmarks/results/v0.6.16/core/summary.json</code>, rendered with
+<code dir="auto">benchmarks/harness/aggregate.py --reference-tables</code>). With the shipped default
+(Claude Sonnet 5) on synthetic bank statements, a one-page form cost about $0.035
+per document, 100-row statements $0.13–0.21 and 400-row statements $0.47–0.67,
+as means over the nineteen configurations of the grid
+(<a href="../benchmarking/config-guidance/#55-recommendations-by-document-profile">§5.5</a>).
+The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
+17 pages and 800 rows, both extraction modes) cost <strong>$53.39</strong> with the shipped
+default, <strong>$87.51</strong> with Claude Opus 5.5 and <strong>$107.68</strong> with Claude Opus 5;
+GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
+band is not modelled
+(<a href="../benchmarking/config-guidance/#51-extraction-model--the-full-grid">§5.1</a>). A
+66-page, 3,200-row statement cost $1.67–2.15 in advanced mode with the shipped
+default
+(<a href="../benchmarking/config-guidance/#largest-document-tested-66-pages-3200-rows">§5.2</a>).
+See <a href="../benchmarking/config-guidance/">the configuration guidance</a> for the full
 matrix. Pick from your own arm of that range rather than averaging it.</p>
 <p>The method, in order:</p>
 <ol>

@@ -91,20 +91,19 @@ the <a href="../releases/">Release Audit Trail</a>.</p>
 summarization disabled
 <strong>Pricing:</strong> <code dir="auto">config_library/pricing.yaml</code> (rates as of 2026-08)</p>
 <blockquote>
-<p><strong>The Nova 2 Lite <code dir="auto">topk</code> column was re-measured on v0.6.13 and again on v0.6.14; the rest of
+<p><strong>The Nova 2 Lite <code dir="auto">topk</code> column was re-measured on v0.6.13, v0.6.14 and v0.6.16; the rest of
 this page was not.</strong> The classification-variant benchmark
 (<a href="../../../benchmarking/config-guidance/#56-classification-granularity-modality-and-strategy">configuration guidance §5.6</a>)
 ran the same 20 packets with Nova 2 Lite, <code dir="auto">topk</code> and 3 candidates, and its <code dir="auto">page-both</code>
-variant is this page’s configuration. On v0.6.14 it scored 19 of the 20 packets (286 pages;
-the twentieth failed in extraction on a content-filter refusal, not in classification) and
-reads <strong>page class accuracy 0.818</strong> (v0.6.13 0.839, here 0.846), <strong>calibration separation
-+0.034</strong> (v0.6.13 +0.033, here +0.044), mean confidence 0.947 on correct pages and 0.914 on
-wrong ones (here 0.947 and 0.903), a median of <strong>0.95</strong> on wrong pages (unchanged), 7.0% of
-pages below 0.9 (here 8.4%) and $0.00097 of classification per page (here $0.00090). So the
-conclusion below — the default classifies about as accurately as Haiku 4.5 and its confidence
-barely separates right from wrong — still describes the default on this corpus. Haiku 4.5 and
-the <code dir="auto">off</code> control were not re-run, so their columns are v0.6.7’s. Data:
-<code dir="auto">benchmarks/results/v0.6.14/clsvariants/summary.json</code>, key <code dir="auto">nova2lite-page-both</code>.</p>
+variant is this page’s configuration. On v0.6.16 it scored all 20 packets (298 pages) and
+reads <strong>page class accuracy 0.832</strong> pooled over all scored pages (v0.6.14 0.818, v0.6.13 0.839, here 0.846; the guidance’s §5.6 table gives 0.839 for the same run because it averages per packet), <strong>calibration
+separation +0.039</strong> (v0.6.14 +0.034, v0.6.13 +0.033, here +0.044), mean confidence 0.947 on
+correct pages and 0.908 on wrong ones (here 0.947 and 0.903), a median of <strong>0.90</strong> on wrong
+pages (here 0.95), 7.0% of pages below 0.9 (here 8.4%) and $0.00096 of classification per
+page (here $0.00090). So the conclusion below — the default classifies about as accurately as
+Haiku 4.5 and its confidence barely separates right from wrong — still describes the default
+on this corpus. Haiku 4.5 and the <code dir="auto">off</code> control were not re-run, so their columns are v0.6.7’s.
+Data: <code dir="auto">benchmarks/results/v0.6.16/clsvariants/summary.json</code>, key <code dir="auto">nova2lite-page-both</code>.</p>
 </blockquote>
 <p>Reproduce with:</p>
 <div class="expressive-code"><link rel="stylesheet" href="/accelerated-intelligent-document-processing-on-aws/_astro/ec.w36nc.css"><script type="module" src="/accelerated-intelligent-document-processing-on-aws/_astro/ec.0vx5m.js"></script><figure class="frame is-terminal not-content"><figcaption class="header"><span class="title"></span><span class="sr-only">Terminal window</span></figcaption><pre data-language="bash"><code><div class="ec-line"><div class="code"><span style="--0:#C5E478;--1:#3B61B0">AWS_PROFILE</span><span style="--0:#C792EA;--1:#8844AE">=</span><span style="--0:#ECC48D;--1:#3B61B0">default</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#82AAFF;--1:#3B61B0">python3</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#ECC48D;--1:#3B61B0">benchmarks/harness/run_classification_bench.py</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#F78C6C;--1:#AA0982">\</span></div></div><div class="ec-line"><div class="code"><span class="indent">    </span><span style="--0:#82AAFF;--1:#3B61B0">--stack</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#ECC48D;--1:#3B61B0">&#x3C;STACK></span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#82AAFF;--1:#3B61B0">--testset</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#ECC48D;--1:#3B61B0">docsplit</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#82AAFF;--1:#3B61B0">--n</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#F78C6C;--1:#AA0982">20</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#82AAFF;--1:#3B61B0">--models</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#ECC48D;--1:#3B61B0">nova2lite,haiku45</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#82AAFF;--1:#3B61B0">--mode</span><span style="--0:#D6DEEB;--1:#403F53"> </span><span style="--0:#ECC48D;--1:#3B61B0">topk</span></div></div><div class="ec-line"><div class="code"><span style="--0:#919F9F;--1:#5F636F"># ... and again with --mode off for the control</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="AWS_PROFILE=default python3 benchmarks/harness/run_classification_bench.py \    --stack <STACK> --testset docsplit --n 20 --models nova2lite,haiku45 --mode topk"><div></div></button></div></figure></div>
