@@ -117,9 +117,15 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
         agent_ids, session_gate = orchestrator_selection(
             named_agents, opt_ins=opt_ins, holds_data_results=False
         )
+        # Naming an agent opts in to it, so the selection keeps every named
+        # agent. The single-agent path below is chosen on what the request
+        # named, so a selection that dropped one could never turn a multi-agent
+        # job into an ungated single-agent run.
+        if len(agent_ids) != len(named_agents):
+            raise ValueError("Agent selection dropped a requested agent")
 
         # Determine whether to use single agent or orchestrator
-        if len(agent_ids) == 1:
+        if len(named_agents) == 1:
             # Single agent - use directly. No gate is needed: a job that names
             # one agent has no other agent whose result could reach it, so an
             # opt-in agent run alone holds no data-agent result, and a data

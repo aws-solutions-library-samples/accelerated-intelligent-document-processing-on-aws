@@ -5,7 +5,8 @@
 Chat command for idp-cli.
 
 Runs the Agent Companion Chat orchestrator locally, providing interactive
-access to Analytics, Error Analyzer, and other agents from the terminal.
+access to the Analytics and Error Analyzer agents from the terminal, and to the
+Code Intelligence Agent and External MCP agents when their flags are given.
 """
 
 import asyncio

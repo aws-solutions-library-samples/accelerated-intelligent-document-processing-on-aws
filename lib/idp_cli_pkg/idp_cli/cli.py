@@ -8359,8 +8359,9 @@ def chat(
 ):
     """Interactive Agent Companion Chat from the terminal.
 
-    Provides access to the full multi-agent orchestrator including
-    Analytics, Error Analyzer, and other agents.
+    Provides the multi-agent orchestrator with the Analytics and Error
+    Analyzer agents, plus the Code Intelligence Agent and External MCP agents
+    when their flags are given. The Quick Start agent is not included.
 
     \b
     Examples:
@@ -8372,6 +8373,9 @@ def chat(
 
       # With Code Intelligence (external services)
       idp-cli chat --stack-name IDP --enable-code-intelligence
+
+      # With the stack's External MCP agents (servers outside the deployment)
+      idp-cli chat --stack-name IDP --enable-external-mcp-agents
     """
     try:
         from .chat import run_chat
