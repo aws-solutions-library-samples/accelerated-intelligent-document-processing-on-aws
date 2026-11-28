@@ -256,7 +256,8 @@ _SESSION_TOOLS = ("Read", "Grep", "Glob", "Bash")
 # wins over an allow rule:
 #   * `--output` / `--output=<path>` is a diff option `git log`, `git show` and
 #     `git diff` all accept, and it writes the output to that path;
-#   * `--endpoint-url` sends an `aws` request to a host other than the service's.
+#   * `--endpoint-url` sends an `aws` request to a host other than the service's;
+#   * `--debug` prints the signed request, session token included.
 _DISALLOWED_TOOLS = [
     "Edit",
     "Write",
@@ -267,6 +268,7 @@ _DISALLOWED_TOOLS = [
     "Task",
     "Bash(git *--output*)",
     "Bash(aws *--endpoint-url*)",
+    "Bash(aws *--debug*)",
 ]
 
 # Flags that confine the session, the same pair the AI review uses
@@ -823,6 +825,7 @@ def run_failure_agent(
         return None
 
     started = time.time()
+    secrets: tuple[str, ...] = ()
     try:
         # First, so that without the read-only role nothing else is done.
         creds = _readonly_credentials()
@@ -899,7 +902,8 @@ def run_failure_agent(
         return None
     except Exception as e:  # noqa: BLE001 - diagnostics must never fail a build
         print(
-            f"⚠️  failure-agent: {type(e).__name__}: {redact_report(str(e))} "
+            f"⚠️  failure-agent: {type(e).__name__}: "
+            f"{redact_report(str(e), extra=secrets)} "
             "— falling back"
         )
         return None

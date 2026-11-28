@@ -389,6 +389,7 @@ def test_the_option_forms_that_write_or_redirect_are_denied():
         "git diff --output=/tmp/w",
         "aws s3 ls --endpoint-url http://127.0.0.1:9",
         "aws logs get-log-events --log-group-name g --endpoint-url=http://x",
+        "aws sts get-caller-identity --debug",
     ]
     for command in refused:
         assert any(fnmatch.fnmatchcase(command, rule) for rule in rules), command
