@@ -3,9 +3,11 @@
 
 """The callers that invoke an API resolver directly can find it and may invoke it.
 
-Two resolvers are invoked directly, with no identity in the event, as well as
+Three resolvers are invoked directly, with no identity in the event, as well as
 through the REST API: the reprocess resolver (by the SDK, the CLI and the MCP
-``reprocess`` tool) and the review queues resolver (by the SDK and the CLI). Each
+``reprocess`` tool), the review queues resolver (by the SDK and the CLI) and the
+abort resolver (by the integration suite's prefix-mapping step, which finds it by
+logical id in the nested stack). Each
 caller finds the function a different way, and a wrong name on either side fails
 only at run time, on a deployed stack:
 
@@ -153,3 +155,18 @@ def test_the_reprocess_resolver_reads_the_acting_caller_only_without_an_identity
         'event.get("actingCaller")'
     )
     assert "Caller.from_payload" in body
+
+
+def test_the_integration_step_names_the_abort_resolver_the_templates_declare():
+    """Step 15 of the integration suite aborts its own documents through the abort
+    resolver, found by two logical ids. A rename on either side would leave the
+    step unable to abort while it still passes."""
+    harness = "scripts/sdlc/codebuild_deployment.py"
+    stack = _constant(harness, "_CPM_API_STACK")
+    function = _constant(harness, "_CPM_ABORT_FUNCTION")
+    parent = gate_premises.load_template(PARENT)["Resources"]
+    assert parent[stack]["Type"] == "AWS::CloudFormation::Stack"
+    assert "api-resolvers" in str(parent[stack]["Properties"]["TemplateURL"])
+    resource = gate_premises.load_template(NESTED)["Resources"][function]
+    assert resource["Type"] == "AWS::Serverless::Function"
+    assert "abort_workflow_resolver" in str(resource["Properties"]["CodeUri"])

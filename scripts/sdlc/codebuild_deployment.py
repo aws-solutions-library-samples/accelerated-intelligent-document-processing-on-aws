@@ -2919,6 +2919,15 @@ _CPM_SETTLE_TIMEOUT_SECONDS = 300
 _CPM_SETTLE_POLL_SECONDS = 10
 
 
+#: The nested API resolver stack's logical id in template.yaml, and the abort
+#: resolver's logical id inside it. Held against both templates by
+#: scripts/tests/test_resolver_direct_invoke_wiring.py, since a rename would
+#: otherwise leave this step unable to abort anything while still passing.
+_CPM_API_STACK = "APIRESOLVERSTACK"
+_CPM_API_STACK_BEFORE_APPSYNC_REMOVAL = "APPSYNCSTACK"
+_CPM_ABORT_FUNCTION = "AbortWorkflowResolverFunction"
+
+
 def _cpm_abort_function(cf, stack_name):
     """Physical name of the stack's `abortWorkflow` resolver Lambda, or None.
 
@@ -2930,10 +2939,10 @@ def _cpm_abort_function(cf, stack_name):
         for r in page.get("StackResourceSummaries", []):
             if r.get("ResourceType") == "AWS::CloudFormation::Stack" and r.get(
                 "LogicalResourceId"
-            ) in ("APIRESOLVERSTACK", "APPSYNCSTACK"):
+            ) in (_CPM_API_STACK, _CPM_API_STACK_BEFORE_APPSYNC_REMOVAL):
                 detail = cf.describe_stack_resource(
                     StackName=r["PhysicalResourceId"],
-                    LogicalResourceId="AbortWorkflowResolverFunction",
+                    LogicalResourceId=_CPM_ABORT_FUNCTION,
                 )
                 return detail["StackResourceDetail"]["PhysicalResourceId"]
     return None
