@@ -7999,7 +7999,8 @@ def _invoke_bedrock(prompt):
     Every model-written summary reaches S3, the failure email, a GitLab artifact
     and the team's chat channel, so the text goes through the same redactor as
     the failure agent's report (`failure_agent.redact_report`) before it is
-    returned.
+    returned. That applies to every caller, the success narrative included, so
+    account ids and addresses in any of them read `[account]` and `[email]`.
     """
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)

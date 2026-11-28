@@ -69,9 +69,11 @@ Defence in depth, therefore:
   lists only read-only `aws` and `git` verbs. Those Bash rules are prefix
   matches, so options that turn a read into a write or a request elsewhere are
   refused by deny rules (`_DISALLOWED_TOOLS`): `--output` for git, which writes a
-  file, and `--endpoint-url` for aws. On the pinned CLI a command chained,
-  piped, redirected or substituted after an allowed prefix is refused as well;
-  `scripts/sdlc/tests/test_failure_agent_session_scope.py` measures both. The
+  file or reads outside the checkout, and `--endpoint-url`, `--debug` and
+  `file://` for aws. On the pinned CLI a command chained, piped, redirected or
+  substituted after an allowed prefix is refused as well;
+  `scripts/sdlc/tests/test_failure_agent_session_scope.py` measures both on a
+  local pinned install, and skips in CI, where none is installed. The
   allowlist still reduces noise more than it bounds anything; the read-only role
   is what bounds what a command can change.
 * Output: the report is passed through the repository's redactor
@@ -212,6 +214,10 @@ AGENT_WALL_CLOCK_SECONDS = int(os.environ.get("IDP_FAILURE_AGENT_TIMEOUT", "900"
 # never runs on the job's own credentials.
 AGENT_ROLE_ARN = os.environ.get("IDP_FAILURE_AGENT_ROLE_ARN", "")
 
+# Worst case before the agent starts on the assumed credentials: the npm
+# install's timeout plus two version checks.
+CLI_SETUP_SECONDS = 420
+
 WORKDIR = "/tmp/idp-failure-agent"  # nosec B108 - CodeBuild container, ephemeral
 AGENT_HOME = "/tmp/idp-fa-cli-home"  # nosec B108 - as above
 
@@ -257,7 +263,9 @@ _SESSION_TOOLS = ("Read", "Grep", "Glob", "Bash")
 #   * `--output` / `--output=<path>` is a diff option `git log`, `git show` and
 #     `git diff` all accept, and it writes the output to that path;
 #   * `--endpoint-url` sends an `aws` request to a host other than the service's;
-#   * `--debug` prints the signed request, session token included.
+#   * `--debug` prints the signed request, session token included;
+#   * `--no-index` makes `git diff` compare any two paths, not the repository;
+#   * `file://` / `fileb://` make `aws` read a parameter from a local file.
 _DISALLOWED_TOOLS = [
     "Edit",
     "Write",
@@ -269,6 +277,9 @@ _DISALLOWED_TOOLS = [
     "Bash(git *--output*)",
     "Bash(aws *--endpoint-url*)",
     "Bash(aws *--debug*)",
+    "Bash(git *--no-index*)",
+    "Bash(aws *file://*)",
+    "Bash(aws *fileb://*)",
 ]
 
 # Flags that confine the session, the same pair the AI review uses
@@ -295,6 +306,10 @@ _PASSED_ENV_KEYS = (
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "NO_PROXY",
+    # The trust store a TLS-inspecting proxy needs.
+    "AWS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
     "http_proxy",
     "https_proxy",
     "no_proxy",
@@ -624,7 +639,11 @@ def _readonly_credentials() -> dict[str, str] | None:
             # credential is useless almost immediately.
             # 3600 is the role's MaxSessionDuration (sdlc-iam-role.yml); STS
             # refuses a longer request, which would skip the agent.
-            DurationSeconds=min(3600, max(900, AGENT_WALL_CLOCK_SECONDS + 300)),
+            # The assume happens before the log fetch and the CLI install, so
+            # their worst case (CLI_SETUP_SECONDS) is added to the slack.
+            DurationSeconds=min(
+                3600, max(900, AGENT_WALL_CLOCK_SECONDS + 300 + CLI_SETUP_SECONDS)
+            ),
         )["Credentials"]
     except Exception as e:  # noqa: BLE001
         print(
@@ -755,7 +774,17 @@ def redact_report(
 
 
 def _pinned_version() -> str:
-    return CLAUDE_CODE_NPM_SPEC.rsplit("@", 1)[-1]
+    """The exact `x.y.z` the spec pins, or "" for a tag or range."""
+    import re
+
+    version = CLAUDE_CODE_NPM_SPEC.rsplit("@", 1)[-1]
+    return version if re.fullmatch(r"\d+\.\d+\.\d+", version) else ""
+
+
+def _is_pinned(binary: str) -> bool:
+    """True when `binary` is the pinned version, or the spec pins no version."""
+    pinned = _pinned_version()
+    return not pinned or _cli_version(binary) == pinned
 
 
 def _cli_version(binary: str) -> str:
@@ -784,7 +813,7 @@ def ensure_claude_code() -> str | None:
     flags are measured on that version.
     """
     existing = shutil.which("claude")
-    if existing and _cli_version(existing) == _pinned_version():
+    if existing and _is_pinned(existing):
         return existing
     print(f"📦 failure-agent: installing {CLAUDE_CODE_NPM_SPEC}...")
     try:
@@ -804,8 +833,11 @@ def ensure_claude_code() -> str | None:
         )
         return None
     installed = shutil.which("claude")
-    if installed and _cli_version(installed) != _pinned_version():
-        print("⚠️  failure-agent: the installed CLI is not the pinned version")
+    if installed and not _is_pinned(installed):
+        print(
+            f"⚠️  failure-agent: {installed} does not report {_pinned_version()} "
+            "(_cli_version); skipping the agent"
+        )
         return None
     return installed
 
@@ -881,7 +913,7 @@ def run_failure_agent(
             print(
                 f"⚠️  failure-agent: exit {result.returncode} after {elapsed:.0f}s "
                 f"— falling back to the single-shot summary. "
-                f"stderr: {redact_report(result.stderr[-500:], extra=secrets)}"
+                f"stderr: {redact_report(result.stderr, extra=secrets)[-500:]}"
             )
             return None
 

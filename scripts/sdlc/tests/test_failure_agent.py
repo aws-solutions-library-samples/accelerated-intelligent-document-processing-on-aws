@@ -390,6 +390,8 @@ def test_the_option_forms_that_write_or_redirect_are_denied():
         "aws s3 ls --endpoint-url http://127.0.0.1:9",
         "aws logs get-log-events --log-group-name g --endpoint-url=http://x",
         "aws sts get-caller-identity --debug",
+        "git diff --no-index /etc/passwd /dev/null",
+        "aws logs filter-log-events --cli-input-json file:///etc/passwd",
     ]
     for command in refused:
         assert any(fnmatch.fnmatchcase(command, rule) for rule in rules), command
@@ -539,6 +541,12 @@ def test_the_session_never_outlasts_the_roles_ceiling(monkeypatch):
     assert fa._readonly_credentials() == _ASSUMED
     assert seen["DurationSeconds"] == 3600
 
+    seen.clear()
+    monkeypatch.setattr(fa, "AGENT_WALL_CLOCK_SECONDS", 900)
+    fa._readonly_credentials()
+    # The agent's own wall clock is still covered after the setup work.
+    assert seen["DurationSeconds"] >= 900 + fa.CLI_SETUP_SECONDS
+
 
 def test_a_preinstalled_cli_at_another_version_is_replaced(monkeypatch):
     installs = []
@@ -560,3 +568,11 @@ def test_a_preinstalled_cli_at_another_version_is_replaced(monkeypatch):
     monkeypatch.setattr(fa, "_cli_version", lambda binary: fa._pinned_version())
     assert fa.ensure_claude_code() == "/usr/bin/claude"
     assert installs == []
+
+
+def test_an_unpinned_spec_accepts_whatever_was_installed(monkeypatch):
+    monkeypatch.setattr(fa, "CLAUDE_CODE_NPM_SPEC", "@anthropic-ai/claude-code@latest")
+    monkeypatch.setattr(fa.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(fa, "_cli_version", lambda binary: "9.9.9")
+    assert fa._pinned_version() == ""
+    assert fa.ensure_claude_code() == "/usr/bin/claude"

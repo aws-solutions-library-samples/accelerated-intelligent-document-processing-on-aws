@@ -129,6 +129,11 @@ def test_the_session_runs_only_the_allowed_command_shapes(
         ("aws --endpoint-url", "aws s3 ls --endpoint-url http://127.0.0.1:9"),
         ("aws --endpoint-url=", "aws s3 ls --endpoint-url=http://127.0.0.1:9"),
         ("aws --debug", "aws sts get-caller-identity --debug"),
+        ("git diff --no-index", "git diff --no-index /etc/passwd /dev/null"),
+        (
+            "aws file://",
+            "aws logs filter-log-events --cli-input-json file:///etc/passwd",
+        ),
         ("git log --output=", f"git log -1 --output={out}1"),
         ("git log --output", f"git log -1 --output {out}2"),
         ("git show --output=", f"git show --output={out}3 HEAD"),

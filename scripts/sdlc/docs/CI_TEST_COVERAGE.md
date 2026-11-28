@@ -1353,7 +1353,8 @@ has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
 **The CI failure agent's session is scoped the same way.** `failure_agent.py`'s
 argv carries the same two flags plus `--strict-mcp-config` and
 `--permission-mode manual`, names `Bash` in `--tools` because `--restricted`
-removes it otherwise, and denies `git ... --output` and `aws ... --endpoint-url`.
+removes it otherwise, and denies `git ... --output`, `git ... --no-index`, and
+`aws ... --endpoint-url`, `--debug` and `file://`.
 It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
