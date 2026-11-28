@@ -140,7 +140,7 @@ class FakeProcessor:
         self.session_ids: list[str] = []
         self.code_intelligence_flags: list[bool] = []
         self.external_mcp_flags: list[bool] = []
-        self.agent_ids = ["Analytics-Agent", "Error-Analyzer-Agent"]
+        self.agent_names = ["Analytics Agent", "Error Analyzer Agent"]
         self.disable_level_during_setup: int | None = None
         self._orchestrator = (
             orchestrator if orchestrator is not None else (FakeOrchestrator([]))

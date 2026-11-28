@@ -207,6 +207,11 @@ class ChatProcessor:
         return self._session_id
 
     @property
+    def agent_names(self) -> list[str]:
+        """The names of the agents the current orchestrator was built with."""
+        return list(self._agent_names)
+
+    @property
     def agent_ids(self) -> list[str]:
         """The agents the current orchestrator was built with."""
         return list(self._agent_ids)

@@ -70,11 +70,7 @@ def run_chat(
             )
 
         # Show the agents this session's orchestrator was built with
-        from idp_common.agents.factory import agent_factory
-
-        in_use = set(processor.agent_ids)
-        agents = agent_factory.list_available_agents()
-        agent_names = [a["agent_name"] for a in agents if a["agent_id"] in in_use]
+        agent_names = processor.agent_names
         console.print(
             f"[green]✓ Ready[/green]  [dim]Agents: {' · '.join(agent_names)}[/dim]"
         )
