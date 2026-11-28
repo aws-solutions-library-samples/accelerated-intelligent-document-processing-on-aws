@@ -1038,6 +1038,12 @@ class Document:
     #: the two are comparable; a mismatch leaves the document waiting rather than
     #: admitting it.
     malware_scan_version_id: Optional[str] = None
+    #: True when the document was aborted while held at the malware gate, before
+    #: any verdict for it was applied. Written by `mark_aborted` and nothing else,
+    #: and cleared only by a re-upload, which writes a fresh row. Reprocess refuses
+    #: such a document whatever verdict arrives later: a run reads the object the
+    #: key holds now, which a verdict recorded after the abort does not vouch for.
+    malware_aborted_before_verdict: bool = False
 
     # HITL metadata
     hitl_metadata: List[HitlMetadata] = field(default_factory=list)
@@ -1297,6 +1303,8 @@ class Document:
             result["malware_scan_time"] = self.malware_scan_time
         if self.malware_scan_version_id:
             result["malware_scan_version_id"] = self.malware_scan_version_id
+        if self.malware_aborted_before_verdict:
+            result["malware_aborted_before_verdict"] = True
 
         # Add HITL metadata if it has any values
         if self.hitl_metadata:
@@ -1433,6 +1441,9 @@ class Document:
         document.malware_scan_reasons = list(data.get("malware_scan_reasons") or [])
         document.malware_scan_time = data.get("malware_scan_time")
         document.malware_scan_version_id = data.get("malware_scan_version_id")
+        document.malware_aborted_before_verdict = bool(
+            data.get("malware_aborted_before_verdict", False)
+        )
 
         # Convert HITL metadata if present
         hitl_metadata_data = data.get("hitl_metadata", [])

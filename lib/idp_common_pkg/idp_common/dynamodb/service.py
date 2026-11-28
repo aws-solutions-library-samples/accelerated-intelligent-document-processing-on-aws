@@ -1201,6 +1201,9 @@ class DocumentDynamoDBService:
         doc.malware_scan_reasons = list(item.get("MalwareScanReasons") or [])
         doc.malware_scan_time = item.get("MalwareScanTime")
         doc.malware_scan_version_id = item.get("MalwareScanVersionId")
+        doc.malware_aborted_before_verdict = bool(
+            item.get("MalwareAbortedBeforeVerdict", False)
+        )
 
         # Read back so a load->write round trip (process changes, an SDK rerun)
         # does not stamp the measured count back to 0 before the workflow's
@@ -1398,6 +1401,74 @@ class DocumentDynamoDBService:
 
         logger.info(f"Successfully updated document: {document.input_key}")
         return updated_document
+
+    def mark_aborted(
+        self,
+        object_key: str,
+        *,
+        malware_scan_version_id: Optional[str],
+        expected_status: Optional[Status] = None,
+        completion_time: Optional[str] = None,
+    ) -> None:
+        """Write ABORTED onto the upload the caller read, and nothing else.
+
+        A targeted ``UpdateItem`` of the status, the workflow status, the
+        completion time and -- when ``expected_status`` is ``MALWARE_SCANNING`` --
+        ``MalwareAbortedBeforeVerdict``. Never a write-back of the document the
+        caller read: that would also write back its ``MalwareScanVersionId``, and
+        a same-key re-upload between the read and the write replaces the row with
+        a new upload, which the write-back would then stamp with the old
+        version. A verdict for the old upload would then match the row and be
+        recorded against bytes it never scanned.
+
+        So the write is pinned to the upload the caller read:
+        ``MalwareScanVersionId`` must still equal ``malware_scan_version_id``, or
+        be absent when that is empty. With ``expected_status`` the stored
+        ``ObjectStatus`` must also still be that value.
+
+        Raises:
+            DynamoDBError: with error_code ``ConditionalCheckFailedException``
+                when the row is gone, is another upload, or has left
+                ``expected_status``; the caller re-reads to find out which.
+        """
+        sets = [
+            "#ObjectStatus = :ObjectStatus",
+            "#WorkflowStatus = :WorkflowStatus",
+        ]
+        names = {"#ObjectStatus": "ObjectStatus", "#WorkflowStatus": "WorkflowStatus"}
+        values: Dict[str, Any] = {
+            ":ObjectStatus": Status.ABORTED.value,
+            ":WorkflowStatus": _workflow_status_for(Status.ABORTED),
+        }
+        if completion_time:
+            sets.append("#CompletionTime = :CompletionTime")
+            names["#CompletionTime"] = "CompletionTime"
+            values[":CompletionTime"] = completion_time
+        if expected_status == Status.MALWARE_SCANNING:
+            sets.append("#MalwareAbortedBeforeVerdict = :MalwareAbortedBeforeVerdict")
+            names["#MalwareAbortedBeforeVerdict"] = "MalwareAbortedBeforeVerdict"
+            values[":MalwareAbortedBeforeVerdict"] = True
+
+        names["#MalwareScanVersionId"] = "MalwareScanVersionId"
+        conditions = ["attribute_exists(PK)"]
+        if malware_scan_version_id:
+            conditions.append("#MalwareScanVersionId = :ReadVersionId")
+            values[":ReadVersionId"] = malware_scan_version_id
+        else:
+            conditions.append("attribute_not_exists(#MalwareScanVersionId)")
+        if expected_status is not None:
+            conditions.append("#ObjectStatus = :ExpectedObjectStatus")
+            values[":ExpectedObjectStatus"] = expected_status.value
+
+        self.client.update_item(
+            key={"PK": f"doc#{object_key}", "SK": "none"},
+            update_expression="SET " + ", ".join(sets),
+            expression_attribute_names=names,
+            expression_attribute_values=values,
+            return_values="NONE",
+            condition_expression=" AND ".join(conditions),
+        )
+        logger.info(f"Marked {object_key} ABORTED")
 
     def update_review_attributes(
         self,

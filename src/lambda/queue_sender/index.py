@@ -1749,18 +1749,22 @@ def _apply_verdict_to_aborted_document(
 
     An abort at the gate is a deliberate, terminal decision, so an ADMITTING
     verdict does not undo it: nothing is sent to the queue and the row stays
-    ABORTED. The verdict is still recorded on the row, because it is the
-    observation that the file was scanned, and Reprocess reads it -- an ABORTED
-    document with no recorded verdict is refused there, since a run would process
-    a file nothing has scanned.
+    ABORTED. The verdict is still recorded on the row, as the observation that
+    the file was scanned. It does not make the document runnable: the abort's
+    ``MalwareAbortedBeforeVerdict`` marker is left in place, and Reprocess
+    refuses on it (``idp_common.run_plan.eligibility``), because a run reads the
+    object the key holds when it starts and this verdict vouches only for the
+    version it scanned. That is also why an *unscannable but allowed* verdict
+    raises no alert here although admitting one does: the alert on that path
+    says an unscanned file entered the pipeline, and here none does.
 
     A REFUSING verdict is applied in full, and its status replaces ABORTED. The
     security handling -- the alert, the metrics, the /Jobs bookkeeping -- is the
     same as for a document still at the gate, and does not depend on the status
     write. The status wins over ABORTED because it is what keeps the file from
-    being processed later: Reprocess refuses QUARANTINED and MALWARE_SCAN_FAILED
-    by status, and an ABORTED document carrying a recorded verdict is one it
-    would run. It also says what the file is, which ABORTED does not. GuardDuty
+    being processed later -- Reprocess refuses QUARANTINED and MALWARE_SCAN_FAILED
+    by status, whatever else the row carries -- and it says what the file is,
+    which ABORTED does not. GuardDuty
     tags the object with its scan result itself, whatever this function does.
 
     The write is a compare-and-set on the row still being this aborted,

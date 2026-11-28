@@ -279,14 +279,20 @@ def abort_document(object_key):
         if not read_as_waiting and document.workflow_execution_arn:
             _stop_execution(object_key, document.workflow_execution_arn)
 
-        # Update document status to ABORTED
-        document.status = Status.ABORTED
-        document.completion_time = datetime.now(timezone.utc).isoformat()
-
+        # Write ABORTED onto the upload that was read, and nothing else. A
+        # write-back of the document read above would also write back its
+        # MalwareScanVersionId, and a same-key re-upload between the read and
+        # the write would then be stamped ABORTED with the old upload's version
+        # -- after which the old upload's verdict matches the row. So every
+        # abort, running ones included, is a targeted write conditional on the
+        # version read (and, for a waiting document, on the status read).
+        read_version = document.malware_scan_version_id
         try:
-            document_service.update_document(
-                document,
+            document_service.mark_aborted(
+                object_key,
+                malware_scan_version_id=read_version,
                 expected_status=read_status if read_as_waiting else None,
+                completion_time=datetime.now(timezone.utc).isoformat(),
             )
             logger.info(
                 f"Document {object_key} status updated to ABORTED "
@@ -294,16 +300,31 @@ def abort_document(object_key):
             )
             break
         except DynamoDBError as e:
-            if e.error_code == CONDITIONAL_CHECK_FAILED and attempt < attempts:
-                logger.info(
-                    f"Document {object_key} is no longer {read_status.value}; "
-                    "re-reading it to abort it in its current state"
-                )
+            if e.error_code == CONDITIONAL_CHECK_FAILED:
                 document = document_service.get_document(
                     object_key, consistent_read=True
                 )
-                continue
-            if e.error_code == CONDITIONAL_CHECK_FAILED:
+                if document is not None and (
+                    document.malware_scan_version_id != read_version
+                ):
+                    # Another upload of the key replaced the one being aborted.
+                    # It is not what the caller asked to abort; it goes through
+                    # the gate on its own.
+                    logger.warning(
+                        f"Document {object_key} was re-uploaded while being "
+                        "aborted; not aborting the new upload"
+                    )
+                    return {
+                        "success": False,
+                        "error": "Document was re-uploaded while being aborted; "
+                        "abort it again if the new upload should be stopped too",
+                    }
+                if attempt < attempts:
+                    logger.info(
+                        f"Document {object_key} is no longer {read_status.value}; "
+                        "re-reading it to abort it in its current state"
+                    )
+                    continue
                 logger.error(
                     f"Document {object_key} changed again while being aborted"
                 )

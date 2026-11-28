@@ -10,6 +10,7 @@ Provides functionality to stop running Step Function executions and purge SQS qu
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from typing import Optional
 
 import boto3
@@ -279,6 +280,7 @@ class WorkflowStopper:
             # Update each document to ABORTED status using the service
             aborted_count = 0
             failed_count = 0
+            moved_on_count = 0
 
             with Progress(
                 SpinnerColumn(),
@@ -301,24 +303,31 @@ class WorkflowStopper:
                         # Get the document using the service
                         doc = doc_service.get_document(object_key)
                         if doc and doc.status in WAITING_STATUSES:
-                            # Update status to ABORTED, only if it has not
-                            # moved on since the read.
-                            read_status = doc.status
-                            doc.status = Status.ABORTED
+                            # A targeted write pinned to the upload and status
+                            # read, never a write-back of the document: see
+                            # DocumentDynamoDBService.mark_aborted.
                             try:
-                                doc_service.update_document(
-                                    doc, expected_status=read_status
+                                doc_service.mark_aborted(
+                                    object_key,
+                                    malware_scan_version_id=(
+                                        doc.malware_scan_version_id
+                                    ),
+                                    expected_status=doc.status,
+                                    completion_time=datetime.now(
+                                        timezone.utc
+                                    ).isoformat(),
                                 )
+                                aborted_count += 1
                             except DynamoDBError as e:
                                 if e.error_code != CONDITIONAL_CHECK_FAILED:
                                     raise
-                                # It started (or was admitted) after the read;
-                                # counted as below, like any document that had
-                                # already changed status.
-                            aborted_count += 1
+                                # It was admitted, started or re-uploaded after
+                                # the read: not aborted here. A started one is
+                                # the execution stop's to handle.
+                                moved_on_count += 1
                         else:
                             # Document already changed status
-                            aborted_count += 1
+                            moved_on_count += 1
 
                     except Exception as e:
                         logger.debug(
@@ -336,6 +345,7 @@ class WorkflowStopper:
                 "success": True,
                 "documents_aborted": aborted_count,
                 "documents_failed": failed_count,
+                "documents_moved_on": moved_on_count,
             }
 
         except Exception as e:

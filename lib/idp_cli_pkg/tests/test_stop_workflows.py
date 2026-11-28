@@ -338,8 +338,9 @@ class TestAbortQueuedDocuments:
 
             assert result["success"] is True
             assert result["documents_aborted"] == 2
-            # Verify update was called
-            assert mock_service.update_document.call_count == 2
+            # Verify the targeted abort write was made for each
+            assert mock_service.mark_aborted.call_count == 2
+            mock_service.update_document.assert_not_called()
 
     def test_abort_includes_documents_held_at_the_malware_gate(
         self, mock_stack_info, mock_boto
@@ -376,11 +377,16 @@ class TestAbortQueuedDocuments:
             "QUEUED",
             "MALWARE_SCANNING",
         }
-        # Each write is conditional on the status the document was read in.
-        assert [
-            call.kwargs["expected_status"]
-            for call in mock_service.update_document.call_args_list
-        ] == [Status.MALWARE_SCANNING, Status.QUEUED]
+        # Each write is pinned to the status and the upload the document was
+        # read in, and is never a write-back of the whole document.
+        mock_service.update_document.assert_not_called()
+        calls = mock_service.mark_aborted.call_args_list
+        assert [c.args[0] for c in calls] == ["held.pdf", "queued.pdf"]
+        assert [c.kwargs["expected_status"] for c in calls] == [
+            Status.MALWARE_SCANNING,
+            Status.QUEUED,
+        ]
+        assert "malware_scan_version_id" in calls[0].kwargs
 
     def test_a_document_that_moved_on_is_not_a_failure(
         self, mock_stack_info, mock_boto
@@ -398,14 +404,17 @@ class TestAbortQueuedDocuments:
             doc = Mock()
             doc.status = Status.MALWARE_SCANNING
             mock_service.get_document.return_value = doc
-            mock_service.update_document.side_effect = DynamoDBError(
+            mock_service.mark_aborted.side_effect = DynamoDBError(
                 "The conditional request failed", CONDITIONAL_CHECK_FAILED
             )
 
             result = WorkflowStopper("test-stack").abort_queued_documents()
 
-        assert result["documents_aborted"] == 1
+        # Not aborted here (it was admitted, started or re-uploaded), and not a
+        # failure either.
+        assert result["documents_aborted"] == 0
         assert result["documents_failed"] == 0
+        assert result["documents_moved_on"] == 1
 
     def test_abort_handles_errors(self, mock_stack_info, mock_boto):
         """Test abort handles individual document errors gracefully"""

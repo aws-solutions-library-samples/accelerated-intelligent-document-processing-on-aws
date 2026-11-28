@@ -123,8 +123,16 @@ High-level service for document operations:
   queue processor calls it immediately before starting an execution, so a
   QUEUED document aborted after the processor read it is not started. A
   document aborted while held at the malware gate never reaches the queue: its
-  abort is written with `expected_status=MALWARE_SCANNING`, and the queue
-  sender does not admit an ABORTED row when its verdict arrives
+  abort is written with `mark_aborted(expected_status=MALWARE_SCANNING)`, and the
+  queue sender does not admit an ABORTED row when its verdict arrives
+- `mark_aborted(object_key, *, malware_scan_version_id, expected_status=None,
+  completion_time=None)` - The abort write: a targeted `UpdateItem` of the
+  status, workflow status and completion time, conditional on
+  `MalwareScanVersionId` still being the version the caller read (absent when
+  it read none) and, with `expected_status`, on that status. Never a write-back
+  of the document read, so a same-key re-upload in between is not stamped
+  ABORTED with the old upload's version. From `MALWARE_SCANNING` it also sets
+  `MalwareAbortedBeforeVerdict`, which Reprocess refuses on
 - `update_document_section(document_id, section_index, section)` - Write one
   section as `SET Sections[i]`, for the per-section steps inside the
   `ProcessSections` map. `section_index` is the section's position in the full

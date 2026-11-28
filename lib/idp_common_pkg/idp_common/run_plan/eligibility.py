@@ -73,18 +73,29 @@ MALWARE_REFUSED_STATUSES = frozenset(
 def aborted_before_malware_verdict(document: Any) -> bool:
     """Whether a document was aborted at the malware gate before its verdict.
 
-    Such a document is ``ABORTED`` like any other, but nothing has scanned the
-    file: a run would push it into OCR and Bedrock unscanned, which is what the
-    ``MALWARE_SCANNING`` refusal above exists to prevent. It is recognised by
-    the row the gate leaves behind: the gate records which upload it is waiting
-    on (``malware_scan_version_id``) when it holds a document, and the verdict
-    time (``malware_scan_time``) when a verdict is applied -- including a verdict
-    that arrives after the abort, which the queue sender records without
-    admitting the document. A document uploaded with scanning off has neither,
-    and one aborted after admission has both, so both stay runnable.
+    Such a document is ``ABORTED`` like any other, but its file was never
+    admitted by a verdict, so a run would push it into OCR and Bedrock with
+    nothing having decided it is safe -- the case the ``MALWARE_SCANNING``
+    refusal above exists for.
+
+    Refused **for good**, whatever verdict arrives after the abort. A run reads
+    the object the key holds when it starts, not a pinned version, and a verdict
+    recorded later vouches only for the version it scanned; checking that the
+    two still agree would need the bucket, which this check does not read. A
+    re-upload is the way back: it writes a fresh row and goes through the gate.
+
+    Recognised by the explicit marker the abort writes
+    (``malware_aborted_before_verdict``), and also, failing closed, by the shape
+    a held row has without one -- ``ABORTED`` with the version the gate held it
+    on and no verdict time -- so a row aborted by anything that does not write
+    the marker is refused too. A document uploaded with scanning off has
+    neither, and one aborted after admission has a verdict and no marker, so
+    both stay runnable.
     """
     if document is None or _status_of(document) != Status.ABORTED.value:
         return False
+    if getattr(document, "malware_aborted_before_verdict", False) is True:
+        return True
     return bool(getattr(document, "malware_scan_version_id", None)) and not getattr(
         document, "malware_scan_time", None
     )
@@ -345,9 +356,9 @@ def check(request: ReprocessRequest, context: EligibilityContext) -> Eligibility
         return _refused(
             MALWARE_GATE,
             f"Document {key} was aborted while it waited for its malware scan "
-            f"verdict, and no verdict has been recorded for it, so it cannot be "
-            f"reprocessed yet. Reprocess is available once the verdict arrives; "
-            f"if none does, re-upload the file so it is scanned again.",
+            f"verdict, so its file was never admitted to processing and it "
+            f"cannot be reprocessed. Upload the file again to have it scanned "
+            f"and processed.",
             document=document,
         )
     if status in MALWARE_REFUSED_STATUSES:

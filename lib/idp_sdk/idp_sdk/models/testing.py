@@ -27,7 +27,8 @@ class DocumentsAbortedResult(BaseModel):
     """Result details for documents set to ABORTED state."""
 
     documents_aborted: int = Field(
-        default=0, description="Number of queued documents set to ABORTED"
+        default=0,
+        description="Number of queued or malware-gate-held documents set to ABORTED",
     )
     error: Optional[str] = Field(
         default=None, description="Error message if abort operation failed"

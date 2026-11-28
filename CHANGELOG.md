@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Added
 
-- **A document waiting for its malware scan verdict can now be aborted.** Abort, from the web UI or the API, accepts a document in `MALWARE_SCANNING`, and `idp-cli stop-workflows` aborts such documents along with queued ones. A clean verdict that arrives afterwards does not start the document, and a threat verdict is still applied: the document is quarantined and the alert is sent. Reprocess refuses an aborted document until its verdict is recorded. See [Aborting a document that is waiting for its verdict](docs/malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
+- **A document waiting for its malware scan verdict can now be aborted.** Abort, from the web UI or the API, accepts a document in `MALWARE_SCANNING`, and `idp-cli stop-workflows` aborts such documents along with queued ones. A clean verdict that arrives afterwards does not start the document, and a threat verdict is still applied: the document is quarantined and the alert is sent. Such a document cannot be reprocessed; upload the file again to process it. See [Aborting a document that is waiting for its verdict](docs/malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
 
 ### Fixed
 
