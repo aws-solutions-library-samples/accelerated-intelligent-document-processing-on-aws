@@ -51,10 +51,11 @@ KB_CLIENT = (
 )
 
 # Who each Bedrock knowledge-base session belongs to. Recorded in the registry the
-# chat paths share (ChatSessionOwnersTable, keyed sessionId), under a key of its own
-# so a knowledge-base session id and a chat session id never share a row.
+# chat paths share (ChatSessionOwnersTable, keyed sessionId), under a prefixed key:
+# this resolver reads and writes only rows under that prefix, so no chat session
+# row can open a knowledge base session.
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "1"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
 KB_SESSION_KEY_PREFIX = "knowledge-base#"
 
 _dynamodb = boto3.resource("dynamodb")
@@ -244,8 +245,9 @@ def _session_to_continue(event, session_id):
 
     A session id is recorded against the caller who started it (see
     :func:`_record_session`). An id recorded against another caller is refused. An
-    id with no record, such as one started before sessions were recorded or one
-    whose record has expired, is not continued: the question starts a new session.
+    id with no usable record, such as one started before sessions were recorded,
+    one whose record has expired, or one whose record names no owner, is not
+    continued: the question starts a new session.
     An invocation with no ``identity`` is the IAM-gated backend path and is not
     checked. Fails closed: an unconfigured table, a caller with no ``sub`` or a
     DynamoDB error refuses the request.
@@ -262,13 +264,14 @@ def _session_to_continue(event, session_id):
     key = _owner_key(session_id)
     try:
         owner = recorded_owner(table, key)
-        if owner is None:
-            logger.info(
-                "Knowledge base session has no recorded owner; starting a new one"
+        if owner and owner != caller_sub:
+            logger.warning("Refusing a knowledge base session owned by another user")
+            raise SessionNotOwned(
+                "Unauthorized: this knowledge base session belongs to another user"
             )
-            return None
         # The owner's own session: claim_chat_session checks the owner again in
-        # its conditional write and moves the record's expiry forward.
+        # its conditional write and moves the record's expiry forward. It returns
+        # False when the record went away in between.
         if owner == caller_sub and claim_chat_session(
             table,
             key,
@@ -284,10 +287,8 @@ def _session_to_continue(event, session_id):
         raise SessionNotOwned(
             "Unauthorized: knowledge base session ownership cannot be verified"
         ) from e
-    logger.warning("Refusing a knowledge base session owned by another user")
-    raise SessionNotOwned(
-        "Unauthorized: this knowledge base session belongs to another user"
-    )
+    logger.info("Knowledge base session has no usable record; starting a new one")
+    return None
 
 
 def _record_session(event, kb_response, continued):

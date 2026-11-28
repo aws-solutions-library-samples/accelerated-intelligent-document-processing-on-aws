@@ -159,3 +159,12 @@ def test_the_question_is_not_logged_at_info(resolver, caplog):
     assert "Amazon Bedrock KB request" in info
     assert f"queryChars={len(QUESTION)}" in info
     assert "March invoice" not in info
+
+
+def test_a_record_that_names_no_owner_starts_a_new_session(resolver):
+    """Such a record is not another user's: the question starts a new session."""
+    module, client, _table = resolver
+    _table.put_item(Item={"sessionId": "knowledge-base#ownerless", "ownerSub": ""})
+    out = json.loads(module.handler(_event("sub-a", "ownerless"), None))
+    assert _sent_session(client) is None
+    assert out["sessionId"] == "bedrock-session-1"

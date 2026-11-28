@@ -188,6 +188,8 @@ export const DocumentsQueryLayout = (): React.JSX.Element => {
       })
       .catch((err) => {
         logger.error('Error querying the knowledge base', err);
+        // A refused or unverifiable session is not sent again: the next question starts a new one.
+        setKbSessionId('');
         replacePlaceholder(describeApiError(err, messages.queryAction, intl));
       });
     setMeetingKbQueryStatus(false);
