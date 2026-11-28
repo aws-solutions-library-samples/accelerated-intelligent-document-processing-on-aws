@@ -54,6 +54,10 @@ class ClusterSchemaOutput(BaseModel):
     )
 
 
+#: The error text a failed cluster keeps when cleaning leaves nothing of the message.
+_ERROR_FALLBACK = "Cluster analysis failed"
+
+
 def discovered_class_name(label: Any, fallback: str) -> str:
     """The model's ``classification`` label as a class name, or ``fallback``.
 
@@ -96,7 +100,9 @@ class DiscoveredClass:
         self.json_schema = json_schema
         self.document_count = document_count
         self.sample_doc_ids = sample_doc_ids
-        self.error = clean_text(error) if error else error
+        # A failed cluster keeps a truthy error even when cleaning leaves nothing:
+        # save_to_config skips a class by this attribute's truthiness.
+        self.error = (clean_text(error) or _ERROR_FALLBACK) if error else error
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to serializable dict."""

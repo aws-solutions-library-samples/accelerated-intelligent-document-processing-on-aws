@@ -370,6 +370,31 @@ class TestWiring:
         assert REMOTE not in dc.error
         assert dc.to_dict()["error"] == dc.error
 
+    def test_an_error_that_cleans_to_nothing_still_marks_the_cluster_failed(self):
+        """save_to_config skips a failed cluster by the truthiness of ``error``."""
+        dc = DiscoveredClass(
+            cluster_id=0,
+            classification="Error_Cluster_0",
+            json_schema={},
+            document_count=1,
+            sample_doc_ids=[],
+            error=f"<b></b> https://{REMOTE}/a",
+        )
+        assert dc.error == "Cluster analysis failed"
+
+    def test_the_panel_applies_the_same_length_bound(self):
+        """The Quick Start panel's copy of the class-name cap matches this one."""
+        import re
+        from pathlib import Path
+
+        root = next(
+            p for p in Path(__file__).resolve().parents if (p / "src" / "ui").is_dir()
+        )
+        source = (root / "src/ui/src/components/agent-chat/panelContext.ts").read_text()
+        match = re.search(r"MAX_CONTEXT_CLASS_NAME_CHARS = (\d+);", source)
+        assert match, "MAX_CONTEXT_CLASS_NAME_CHARS not found in panelContext.ts"
+        assert int(match.group(1)) == MAX_DISCOVERED_CLASS_NAME_CHARS
+
     def test_the_reflection_report_is_cleaned(self):
         client = MagicMock()
         client.extract_text_from_response.return_value = (

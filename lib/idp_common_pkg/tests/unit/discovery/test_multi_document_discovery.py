@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from idp_common.config.class_names import sanitize_class_name
 from idp_common.discovery.discovery_agent import DiscoveredClass
 from idp_common.discovery.multi_document_discovery import MultiDocumentDiscovery
 
@@ -15,9 +16,10 @@ from idp_common.discovery.multi_document_discovery import MultiDocumentDiscovery
 class TestSaveToConfigReportedNames:
     """The names returned by ``save_to_config`` must exist in the config.
 
-    ``_merge_and_save_class`` normalizes the class id in place, so the raw LLM
-    label in ``DiscoveredClass.classification`` no longer names what was saved.
-    Reporting it would tell the user about a class the config does not contain.
+    ``_merge_and_save_class`` normalizes the class id in place, and the model
+    writes the schema's ``$id`` and ``DiscoveredClass.classification`` separately,
+    so the label can name a class the config does not contain. Reporting it would
+    tell the user about that class.
     """
 
     @pytest.fixture
@@ -36,7 +38,10 @@ class TestSaveToConfigReportedNames:
             instance = mock_cd.return_value
             # Mirror the in-place normalization the real merge performs.
             instance._merge_and_save_class.side_effect = lambda schema: schema.update(
-                {"$id": "Bank-Statement", "x-aws-idp-document-type": "Bank-Statement"}
+                {
+                    key: sanitize_class_name(schema[key])
+                    for key in ("$id", "x-aws-idp-document-type")
+                }
             )
             return discovery.save_to_config(
                 discovered_classes=[discovered_class],
@@ -52,8 +57,8 @@ class TestSaveToConfigReportedNames:
                 cluster_id=0,
                 classification="Bank Statement",
                 json_schema={
-                    "$id": "Bank Statement",
-                    "x-aws-idp-document-type": "Bank Statement",
+                    "$id": "BankStatement Form",
+                    "x-aws-idp-document-type": "BankStatement Form",
                     "type": "object",
                     "properties": {},
                 },
@@ -62,7 +67,7 @@ class TestSaveToConfigReportedNames:
             ),
         )
 
-        assert saved == ["Bank-Statement"]
+        assert saved == ["BankStatement-Form"]
 
     def test_classification_is_sanitized_when_the_schema_carries_no_id(self, discovery):
         """Fallback path: whatever is reported must still be a valid class id."""

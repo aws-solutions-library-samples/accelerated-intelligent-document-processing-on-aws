@@ -340,9 +340,9 @@ def activate_config_version_impl(version_name: str) -> str:
 
     Every profile Quick Start creates is neither: ``create_config_version`` refuses
     to write one, and Discovery saves the panel's uploads into a new profile. So the
-    same rule as the write tools limits activation to profiles of that kind, and
-    switching back to 'default' or to a preset stays on Configuration > View/Edit
-    Configuration, where an Admin selects it themselves.
+    same rule as the write tools applies to activation, and switching back to
+    'default' or to a preset stays on Configuration > View/Edit Configuration, where
+    an Admin selects it themselves. Any other profile can still be activated.
     """
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.synthesis import bootstrap as bootstrap_mod
@@ -361,10 +361,9 @@ def activate_config_version_impl(version_name: str) -> str:
                 "activated": False,
                 "refused": True,
                 "error": (
-                    f"'{version_name}' is 'default' or a stack-managed profile. "
-                    "Quick Start activates only the profiles it creates; the user "
-                    "can activate this one on Configuration > View/Edit "
-                    "Configuration."
+                    f"'{version_name}' is 'default' or a stack-managed profile, "
+                    "which Quick Start does not activate; the user can activate "
+                    "it on Configuration > View/Edit Configuration."
                 ),
             }
         )
