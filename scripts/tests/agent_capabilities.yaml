@@ -188,7 +188,12 @@ vocabulary:
         it being refused cites a measurement.
     ci_job_log:
       external: false
-      note: The CI job's own log.
+      note: The CI job's own log, readable by those who can read the pipeline.
+    public_ci_job_log:
+      external: true
+      note: >-
+        A CI job's log that anyone can read, such as a GitHub Actions log of this
+        public repository.
     team_notification:
       external: true
       note: >-
@@ -257,6 +262,23 @@ roles:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
          uses: "reads the uploaded document and its ground-truth file
            (classes_discovery.py, discovery_classes_with_document and _load_ground_truth)"}
+      - {kind: write, bucket: ConfigurationBucket, key: /config_revisions/*,
+         uses: configuration profile saves cut a revision (#1778)}
+      - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
+         uses: configuration profile saves cut a revision (#1778)}
+  # The Discovery page's resolver: it presigns the browser's uploads into the
+  # discovery bucket, runs auto_detect_sections over an uploaded document, and saves
+  # profiles.
+  DiscoveryUploadResolverFunction:
+    template: nested/api-resolvers/template.yaml
+    object_access:
+      - {kind: read, bucket: DiscoveryBucket, key: /*,
+         uses: "auto_detect_sections reads the uploaded document
+           (discovery_upload_resolver/index.py, handle_auto_detect_sections)"}
+      - {kind: write, bucket: DiscoveryBucket, key: /*,
+         uses: "presigned POST and PUT uploads of discovery documents, signed with this
+           role (discovery_upload_resolver/index.py, generate_presigned_post and
+           generate_presigned_url), bounded by s3_targets.assert_write_target_allowed"}
       - {kind: write, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
       - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
@@ -674,7 +696,7 @@ entries:
       label per range; the labels are not cleaned, and the Discovery panel renders
       them as React text. Declared because the derivation reads only tool-holding
       constructions, and the result is saved into a profile and shown in the UI.
-    roles: [DiscoveryProcessorFunction]
+    roles: [DiscoveryProcessorFunction, DiscoveryUploadResolverFunction]
     reads: [this_document]
     inputs: [document_content, configuration]
     outputs: [configuration_write, ui_rendered]
@@ -1037,10 +1059,11 @@ entries:
       are not given to it. posting_refusals checks the review before it is posted.
       When the CLI reports an error or returns no JSON, up to 400 characters of
       what it wrote go into the FAILED line of the job log without that check, and
-      on GitHub the job log is public.
+      on GitHub the job log is public. The combination rule does not apply, since
+      the session reads only the public repository.
     reads: [repository_checkout]
     inputs: [change_under_review]
-    outputs: [review_comment, ci_job_log]
+    outputs: [review_comment, public_ci_job_log]
     control:
       - {symbol: scripts/sdlc/ai_mr_review.py::posting_refusals, limits: review_comment}
       - {symbol: scripts/sdlc/ai_mr_review.py::SESSION_SCOPE_FLAGS, limits: repository_checkout}
@@ -1080,6 +1103,7 @@ entries:
       - scripts/tests/test_ux_test_proxy.py::test_unlisted_and_internal_targets_are_refused_before_any_lookup
       - scripts/tests/test_ux_story_relay.py::test_every_edit_on_a_page_whose_editor_saves_itself_is_a_commit_point
       - scripts/tests/test_ux_runner_artifacts.py::test_the_redactor_holds_every_value_the_job_can_see
+      - scripts/tests/test_ux_runner_artifacts.py::test_kept_strings_pass_exactly_while_everything_around_them_is_redacted
       - scripts/tests/test_ai_ux_test.py::test_another_stack_gets_its_findings_without_a_video_saying_it_was_withheld
       - scripts/tests/test_ux_runner_section.py::test_sanitize_leaves_nothing_gitlab_acts_on_however_it_is_spelled
 
