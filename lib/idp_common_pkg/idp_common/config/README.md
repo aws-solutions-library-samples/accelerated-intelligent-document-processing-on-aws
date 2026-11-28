@@ -412,8 +412,8 @@ re-discovery replaces it rather than duplicating it, and sanitizes the
 `bda/bda_blueprint_service.py` (blueprint create, lookup, and orphan-cleanup
 prefixes — all three must agree), `bda/blueprint_optimizer.py`,
 `discovery/discovery_agent.py` (`discovered_class_name`, the type name reported
-for a multi-document cluster, which `save_to_config` falls back to when the schema
-carries no id). The length of a saved class id is not bounded here.
+for a multi-document cluster; `save_to_config` reports the saved `$id` instead, and
+nothing for a schema with no id). The length of a saved class id is not bounded here.
 The Web UI's `SchemaBuilder.tsx` enforces the same pattern for hand-authored
 classes.
 

@@ -1087,7 +1087,7 @@ Notes:
   URLs and markup are removed first rather than turned into hyphens, it is cut to
   64 characters, and a name with nothing usable in it is reported as
   `Cluster_<n>`. It is a label for the results, the reflection report, Quick
-  Start and the per-class file names `idp-cli discovery --output-dir` writes, not
+  Start and the per-class schema file names `idp-cli discover-multidoc --output` writes, not
   the saved class id, whose length is not bounded.
 
 ### Re-discovering a class you have configured
