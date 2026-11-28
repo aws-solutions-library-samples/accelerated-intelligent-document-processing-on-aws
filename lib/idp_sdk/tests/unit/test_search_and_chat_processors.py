@@ -620,8 +620,9 @@ ALL_AGENT_IDS = [
     "Code-Intelligence-Agent",
 ]
 
-#: ``opt_in`` of the registry entries that carry one, as ``registry.py`` sets it.
-#: The Code Intelligence Agent is left out on purpose: it is recognised by id too.
+#: ``opt_in`` for the stand-in registry. ``registry.py`` sets it on the Code
+#: Intelligence Agent too; it is left out here on purpose, because the selection
+#: recognises that agent by id as well, and this keeps that path exercised.
 OPT_IN_KINDS = {"Remote-Tools-Agent": "external_mcp"}
 
 #: A registry holding every kind of agent the selection treats differently.

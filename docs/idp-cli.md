@@ -3905,7 +3905,7 @@ idp-cli chat --stack-name my-stack --prompt "How many documents failed today?" 2
 IDP Agent Chat
 Stack: my-stack
 
-✓ Ready  Agents: Analytics Agent · Error Analyzer Agent · Code Intelligence Agent
+✓ Ready  Agents: Analytics Agent · Error Analyzer Agent
 Type /quit to exit
 
 You: What is the avg accuracy for test run Fake-W2-Tax-Forms-20260320?

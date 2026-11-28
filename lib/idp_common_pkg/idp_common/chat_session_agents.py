@@ -62,8 +62,8 @@ SESSION_REPLACED_EVENT = "session_replaced"
 #: What an opt-in agent answers with in a turn where a data agent already ran.
 UNAVAILABLE_MESSAGE = (
     "This agent is not available once Analytics or Error Analyzer results have "
-    "been returned. Ask it separately: in a new conversation, or in a query "
-    "without the Analytics and Error Analyzer agents."
+    "been returned. Ask it on its own, with no Analytics or Error Analyzer "
+    "results before it."
 )
 
 

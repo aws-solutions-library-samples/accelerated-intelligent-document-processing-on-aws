@@ -24,7 +24,7 @@ The Agent Companion Chat provides an intelligent conversational interface throug
 - **Session Persistence**: Conversations are saved and resume where you left off
 - **Sample Prompts**: Pre-defined queries to help you get started quickly
 - **Privacy Controls**: Optional Code Intelligence with user consent for external services
-- **CLI & SDK Access**: Use the same agents from the terminal via `idp-cli chat` or programmatically via `IDPClient.chat` — see [IDP CLI chat command](./idp-cli.md#chat)
+- **CLI & SDK Access**: Use the Analytics and Error Analyzer agents from the terminal via `idp-cli chat` (which can also include the Code Intelligence and External MCP agents, with a flag for each) or programmatically via `IDPClient.chat` — see [IDP CLI chat command](./idp-cli.md#chat)
 
 Updated Demo Video: 
 https://github.com/user-attachments/assets/c48b9e48-e0d4-457c-8c95-8cdb7a9d332b
@@ -107,7 +107,7 @@ never used in the same conversation:
   at the same time on the same conversation, for example in another browser tab:
   an opt-in agent checks again just before it runs. Within the turn that produced the result, an
   opt-in agent that had already been made available answers that it is not
-  available in this conversation instead of running.
+  available once those results have been returned, instead of running.
 - Turning on either opt-in in such a conversation starts a new conversation, with
   empty memory, and a short notice above the chat input says why. A message sent
   with an opt-in on to such a conversation through the API is handled the same
