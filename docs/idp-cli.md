@@ -1282,10 +1282,10 @@ and refuse the same requests. See
 - `--skip`: An optional step to leave out of the run (`assessment`,
   `policy_rule_validation`, `summarization`, `evaluation`); repeat for several. A
   skipped step keeps the output it has
-- `--profile`: Configuration profile to process the documents under (default: the
-  profile each document was processed with). Another profile starts at the beginning
-  only
-- `--revision`: Revision of `--profile` to process the documents under
+- `--config-profile`: Configuration profile to process the documents under (default:
+  the profile each document was processed with). Another profile starts at the
+  beginning only. (`--profile` is the AWS profile on every command.)
+- `--config-revision`: Revision of `--config-profile` to process the documents under
 - **Document Source** (choose ONE):
   - `--document-ids`: Comma-separated document IDs
   - `--batch-id`: Batch ID to get all documents from
