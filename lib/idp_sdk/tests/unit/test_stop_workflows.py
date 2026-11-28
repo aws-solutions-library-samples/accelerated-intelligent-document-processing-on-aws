@@ -1033,3 +1033,63 @@ def test_the_clients_are_built_in_the_requested_region(stopper):
     assert stopper.sfn.meta.region_name == REGION
     assert stopper.region == REGION
     assert stopper.stack_name == STACK_NAME
+
+
+@pytest.mark.unit
+def test_a_document_admitted_between_the_read_and_the_abort_counts_as_moved_on(
+    stopper, monkeypatch
+):
+    """The abort is conditional on the status it read. A document the queue
+    processor starts in that window must keep its new status and be reported as
+    moved on, not aborted: counting it as aborted would claim a stop that did not
+    happen."""
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+
+    seed_document("in/raced.pdf", Status.QUEUED.value)
+    real_get_document = DocumentDynamoDBService.get_document
+
+    def read_then_start(self, object_key: str):
+        doc = real_get_document(self, object_key)
+        tracking_table().update_item(
+            Key={"PK": f"doc#{object_key}", "SK": "none"},
+            UpdateExpression="SET ObjectStatus = :s",
+            ExpressionAttributeValues={":s": Status.OCR.value},
+        )
+        return doc
+
+    monkeypatch.setattr(DocumentDynamoDBService, "get_document", read_then_start)
+
+    result = stopper.abort_queued_documents()
+
+    assert result == {
+        "success": True,
+        "documents_aborted": 0,
+        "documents_failed": 0,
+        "documents_moved_on": 1,
+    }
+    assert stored_status("in/raced.pdf") == Status.OCR.value
+
+
+@pytest.mark.unit
+def test_an_abort_write_that_fails_for_another_reason_is_a_failure(
+    stopper, monkeypatch
+):
+    from idp_common.dynamodb.client import DynamoDBError
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+
+    seed_document("in/throttled.pdf", Status.QUEUED.value)
+
+    def throttled(self, *a, **k):
+        raise DynamoDBError("slow down", error_code="ThrottlingException")
+
+    monkeypatch.setattr(DocumentDynamoDBService, "mark_aborted", throttled)
+
+    result = stopper.abort_queued_documents()
+
+    assert result == {
+        "success": True,
+        "documents_aborted": 0,
+        "documents_failed": 1,
+        "documents_moved_on": 0,
+    }
+    assert stored_status("in/throttled.pdf") == Status.QUEUED.value
