@@ -309,7 +309,10 @@ shows up as a missing field in the UI, not as a schema error.
   for those pages and rows written before the attributes existed read the same
   way. They are stored only when they cannot be derived: BDA mode's raw
   `result.json` beside `parsedResult.json`, or a confidence location replaced
-  after OCR. RawTextUri is also omitted when it equals TextUri
+  after OCR. RawTextUri is also omitted when it equals TextUri. RawTextUri is
+  read by the Python services only and is not on the API `Page` type; the web UI
+  reads TextConfidenceUri from the row, so for standard OCR pages, where it is
+  derived rather than stored, the UI does not receive it
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
 - **TTL**: ExpiresAfter timestamp

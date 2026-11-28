@@ -250,10 +250,13 @@ _OCR_PARSED_TEXT_URI = re.compile(
 def _sibling_ocr_output(text_uri: Any, page_id: str, filename: str) -> Optional[str]:
     """The OCR output ``filename`` beside a page's parsed text, or ``None``.
 
-    For tracking items written before ``TextConfidenceUri`` and ``RawTextUri``
-    were stored. Derived only when ``text_uri`` has the OCR step's own layout for
-    this page id, so a location written by anything else (BDA mode stores
-    ``parsedResult.json``) is never guessed at.
+    This is how a standard OCR page's confidence and raw locations are read,
+    for every row and not only old ones: ``serialize_page_ocr_locations``
+    stores neither when they are these siblings, so removing this derivation
+    would leave every such page without them again (#2258). Derived only when
+    ``text_uri`` has the OCR step's own layout for this page id, so a location
+    written by anything else (BDA mode stores ``parsedResult.json``) is never
+    guessed at.
     """
     if not isinstance(text_uri, str):
         return None
@@ -1160,10 +1163,10 @@ class DocumentDynamoDBService:
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))
                 text_uri = page_data.get("TextUri")
-                # Items written before RawTextUri and TextConfidenceUri were
-                # stored recover both from the OCR step's page layout; a page
-                # that matches neither keeps the parsed text as its raw
-                # location, as before (#2258).
+                # Pages in the OCR step's layout store neither location; both
+                # are derived from TextUri (see serialize_page_ocr_locations).
+                # A page that stores none and matches no layout keeps the
+                # parsed text as its raw location, as before (#2258).
                 raw_text_uri = (
                     page_data.get("RawTextUri")
                     or _sibling_ocr_output(text_uri, page_id, "rawText.json")

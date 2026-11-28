@@ -490,13 +490,16 @@ it, and the section is reported as unscored like the other nothing-to-assess
 cases. A section missing only *some* of its pages still gets confidence scores,
 because partial evidence is not no evidence, and carries a warning-severity
 `assessment_pages_missing` issue naming the absent pages; that case publishes no
-metric, since the section is not coming back without confidence. A section whose confidence prompt asks for OCR confidence
-(`{OCR_TEXT_CONFIDENCE}`) while some of its pages supplied none carries a
-warning-severity `assessment_ocr_confidence_unavailable` issue naming those pages,
-and publishes no metric for the same reason: the section has scores, computed
-without one of their inputs. Either way the
+metric, since the section is not coming back without confidence. Either way the
 cause is upstream — check the Classification step's section boundaries and the OCR
 step's page list.
+
+A section whose confidence prompt asks for OCR confidence (`{OCR_TEXT_CONFIDENCE}`)
+while some of its pages supplied none carries a warning-severity
+`assessment_ocr_confidence_unavailable` issue naming those pages. It publishes no
+metric either, because the section has scores, computed without one of their
+inputs. Check that the OCR step's `textConfidence.json` exists under each named
+page's output prefix, then reprocess from Assessment.
 
 Not every empty result is a gap, though. Extraction records **why** its effective
 schema was empty (`metadata.empty_schema_reason` in the section's `result.json`),
