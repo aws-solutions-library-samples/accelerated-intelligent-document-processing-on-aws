@@ -16,7 +16,7 @@ SPDX-License-Identifier: MIT-0
 **Release:** v0.6.16 edition · **Region:** us-west-2 · **Stack:** `IDPUpg0615to0616`, created
 from the published `idp-main_0.6.15.yaml` and upgraded in place to the published
 `idp-main_0.6.16.yaml` (the v0.6.16 record in [release-validation](../release-validation/)
-carries its provenance); every pipeline result set records the `v0.6.16` tag's commit
+carries its provenance); every pipeline result set records the `v0.6.16` tag's commit ·
 **Models:** extraction Claude Sonnet 4.6 — **the cross-version control, not the shipped
 default** — in §2–§4 and §7; the extraction, classification and confidence models are
 *varied* in §5 · classification Nova 2 Lite (the shipped default) · confidence Nova Lite
@@ -1716,7 +1716,8 @@ stay closed. The comparison below is therefore over all 20 packets.
 | `split-then-classify-packet` | 0 | 0.773 | 0.675 | 0.926 | 0.036 | $0.00072 | $0.0106 |
 | `split-then-classify-page` | 0 | **0.869** | 0.711 | **0.979** | 0.015 | $0.00097 | $0.0144 |
 
-(`packet-images` scored 297 of the 298 pages; every other variant scored all 298. Accuracy
+(`packet-images` scored 297 of the 298 pages; every other variant scored all 298. Label
+accuracy is over the 16–19 packets per variant on which at least one boundary matched. Accuracy
 columns: means of the per-packet figures over the 20 packets, the same reading the
 v0.6.14 edition used over its 19. Calibration separation is `mean(conf | right) − mean(conf |
 wrong)` over all pages the variant scored, and the cost columns are over the documents whose
@@ -1992,7 +1993,8 @@ splitting off on a corpus that can contain more than one document per file.
 asserts one document per page; it is not in this matrix. Like `disabled` it is an assertion
 rather than a preference, and it is the right answer only for a corpus of single-page documents.
 Granularity is a separate axis from this cell and is measured in §5.6 on a labelled packet
-corpus, where `packet` granularity placed boundaries correctly more often than `page`; see
+corpus, where `packet` granularity under the `combined` strategy placed boundaries correctly
+more often than `page`; see
 also [Classification](../classification.md#page-versus-packet-granularity-opposite-failure-modes).
 
 ### `x-aws-idp-multi-instance` and `extraction.multi_instance_detection`
