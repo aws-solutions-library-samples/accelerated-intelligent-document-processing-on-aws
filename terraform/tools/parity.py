@@ -140,7 +140,8 @@ class Report:
     #: Per-target policies, compared through their targets (PER_TARGET_POLICY_TYPES).
     through_target: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
-    #: Queues compared without their Policy attribute, which SQS did not return.
+    #: Queues compared without their Policy attribute, because the SQS read of
+    #: it raised. (A queue with no policy is compared normally.)
     policy_unread: list[str] = field(default_factory=list)
     #: Resources whose identifier could not be built or was refused (REFUSED_CODES).
     refused: list[str] = field(default_factory=list)
