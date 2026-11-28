@@ -1358,7 +1358,10 @@ It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
 measures what the argv admits and refuses against a scripted model, and skips
-in both CIs for the same reason as the review's probe.
+in both CIs for the same reason as the review's probe, so no CI lane runs these
+flags against the real CLI. A flag the pinned CLI rejects would show up as the
+agent's analysis missing from the summary, not as a red build; run that file with
+`FAILURE_AGENT_CLAUDE_BIN` pointing at a pinned install before moving the pin.
 
 **A review is checked before it is posted.** `posting_refusals` withholds a review
 whose text contains a value of one of the job's credential variables, a credential

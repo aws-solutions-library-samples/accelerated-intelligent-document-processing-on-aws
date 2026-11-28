@@ -83,9 +83,10 @@ Defence in depth, therefore:
   is recorded at codebuild_deployment.py's `generate_deployment_summary`
   docstring, and this must not reintroduce it.
 
-Opt-in via IDP_FAILURE_AGENT=1 for now, so a slow or flaky agent cannot
-destabilise a pipeline that gates merges. With it off, the caller keeps today's
-single-shot behaviour, still improved by `build_evidence_brief` below.
+Enabled by IDP_FAILURE_AGENT=1, which the deployed pipeline sets
+(scripts/sdlc/cfn/codepipeline-s3.yml); set it to 0 to disable without a code
+change. With it off, or when the agent cannot finish, the caller keeps its
+single-shot summary, still improved by `build_evidence_brief` below.
 """
 
 from __future__ import annotations
@@ -112,7 +113,7 @@ from ux_runner import redact  # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 
-# Opt-in. Set IDP_FAILURE_AGENT=1 in the pipeline env to enable.
+# IDP_FAILURE_AGENT=1 enables it; the deployed pipeline sets it.
 AGENT_ENABLED = os.environ.get("IDP_FAILURE_AGENT", "0").lower() in ("1", "true")
 
 # Pinned so a surprise npm release cannot change CI behaviour mid-week, and kept
@@ -212,7 +213,7 @@ AGENT_WALL_CLOCK_SECONDS = int(os.environ.get("IDP_FAILURE_AGENT_TIMEOUT", "900"
 AGENT_ROLE_ARN = os.environ.get("IDP_FAILURE_AGENT_ROLE_ARN", "")
 
 WORKDIR = "/tmp/idp-failure-agent"  # nosec B108 - CodeBuild container, ephemeral
-AGENT_HOME = "/tmp/idp-failure-agent-home"  # nosec B108 - as above
+AGENT_HOME = "/tmp/idp-fa-cli-home"  # nosec B108 - as above
 
 # Read-only AWS verbs the agent may run unprompted. Deliberately narrow: these
 # are the services that actually hold IDP failure evidence.
@@ -800,7 +801,11 @@ def ensure_claude_code() -> str | None:
             f"⚠️  failure-agent: npm install exit {result.returncode}: {result.stderr[-500:]}"
         )
         return None
-    return shutil.which("claude")
+    installed = shutil.which("claude")
+    if installed and _cli_version(installed) != _pinned_version():
+        print("⚠️  failure-agent: the installed CLI is not the pinned version")
+        return None
+    return installed
 
 
 def run_failure_agent(

@@ -507,6 +507,12 @@ def test_the_cli_pin_is_the_ai_reviews():
         (Path(__file__).resolve().parents[3] / ".gitlab-ci.yml").read_text()
     )
     pinned = str(jobs["ai_mr_review"]["variables"]["CLAUDE_CODE_VERSION"])
+    workflow = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[3] / ".github/workflows/ai-pr-review.yml"
+        ).read_text()
+    )
+    assert str(workflow["env"]["CLAUDE_CODE_VERSION"]) == pinned
     assert fa.CLAUDE_CODE_NPM_SPEC == f"@anthropic-ai/claude-code@{pinned}"
 
 
@@ -545,7 +551,8 @@ def test_a_preinstalled_cli_at_another_version_is_replaced(monkeypatch):
     monkeypatch.setattr(
         fa.subprocess, "run", lambda argv, **k: installs.append(argv) or _Ok()
     )
-    fa.ensure_claude_code()
+    # The install is made, and what it left is still not the pin: refused.
+    assert fa.ensure_claude_code() is None
     assert installs and installs[0][-1] == fa.CLAUDE_CODE_NPM_SPEC
 
     installs.clear()

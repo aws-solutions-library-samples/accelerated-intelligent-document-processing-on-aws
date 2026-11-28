@@ -154,9 +154,10 @@ Resources:
           # Naming BuilderRole.Arn alone does not work: the pipeline does NOT run
           # as that role, so every assume fails. A failed assume skips the agent
           # and the job uses its single-shot summary, so the symptom of a broken
-          # trust policy is a missing agent analysis. Account-root trust alone grants nothing: the
-          # caller still needs its own sts:AssumeRole grant (added to STSAccess
-          # in codepipeline-s3.yml), so this is two-key, not open.
+          # trust policy is a missing agent analysis. Account-root trust alone
+          # grants nothing: the caller still needs its own sts:AssumeRole grant
+          # (added to STSAccess in codepipeline-s3.yml), so this is two-key,
+          # not open.
           - Effect: Allow
             Principal:
               AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
