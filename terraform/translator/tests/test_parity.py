@@ -473,9 +473,9 @@ def test_a_service_assigned_identifier_part_is_the_physical_id(parity):
 def test_an_identifier_that_cannot_be_built_or_read_is_listed_not_fatal(parity):
     """Cloud Control's ValidationException for an identifier it does not accept
     stopped the whole run at the first such resource. It is now listed as
-    refused, counted apart from a type Cloud Control cannot read at all, as is a
-    compound identifier with two parts the template does not give, which is not
-    sent at all."""
+    refused, which fails the comparison. A compound identifier with two parts
+    the template does not give is not sent at all, and is listed with the
+    unreadable types without failing it."""
     cfn = SchemaCfn(
         {
             "AWS::Cognito::UserPoolGroup": ["UserPoolId", "GroupName"],
@@ -516,7 +516,10 @@ def test_an_identifier_that_cannot_be_built_or_read_is_listed_not_fatal(parity):
         cc,
         cfn=cfn,
     )
-    assert report.refused == ["Table (AWS::Glue::Table)"]
+    # An identifier the template does not give is a listed limit, not a failure.
+    assert report.refused == []
+    assert report.unreadable == ["Table (AWS::Glue::Table, identifier not built)"]
+    assert report.ok
     assert cc.asked == []
 
 

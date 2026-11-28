@@ -28,14 +28,16 @@ property path), with its reason. An entry that explained nothing in the run is
 reported as stale.
 
 It exits 1 on any unexplained difference, on a resource present on one side
-only, on a refused identifier (below), and on a stale entry. Custom resources are not compared (they are not
-resources Cloud Control can read; their effects are). A type Cloud Control
+only, on a refused identifier (below), and on a stale entry. Custom resources
+are not compared (they are not resources Cloud Control can read; their effects
+are). A type Cloud Control
 cannot read is listed, not compared. A type whose Cloud Control identifier is
 compound (``UserPoolId|GroupName`` for a user pool group, where CloudFormation's
 physical id is the group name alone) is read with that identifier, built from
 the type's primary identifier and the resource's template properties; one it
-cannot be built for, or that Cloud Control refuses, is listed as refused, and
-fails the comparison, unlike a type Cloud Control cannot read at all.
+cannot be built for is listed with the unreadable types; one Cloud Control
+refuses is listed as refused and fails the comparison, since the tool built it
+wrong.
 A per-target policy (``AWS::SQS::QueuePolicy``, ``AWS::IAM::Policy``) has no
 single Terraform resource, so it is compared through its targets: the queue's
 ``Policy`` attribute and the role's inline ``Policies``. It counts as compared
@@ -98,7 +100,9 @@ POLICY_TARGET_PROPERTIES = {
 UNREADABLE_CODES = ("UnsupportedActionException", "TypeNotFoundException")
 #: Codes that mean "not with this identifier" (malformed, or naming nothing, as
 #: a built identifier whose guessed part is wrong does). The resource is listed
-#: as refused and the run goes on, but a refusal fails the comparison: the
+#: as refused and the run goes on, but a refusal fails the comparison. (An
+#: identifier the template does not give enough to build is not sent at all; it
+#: is listed with the unreadable types.) For a refusal the
 #: resource was neither compared nor shown to be a type Cloud Control cannot
 #: read, so passing would claim parity nothing measured. The baseline has no
 #: entry for a refusal on purpose: one is a defect in how this tool builds
@@ -143,7 +147,7 @@ class Report:
     #: Queues compared without their Policy attribute, because the SQS read of
     #: it raised. (A queue with no policy is compared normally.)
     policy_unread: list[str] = field(default_factory=list)
-    #: Resources whose identifier could not be built or was refused (REFUSED_CODES).
+    #: Resources whose built identifier Cloud Control refused (REFUSED_CODES).
     refused: list[str] = field(default_factory=list)
     stale: list[tuple[str, str]] = field(default_factory=list)
 
@@ -374,10 +378,10 @@ def _error_code(exc: Exception) -> str:
 
 def read_or_refused(cc: Any, cfn_type: str, ident: str | None) -> dict | str | None:
     """The resource's properties through Cloud Control; None when the type is
-    not one it can read; REFUSED when no identifier could be built or Cloud
-    Control refused the one it was given."""
+    not one it can read, or no identifier could be built for it; REFUSED when
+    Cloud Control refused the identifier it was given."""
     if not ident:
-        return REFUSED
+        return None
     try:
         resp = cc.get_resource(TypeName=cfn_type, Identifier=ident)
     except Exception as exc:  # noqa: BLE001 - unreadable types are listed
@@ -643,9 +647,19 @@ def compare(
                 (a.identity, "Type", f"{a.cfn_type} vs {b.cfn_type}")
             )
             continue
+        ids = (ident(ids_cfn, a), ident(ids_tf, b))
+        if not all(ids):
+            # The template does not give enough of the primary identifier (an
+            # AWS::Glue::Table names its table inside TableInput and its
+            # catalogue through a pseudo parameter): a limit of this tool,
+            # listed like a type Cloud Control cannot read.
+            report.unreadable.append(
+                f"{a.identity} ({a.cfn_type}, identifier not built)"
+            )
+            continue
         left, right = (
-            read_or_refused(cc, a.cfn_type, ident(ids_cfn, a)),
-            read_or_refused(cc, b.cfn_type, ident(ids_tf, b)),
+            read_or_refused(cc, a.cfn_type, ids[0]),
+            read_or_refused(cc, b.cfn_type, ids[1]),
         )
         if REFUSED in (left, right):
             report.refused.append(f"{a.identity} ({a.cfn_type})")
