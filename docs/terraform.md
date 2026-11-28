@@ -1109,11 +1109,14 @@ that adds a policy to a role, or reorders the role's list, updates the role's ot
 policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
 the upgrade from such a module moves each one, by name, to its new address.
 
-⚠️ Those moves follow the 0.6.16 module's names. A deployment still on 0.6.15 that
-upgrades straight past 0.6.16 can, as on the 0.6.15 to 0.6.16 upgrade, finish the
-apply without the state machine role's policy that lets it invoke the pipeline-hooks
-dispatcher. Run `terraform plan` after the apply; if it shows an
-`aws_iam_role_policy` to create, apply again.
+⚠️ Those moves follow the 0.6.16 module's names. A deployment on an older module
+(0.6.15, the first published) that upgrades straight past 0.6.16 is paired as if it
+were on 0.6.16, so wherever a role's policy order differs between the two it can, as
+on the 0.6.15 to 0.6.16 upgrade, finish the apply without one or more of that role's
+inline policies. Comparing the two modules, the state machine role's policy that
+lets it invoke the pipeline-hooks dispatcher is the one that differs. Run
+`terraform plan` after the apply; if it shows an `aws_iam_role_policy` to create,
+apply again.
 
 The plan check in `idp-cli deploy --terraform` is the backstop for anything these
 miss. If you deploy the module from your own configuration, read the plan for

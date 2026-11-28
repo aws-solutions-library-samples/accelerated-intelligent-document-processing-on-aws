@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -1108,6 +1109,11 @@ def test_the_positional_labels_are_moved_by_name_on_upgrade(schema, tmp_path):
     tr = translated(_role_template(SAM_AFTER), schema)
     current = tree_resources(tr)
     names = moved.module_policy_names(previous_module)
+    # Publishing passes the previous module as its zip; both read the same.
+    zipped = tmp_path / "prev.zip"
+    with zipfile.ZipFile(zipped, "w") as zf:
+        zf.write(previous_module / "main.tf", "main.tf")
+    assert moved.module_policy_names(zipped) == names
     result = moved.plan_moves(previous, current, {}, names)
     assert result.errors == []
     assert set(result.moves) == {
@@ -1161,6 +1167,21 @@ def test_two_policy_names_with_one_label_are_refused(schema):
         translated(t, schema)
 
 
+def test_one_label_from_two_roles_is_refused(schema):
+    t = {
+        "Resources": {
+            "Foo": _role_template([_policy("FooBarPolicy", "a:A")])["Resources"][
+                "SmRole"
+            ],
+            "FooBar": _role_template([_policy("FooBarPolicy", "b:B")])["Resources"][
+                "SmRole"
+            ],
+        }
+    }
+    with pytest.raises(translate.TranslationError, match="foo_bar_policy"):
+        tree_resources(translated(t, schema))
+
+
 def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
     """The previous release's module and manifest rewritten to the positional
     labels, with every role's list rotated by one so no policy keeps its index;
@@ -1177,8 +1198,7 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
         if policies:
             role_label = e["address"].rsplit(".", 1)[1]
             prefix = e["address"].rsplit("aws_iam_role.", 1)[0]
-            # The directory-read grant had its own label before format 3 too.
-            ordered = sorted(a for a in policies if not a.endswith("_tf_directory"))
+            ordered = sorted(policies)
             ordered = ordered[1:] + ordered[:1]
             for i, address in enumerate(ordered):
                 relabel[address] = f"{prefix}aws_iam_role_policy.{role_label}_{i}"
@@ -1198,6 +1218,12 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
         f.write_text(text)
     prev_path = tmp_path / "previous.json"
     prev_path.write_text(json.dumps(previous))
+    # As publishing passes it: the module's zip, nested modules included.
+    prev_zip = tmp_path / "prev.zip"
+    with zipfile.ZipFile(prev_zip, "w") as zf:
+        for f in sorted(prev_module.rglob("*.tf")):
+            zf.write(f, f.relative_to(prev_module).as_posix())
+    assert moved.module_policy_names(prev_zip) == moved.module_policy_names(prev_module)
     out = tmp_path / "m"
     args = [
         str(REPO / "template.yaml"),
@@ -1211,7 +1237,7 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
         "--previous-manifest",
         str(prev_path),
         "--previous-module",
-        str(prev_module),
+        str(prev_zip),
     ]
     assert main(args) == 0
     moves = dict(

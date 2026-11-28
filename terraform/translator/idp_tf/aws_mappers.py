@@ -248,7 +248,10 @@ def inline_policy_label(role_label: str, role_logical_id: str, policy_name: Any)
     policies in place, as CloudFormation does.
 
     A literal name drops the role's logical id where SAM prefixed it and is
-    snake-cased; a name that is an intrinsic is keyed by a hash of it.
+    snake-cased; a name that is an intrinsic is keyed by a hash of the
+    expression, not of the value it resolves to, so rewriting such a name into
+    an equivalent expression moves the policy to a new address (no shipped
+    template names an inline policy with an intrinsic).
     """
     if isinstance(policy_name, str):
         stem = policy_name

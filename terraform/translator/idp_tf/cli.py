@@ -196,8 +196,13 @@ MANIFEST_FORMAT_VERSION = 3
 
 def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[dict]:
     """One manifest entry per CloudFormation resource in the tree: its identity
-    (nested-stack path, logical id, type) and every address it became."""
+    (nested-stack path, logical id, type) and every address it became.
+
+    Two roles of one module whose policies derive the same label are refused:
+    the manifest would keep one of the two names, and the next release would
+    pair the policy by the wrong one."""
     out = []
+    policy_owner: dict[str, str] = {}
     for lid, plan in tr.plans.items():
         text = tr.emitted.get(lid, "")
         addresses = []
@@ -218,6 +223,13 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
             # The name each inline policy has, so the next release pairs the
             # policies by name (moved.plan_moves).
             policies = moved.inline_policy_names(text, prefix)
+            for address in policies:
+                if address in policy_owner:
+                    raise TranslationError(
+                        f"{policy_owner[address]} and {lid} both have an inline "
+                        f"policy that becomes {address}; rename one"
+                    )
+                policy_owner[address] = lid
             if policies:
                 entry["inlinePolicies"] = dict(sorted(policies.items()))
         out.append(entry)

@@ -311,7 +311,8 @@ def previous_release_manifest(
     s3, bucket: str, prefix: str, variant: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """The ``idp-terraform.json`` of the module the bucket's latest pointer names
-    (see :func:`previous_release_module`)."""
+    (see :func:`previous_release_module`). Publishing uses the module itself;
+    this stays for callers that need only the manifest."""
     data = previous_release_module(s3, bucket, prefix, variant)
     return None if data is None else manifest_from_zip(data)
 
@@ -339,7 +340,7 @@ def previous_release_module(
         ) from e
     module_url, sha = resolve_pointer(json.loads(body))
     data = load_module_zip(module_url, sha, lambda region: s3)
-    manifest_from_zip(data)
+    manifest_from_zip(data)  # raises if the zip carries no manifest
     return data
 
 
