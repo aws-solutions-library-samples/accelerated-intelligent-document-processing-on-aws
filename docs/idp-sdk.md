@@ -2625,7 +2625,9 @@ Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — th
 - `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names`. Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+
+The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")
