@@ -339,7 +339,7 @@ DocSplit packets, Nova 2 Lite, on v0.6.13 (2026-10-31), v0.6.14 (2026-11-10) and
 with the data in `benchmarks/results/v0.6.16/clsvariants/`. Over the 20 packets, all scored by
 every variant on v0.6.16, the `combined` packet-granularity variants reproduced 0.557–0.736 of
 section boundaries against 0.501 for the page-granularity default, at 27–54% of its
-classification cost per page, and page-level `split_then_classify` led on all three accuracy
+classification cost per page, and page-level `split_then_classify` beat the default on all three accuracy
 columns at the default's cost per page, with a confidence that barely separates right from
 wrong; the image-bearing packet variants no longer fail long packets
 ([#1676](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1676)).

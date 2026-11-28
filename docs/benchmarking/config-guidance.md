@@ -174,10 +174,12 @@ Headline results at v0.6.16:
    **a far more conservative scorer, not a more accurate one**: about **631 of 119,969**
    confidence leaves below 0.9 against the default's **6 of 119,951**, for **$147.51 against
    $77.08**, with cell accuracy 0.9997–0.9998 over 83,790 cells in all three arms (§5.3, §5.4).
-8. **On the classification-variant corpus, page-level `split_then_classify` led every accuracy
-   column on this run.** Over 20 DocSplit packets it scored page class accuracy **0.869**,
-   boundary accuracy **0.711** and label accuracy **0.979**, against the shipped default's
-   0.839, 0.501 and 0.936, at the same classification cost per page — but its confidence
+8. **On the classification-variant corpus, page-level `split_then_classify` beat the shipped
+   default on every accuracy column on this run.** Over 20 DocSplit packets it scored page class
+   accuracy **0.869**, boundary accuracy **0.711** and label accuracy **0.979**, against the
+   default's 0.839, 0.501 and 0.936, at the same classification cost per page; it had the best
+   label accuracy of the seven variants, was level with `packet-images` on class accuracy
+   (0.870) and second to `packet-both` on boundaries (0.736) — but its confidence
    barely separates right from wrong (0.015). Packet-level variants place boundaries at
    **0.557–0.736** at 27–74% of the default's cost per page. One run per packet, so read this
    as direction rather than ranking (§5.6).
@@ -1710,7 +1712,7 @@ stay closed. The comparison below is therefore over all 20 packets.
 | `packet-text` | 0 | 0.704 | 0.557 | 0.870 | 0.062 | $0.00035 | $0.0052 |
 | `packet-images` | 0 | **0.870** | 0.590 | 0.898 | 0.037 | **$0.00026** | **$0.0039** |
 | `split-then-classify-packet` | 0 | 0.773 | 0.675 | 0.926 | 0.036 | $0.00072 | $0.0106 |
-| `split-then-classify-page` | 0 | **0.869** | **0.711** | **0.979** | 0.015 | $0.00097 | $0.0144 |
+| `split-then-classify-page` | 0 | **0.869** | 0.711 | **0.979** | 0.015 | $0.00097 | $0.0144 |
 
 (accuracy columns: means of the per-packet figures over the 20 packets, the same reading the
 v0.6.14 edition used over its 19. Calibration separation is `mean(conf | right) − mean(conf |
@@ -1719,12 +1721,15 @@ metering read — all 20 on every variant)
 
 **What this measures, with n = 20.**
 
-1. **Page-level `split_then_classify` led every accuracy column on this run, at the default's
-   price.** It reproduced 0.711 of true section boundaries against the default's 0.501, gave
+1. **Page-level `split_then_classify` beat the default on every accuracy column on this run, at
+   the default's price.** It had the best label accuracy of the seven variants, was level with
+   `packet-images` on class accuracy (0.869 against 0.870, a fiftieth of a packet apart) and
+   second to `packet-both` on boundaries (0.711 against 0.736). It reproduced 0.711 of true section boundaries against the default's 0.501, gave
    the right class to 0.979 of the sections it bounded against 0.936, and to 0.869 of pages
    against 0.839, for the same classification spend per page. On v0.6.14 the same variant had
-   the third-best boundary accuracy (0.684, behind `packet-both` and `split-then-classify-packet`) but trailed the default on class accuracy (0.782
-   against 0.815) and tied it on labels (0.921 against 0.926). On the **19 packets both editions
+   the third-best boundary accuracy (0.684, behind `packet-both` and
+   `split-then-classify-packet`) but trailed the default on class accuracy (0.782 against
+   0.815) and tied it on labels (0.921 against 0.926). On the **19 packets both editions
    scored on every variant** its class accuracy moved 0.782 → 0.862 and its label accuracy
    0.921 → 0.978, while its boundary accuracy moved only 0.684 → 0.696. One packet moves a
    19-packet mean by up to 0.053, so its boundary lead over the default is consistent across
@@ -1749,15 +1754,15 @@ metering read — all 20 on every variant)
    on the default model (the v0.6.7 study measured about 3%), so this is a saving on a small
    line.
 5. **Page-level `split_then_classify` reports a confidence that barely separates right from
-   wrong.** Its calibration separation is **0.015** (v0.6.14: 0.006), against 0.037–0.075 for
+   wrong.** Its calibration separation is **0.015** (v0.6.14: 0.007), against 0.037–0.075 for
    every `combined` variant; the packet-level `split_then_classify` variant reads 0.036 here
    (v0.6.14: 0.013). A score that is nearly the same for right and wrong pages gives a review
    queue little to act on. Every figure here is small next to the 0.207 the v0.6.7 study
    measured for Haiku 4.5.
 
 **Guidance, and its limits.** On this corpus packet granularity is the cheaper call and the
-better boundary detector under `combined`, and page-level `split_then_classify` was the most
-accurate variant on all three columns at the default's price, though with a confidence that
+better boundary detector under `combined`, and page-level `split_then_classify` beat the default on all three
+accuracy columns at the default's price, with the best label accuracy of the seven variants, though with a confidence that
 barely separates right from wrong. **Keep the shipped `page-both` default for now**: the leader
 changed between the two editions that scored all seven variants on the same packets, and a
 change of default needs more than one run per packet on one model. Treat every number in this
