@@ -860,6 +860,7 @@ def test_a_queue_policy_nothing_compared_is_still_one_sided(parity):
     )
     assert report.only_cfn == ["DocumentQueuePolicy"]
     assert report.unreadable == ["DocumentQueue (AWS::SQS::Queue Policy)"]
+    assert report.compared == 1  # the role; the queue is counted once, above
 
 
 def test_each_policy_is_decided_by_its_own_targets(parity):

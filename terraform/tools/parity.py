@@ -654,7 +654,10 @@ def compare(
                     queue_policy(sqs, b.physical_id),
                 )
             except Exception:  # noqa: BLE001 - listed, the rest still compared
+                # Listed once, as unreadable: a queue compared without its
+                # policy would also be counted as compared.
                 report.unreadable.append(f"{a.identity} (AWS::SQS::Queue Policy)")
+                continue
             else:
                 policy_read.add((a.stack, a.logical_id))
                 for side, policy in zip((left, right), policies):
