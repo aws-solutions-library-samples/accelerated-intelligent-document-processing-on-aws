@@ -132,13 +132,15 @@ Headline results at v0.6.16:
    $0.536**, means of five repeats each. The exceptions are Textract LAYOUT, which produces no Markdown tables for the
    tool to parse and where advanced mode is still **1.9×** simple's cost, and
    `integrated` confidence on the agentic path (§2, §3, §4).
-2. **Claude Opus 5.5 is the cheapest arm at ceiling cell accuracy on the extraction grid.** It
-   completed 133 of 133 runs at **cell accuracy 1.0000 over 83,718 `cells_compared`** and
-   recall 0.9973 for **$87.51**, against Claude Opus 5's 1.0000 / 1.0000 over the full 83,790
-   for $107.68 — **19% less**, a ratio both flat rates support. Opus 5.5's one short run is a
-   Bedrock-LLM OCR run on the 100-row `longdesc_100` that split into two sections, one of which
-   had its extraction reply withheld by Bedrock's content filter, leaving 64 of 100 rows. GPT-6 Astra's $141.45 is a lower
-   bound, so Opus 5.5 is **at least 38% less** than Astra (§5.1, §5.5).
+2. **Claude Opus 5.5 is the cheapest arm at ceiling cell accuracy on an essentially full
+   denominator.** It completed 133 of 133 runs at **cell accuracy 1.0000 over 83,718
+   `cells_compared`** and recall 0.9973 for **$87.51**, against Claude Opus 5's 1.0000 / 1.0000
+   over the full 83,790 for $107.68 — **19% less**, a ratio both flat rates support. (Claude
+   Sonnet 5.5 is also at cell accuracy 1.0000, but only over the 72,930 cells of the rows it
+   returned, finding 4.) Opus 5.5's one short run is a Bedrock-LLM OCR run on the 100-row
+   `longdesc_100` that split into two sections, one of which had its extraction reply withheld
+   by Bedrock's content filter, leaving 64 of 100 rows. GPT-6 Astra's $141.45 is a lower bound,
+   so Opus 5.5 is **at least 38% less** than Astra (§5.1, §5.5).
 3. **The shipped default still truncates the 17-page document in simple mode, and still reports
    success.** Sonnet 5's grid recall is **0.9531 over 73,820 cells**, and all of the shortfall
    is one document: on the 800-row `large_narrow` in simple mode it returned all 800 rows on
@@ -1714,7 +1716,8 @@ stay closed. The comparison below is therefore over all 20 packets.
 | `split-then-classify-packet` | 0 | 0.773 | 0.675 | 0.926 | 0.036 | $0.00072 | $0.0106 |
 | `split-then-classify-page` | 0 | **0.869** | 0.711 | **0.979** | 0.015 | $0.00097 | $0.0144 |
 
-(accuracy columns: means of the per-packet figures over the 20 packets, the same reading the
+(`packet-images` scored 297 of the 298 pages; every other variant scored all 298. Accuracy
+columns: means of the per-packet figures over the 20 packets, the same reading the
 v0.6.14 edition used over its 19. Calibration separation is `mean(conf | right) − mean(conf |
 wrong)` over all pages the variant scored, and the cost columns are over the documents whose
 metering read — all 20 on every variant)
@@ -1723,7 +1726,8 @@ metering read — all 20 on every variant)
 
 1. **Page-level `split_then_classify` beat the default on every accuracy column on this run, at
    the default's price.** It had the best label accuracy of the seven variants, was level with
-   `packet-images` on class accuracy (0.869 against 0.870, a fiftieth of a packet apart) and
+   `packet-images` on class accuracy (0.869 against 0.870, a fiftieth of a packet apart,
+   over 297 scored pages for `packet-images` and 298 for every other variant) and
    second to `packet-both` on boundaries (0.711 against 0.736). It reproduced 0.711 of true section boundaries against the default's 0.501, gave
    the right class to 0.979 of the sections it bounded against 0.936, and to 0.869 of pages
    against 0.839, for the same classification spend per page. On v0.6.14 the same variant had
