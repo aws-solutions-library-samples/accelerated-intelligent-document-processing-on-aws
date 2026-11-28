@@ -391,6 +391,7 @@ def test_the_option_forms_that_write_or_redirect_are_denied():
         "aws logs get-log-events --log-group-name g --endpoint-url=http://x",
         "aws sts get-caller-identity --debug",
         "git diff --no-index /etc/passwd /dev/null",
+        "git blame --contents /etc/passwd README.md",
         "aws logs filter-log-events --cli-input-json file:///etc/passwd",
     ]
     for command in refused:
