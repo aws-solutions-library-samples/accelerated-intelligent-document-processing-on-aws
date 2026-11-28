@@ -782,8 +782,7 @@ sharp boundaries, and they want different responses from a deployment:
 ⚠️ **So in regime 2 neither `status` nor `completeness_recall` tells you what is missing —
 `conf_coverage` and the `assessment_incomplete` issue do.** A reader who ranks by recall or
 by completion rate concludes simple mode is flawless at 1,600 rows, and on the extraction it
-is. What is missing is the confidence on between a quarter and three quarters of the rows at
-1,600.
+is. What is missing is the confidence on 22–77% of the rows at 1,600.
 
 > ⚠️ **No per-page input-token budget is published for the refused size.** A refused document
 > bills **no extraction tokens**, so there is no record of the request. What the suite does
@@ -1567,8 +1566,8 @@ cost, coverage and threshold behaviour.**
 
 **Guidance: keep Nova Lite.** The default is the cheapest at **$0.580 per document**, its
 coverage is full (two runs left one row of 800 unscored), and nothing measurable here
-distinguishes its confidence *quality* from the alternatives'. **Nova 2 Lite is worse on every
-measured column this edition**: +21% over the grid ($92.97 against $77.08), slower (264 s
+distinguishes its confidence *quality* from the alternatives'. **Nova 2 Lite is worse on the three
+columns the choice turns on this edition**, with cell accuracy level: +21% over the grid ($92.97 against $77.08), slower (264 s
 against 165 s), and it left **6–36% of the rows unscored on five simple-mode `large_narrow`
 runs** (`assessment_incomplete`), where the default left at most one. On v0.6.14 it was the
 faster arm, so its wall-clock is not stable enough to choose it on.
