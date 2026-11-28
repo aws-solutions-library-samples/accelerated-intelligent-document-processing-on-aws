@@ -93,6 +93,12 @@ import terraform_migration_test as tmt  # noqa: E402
 
 PhaseFailed = tmt.PhaseFailed
 
+#: The configuration that switches Review Routing off in a profile, the file the
+#: integration test and the GovCloud transform test upload
+#: (``codebuild_deployment.REVIEW_ROUTING_OFF_CONFIG``). It sets ``hitl.enabled``
+#: and nothing else, so no model id in it needs a regional swap.
+REVIEW_ROUTING_OFF_CONFIG = HERE / "config" / "review-routing-off.yaml"
+
 #: Where the module's resources sit in the root configuration ``idp-cli`` writes.
 #: Spelled here rather than imported: ``idp_sdk._core`` is off limits outside the
 #: SDK (ruff TID251), and this test reads the module's own files the way a customer
@@ -566,6 +572,35 @@ class Run(tmt.Run):
         text = (self.work / "logs" / log).read_text(errors="replace")
         return code, text
 
+    def switch_off_review_routing(self, log: str) -> None:
+        """Switch Review Routing off in the ``default`` profile, the one every
+        document this test uploads is processed under.
+
+        A deployment of 0.6.16 or later has Review Routing on, so a document with
+        a field under its confidence threshold waits in a review queue for a
+        reviewer and never reaches a final status, and the wait would run out
+        ``document_timeout`` and fail as if the deployment could not process it.
+        The upload changes that one setting and keeps the rest of the profile."""
+        code, _ = self.idp_cli(
+            "config-upload",
+            "--stack-name",
+            self.s.stack_name,
+            "--region",
+            self.s.region,
+            "--config-file",
+            str(REVIEW_ROUTING_OFF_CONFIG),
+            "--config-version",
+            tmt.SCOPED_CONFIG_VERSION,
+            log=log,
+            check=False,
+        )
+        if code != 0:
+            raise PhaseFailed(
+                f"could not switch Review Routing off in the "
+                f"{tmt.SCOPED_CONFIG_VERSION!r} profile: idp-cli config-upload "
+                f"exited {code}; see logs/{log}"
+            )
+
     # -- phases ----------------------------------------------------------------
 
     def phase_preflight(self) -> str:
@@ -701,7 +736,8 @@ class Run(tmt.Run):
             Permanent=True,
         )
 
-        # Documents, processed by the release being upgraded from.
+        # Documents, processed by the release being upgraded from, unattended.
+        self.switch_off_review_routing("review-routing-off.log")
         keys = []
         for rel in tmt.SAMPLE_DOCUMENTS:
             key = tmt.SEED_PREFIX + Path(rel).name
@@ -982,7 +1018,11 @@ class Run(tmt.Run):
                 "upgraded deployment"
             )
 
-        # And it still processes a document.
+        # And it still processes a document. Review Routing is switched off again
+        # first, after the check above, so the document measures processing even
+        # if the upgrade's config rewrite reset that one setting; whether the
+        # profile's own edits survived is what the marker check measures.
+        self.switch_off_review_routing("review-routing-off-after.log")
         key = f"upgrade-check/{self.ctx['runId']}-{Path(tmt.NEW_DOCUMENT).name}"
         started = datetime.now(timezone.utc)
         self.boto("s3").upload_file(

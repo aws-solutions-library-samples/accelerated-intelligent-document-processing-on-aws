@@ -337,6 +337,94 @@ def test_a_refused_upgrade_fails_the_phase_naming_the_addresses(tmp_path):
     assert run.ctx["upgradePlan"] == {"add": 1, "change": 2, "destroy": 3}
 
 
+# -- unattended processing ----------------------------------------------------
+
+
+def test_review_routing_is_switched_off_in_the_profile_documents_use(tmp_path):
+    """A 0.6.16+ deployment holds a low-confidence document for a reviewer, so
+    an unattended run uploads the shared review-off configuration to the
+    ``default`` profile, which is the one the seed documents name."""
+    run = _Recording(_settings(tmp_path))
+    run.switch_off_review_routing("review-routing-off.log")
+    (args,) = run.commands
+    assert args[0] == "config-upload"
+    assert args[args.index("--stack-name") + 1] == "tfup1"
+    assert args[args.index("--config-version") + 1] == tmt.SCOPED_CONFIG_VERSION
+    config = Path(args[args.index("--config-file") + 1])
+    assert config == REPO_ROOT / "scripts/sdlc/config/review-routing-off.yaml"
+    assert "enabled: false" in config.read_text()
+
+
+def test_a_failed_switch_off_fails_the_phase(tmp_path):
+    run = _Recording(_settings(tmp_path))
+    run.code = 1
+    with pytest.raises(tut.PhaseFailed, match="Review Routing"):
+        run.switch_off_review_routing("review-routing-off.log")
+
+
+class _Exists(Exception):
+    pass
+
+
+class _Cognito:
+    class exceptions:  # noqa: N801 - boto3's attribute name
+        UsernameExistsException = _Exists
+        UserNotFoundException = _Exists
+
+    def __getattr__(self, name):
+        return lambda **_kw: {}
+
+
+class _Uploads:
+    def __init__(self, order):
+        self.order = order
+
+    def upload_file(self, *args, **kwargs):
+        self.order.append("upload")
+        raise RuntimeError("stop after the first upload")
+
+
+def test_the_seed_switches_review_routing_off_before_its_first_upload(tmp_path):
+    order = []
+
+    class Seed(_Recording):
+        def idp_cli(self, *args, log, timeout=0, check=True):
+            order.append(args[0])
+            return 0, ""
+
+        def sign_in(self, *args):
+            return "token"
+
+        def api(self, *args):
+            return {}
+
+    run = Seed(_settings(tmp_path))
+    run.ctx["handles"] = {
+        "pool": "p",
+        "client": "c",
+        "api": "https://api",
+        "inputBucket": "in",
+        "trackingTable": "t",
+    }
+    run._boto_cache.update({"cognito-idp": _Cognito(), "s3": _Uploads(order)})
+    with pytest.raises(RuntimeError, match="first upload"):
+        run.phase_seed()
+    assert order == ["config-upload", "upload"]
+
+
+def test_the_post_upgrade_document_is_processed_unattended_too():
+    """The check after the upgrade switches it off again before its upload and
+    after the marker check, so a reset of that one setting cannot hide behind,
+    or be hidden by, the check that the profile's edits survived."""
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    marker = source.index('self.ctx["configMarker"]')
+    switch = source.index("self.switch_off_review_routing(")
+    upload = source.index("tmt.NEW_DOCUMENT), handles")
+    assert marker < switch < upload
+
+
 # -- the driver's control flow ----------------------------------------------
 
 
