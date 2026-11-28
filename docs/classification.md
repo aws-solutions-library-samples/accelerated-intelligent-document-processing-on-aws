@@ -1874,7 +1874,7 @@ Measure on your own corpus. The two calls are metered separately
 | Parallelism | Pages run concurrently | Windows run in sequence |
 | Large packets | No practical limit | Windowed; `window_pages: 0` is limited by context |
 | Packets of same-class sections | Separated two back-to-back statements correctly, but split a single statement with a reprinted header into one section per page ([measured below](#page-versus-packet-granularity-opposite-failure-modes)) | Kept the single statement whole, but merged the two back-to-back statements into one |
-| Section boundaries on real packets | 0.509 of true sections reproduced (the default: text and images, `combined`) | 0.600–0.710 under the `combined` strategy, at 29–59% of the default's classification cost per page; 19 packets, one run each, so a direction rather than a ranking ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)) |
+| Section boundaries on real packets | 0.501 of true sections reproduced (the default: text and images, `combined`) | 0.557–0.736 under the `combined` strategy, at 27–54% of the default's classification cost per page; 20 packets, one run each, so a direction rather than a ranking ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)) |
 
 ## Customizing Classification in Pipeline Mode
 

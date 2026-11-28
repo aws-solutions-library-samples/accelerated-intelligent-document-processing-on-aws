@@ -52,7 +52,7 @@ row in [Benchmarking](index.md#which-models-are-actually-measured).
 ⚠️ **Advanced-mode costs on this release are not comparable with earlier editions'.** The
 agentic table tool now parses the section's own OCR text instead of a copy the agent writes
 out (see the v0.6.16 `CHANGELOG.md`), and on the table-heavy synthetic documents the agent's
-extraction output fell from about 15,600 to about 900–960 tokens per 400-row run at the shipped
+extraction output fell from about 15,600 to about 960 tokens per 400-row run at the shipped
 default (§4). Advanced-mode cells cost roughly half what they did on v0.6.14 with identical
 configurations, simple-mode cells did not move, and several orderings between the two modes
 inverted. The table tool's change is the documented cause and the token counts are
@@ -181,7 +181,7 @@ Headline results at v0.6.16:
    accuracy **0.869**, boundary accuracy **0.711** and label accuracy **0.979**, against the
    default's 0.839, 0.501 and 0.936, at the same classification cost per page; it had the best
    label accuracy of the seven variants, was level with `packet-images` on class accuracy
-   (0.870) and second to `packet-both` on boundaries (0.736) — but its confidence
+   (0.869 against 0.870) and second to `packet-both` on boundaries (0.711 against 0.736) — but its confidence
    barely separates right from wrong (0.015). Packet-level variants place boundaries at
    **0.557–0.736** at 27–74% of the default's cost per page. One run per packet, so read this
    as direction rather than ranking (§5.6).
@@ -347,8 +347,8 @@ than that band between two cells of this table is not a measured effect.
    time-bounded confidence pass (#1488) stopping a row short, not a row loss.
 3. **`integrated` + simple costs the same as `separate`, because it *is* `separate`.**
    Recall 1.000 and cell accuracy 1.000 over 4,410 cells on all 7 documents, **0 of 6,664
-   confidence leaves below 0.9**, at $0.5546 against `separate`'s $0.5592 — inside the
-   identical-default band above — because a simple-mode section whose class declares a list
+   confidence leaves below 0.9**, at $0.5546 against `separate`'s $0.5592 — just below the
+   identical-default band above, so no dearer than the default on this draw — because a simple-mode section whose class declares a list
    is routed to the separate confidence pass automatically (#795). §2.1 has the
    repeated-measures confirmation. Choosing `integrated` in simple mode costs you nothing and
    changes nothing for list-bearing classes.
@@ -487,8 +487,8 @@ never 0.957. Without it the corpus mean is 0.7888 on v0.6.14 and 0.7883 on v0.6.
 cell is one draw, so this cannot be separated from that document's own variation, and which
 fields moved was not examined.
 
-OCR-Benchmark does not discriminate the same way — every cell lands between 0.995 and
-0.998, with `core-llm-simple-sep` the only one below 0.99 (0.968). These reference-corpus
+OCR-Benchmark does not discriminate the same way — every cell but one lands between
+0.995 and 0.998, and `core-llm-simple-sep` is the only one below 0.99 (0.968). These reference-corpus
 figures are scored by the product's own evaluation against labels rather than by a row
 identifier, so they were never affected by the identifier defect described in §2 finding 4.
 
@@ -919,7 +919,9 @@ Same document (`med_narrow`, 400 rows / 9 pages), 5 repeats per cell, 25 runs pe
 one suite at the shipped default and one at the control. In **both** suites all 25 runs
 returned `COMPLETED` at **recall 1.000**, **cell accuracy 1.000 over 800 `cells_compared`
 per run** and **one section**, so every figure below is a cost comparison between
-configurations that all did the job, with no completeness difference confounding it.
+configurations that all did the job, with no completeness difference confounding it. The
+one accuracy difference, a scalar field on the shipped default's simple cell, is in the
+findings.
 
 Extraction model **Sonnet 5**, the shipped default (`cost__extraction-model-sonnet5`):
 
@@ -961,7 +963,11 @@ complete, one section each):
   sees the warm figure; a one-off document sees the cold one.
 - **Simple mode is the predictable one at both models.** The control's simple cell is flat to
   the cent across five runs (CV 0.0%), and at Sonnet 5 the same cell is at CV 0.8%; three of
-  its five runs carry `assessment_incomplete` with 388 of 400 rows scored.
+  its five runs carry `assessment_incomplete` with 388 of 400 rows scored, and the same three
+  get one of the document's two scalar fields wrong (`scalar_accuracy` 0.5), while every row's
+  values are right. Every advanced cell, and every cell of the control suite, has both scalar
+  fields right on every run, so at the shipped default the simple cell is not quite level with
+  the advanced ones it is compared with on cost.
 - **Budget the maximum, not the mean.** The largest gap between a cell's mean and its own
   worst run is Sonnet 5's agentic + `integrated` cell, **$0.615 against a $0.386 mean, 59%
   above it**; among `separate` cells it is Sonnet 5's TABLES advanced cell, $0.334 against
