@@ -85,7 +85,7 @@ STACK_TYPE = "AWS::CloudFormation::Stack"
 #: counts as compared only when every target its template names was compared
 #: (with its policy read, for a queue); otherwise it is one-sided.
 PER_TARGET_POLICY_TYPES = {
-    "AWS::IAM::Policy": "the inline Policies Cloud Control reads with each role",
+    "AWS::IAM::Policy": "the inline Policies Cloud Control reads with each role, user or group",
     "AWS::SQS::QueuePolicy": "the Policy attribute read with each queue",
 }
 #: The template properties that list a per-target policy's targets.
@@ -100,7 +100,9 @@ UNREADABLE_CODES = ("UnsupportedActionException", "TypeNotFoundException")
 #: a built identifier whose guessed part is wrong does). The resource is listed
 #: as refused and the run goes on, but a refusal fails the comparison: the
 #: resource was neither compared nor shown to be a type Cloud Control cannot
-#: read, so passing would claim parity nothing measured.
+#: read, so passing would claim parity nothing measured. The baseline has no
+#: entry for a refusal on purpose: one is a defect in how this tool builds
+#: identifiers, to fix here rather than to record.
 REFUSED_CODES = (
     "ValidationException",
     "InvalidRequestException",
@@ -274,8 +276,9 @@ def _without_tool_tags(tags: Any) -> Any:
 
 
 def _is_empty_vpc_config(value: Any) -> bool:
-    """A ``VpcConfig`` with no subnets and no security groups is no VPC: one
-    tool reports it with empty lists, the other omits it."""
+    """A ``VpcConfig`` whose every value is empty or false (no subnets, no
+    security groups, IPv6 off) is no VPC: one tool reports it with empty
+    lists, the other omits it."""
     return isinstance(value, dict) and not any(value.values())
 
 
@@ -661,10 +664,10 @@ def compare(
                     queue_policy(sqs, b.physical_id),
                 )
             except Exception:  # noqa: BLE001 - listed, the rest still compared
-                # Listed once, as unreadable: a queue compared without its
-                # policy would also be counted as compared.
+                # The rest of the queue is still compared; the policy alone is
+                # listed as unreadable, and a queue policy on this queue is not
+                # counted as compared through it.
                 report.unreadable.append(f"{a.identity} (AWS::SQS::Queue Policy)")
-                continue
             else:
                 policy_read.add((a.stack, a.logical_id))
                 for side, policy in zip((left, right), policies):
