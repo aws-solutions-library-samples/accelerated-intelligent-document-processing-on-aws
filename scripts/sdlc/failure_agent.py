@@ -652,7 +652,8 @@ def child_env(
     """
     environ = os.environ if environ is None else environ
     env = {key: environ[key] for key in _PASSED_ENV_KEYS if environ.get(key)}
-    env.setdefault("PATH", os.defpath)
+    # Not os.defpath, whose leading empty entry means the current directory.
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     env.setdefault("AWS_REGION", env.get("AWS_DEFAULT_REGION", "us-east-1"))
     env.setdefault("AWS_DEFAULT_REGION", env["AWS_REGION"])
     env.update(
@@ -750,10 +751,37 @@ def redact_report(
     return _redactor(environ, extra)(text)
 
 
+def _pinned_version() -> str:
+    return CLAUDE_CODE_NPM_SPEC.rsplit("@", 1)[-1]
+
+
+def _cli_version(binary: str) -> str:
+    """The `x.y.z` a CLI reports, or "" when it cannot say."""
+    import re
+
+    try:
+        result = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+    found = re.search(r"\d+\.\d+\.\d+", result.stdout or "")
+    return found.group(0) if result.returncode == 0 and found else ""
+
+
 def ensure_claude_code() -> str | None:
-    """Install the pinned Claude Code CLI if absent; return its path or None."""
+    """Install the pinned Claude Code CLI unless it is on PATH; its path or None.
+
+    A `claude` already on PATH is used only when it reports the pinned version;
+    any other version is replaced by the pinned install, because the argv's
+    flags are measured on that version.
+    """
     existing = shutil.which("claude")
-    if existing:
+    if existing and _cli_version(existing) == _pinned_version():
         return existing
     print(f"📦 failure-agent: installing {CLAUDE_CODE_NPM_SPEC}...")
     try:

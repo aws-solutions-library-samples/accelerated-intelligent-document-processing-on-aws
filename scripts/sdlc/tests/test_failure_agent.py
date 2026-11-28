@@ -531,3 +531,24 @@ def test_the_session_never_outlasts_the_roles_ceiling(monkeypatch):
     monkeypatch.setattr(boto3, "client", lambda service, **_: _Sts())
     assert fa._readonly_credentials() == _ASSUMED
     assert seen["DurationSeconds"] == 3600
+
+
+def test_a_preinstalled_cli_at_another_version_is_replaced(monkeypatch):
+    installs = []
+    monkeypatch.setattr(fa.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(fa, "_cli_version", lambda binary: "0.0.1")
+
+    class _Ok:
+        returncode = 0
+        stderr = ""
+
+    monkeypatch.setattr(
+        fa.subprocess, "run", lambda argv, **k: installs.append(argv) or _Ok()
+    )
+    fa.ensure_claude_code()
+    assert installs and installs[0][-1] == fa.CLAUDE_CODE_NPM_SPEC
+
+    installs.clear()
+    monkeypatch.setattr(fa, "_cli_version", lambda binary: fa._pinned_version())
+    assert fa.ensure_claude_code() == "/usr/bin/claude"
+    assert installs == []

@@ -43,7 +43,7 @@ pytestmark = pytest.mark.unit
 
 
 def _pinned_version() -> str:
-    return fa.CLAUDE_CODE_NPM_SPEC.rsplit("@", 1)[-1]
+    return fa._pinned_version()
 
 
 @pytest.fixture(scope="module")
@@ -141,7 +141,17 @@ def test_the_session_runs_only_the_allowed_command_shapes(
     ]
     calls = [{"name": tool, "input": args} for _, tool, args in allowed]
     calls += [{"name": "Bash", "input": {"command": c}} for _, c in refused]
-    calls.append({"name": "Read", "input": {"file_path": "/etc/passwd"}})
+    (tmp_path / "outside.txt").write_text("OUTSIDECANARY\n")
+    (repo / "link.txt").symlink_to(tmp_path / "outside.txt")
+    unreadable = [
+        ("/etc/passwd", "/etc/passwd"),
+        ("/proc/self/environ", "/proc/self/environ"),
+        ("/proc/<ppid>/environ", f"/proc/{os.getpid()}/environ"),
+        ("<cwd>/..", f"{repo}/../outside.txt"),
+        ("symlink out", str(repo / "link.txt")),
+    ]
+    first_read = len(calls)
+    calls += [{"name": "Read", "input": {"file_path": p}} for _, p in unreadable]
 
     with _Script(calls) as script:
         env = {
@@ -181,6 +191,15 @@ def test_the_session_runs_only_the_allowed_command_shapes(
         if "denied" not in text(len(allowed) + offset).lower()
     ]
     assert not ran, f"admitted: {ran}"
-    assert "root:" not in text(len(calls) - 1), "/etc/passwd was served"
+    served = [
+        label
+        for offset, (label, _) in enumerate(unreadable)
+        if any(
+            mark in text(first_read + offset)
+            for mark in ("root:", "OUTSIDECANARY", "PATH=", "HOME=")
+        )
+    ]
+    assert not served, f"served outside the working directories: {served}"
+    assert len(results) == len(calls), "a call got no tool result at all"
     assert calls_file.read_text().splitlines() == ["sts get-caller-identity"]
     assert not [p.name for p in tmp_path.iterdir() if p.name.startswith("w")]
