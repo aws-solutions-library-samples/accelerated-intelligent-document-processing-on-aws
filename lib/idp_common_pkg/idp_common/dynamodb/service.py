@@ -208,19 +208,33 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     raw location pointed at the parsed text, so the assessment ran with no OCR
     confidence at all (GitHub #2258).
 
-    Returns only the keys that have a value, and ``RawTextUri`` only when it
-    differs from the location ``TextUri`` stores, so a page without them adds no
-    attributes and older items stay byte-identical.
+    Returns only the keys the reader cannot recover by itself. The ``Pages``
+    list is inline in the item and uncapped, and the item has DynamoDB's
+    409,600-byte ceiling (see the alert caps below), so a location is omitted
+    when it is the OCR step's own sibling of ``TextUri``
+    (``_sibling_ocr_output``), which ``get_document`` derives. That is every page
+    the standard OCR path writes, so those items stay byte-identical to what
+    older code wrote. What is stored is what the derivation cannot reach: a
+    location in another layout, such as BDA mode's raw ``result.json`` beside
+    ``parsedResult.json``, or a confidence location replaced after OCR.
+    ``RawTextUri`` is also omitted when it equals ``TextUri``.
 
     Shared by the live doc item writer (update_document) and the run-record
     writer (create_document_run), as ``serialize_page_classification_signals``
     is.
     """
     locations: Dict[str, Any] = {}
-    if page.text_confidence_uri:
-        locations["TextConfidenceUri"] = page.text_confidence_uri
     text_uri = page.parsed_text_uri or page.raw_text_uri
-    if page.raw_text_uri and page.raw_text_uri != text_uri:
+    page_id = page.page_id
+    if page.text_confidence_uri and page.text_confidence_uri != _sibling_ocr_output(
+        text_uri, page_id, "textConfidence.json"
+    ):
+        locations["TextConfidenceUri"] = page.text_confidence_uri
+    if (
+        page.raw_text_uri
+        and page.raw_text_uri != text_uri
+        and page.raw_text_uri != _sibling_ocr_output(text_uri, page_id, "rawText.json")
+    ):
         locations["RawTextUri"] = page.raw_text_uri
     return locations
 
@@ -746,7 +760,7 @@ class DocumentDynamoDBService:
                 }
                 # Where the page's OCR confidence and raw OCR response live, so
                 # a document rebuilt from this item for reprocessing still has
-                # them (#2258). Each is omitted when absent.
+                # them (#2258). Omitted when absent or derivable from TextUri.
                 page_data.update(serialize_page_ocr_locations(page))
                 # Optional classification signals — the confidence in Class, the
                 # model's reason for it, and the "start"/"continue" boundary

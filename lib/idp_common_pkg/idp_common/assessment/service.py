@@ -844,8 +844,17 @@ class AssessmentService:
             try:
                 from idp_common.ocr.service import OcrService
 
-                ocr_service = OcrService()
                 raw_ocr_data = s3.get_json_content(page.raw_text_uri)
+                if not isinstance(raw_ocr_data, dict) or "Blocks" not in raw_ocr_data:
+                    # Not a Textract-shaped response (BDA mode's raw output is
+                    # its own page JSON), so there is nothing to regenerate
+                    # from; a header-only table would read as data supplied.
+                    logger.warning(
+                        f"Raw OCR output for page {page.page_id} has no Blocks; "
+                        "no text confidence data can be generated from it"
+                    )
+                    return ""
+                ocr_service = OcrService()
                 text_confidence_data = ocr_service._generate_text_confidence_data(
                     raw_ocr_data
                 )

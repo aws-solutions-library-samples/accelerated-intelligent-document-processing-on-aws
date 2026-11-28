@@ -152,6 +152,29 @@ class TestTheWarning:
         sent = mock_batched.call_args.kwargs["ocr_text_confidence"]
         assert "99.1" in sent
 
+    def test_raw_output_with_no_textract_blocks_counts_as_unavailable(
+        self, _metric, mock_get_json, _text, _image, _write, mock_batched
+    ):
+        # The confidence file is unreadable, and the raw output is readable but
+        # is not a Textract response, so the fallback has nothing to build a
+        # table from; a header-only table must not read as data supplied.
+        service = AssessmentService(region="us-west-2", config=_config(_WITH_OCR))
+        reader = _json_reader([])
+
+        def read(uri):
+            if uri.endswith("rawText.json"):
+                return {"pages": [{"markdown": "INV-1"}]}
+            return reader(uri)
+
+        mock_get_json.side_effect = read
+        mock_batched.return_value = dict(_BATCHED)
+
+        result = service.process_document_section(_document(("1",)), "1")
+
+        (issue,) = _issues(result)
+        assert issue.details == {"page_ids": ["1"]}
+        assert mock_batched.call_args.kwargs["ocr_text_confidence"] == ""
+
     def test_every_page_supplying_it_records_nothing(
         self, _metric, mock_get_json, _text, _image, _write, mock_batched
     ):

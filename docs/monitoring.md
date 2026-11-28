@@ -490,7 +490,11 @@ it, and the section is reported as unscored like the other nothing-to-assess
 cases. A section missing only *some* of its pages still gets confidence scores,
 because partial evidence is not no evidence, and carries a warning-severity
 `assessment_pages_missing` issue naming the absent pages; that case publishes no
-metric, since the section is not coming back without confidence. Either way the
+metric, since the section is not coming back without confidence. A section whose confidence prompt asks for OCR confidence
+(`{OCR_TEXT_CONFIDENCE}`) while some of its pages supplied none carries a
+warning-severity `assessment_ocr_confidence_unavailable` issue naming those pages,
+and publishes no metric for the same reason: the section has scores, computed
+without one of their inputs. Either way the
 cause is upstream — check the Classification step's section boundaries and the OCR
 step's page list.
 

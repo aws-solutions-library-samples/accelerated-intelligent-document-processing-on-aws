@@ -125,14 +125,36 @@ def _put_legacy_row(pages, key=KEY):
 
 
 class TestTheWriterAndReaderRoundTrip:
-    def test_the_confidence_and_raw_locations_are_stored(self, service):
+    def test_locations_the_reader_cannot_derive_are_stored(self, service):
+        # BDA mode's layout: raw result.json beside parsedResult.json, and a
+        # confidence location replaced after OCR.
+        page = Page(
+            page_id="1",
+            raw_text_uri=_uri("1", "result.json"),
+            parsed_text_uri=_uri("1", "parsedResult.json"),
+            text_confidence_uri="s3://edits/doc/1/textConfidence.json",
+        )
+        _store(service, _document([page]))
+
+        stored = _raw_pages()["1"]
+        rebuilt = service.get_document(KEY).pages["1"]
+
+        assert stored["RawTextUri"] == _uri("1", "result.json")
+        assert stored["TextConfidenceUri"] == "s3://edits/doc/1/textConfidence.json"
+        assert rebuilt.raw_text_uri == page.raw_text_uri
+        assert rebuilt.text_confidence_uri == page.text_confidence_uri
+        assert rebuilt.parsed_text_uri == page.parsed_text_uri
+
+    def test_the_ocr_layout_is_not_stored_twice(self, service):
+        # The reader derives both from TextUri, so the item does not grow: Pages
+        # is inline and uncapped, under DynamoDB's item-size ceiling.
         _store(service, _document([_ocr_page("1")]))
 
         page = _raw_pages()["1"]
 
         assert page["TextUri"] == _uri("1", "result.json")
-        assert page["TextConfidenceUri"] == _uri("1", "textConfidence.json")
-        assert page["RawTextUri"] == _uri("1", "rawText.json")
+        assert "TextConfidenceUri" not in page
+        assert "RawTextUri" not in page
 
     def test_a_rebuilt_page_has_the_locations_the_ocr_step_gave_it(self, service):
         original = _ocr_page("1")
@@ -167,15 +189,27 @@ class TestTheWriterAndReaderRoundTrip:
         assert "RawTextUri" not in _raw_pages()["1"]
 
     def test_a_run_record_snapshots_them_too(self, service):
-        document = _document([_ocr_page("1")])
+        document = _document(
+            [
+                Page(
+                    page_id="1",
+                    raw_text_uri=_uri("1", "result.json"),
+                    parsed_text_uri=_uri("1", "parsedResult.json"),
+                    text_confidence_uri="s3://edits/doc/1/textConfidence.json",
+                ),
+                _ocr_page("2"),
+            ]
+        )
         service.create_document_run(
             document, run_id="r1", manifest_uri="s3://m", file_count=1
         )
 
-        (page,) = service.get_document_run(KEY, "r1")["Pages"]
+        stored, derivable = service.get_document_run(KEY, "r1")["Pages"]
 
-        assert page["TextConfidenceUri"] == _uri("1", "textConfidence.json")
-        assert page["RawTextUri"] == _uri("1", "rawText.json")
+        assert stored["TextConfidenceUri"] == "s3://edits/doc/1/textConfidence.json"
+        assert stored["RawTextUri"] == _uri("1", "result.json")
+        assert "TextConfidenceUri" not in derivable
+        assert "RawTextUri" not in derivable
 
 
 class TestARowWrittenBeforeTheFix:
@@ -245,7 +279,11 @@ class _Queue:
 
 
 class TestReprocessFromAssessment:
-    """The path the defect was seen on: Reprocess, Start at Assessment."""
+    """The path the defect was seen on: Reprocess, Start at Assessment.
+
+    For OCR-layout pages the row stores neither location and the reader derives
+    both, so the first test also covers a row written before the fix.
+    """
 
     def _reprocess(self, service, monkeypatch):
         monkeypatch.setattr(
@@ -279,18 +317,17 @@ class TestReprocessFromAssessment:
             )
             assert pages[page_id]["raw_text_uri"] == _uri(page_id, "rawText.json")
 
-    def test_a_document_processed_before_the_fix_reprocesses_with_it_too(
+    def test_a_confidence_location_replaced_after_ocr_reaches_it_too(
         self, service, monkeypatch
     ):
-        _store(service, _document([_ocr_page("1")]))
-        # Strip what the fixed writer added, leaving the row older code wrote.
-        item = _table().get_item(Key={"PK": f"doc#{KEY}", "SK": "none"})["Item"]
-        for page in item["Pages"]:
-            page.pop("TextConfidenceUri")
-            page.pop("RawTextUri")
-        _table().put_item(Item=item)
+        # The location the reader cannot derive, so the stored attribute is
+        # what carries it (process_changes_resolver sets one from
+        # newConfidenceUri).
+        page = _ocr_page("1")
+        page.text_confidence_uri = "s3://edits/doc/1/textConfidence.json"
+        _store(service, _document([page]))
 
         pages = self._reprocess(service, monkeypatch)
 
-        assert pages["1"]["text_confidence_uri"] == _uri("1", "textConfidence.json")
+        assert pages["1"]["text_confidence_uri"] == page.text_confidence_uri
         assert pages["1"]["raw_text_uri"] == _uri("1", "rawText.json")
