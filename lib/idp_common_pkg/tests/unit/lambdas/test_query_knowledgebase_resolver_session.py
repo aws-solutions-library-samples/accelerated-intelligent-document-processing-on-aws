@@ -168,3 +168,22 @@ def test_a_record_that_names_no_owner_starts_a_new_session(resolver):
     out = json.loads(module.handler(_event("sub-a", "ownerless"), None))
     assert _sent_session(client) is None
     assert out["sessionId"] == "bedrock-session-1"
+
+
+def test_a_dynamodb_error_refuses_a_session_and_withholds_a_new_one(resolver):
+    """Both ClientError arms fail closed: no continued session, none handed back."""
+    from botocore.exceptions import ClientError
+
+    module, client, _table = resolver
+    error = ClientError({"Error": {"Code": "InternalServerError"}}, "GetItem")
+    broken = MagicMock()
+    broken.get_item.side_effect = error
+    broken.put_item.side_effect = error
+    module._dynamodb = MagicMock()
+    module._dynamodb.Table.return_value = broken
+    with pytest.raises(PermissionError, match="cannot be verified"):
+        module.handler(_event("sub-a", "bedrock-session-9"), None)
+    client.retrieve_and_generate.assert_not_called()
+    out = json.loads(module.handler(_event("sub-a"), None))
+    assert "sessionId" not in out
+    assert out["output"]["text"] == "An answer."
