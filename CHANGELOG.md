@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Changed
+
+- **Every route that runs the agent orchestrator now chooses its agents the same way.** The Agent Analysis page (through `submitAgentQuery`), `idp-cli chat` and the SDK's `client.chat` now apply the rule the Agent Companion Chat already applied: once the Analytics or Error Analyzer agent has returned a result, the Code Intelligence Agent and External MCP agents answer that they are not available instead of running. On the Agent Analysis page, selecting one of those agents is what opts in to it, so "Select All Agents" still works; to get both a code answer and an answer about your data, ask them as two queries. `idp-cli chat` and `client.chat` no longer include the Quick Start agent. `idp-cli chat` includes External MCP agents only with the new `--enable-external-mcp-agents` flag, as Code Intelligence already required `--enable-code-intelligence`; `client.chat.send_message` includes neither and takes no option for them, so a Python caller that relied on External MCP agents there uses `idp-cli chat --enable-external-mcp-agents` instead. The `Agents:` line `idp-cli chat` prints now lists the agents the session actually has. See [Opt-in agents and conversations that hold your data](docs/agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data).
+
 ### Fixed
 
 - **A Document Knowledge Base conversation continues only for the user who started it.** The stack records each knowledge base session against the user who asked its first question, and a follow-up question that names a session recorded for another user is refused before the knowledge base is queried. A session with no record, such as one started before upgrading, is not continued; the question starts a new conversation. The query resolver now logs the length of each question instead of its text. See [Follow-up Questions](docs/knowledge-base.md#follow-up-questions).
