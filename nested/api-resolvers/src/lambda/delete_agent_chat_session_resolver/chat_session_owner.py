@@ -17,7 +17,12 @@ to use an id owns it, and a second user can neither register it nor read it.
 The owner is the Cognito ``sub`` from claims a transport verified, which is the
 one identifier that is the same on every chat path and never changes.
 
-Two kinds of caller use it:
+The query resolver of the Document Knowledge Base records the owner of each Bedrock
+knowledge base session in the same table, under a ``knowledge-base#<id>`` key. No
+messages are stored under those ids, and the resolver neither registers an id it
+did not start nor accepts an earlier record for one.
+
+Two kinds of chat caller use it:
 
 * a path that **writes** a turn (sending a message) may register an id nobody owns
   yet, provided the id has no stored messages — an id with history and no owner is
