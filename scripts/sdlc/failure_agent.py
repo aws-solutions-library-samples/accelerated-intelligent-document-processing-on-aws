@@ -262,14 +262,16 @@ _SESSION_TOOLS = ("Read", "Grep", "Glob", "Bash")
 # wins over an allow rule. This does not contradict ai_mr_review.ALLOWED_TOOLS'
 # note that a Bash rule "cannot forbid an option": that is true of an allow
 # rule, which is a prefix; a deny rule with `*` inside it matches the option
-# anywhere in the command. Measured on the pinned CLI by
-# scripts/sdlc/tests/test_failure_agent_session_scope.py, where removing these
-# rules lets the `--output`, `--endpoint-url` and `file://` forms run:
+# anywhere in the command. scripts/sdlc/tests/test_failure_agent_session_scope.py
+# runs the refused forms against the pinned CLI with these rules in place; that
+# the `--output`, `--endpoint-url` and `file://` forms run without them was
+# measured by hand, not by that test:
 #   * `--output` / `--output=<path>` is a diff option `git log`, `git show` and
 #     `git diff` all accept, and it writes the output to that path;
 #   * `--endpoint-url` sends an `aws` request to a host other than the service's;
 #   * `--debug` prints the signed request, session token included;
 #   * `--no-index` makes `git diff` compare any two paths, not the repository;
+#   * `--contents <path>` makes `git blame` read that file instead of the blob;
 #   * `file://` / `fileb://` make `aws` read a parameter from a local file.
 _DISALLOWED_TOOLS = [
     "Edit",
@@ -283,6 +285,7 @@ _DISALLOWED_TOOLS = [
     "Bash(aws *--endpoint-url*)",
     "Bash(aws *--debug*)",
     "Bash(git *--no-index*)",
+    "Bash(git *--contents*)",
     "Bash(aws *file://*)",
     "Bash(aws *fileb://*)",
 ]
@@ -798,6 +801,7 @@ def _cli_version(binary: str) -> str:
     """The `x.y.z` a CLI reports, or "" when it cannot say."""
     import re
 
+    os.makedirs(AGENT_HOME, exist_ok=True)
     try:
         result = subprocess.run(  # nosec B603 - fixed argv, no shell
             [binary, "--version"],
