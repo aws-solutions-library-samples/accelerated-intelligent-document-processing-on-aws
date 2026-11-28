@@ -362,6 +362,36 @@ def test_a_failed_switch_off_fails_the_phase(tmp_path):
         run.switch_off_review_routing("review-routing-off.log")
 
 
+def test_a_failed_switch_off_after_the_upgrade_keeps_the_other_findings(tmp_path):
+    """A failed config upload after the upgrade is one more finding: raising it
+    on its own would hide a data loss found earlier in the same phase."""
+
+    class Verify(_Recording):
+        def check_new_document(self, handles, findings):
+            raise AssertionError("no document is uploaded after a failed switch-off")
+
+    run = Verify(_settings(tmp_path))
+    run.code = 1
+    findings = ["bucket b: 3 objects missing, 0 changed"]
+    run.verify_processing({}, findings)
+    assert findings[0] == "bucket b: 3 objects missing, 0 changed"
+    assert "no document was processed after the upgrade" in findings[1]
+    assert run.ctx["newDocument"]["status"] == "NOT RUN"
+
+
+def test_the_document_is_checked_once_review_routing_is_off(tmp_path):
+    calls = []
+
+    class Verify(_Recording):
+        def check_new_document(self, handles, findings):
+            calls.append(("document", list(self.commands)))
+
+    run = Verify(_settings(tmp_path))
+    run.verify_processing({}, [])
+    assert [c[0] for c in calls] == ["document"]
+    assert calls[0][1][0][0] == "config-upload"
+
+
 class _Exists(Exception):
     pass
 
@@ -413,16 +443,15 @@ def test_the_seed_switches_review_routing_off_before_its_first_upload(tmp_path):
 
 
 def test_the_post_upgrade_document_is_processed_unattended_too():
-    """The check after the upgrade switches it off again before its upload and
-    after the marker check, so a reset of that one setting cannot hide behind,
+    """The check after the upgrade switches it off again after the marker check
+    and before the document, so a reset of that one setting cannot hide behind,
     or be hidden by, the check that the profile's edits survived."""
     import inspect
 
     source = inspect.getsource(tut.Run.phase_verify)
     marker = source.index('self.ctx["configMarker"]')
-    switch = source.index("self.switch_off_review_routing(")
-    upload = source.index("tmt.NEW_DOCUMENT), handles")
-    assert marker < switch < upload
+    processing = source.index("self.verify_processing(")
+    assert marker < processing
 
 
 # -- the driver's control flow ----------------------------------------------

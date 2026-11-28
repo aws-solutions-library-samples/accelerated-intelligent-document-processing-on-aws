@@ -5830,11 +5830,12 @@ def judge_terraform_parity(report):
     secret is one), so values stay out of the build log, the way the re-plan's
     planned values do.
     """
-    findings = [f"{who} {prop}" for who, prop, _ in report.differences]
+    # Refusals first: one is a defect in the tool, and the list is truncated.
+    findings = [f"{who} (identifier refused)" for who in report.refused]
+    findings += [f"{who} {prop}" for who, prop, _ in report.differences]
     findings += [f"{who} (only in CloudFormation)" for who in report.only_cfn]
     findings += [f"{who} (only in Terraform)" for who in report.only_tf]
     findings += [f"stale baseline entry {kind} {path}" for kind, path in report.stale]
-    findings += [f"{who} (identifier refused)" for who in report.refused]
     tally = (
         f"{len(report.differences)} unexplained difference(s), "
         f"{len(report.only_cfn)} resource(s) only in CloudFormation, "

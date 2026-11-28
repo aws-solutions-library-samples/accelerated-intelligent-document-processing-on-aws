@@ -601,6 +601,44 @@ class Run(tmt.Run):
                 f"exited {code}; see logs/{log}"
             )
 
+    def verify_processing(self, handles: Dict[str, Any], findings: List[str]) -> None:
+        """Switch Review Routing off, then check one new document. A failed
+        switch-off is one more finding rather than a raise, so it cannot hide
+        the findings phase_verify already holds, and the document check is
+        skipped rather than left to wait for a reviewer."""
+        try:
+            self.switch_off_review_routing("review-routing-off-after.log")
+        except PhaseFailed as e:
+            findings.append(f"no document was processed after the upgrade: {e}")
+            self.ctx["newDocument"] = {"key": None, "status": "NOT RUN", "runs": 0}
+            return
+        self.check_new_document(handles, findings)
+
+    def check_new_document(self, handles: Dict[str, Any], findings: List[str]) -> None:
+        """Upload one document to the upgraded deployment and add a finding unless
+        it completes through a state machine execution of its own."""
+        key = f"upgrade-check/{self.ctx['runId']}-{Path(tmt.NEW_DOCUMENT).name}"
+        started = datetime.now(timezone.utc)
+        self.boto("s3").upload_file(
+            str(REPO_ROOT / tmt.NEW_DOCUMENT), handles["inputBucket"], key
+        )
+        statuses = self.wait_documents(handles["trackingTable"], [key])
+        if statuses[key] != "COMPLETED":
+            findings.append(
+                f"the document uploaded after the upgrade ended {statuses[key]}"
+            )
+        time.sleep(30)
+        runs = self._executions_since(handles["stateMachine"], started, key)
+        if not runs:
+            findings.append(
+                "the upgraded deployment's state machine ran no execution for it"
+            )
+        self.ctx["newDocument"] = {
+            "key": key,
+            "status": statuses[key],
+            "runs": len(runs),
+        }
+
     # -- phases ----------------------------------------------------------------
 
     def phase_preflight(self) -> str:
@@ -1022,28 +1060,7 @@ class Run(tmt.Run):
         # first, after the check above, so the document measures processing even
         # if the upgrade's config rewrite reset that one setting; whether the
         # profile's own edits survived is what the marker check measures.
-        self.switch_off_review_routing("review-routing-off-after.log")
-        key = f"upgrade-check/{self.ctx['runId']}-{Path(tmt.NEW_DOCUMENT).name}"
-        started = datetime.now(timezone.utc)
-        self.boto("s3").upload_file(
-            str(REPO_ROOT / tmt.NEW_DOCUMENT), handles["inputBucket"], key
-        )
-        statuses = self.wait_documents(handles["trackingTable"], [key])
-        if statuses[key] != "COMPLETED":
-            findings.append(
-                f"the document uploaded after the upgrade ended {statuses[key]}"
-            )
-        time.sleep(30)
-        runs = self._executions_since(handles["stateMachine"], started, key)
-        if not runs:
-            findings.append(
-                "the upgraded deployment's state machine ran no execution for it"
-            )
-        self.ctx["newDocument"] = {
-            "key": key,
-            "status": statuses[key],
-            "runs": len(runs),
-        }
+        self.verify_processing(handles, findings)
 
         if findings:
             raise PhaseFailed("; ".join(findings))
@@ -1051,7 +1068,7 @@ class Run(tmt.Run):
         return (
             f"every bucket, table, pool and key kept its identity; data preserved "
             f"({added} objects added since); both users sign in with their old "
-            f"passwords; config edit kept; a new document reached {statuses[key]}"
+            f"passwords; config edit kept; a new document reached {self.ctx['newDocument']['status']}"
         )
 
     # -- teardown --------------------------------------------------------------
