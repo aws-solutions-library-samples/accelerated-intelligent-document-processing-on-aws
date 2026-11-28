@@ -303,6 +303,20 @@ names, so the translator reads them from the previous module itself
 (`--previous-module <zip or directory>`, which the publish path passes); without
 it, a positional address in the previous manifest fails the translation.
 
+A `moved` block is written in the module that holds both of its ends, as
+`modules/<name>/moved.tf` with module-relative addresses, and only a move
+between modules goes in the root `moved.tf`. A root block naming a resource
+inside a module called with `count` (the knowledge-base and feature-platform
+stacks) must spell the instance key, `module.<name>[0].…`; without it the block
+names an instance that does not exist and Terraform ignores it with no error,
+so the plan destroys and creates instead. A block inside the module applies to
+every instance, and the root ones that remain carry `[0]` for each
+`count`-called module. `tests/test_upgrade_safety.py` checks this against the
+published 0.6.16 module's inline policies
+(`tests/fixtures/0.6.16-inline-policies.json`, written by
+`scripts/inline_policy_fixture.py` from the published zip), and plans a
+`count`-called module's moves with Terraform.
+
 To rename a logical id or a nested stack of a resource that exists in released
 templates, add an entry to `renames.yaml` in the same pull request:
 
