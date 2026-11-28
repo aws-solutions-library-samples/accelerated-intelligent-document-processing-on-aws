@@ -187,6 +187,10 @@ class TestTheWriterAndReaderRoundTrip:
         )
 
         assert "RawTextUri" not in _raw_pages()["1"]
+        # TextUri has the OCR layout, so the reader derives the sibling rather
+        # than repeating TextUri: omission is not a lossless round trip here.
+        rebuilt = service.get_document(KEY).pages["1"]
+        assert rebuilt.raw_text_uri == _uri("1", "rawText.json")
 
     def test_a_run_record_snapshots_them_too(self, service):
         document = _document(

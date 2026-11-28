@@ -245,8 +245,9 @@ outright and reported as unscored instead.
 
 **`assessment_ocr_confidence_unavailable` on a section (warning).** The confidence
 prompt asks for OCR confidence (`{OCR_TEXT_CONFIDENCE}`), and for the pages named
-in the issue no `textConfidence.json` could be read or regenerated from the raw OCR
-output, so their values were scored without OCR confidence and the scores may be
+in the issue no `textConfidence.json` could be read (the Assessment function cannot
+regenerate it from the raw OCR output, because it does not install the OCR step's
+dependencies), so their values were scored without OCR confidence and the scores may be
 higher than the evidence supports. The extracted values are unchanged, and the
 issue does not by itself send the document to review, so check those values before
 relying on their confidence. Confirm the OCR step's `textConfidence.json` exists

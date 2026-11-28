@@ -1136,7 +1136,10 @@ The assessment service automatically uses pre-generated text confidence data whe
 
 ### Automatic Data Source Selection
 1. **Primary**: Uses pre-generated `textConfidence.json` files from OCR processing
-2. **Fallback**: Generates text confidence data on-demand from raw OCR for backward compatibility
+2. **Fallback**: Generates text confidence data on-demand from a Textract-shaped raw
+   OCR response. This needs the OCR service's dependencies (`pypdfium2`), which the
+   deployed Assessment function's `[assessment]` extra does not install, so there it
+   logs the failed import and the page has no OCR confidence
 
 When neither yields anything for a page that has OCR output, and the confidence
 prompt contains `{OCR_TEXT_CONFIDENCE}`, the section records a warning-severity

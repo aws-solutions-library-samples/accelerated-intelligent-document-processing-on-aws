@@ -217,7 +217,9 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     older code wrote. What is stored is what the derivation cannot reach: a
     location in another layout, such as BDA mode's raw ``result.json`` beside
     ``parsedResult.json``, or a confidence location replaced after OCR.
-    ``RawTextUri`` is also omitted when it equals ``TextUri``.
+    ``RawTextUri`` is also omitted when it equals ``TextUri``; for a ``TextUri``
+    in the OCR layout the reader then returns the derived ``rawText.json``, not
+    ``TextUri``, which is the OCR step's raw location.
 
     Shared by the live doc item writer (update_document) and the run-record
     writer (create_document_run), as ``serialize_page_classification_signals``

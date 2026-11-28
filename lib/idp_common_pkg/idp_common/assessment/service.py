@@ -839,11 +839,12 @@ class AssessmentService:
                     f"Failed to read text confidence data for page {page.page_id}: {str(e)}"
                 )
 
-        # Fallback: use raw OCR data if text confidence is not available (for backward compatibility)
+        # Fallback: regenerate it from the raw OCR response. This needs the OCR
+        # service's dependencies (pypdfium2), which the assessment function's
+        # [assessment] extra does not install, so in that function it fails at
+        # the import below and the page is reported as having no confidence.
         if page.raw_text_uri:
             try:
-                from idp_common.ocr.service import OcrService
-
                 raw_ocr_data = s3.get_json_content(page.raw_text_uri)
                 if not isinstance(raw_ocr_data, dict) or "Blocks" not in raw_ocr_data:
                     # Not a Textract-shaped response (BDA mode's raw output is
@@ -854,6 +855,8 @@ class AssessmentService:
                         "no text confidence data can be generated from it"
                     )
                     return ""
+                from idp_common.ocr.service import OcrService
+
                 ocr_service = OcrService()
                 text_confidence_data = ocr_service._generate_text_confidence_data(
                     raw_ocr_data
