@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Changed
+
+- **The configuration guidance is re-measured on v0.6.16.** Every section of [Configuration Guidance](docs/benchmarking/config-guidance.md) whose suite ran again now carries v0.6.16 figures, including the classification-variant benchmark. On table-heavy documents advanced extraction now costs about half what it did and is cheaper than simple extraction, Claude Opus 5.5 remains the cheapest model at full cell accuracy, and the advice to use advanced extraction for lists above about 400 rows is unchanged. Sections whose suites did not run keep their earlier figures and say so.
+
 ### Fixed
 
 - **Revoking or creating an MCP service credential on the MCP Configuration page no longer times out while the gateway is slow to update.** A revoke now returns as soon as the credential is refused, and takes it off the gateway and deletes its app client and secret straight afterwards. A create or rotation waits up to 8 seconds for the gateway. If the gateway takes longer, the credential is kept and its secret is still shown once, with a note that it is still activating, which the credentials table also shows. It starts working when the gateway update finishes, and a rotation with no overlap keeps the old credential working until then. The daily sweep finishes any of this work that is left. Before, the request could fail even though the change had been made, and a create could lose the new secret. See [Service credentials](docs/mcp-server.md#service-credentials).

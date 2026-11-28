@@ -1,0 +1,1803 @@
+{
+  "nova2lite-page-both": {
+    "run_id": "DocSplit-Poly-Seq-20261128-171708",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.8322,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.5667,
+    "label_accuracy": 0.9412,
+    "sections_boundary_matched": 51,
+    "sections_label_matched": 48,
+    "class_calibration_separation": 0.0394,
+    "mean_conf_correct": 0.9474,
+    "mean_conf_wrong": 0.908,
+    "n_conf_correct": 248,
+    "n_conf_wrong": 50,
+    "median_conf_correct": 0.95,
+    "median_conf_wrong": 0.9,
+    "pct_conf_below_0.9": 7.0,
+    "classification_cost": 0.28639,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.000961,
+    "classification_cost_per_document": 0.01432,
+    "classification_output_tokens_per_page": 218.2,
+    "classification_input_tokens_per_page": 841.2,
+    "classification_tokens": {
+      "inputTokens": 250677,
+      "outputTokens": 65025,
+      "cacheReadInputTokens": 549019
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 250677,
+        "outputTokens": 65025,
+        "cacheReadInputTokens": 549019,
+        "lambda_invocations": 20,
+        "bedrock_calls": 298,
+        "cost_unpriced_docs": 0,
+        "cost": 0.286394,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": 14.9
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.7,
+        "class_calibration_separation": 0.0262,
+        "class_mean_confidence": 0.935,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.5556,
+        "class_calibration_separation": 0.08,
+        "class_mean_confidence": 0.8944,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.7857,
+        "class_calibration_separation": 0.05,
+        "class_mean_confidence": 0.9393,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.625,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.625
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.875,
+        "class_calibration_separation": -0.0071,
+        "class_mean_confidence": 0.9437,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.9,
+        "class_calibration_separation": 0.0639,
+        "class_mean_confidence": 0.9325,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.6429,
+        "class_calibration_separation": -0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.075,
+        "class_mean_confidence": 0.9312,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 0.9091,
+        "class_calibration_separation": 0.05,
+        "class_mean_confidence": 0.9455,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9469,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.6316,
+        "class_calibration_separation": 0.0774,
+        "class_mean_confidence": 0.9132,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.6,
+        "class_calibration_separation": 0.0187,
+        "class_mean_confidence": 0.9425,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.7778,
+        "class_calibration_separation": 0.0429,
+        "class_mean_confidence": 0.9333,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 0.8947,
+        "class_calibration_separation": -0.025,
+        "class_mean_confidence": 0.9526,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.8,
+        "class_calibration_separation": 0.0125,
+        "class_mean_confidence": 0.9475,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      }
+    ]
+  },
+  "nova2lite-page-text": {
+    "run_id": "DocSplit-Poly-Seq-20261128-171951",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.7785,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.5667,
+    "label_accuracy": 0.8627,
+    "sections_boundary_matched": 51,
+    "sections_label_matched": 44,
+    "class_calibration_separation": 0.0751,
+    "mean_conf_correct": 0.9478,
+    "mean_conf_wrong": 0.8727,
+    "n_conf_correct": 232,
+    "n_conf_wrong": 66,
+    "median_conf_correct": 0.95,
+    "median_conf_wrong": 0.9,
+    "pct_conf_below_0.9": 10.7,
+    "classification_cost": 0.27554,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.000925,
+    "classification_cost_per_document": 0.013777,
+    "classification_output_tokens_per_page": 223.1,
+    "classification_input_tokens_per_page": 762.7,
+    "classification_tokens": {
+      "inputTokens": 227297,
+      "outputTokens": 66487,
+      "cacheReadInputTokens": 501445
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 227297,
+        "outputTokens": 66487,
+        "cacheReadInputTokens": 501445,
+        "lambda_invocations": 20,
+        "bedrock_calls": 296,
+        "cost_unpriced_docs": 0,
+        "cost": 0.275546,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": 14.8
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.7,
+        "class_calibration_separation": 0.0333,
+        "class_mean_confidence": 0.94,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.4444,
+        "class_calibration_separation": 0.015,
+        "class_mean_confidence": 0.9167,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.6429,
+        "class_calibration_separation": 0.02,
+        "class_mean_confidence": 0.9429,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.625,
+        "label_accuracy": 0.6,
+        "split_accuracy_without_order": 0.375
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.5,
+        "class_calibration_separation": 0.025,
+        "class_mean_confidence": 0.9375,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.5,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.7,
+        "class_calibration_separation": 0.0667,
+        "class_mean_confidence": 0.93,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.7143,
+        "class_calibration_separation": 0.0375,
+        "class_mean_confidence": 0.9393,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.6875,
+        "class_calibration_separation": 0.06,
+        "class_mean_confidence": 0.9312,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 0.5455,
+        "class_calibration_separation": 0.0617,
+        "class_mean_confidence": 0.9136,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 0.9375,
+        "class_calibration_separation": 0.05,
+        "class_mean_confidence": 0.9469,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.6842,
+        "class_calibration_separation": 0.0936,
+        "class_mean_confidence": 0.8974,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.65,
+        "class_calibration_separation": 0.0357,
+        "class_mean_confidence": 0.9375,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.95,
+        "class_mean_confidence": 0.9025,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.4444,
+        "class_calibration_separation": 0.05,
+        "class_mean_confidence": 0.9222,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 0.8947,
+        "class_calibration_separation": 0.5,
+        "class_mean_confidence": 0.8974,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.85,
+        "class_calibration_separation": 0.0333,
+        "class_mean_confidence": 0.945,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 0.9167,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8,
+        "split_accuracy_without_order": 0.8
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9472,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 0.8571,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.8571
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      }
+    ]
+  },
+  "nova2lite-packet-both": {
+    "run_id": "DocSplit-Poly-Seq-20261128-172234",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.7685,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.7,
+    "label_accuracy": 0.873,
+    "sections_boundary_matched": 63,
+    "sections_label_matched": 55,
+    "class_calibration_separation": 0.0622,
+    "mean_conf_correct": 0.9797,
+    "mean_conf_wrong": 0.9175,
+    "n_conf_correct": 229,
+    "n_conf_wrong": 69,
+    "median_conf_correct": 1.0,
+    "median_conf_wrong": 0.95,
+    "pct_conf_below_0.9": 5.4,
+    "classification_cost": 0.15335,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.000515,
+    "classification_cost_per_document": 0.007668,
+    "classification_output_tokens_per_page": 42.0,
+    "classification_input_tokens_per_page": 1003.9,
+    "classification_tokens": {
+      "inputTokens": 299171,
+      "outputTokens": 12507,
+      "cacheReadInputTokens": 37377
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 299171,
+        "outputTokens": 12507,
+        "cacheReadInputTokens": 37377,
+        "lambda_invocations": 20,
+        "bedrock_calls": 24,
+        "cost_unpriced_docs": 0,
+        "cost": 0.153352,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": 1.2
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.6667,
+        "class_calibration_separation": 0.02,
+        "class_mean_confidence": 0.9633,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.7143,
+        "class_calibration_separation": 0.3333,
+        "class_mean_confidence": 0.9048,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.875,
+        "class_calibration_separation": 0.08,
+        "class_mean_confidence": 0.97,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8,
+        "split_accuracy_without_order": 0.8
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.936,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.7,
+        "class_calibration_separation": 0.0057,
+        "class_mean_confidence": 0.974,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.2,
+        "label_accuracy": 0.0,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.9286,
+        "class_calibration_separation": -0.0231,
+        "class_mean_confidence": 0.9286,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9725,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.0,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9091,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.4211,
+        "class_calibration_separation": 0.0909,
+        "class_mean_confidence": 0.9474,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 0.8,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0258,
+        "class_mean_confidence": 0.9745,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.7778,
+        "class_calibration_separation": 0.0514,
+        "class_mean_confidence": 0.96,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 0.9474,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.3,
+        "class_calibration_separation": 0.069,
+        "class_mean_confidence": 0.885,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.0333,
+        "class_mean_confidence": 0.9417,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 0.5,
+        "split_accuracy_without_order": 0.2
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 0.7778,
+        "class_calibration_separation": 0.0043,
+        "class_mean_confidence": 0.9833,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.7143
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      }
+    ]
+  },
+  "nova2lite-packet-text": {
+    "run_id": "DocSplit-Poly-Seq-20261128-172516",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.6946,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.5778,
+    "label_accuracy": 0.8269,
+    "sections_boundary_matched": 52,
+    "sections_label_matched": 43,
+    "class_calibration_separation": 0.0619,
+    "mean_conf_correct": 0.9599,
+    "mean_conf_wrong": 0.898,
+    "n_conf_correct": 207,
+    "n_conf_wrong": 91,
+    "median_conf_correct": 0.95,
+    "median_conf_wrong": 0.95,
+    "pct_conf_below_0.9": 6.0,
+    "classification_cost": 0.10394,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.000349,
+    "classification_cost_per_document": 0.005197,
+    "classification_output_tokens_per_page": 39.2,
+    "classification_input_tokens_per_page": 733.0,
+    "classification_tokens": {
+      "inputTokens": 218437,
+      "outputTokens": 11681,
+      "cacheReadInputTokens": 26497
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 218437,
+        "outputTokens": 11681,
+        "cacheReadInputTokens": 26497,
+        "lambda_invocations": 20,
+        "bedrock_calls": 20,
+        "cost_unpriced_docs": 0,
+        "cost": 0.103936,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": 1.0
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.8,
+        "class_calibration_separation": 0.0132,
+        "class_mean_confidence": 0.9509,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 0.5,
+        "split_accuracy_without_order": 0.1667
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.4444,
+        "class_calibration_separation": 0.04,
+        "class_mean_confidence": 0.9278,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.5714,
+        "class_calibration_separation": 0.0721,
+        "class_mean_confidence": 0.9279,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.375,
+        "class_calibration_separation": 0.06,
+        "class_mean_confidence": 0.9325,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.4,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.946,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.65,
+        "class_calibration_separation": 0.0033,
+        "class_mean_confidence": 0.945,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.2,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.2
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.9286,
+        "class_calibration_separation": -0.0485,
+        "class_mean_confidence": 0.935,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9706,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9091,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 0.9375,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.4211,
+        "class_calibration_separation": -0.0038,
+        "class_mean_confidence": 0.9784,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 0.8,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0216,
+        "class_mean_confidence": 0.9705,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 0.9333,
+        "class_calibration_separation": 0.0257,
+        "class_mean_confidence": 0.974,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 0.6,
+        "class_calibration_separation": 0.0225,
+        "class_mean_confidence": 0.9635,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.7778,
+        "class_calibration_separation": 0.0964,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9826,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.3,
+        "class_calibration_separation": 0.2143,
+        "class_mean_confidence": 0.8,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 0.6667,
+        "class_calibration_separation": -0.0062,
+        "class_mean_confidence": 0.9458,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 0.7222,
+        "class_calibration_separation": 0.28,
+        "class_mean_confidence": 0.8722,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 0.8,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      }
+    ]
+  },
+  "nova2lite-packet-images": {
+    "run_id": "DocSplit-Poly-Seq-20261128-172648",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 297,
+    "class_accuracy": 0.8691,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.5778,
+    "label_accuracy": 0.8846,
+    "sections_boundary_matched": 52,
+    "sections_label_matched": 46,
+    "class_calibration_separation": 0.0371,
+    "mean_conf_correct": 0.9807,
+    "mean_conf_wrong": 0.9436,
+    "n_conf_correct": 259,
+    "n_conf_wrong": 38,
+    "median_conf_correct": 1.0,
+    "median_conf_wrong": 0.985,
+    "pct_conf_below_0.9": 3.0,
+    "classification_cost": 0.07758,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.00026,
+    "classification_cost_per_document": 0.003879,
+    "classification_output_tokens_per_page": 45.1,
+    "classification_input_tokens_per_page": 79.8,
+    "classification_tokens": {
+      "inputTokens": 23785,
+      "outputTokens": 13452,
+      "cacheReadInputTokens": 91641
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 23785,
+        "outputTokens": 13452,
+        "cacheReadInputTokens": 91641,
+        "lambda_invocations": 20,
+        "bedrock_calls": 25,
+        "cost_unpriced_docs": 0,
+        "cost": 0.077577,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": 1.25
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.8,
+        "class_calibration_separation": 0.0344,
+        "class_mean_confidence": 0.94,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.8889,
+        "class_calibration_separation": -0.0275,
+        "class_mean_confidence": 0.9556,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.9286,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": -0.005,
+        "class_mean_confidence": 0.9812,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.97,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.2,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.2
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.8571,
+        "class_calibration_separation": -0.0517,
+        "class_mean_confidence": 0.9207,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.9375,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.9091,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 0.9375,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.7895,
+        "class_calibration_separation": -0.0133,
+        "class_mean_confidence": 0.9895,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.4286,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.2857
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0284,
+        "class_mean_confidence": 0.977,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.974,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.6667,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 0.9474,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6667
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.0133,
+        "class_mean_confidence": 0.9533,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 0.3333,
+        "split_accuracy_without_order": 0.2
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 0.5556,
+        "class_calibration_separation": 0.1757,
+        "class_mean_confidence": 0.9159,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.4286
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 1.0,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      }
+    ]
+  },
+  "nova2lite-split-then-classify-packet": {
+    "run_id": "DocSplit-Poly-Seq-20261128-172933",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.7785,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.6444,
+    "label_accuracy": 0.931,
+    "sections_boundary_matched": 58,
+    "sections_label_matched": 54,
+    "class_calibration_separation": 0.0363,
+    "mean_conf_correct": 0.9431,
+    "mean_conf_wrong": 0.9068,
+    "n_conf_correct": 232,
+    "n_conf_wrong": 66,
+    "median_conf_correct": 0.95,
+    "median_conf_wrong": 0.95,
+    "pct_conf_below_0.9": 14.8,
+    "classification_cost": 0.21295,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.000715,
+    "classification_cost_per_document": 0.010647,
+    "classification_output_tokens_per_page": 62.1,
+    "classification_input_tokens_per_page": 1412.7,
+    "classification_tokens": {
+      "inputTokens": 420971,
+      "outputTokens": 18502,
+      "cacheReadInputTokens": 97970
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadInputTokens": 0,
+        "lambda_invocations": 20,
+        "bedrock_calls": null,
+        "cost_unpriced_docs": 0,
+        "cost": 0.033056,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": null
+      },
+      "SectionClassification": {
+        "inputTokens": 126411,
+        "outputTokens": 12696,
+        "cacheReadInputTokens": 84994,
+        "lambda_invocations": 0,
+        "bedrock_calls": 83,
+        "cost_unpriced_docs": 0,
+        "cost": 0.076038,
+        "lambda_invocations_per_document": 0.0,
+        "bedrock_calls_per_document": 4.15
+      },
+      "Splitting": {
+        "inputTokens": 294560,
+        "outputTokens": 5806,
+        "cacheReadInputTokens": 12976,
+        "lambda_invocations": 0,
+        "bedrock_calls": 23,
+        "cost_unpriced_docs": 0,
+        "cost": 0.103855,
+        "lambda_invocations_per_document": 0.0,
+        "bedrock_calls_per_document": 1.15
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.2222,
+        "class_calibration_separation": 0.0286,
+        "class_mean_confidence": 0.9278,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.9286,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.375,
+        "class_calibration_separation": 0.06,
+        "class_mean_confidence": 0.9125,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.7,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.8571,
+        "class_calibration_separation": -0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.1,
+        "class_mean_confidence": 0.925,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.5,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.9474,
+        "class_calibration_separation": -0.0056,
+        "class_mean_confidence": 0.9447,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.7143
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0526,
+        "class_mean_confidence": 0.9,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.5556,
+        "class_calibration_separation": 0.0875,
+        "class_mean_confidence": 0.9111,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.6667,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 0.3684,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8333,
+        "split_accuracy_without_order": 0.8333
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.2,
+        "class_calibration_separation": 0.0875,
+        "class_mean_confidence": 0.88,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 0.9167,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.4
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 0.9444,
+        "class_calibration_separation": 0.0647,
+        "class_mean_confidence": 0.9111,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.7143
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      }
+    ]
+  },
+  "nova2lite-split-then-classify-page": {
+    "run_id": "DocSplit-Poly-Seq-20261128-173216",
+    "n_docs": 20,
+    "unread": null,
+    "classification_cost_unread_docs": null,
+    "classification_cost_unpriced": null,
+    "pages_evaluated": 298,
+    "pages_scored": 298,
+    "class_accuracy": 0.896,
+    "sections_evaluated": 90,
+    "boundary_accuracy": 0.7444,
+    "label_accuracy": 0.9701,
+    "sections_boundary_matched": 67,
+    "sections_label_matched": 65,
+    "class_calibration_separation": 0.0145,
+    "mean_conf_correct": 0.95,
+    "mean_conf_wrong": 0.9355,
+    "n_conf_correct": 267,
+    "n_conf_wrong": 31,
+    "median_conf_correct": 0.95,
+    "median_conf_wrong": 0.95,
+    "pct_conf_below_0.9": 1.0,
+    "classification_cost": 0.28898,
+    "pages_processed": 298,
+    "documents_metered": 20,
+    "pages_metered": 298,
+    "classification_cost_per_page": 0.00097,
+    "classification_cost_per_document": 0.014449,
+    "classification_output_tokens_per_page": 165.4,
+    "classification_input_tokens_per_page": 1406.9,
+    "classification_tokens": {
+      "inputTokens": 419267,
+      "outputTokens": 49285,
+      "cacheReadInputTokens": 379041
+    },
+    "classification_by_context": {
+      "Classification": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadInputTokens": 0,
+        "lambda_invocations": 20,
+        "bedrock_calls": null,
+        "cost_unpriced_docs": 0,
+        "cost": 0.011564,
+        "lambda_invocations_per_document": 1.0,
+        "bedrock_calls_per_document": null
+      },
+      "SectionClassification": {
+        "inputTokens": 167308,
+        "outputTokens": 21728,
+        "cacheReadInputTokens": 147589,
+        "lambda_invocations": 0,
+        "bedrock_calls": 142,
+        "cost_unpriced_docs": 0,
+        "cost": 0.115583,
+        "lambda_invocations_per_document": 0.0,
+        "bedrock_calls_per_document": 7.1
+      },
+      "Splitting": {
+        "inputTokens": 251959,
+        "outputTokens": 27557,
+        "cacheReadInputTokens": 231452,
+        "lambda_invocations": 0,
+        "bedrock_calls": 298,
+        "cost_unpriced_docs": 0,
+        "cost": 0.161836,
+        "lambda_invocations_per_document": 0.0,
+        "bedrock_calls_per_document": 14.9
+      }
+    },
+    "per_doc": [
+      {
+        "doc": "packet_0001.pdf",
+        "class_accuracy": 0.9,
+        "class_calibration_separation": -0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0002.pdf",
+        "class_accuracy": 0.5556,
+        "class_calibration_separation": 0.025,
+        "class_mean_confidence": 0.9389,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.3333
+      },
+      {
+        "doc": "packet_0003.pdf",
+        "class_accuracy": 0.7857,
+        "class_calibration_separation": 0.05,
+        "class_mean_confidence": 0.9393,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.875,
+        "label_accuracy": 0.8571,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0004.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": -0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 8,
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0005.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0006.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.6
+      },
+      {
+        "doc": "packet_0007.pdf",
+        "class_accuracy": 0.7143,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 14,
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.8
+      },
+      {
+        "doc": "packet_0008.pdf",
+        "class_accuracy": 0.75,
+        "class_calibration_separation": 0.025,
+        "class_mean_confidence": 0.9437,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0009.pdf",
+        "class_accuracy": 0.6364,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 11,
+        "boundary_accuracy": 0.0,
+        "label_accuracy": null,
+        "split_accuracy_without_order": 0.0
+      },
+      {
+        "doc": "packet_0010.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 16,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0011.pdf",
+        "class_accuracy": 0.9474,
+        "class_calibration_separation": -0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5714
+      },
+      {
+        "doc": "packet_0012.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0013.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0014.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.75
+      },
+      {
+        "doc": "packet_0015.pdf",
+        "class_accuracy": 0.4444,
+        "class_calibration_separation": 0.02,
+        "class_mean_confidence": 0.9389,
+        "n_class_scored_pages": 9,
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.25
+      },
+      {
+        "doc": "packet_0016.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0017.pdf",
+        "class_accuracy": 0.95,
+        "class_calibration_separation": 0.0,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 20,
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 0.5
+      },
+      {
+        "doc": "packet_0018.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0019.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 18,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      },
+      {
+        "doc": "packet_0020.pdf",
+        "class_accuracy": 1.0,
+        "class_calibration_separation": null,
+        "class_mean_confidence": 0.95,
+        "n_class_scored_pages": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "split_accuracy_without_order": 1.0
+      }
+    ]
+  }
+}
