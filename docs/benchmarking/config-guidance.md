@@ -80,7 +80,7 @@ carried over from an earlier edition.
 | §5.4 confidence model | ✅ **all 3** | `nova_lite` (default), `nova_2_lite`, `sonnet5`, 133 runs each |
 | §5.6 classification granularity, modality and strategy | ✅ re-measured — third measurement | `clsvariants`: 7 variants × 20 DocSplit packets, Nova 2 Lite, `topk` class confidence. **n = 20 documents**, all 20 scored by every variant |
 | §6 standing hazards | ✅ re-measured | `intconf`, `advverify__extraction-model-sonnet5` — **both closed**, 6/6 each |
-| §7 knob A/Bs | ⚠️ **5 of the set** | `enforcement`, `enforcecost`, `forcing`, `boundaryab` and `boundary`, plus the restatement arms inside `core`, were re-measured — on bank statements only, so the `kv_form` rows are **not** refreshed. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**, so those subsections carry figures from earlier editions and say so in place |
+| §7 knob A/Bs | ⚠️ **5 of the set** | `enforcement`, `enforcecost`, `forcing`, `boundaryab` and `boundary`, plus the restatement arms inside `core`, were re-measured — on bank statements only, so the `kv_form` rows are **not** refreshed. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**: the `multiinstance` and `sizerab` subsections carry figures from earlier editions and say so in place, and `splitcost` and `advsplitcost` have no subsection on this page |
 
 ⚠️ **`typed_accuracy` is absent from every table in this edition, and that is a gap rather
 than a choice.** It is defined only for a document whose truth declares typed scalar
@@ -106,9 +106,9 @@ Appendix A lists the exact directory behind every section.
 > blocks cite are in git history (`git checkout <sha> -- benchmarks/results/v0.6.8/`).
 >
 > **How the measurement differs from the v0.6.14 edition.** The scorer did not change. Every
-> suite ran with an explicit `--repeats`, which raised three of them above their committed
-> defaults — `scaling` and `astracap` to 3 (v0.6.14: 1 and 2) — and set `intconf` and
-> `advverify` to 3 (v0.6.14: 4); the sections that use them say so in place. Every suite was
+> suite ran with an explicit `--repeats`, which raised two of them above their committed
+> defaults — `scaling` and `astracap` to 3 (v0.6.14: 1 and 2) — and lowered `intconf` and
+> `advverify` below theirs, to 3 (v0.6.14: 4); the sections that use them say so in place. Every suite was
 > validated against v0.6.15, the release the stack was created from.
 
 ## Abstract
@@ -2147,7 +2147,7 @@ sets this page compares against are under `benchmarks/results/v0.6.14/`, with th
 | §5.3 | `coresynth__classification-model-nova-2-lite/`, `…-haiku55/`, `…-sonnet5/` | `coresynth --set classification_model=<m>`, 133 runs each, default included as an explicit arm |
 | §5.4 | `coresynth__confidence-model-nova-lite/`, `…-nova-2-lite/`, `…-sonnet5/` | `coresynth --set confidence_model=<m>`, 133 runs each, default included as an explicit arm |
 | §5.6 | `clsvariants/` | `run_classification_bench.py --testset docsplit --models nova2lite --mode topk --variants <all seven>` (20 packets, the driver's default), 140 document runs |
-| §7 | `enforcement/`, `enforcecost/`, `forcing/`, `boundaryab/`, `boundary/`, and the `restate-on`/`restate-off` cells of `core/` | the knobs re-measured on v0.6.16. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**, so those subsections carry earlier editions' figures, say so in place, and have **no** v0.6.16 directory |
+| §7 | `enforcement/`, `enforcecost/`, `forcing/`, `boundaryab/`, `boundary/`, and the `restate-on`/`restate-off` cells of `core/` | the knobs re-measured on v0.6.16. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run** and have **no** v0.6.16 directory; the `multiinstance` and `sizerab` subsections carry earlier editions' figures and say so in place |
 | release A/B | `corefast/`, and `benchmarks/results/v0.6.15-rvprev/corefast/` | the two sides of [releases/v0.6.16.md](releases/v0.6.16.md); no section of this page cites them |
 
 - The restatement axis of §7 has a second, dedicated source: it was re-measured on its own grid

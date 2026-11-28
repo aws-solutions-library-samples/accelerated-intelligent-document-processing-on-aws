@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
-- **The configuration guidance is re-measured on v0.6.16.** Every section of [Configuration Guidance](docs/benchmarking/config-guidance.md) whose suite ran again now carries v0.6.16 figures, including the classification-variant benchmark. On table-heavy documents advanced extraction now costs about half what it did and is cheaper than simple extraction, Claude Opus 5.5 remains the cheapest model that is both complete and exact across essentially the whole grid, and the advice to use advanced extraction for lists above about 400 rows is unchanged. Sections whose suites did not run keep their earlier figures and say so.
+- **The configuration guidance is re-measured on v0.6.16.** Every section of [Configuration Guidance](docs/benchmarking/config-guidance.md) whose suite ran again now carries v0.6.16 figures, including the classification-variant benchmark. On table-heavy documents advanced extraction now costs about half what it did and is cheaper than simple extraction, Claude Opus 5.5 remains the cheapest model at ceiling cell accuracy on an essentially full denominator, and the advice to use advanced extraction for lists above about 400 rows is unchanged. Sections whose suites did not run keep their earlier figures and say so.
 
 ### Fixed
 

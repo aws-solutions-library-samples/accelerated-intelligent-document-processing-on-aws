@@ -27,7 +27,7 @@ summarization disabled
 > ([configuration guidance §5.6](../config-guidance.md#56-classification-granularity-modality-and-strategy))
 > ran the same 20 packets with Nova 2 Lite, `topk` and 3 candidates, and its `page-both`
 > variant is this page's configuration. On v0.6.16 it scored all 20 packets (298 pages) and
-> reads **page class accuracy 0.832** (v0.6.14 0.818, v0.6.13 0.839, here 0.846), **calibration
+> reads **page class accuracy 0.832** pooled over all scored pages (v0.6.14 0.818, v0.6.13 0.839, here 0.846; the guidance's §5.6 table gives 0.839 for the same run because it averages per packet), **calibration
 > separation +0.039** (v0.6.14 +0.034, v0.6.13 +0.033, here +0.044), mean confidence 0.947 on
 > correct pages and 0.908 on wrong ones (here 0.947 and 0.903), a median of **0.90** on wrong
 > pages (here 0.95), 7.0% of pages below 0.9 (here 8.4%) and $0.00096 of classification per
