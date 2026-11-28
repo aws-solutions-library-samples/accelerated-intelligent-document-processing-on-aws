@@ -1240,10 +1240,217 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
         str(prev_zip),
     ]
     assert main(args) == 0
-    moves = dict(
-        re.findall(r"from = (\S+)\n  to   = (\S+)", (out / "moved.tf").read_text())
-    )
+    # Each move is in the module holding both ends (moved.place_moves).
+    moves = {}
+    for f in out.rglob("moved.tf"):
+        prefix = "".join(
+            f"module.{n}." for n in _module_path(f.relative_to(out).as_posix()) or ()
+        )
+        for src, dst in _MOVED.findall(f.read_text()):
+            moves[prefix + src] = prefix + dst
     assert moves == {new: old for old, new in relabel.items()}
     report = _validate(out)
     errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
     assert report["valid"] and not errors, errors[:5]
+
+
+# --------------------------- C3: moves Terraform applies, in every module
+FIXTURE_0616 = Path(__file__).parent / "fixtures" / "0.6.16-inline-policies.json"
+_MODULE_CALL = re.compile(r'^module "(\w+)" \{\n(.*?)^\}', re.M | re.S)
+_MOVED = re.compile(r"from = (\S+)\n\s*to\s*= (\S+)")
+
+
+def _module_path(rel: str) -> tuple[str, ...] | None:
+    parts = rel.split("/")[:-1]
+    if len(parts) % 2 or any(p != "modules" for p in parts[::2]):
+        return None
+    return tuple(parts[1::2])
+
+
+def _counted_calls(root: Path) -> set[tuple[str, ...]]:
+    """The module paths a generated tree calls with ``count``."""
+    out = set()
+    for f in root.rglob("*.tf"):
+        path = _module_path(f.relative_to(root).as_posix())
+        if path is None:
+            continue
+        for name, body in _MODULE_CALL.findall(f.read_text()):
+            if re.search(r"^  count\s*=", body, re.M):
+                out.add((*path, name))
+    return out
+
+
+def _applied_target(
+    address: str,
+    root: Path,
+    old_counted: set[tuple[str, ...]],
+    new_counted: set[tuple[str, ...]],
+) -> str:
+    """Where Terraform puts the state object at ``address`` (manifest form, no
+    instance keys) after reading every ``moved.tf`` in ``root``.
+
+    A block in a module's own ``moved.tf`` applies to every instance of that
+    module; a block in the root applies only to the address it spells, instance
+    keys included, which is the distinction a plan check cannot make for you."""
+    path, local = moved._container(address)
+    own = root.joinpath(*[p for n in path for p in ("modules", n)]) / "moved.tf"
+    if own.is_file():
+        blocks = dict(_MOVED.findall(own.read_text()))
+        seen = set()
+        while local in blocks and local not in seen:
+            seen.add(local)
+            local = blocks[local]
+        if seen:
+            return "".join(f"module.{p}." for p in path) + local
+    root_moved = root / "moved.tf"
+    if root_moved.is_file():
+        blocks = dict(_MOVED.findall(root_moved.read_text()))
+        state = moved._keyed(address, old_counted)
+        if state in blocks:
+            return re.sub(r"\[0\]", "", blocks[state])
+    return address
+
+
+def test_no_upgrade_from_0616_destroys_a_policy_name_it_declares(tmp_path):
+    """The published 0.6.16 module's inline policies (every module, including
+    the ``count``-called knowledge-base and feature-platform stacks), upgraded
+    to the current template. Every previous policy whose role still declares
+    its name must reach, through the ``moved`` blocks as Terraform applies
+    them, the address declaring that name; otherwise the upgrade destroys the
+    name the new module creates. A live upgrade lost 11 policies in the two
+    ``count``-called modules this way, because their moves were written in the
+    root without an instance key and Terraform ignored them."""
+    fx = json.loads(FIXTURE_0616.read_text())
+    prev_module = tmp_path / "prev"
+    texts: dict[tuple[str, ...], list[str]] = {}
+    for address, p in fx["inlinePolicies"].items():
+        path, local = moved._container(address)
+        texts.setdefault(path, []).append(
+            f'resource "aws_iam_role_policy" "{local.split(".", 1)[1]}" {{\n'
+            f"  name = {p['name']}\n  role = {p['role']}\n}}\n"
+        )
+    for path, blocks in texts.items():
+        where = prev_module.joinpath(*[x for n in path for x in ("modules", n)])
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "main.tf").write_text("\n".join(blocks))
+    prev_manifest = tmp_path / "previous.json"
+    prev_manifest.write_text(json.dumps({"resources": fx["resources"]}))
+    out = tmp_path / "m"
+    args = [
+        str(REPO / "template.yaml"),
+        "--offline",
+        "--out",
+        str(out),
+        "--label-template",
+        str(REPO / "template.yaml"),
+        "--version",
+        "0.0.1",
+        "--previous-manifest",
+        str(prev_manifest),
+        "--previous-module",
+        str(prev_module),
+    ]
+    assert main(args) == 0
+    old_counted = {tuple(p) for p in fx["countedModules"]}
+    new_counted = _counted_calls(out)
+    assert old_counted and old_counted <= new_counted
+    current = moved.module_policy_names(out)
+    roles: dict[str, str] = {}
+    for f in out.rglob("*.tf"):
+        path = _module_path(f.relative_to(out).as_posix())
+        if path is None:
+            continue
+        prefix = "".join(f"module.{n}." for n in path)
+        for label, body in re.findall(
+            r'^resource "aws_iam_role_policy" "([\w-]+)" \{\n(.*?)^\}',
+            f.read_text(),
+            re.M | re.S,
+        ):
+            role = re.search(r"^  role\s*=\s*(.+?)\s*$", body, re.M)
+            if role:
+                roles[f"{prefix}aws_iam_role_policy.{label}"] = role.group(1)
+
+    def key(address: str, name: str, role: str) -> tuple:
+        return (moved._container(address)[0], role.replace("[0]", ""), name)
+
+    declared = {key(a, n, roles.get(a, "")) for a, n in current.items()}
+    lost, kept = [], 0
+    for address, p in fx["inlinePolicies"].items():
+        target = _applied_target(address, out, old_counted, new_counted)
+        if current.get(target) == p["name"]:
+            kept += 1
+        elif key(address, p["name"], p["role"]) in declared:
+            lost.append(f"{moved._keyed(address, old_counted)} {p['name']} -> {target}")
+    assert not lost, lost
+    assert kept, "nothing was paired, so the check above compared nothing"
+    # No root block names a resource inside a count-called module without its
+    # instance key: Terraform would ignore it without an error.
+    root_moved = out / "moved.tf"
+    if root_moved.is_file():
+        for src, dst in _MOVED.findall(root_moved.read_text()):
+            for end in (src, dst):
+                assert moved._keyed(re.sub(r"\[0\]", "", end), new_counted) == end
+
+
+def test_moves_are_applied_inside_a_count_called_module(tmp_path):
+    """``place_moves`` output, planned by Terraform: a move inside a module
+    called with ``count`` and a move from that module to the root both apply,
+    so the plan after them is empty."""
+    cached = _cached_terraform()
+    if cached is None:
+        pytest.skip(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    (tmp_path / "child").mkdir()
+    (tmp_path / "main.tf").write_text(
+        'module "child" {\n  source = "./child"\n  count  = 1\n}\n'
+    )
+    (tmp_path / "child" / "main.tf").write_text(
+        'resource "terraform_data" "p_0" {\n  input = "a"\n}\n'
+        'resource "terraform_data" "q" {\n  input = "b"\n}\n'
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    assert tf("apply", "-auto-approve").returncode == 0
+    (tmp_path / "child" / "main.tf").write_text(
+        'resource "terraform_data" "p_alpha" {\n  input = "a"\n}\n'
+    )
+    (tmp_path / "root.tf").write_text(
+        'resource "terraform_data" "q" {\n  input = "b"\n}\n'
+    )
+    placed = moved.place_moves(
+        [
+            (
+                "module.child.terraform_data.p_0",
+                "module.child.terraform_data.p_alpha",
+            ),
+            ("module.child.terraform_data.q", "terraform_data.q"),
+        ],
+        {("child",)},
+    )
+    assert set(placed) == {(), ("child",)}
+    (tmp_path / "moved.tf").write_text(moved.moved_tf(placed[()]))
+    (tmp_path / "child" / "moved.tf").write_text(moved.moved_tf(placed[("child",)]))
+    plan = tf("plan")
+    assert plan.returncode == 0, plan.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in plan.stdout, plan.stdout
+    assert (
+        "module.child[0].terraform_data.p_0 has moved to "
+        "module.child[0].terraform_data.p_alpha" in plan.stdout
+    )
+    assert "module.child[0].terraform_data.q has moved to terraform_data.q" in (
+        plan.stdout
+    )

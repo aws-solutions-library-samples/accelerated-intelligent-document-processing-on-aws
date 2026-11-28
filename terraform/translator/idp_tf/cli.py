@@ -243,6 +243,18 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
     return out
 
 
+def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
+    """The module paths the tree calls with ``count`` (a conditional stack)."""
+    out: set[tuple] = set()
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            child = (*path, plan.name)
+            if plan.condition:
+                out.add(child)
+            out |= counted_modules(tr.children[plan.name], child)
+    return out
+
+
 def render_tree(tr: Translator) -> None:
     """Render every nested module (the root is rendered by the caller)."""
     for child in tr.children.values():
@@ -444,14 +456,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if errors:
             raise TranslationError("\n".join(errors))
-        if moves:
-            files["moved.tf"] = moved.moved_tf(moves)
+        placed = moved.place_moves(moves, counted_modules(tr))
+        if placed.get(()):
+            files["moved.tf"] = moved.moved_tf(placed[()])
         if args.label_template:
             if not args.version:
                 ap.error("--label-template needs --version")
             desc = load_template(args.label_template)["Description"]
             files["label.tf"] = label_tf(desc, args.version, tr.label_parameters())
         write_module(tr, args.out, files, rendered=True)
+        for path, block in placed.items():
+            if path:
+                where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
+                (where / "moved.tf").write_text(format_hcl(moved.moved_tf(block)))
         # Read by idp-cli: how CloudFormation parameter names map to variables,
         # which resources a delete keeps (CloudFormation DeletionPolicy), which a
         # plan may not delete or replace, and, for the next release's
@@ -492,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     for w in tr.report.warnings + warnings + stale_declarations:
         print(f"warning: {w}")
     if moves:
-        print(f"{len(moves)} moved block(s) in moved.tf")
+        print(f"{len(moves)} moved block(s)")
     for e in edges:
         print(f"custom-output edge: {e.describe()}")
     return 0
