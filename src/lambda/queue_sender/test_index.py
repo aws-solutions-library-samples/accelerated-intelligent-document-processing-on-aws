@@ -4031,8 +4031,8 @@ class TestAVerdictForADocumentAbortedAtTheGate:
             ),
             patch.object(index.xray_recorder, "current_segment", return_value=None),
         ):
-            mock_doc_service.get_document.side_effect = (
-                lambda *_a, **_k: admitted_then_aborted()
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: (
+                admitted_then_aborted()
             )
             mock_doc_service.update_document_status.side_effect = (
                 ConditionalCheckFailed()
