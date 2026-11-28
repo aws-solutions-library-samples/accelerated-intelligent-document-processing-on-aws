@@ -5833,10 +5833,12 @@ def judge_terraform_parity(report):
     findings += [f"{who} (only in CloudFormation)" for who in report.only_cfn]
     findings += [f"{who} (only in Terraform)" for who in report.only_tf]
     findings += [f"stale baseline entry {kind} {path}" for kind, path in report.stale]
+    findings += [f"{who} (identifier refused)" for who in report.refused]
     tally = (
         f"{len(report.differences)} unexplained difference(s), "
         f"{len(report.only_cfn)} resource(s) only in CloudFormation, "
         f"{len(report.only_tf)} only in Terraform, "
+        f"{len(report.refused)} whose Cloud Control identifier was refused, "
         f"{len(report.stale)} stale baseline entr(y/ies)"
     )
     context = (
@@ -5844,7 +5846,6 @@ def judge_terraform_parity(report):
         f"{len(report.explained)} difference(s) explained by "
         "terraform/tools/parity_baseline.json, "
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
-        f"{len(report.refused)} whose identifier was not built or was refused, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
         "their targets"
     )

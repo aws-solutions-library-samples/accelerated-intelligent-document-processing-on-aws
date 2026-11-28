@@ -295,6 +295,7 @@ def _report(tool, **fields):
         ({"only_cfn": ["A"]}, "differs"),
         ({"only_tf": ["A"]}, "differs"),
         ({"stale": [("AWS::X::Y", ".P")]}, "differs"),
+        ({"refused": ["A (AWS::X::Y)"]}, "differs"),
     ],
 )
 def test_the_verdict_is_the_tools_own(cbd, tool, fields, status):
