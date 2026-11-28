@@ -51,12 +51,11 @@ KB_CLIENT = (
 )
 
 # Who each Bedrock knowledge-base session belongs to. Recorded in the registry the
-# chat paths share (ChatSessionOwnersTable, keyed sessionId), under a prefixed key:
-# this resolver reads and writes only rows under that prefix, so no chat session
-# row can open a knowledge base session.
+# chat paths share (ChatSessionOwnersTable, keyed sessionId), under a prefixed key
+# (_owner_key): this resolver reads and writes only rows under that prefix, so no
+# chat session row can open a knowledge base session.
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
 DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
-KB_SESSION_KEY_PREFIX = "knowledge-base#"
 
 _dynamodb = boto3.resource("dynamodb")
 
@@ -233,7 +232,12 @@ def _verified_sub(event):
 
 
 def _owner_key(session_id):
-    return f"{KB_SESSION_KEY_PREFIX}{session_id}"
+    # The key is the session id alone, under the knowledge-base# prefix, like every
+    # owner row in this table; _session_to_continue decides whose it is. The prefix
+    # is written in the f-string itself so scripts/tests/test_session_keyed_storage.py
+    # reads this site as a session-keyed key (it judges a key string by its literal
+    # text) and audits it.
+    return f"knowledge-base#{session_id}"
 
 
 def _expires_after():
