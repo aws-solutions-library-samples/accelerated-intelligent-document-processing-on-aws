@@ -261,7 +261,15 @@ def _session_to_continue(event, session_id):
     table = _dynamodb.Table(OWNERS_TABLE)
     key = _owner_key(session_id)
     try:
-        if claim_chat_session(
+        owner = recorded_owner(table, key)
+        if owner is None:
+            logger.info(
+                "Knowledge base session has no recorded owner; starting a new one"
+            )
+            return None
+        # The owner's own session: claim_chat_session checks the owner again in
+        # its conditional write and moves the record's expiry forward.
+        if owner == caller_sub and claim_chat_session(
             table,
             key,
             caller_sub,
@@ -271,19 +279,15 @@ def _session_to_continue(event, session_id):
             holds_earlier_record=lambda: False,
         ):
             return session_id
-        owner = recorded_owner(table, key)
     except ClientError as e:
         logger.error("Could not verify knowledge base session ownership: %s", e)
         raise SessionNotOwned(
             "Unauthorized: knowledge base session ownership cannot be verified"
         ) from e
-    if owner is not None:
-        logger.warning("Refusing a knowledge base session owned by another user")
-        raise SessionNotOwned(
-            "Unauthorized: this knowledge base session belongs to another user"
-        )
-    logger.info("Knowledge base session has no recorded owner; starting a new one")
-    return None
+    logger.warning("Refusing a knowledge base session owned by another user")
+    raise SessionNotOwned(
+        "Unauthorized: this knowledge base session belongs to another user"
+    )
 
 
 def _record_session(event, kb_response, continued):

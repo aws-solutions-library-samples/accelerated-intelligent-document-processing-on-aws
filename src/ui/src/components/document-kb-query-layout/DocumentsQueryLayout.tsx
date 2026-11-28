@@ -183,7 +183,7 @@ export const DocumentsQueryLayout = (): React.JSX.Element => {
     queryResponse
       .then((r) => {
         const kbResponse = JSON.parse((r as { data: Record<string, unknown> }).data.queryKnowledgeBase as string);
-        setKbSessionId(kbResponse.sessionId);
+        setKbSessionId(kbResponse.sessionId ?? '');
         replacePlaceholder(kbResponse.markdown);
       })
       .catch((err) => {
