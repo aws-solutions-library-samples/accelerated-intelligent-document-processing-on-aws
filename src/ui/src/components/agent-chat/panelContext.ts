@@ -42,9 +42,10 @@ export const MAX_CONTEXT_CLASS_NAME_CHARS = 64;
  * The document type names Discovery reported, as the class names a `<panel-context>` block
  * may carry: letters, digits, `-` and `_` only, the character set of a class id
  * (`idp_common.config.class_names`), at most {@link MAX_CONTEXT_CLASS_NAME_CHARS} long. Any
- * other character becomes a hyphen, and a name with nothing left is dropped. Discovery's
- * job record already holds names of this form; the panel applies the rule again because
- * the names come from the user's documents and the block goes to the Quick Start agent.
+ * other character becomes a hyphen, and a name with nothing left is dropped. A
+ * multi-document job record already holds names of this form; a single-document one can
+ * hold an id discovery left un-normalized. The panel applies the rule to both, because the
+ * names come from the user's documents and the block goes to the Quick Start agent.
  * Only the character and length rule is repeated here: the backend also removes URLs and
  * markup first, so a URL-shaped name arrives here already removed rather than hyphenated.
  * `test_discovered_text.py` checks the length bound matches the backend's.

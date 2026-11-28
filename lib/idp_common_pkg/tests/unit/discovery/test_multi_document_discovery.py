@@ -69,8 +69,8 @@ class TestSaveToConfigReportedNames:
 
         assert saved == ["BankStatement-Form"]
 
-    def test_classification_is_sanitized_when_the_schema_carries_no_id(self, discovery):
-        """Fallback path: whatever is reported must still be a valid class id."""
+    def test_a_schema_with_no_id_is_not_reported(self, discovery, caplog):
+        """The merge saves nothing for a schema with no id, so no name is reported."""
         with patch(
             "idp_common.discovery.classes_discovery.ClassesDiscovery"
         ) as mock_cd:
@@ -90,7 +90,8 @@ class TestSaveToConfigReportedNames:
                 input_prefix="p/",
             )
 
-        assert saved == ["Bank-Statement"]
+        assert saved == []
+        assert "no class was saved" in caplog.text
 
 
 def _embedded_corpus():

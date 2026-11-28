@@ -1083,8 +1083,9 @@ Notes:
 - The Web UI's Schema Builder enforces the same character set when you author or
   edit a class by hand.
 - **Multi-document discovery's type name** for each cluster (the `classification`
-  in the job's results) follows the same character rule, with two differences: it
-  is cut to 64 characters, and a name with nothing usable in it is reported as
+  in the job's results) follows the same character rule, with three differences:
+  URLs and markup are removed first rather than turned into hyphens, it is cut to
+  64 characters, and a name with nothing usable in it is reported as
   `Cluster_<n>`. It is a label for the results, the reflection report, Quick
   Start and the per-class file names `idp-cli discovery --output-dir` writes, not
   the saved class id, whose length is not bounded.

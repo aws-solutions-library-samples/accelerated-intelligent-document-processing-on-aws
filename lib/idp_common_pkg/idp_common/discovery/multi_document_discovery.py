@@ -386,15 +386,18 @@ class MultiDocumentDiscovery:
                 # Report the id that was actually written: the merge normalizes
                 # the schema's $id in place, and the model writes $id and
                 # dc.classification separately, so the two can differ
-                # ("BankStatement" vs "Bank-Statement"); preferring the label
-                # would name a class the config does not contain. The label (already
-                # a class name, see DiscoveredClass) is the fallback for a schema
-                # that carries no id, and in that case the merge saved nothing.
-                class_name = (
-                    dc.json_schema.get("$id")
-                    or dc.json_schema.get("x-aws-idp-document-type")
-                    or dc.classification
+                # ("BankStatement" vs "Bank-Statement"); the label would name a
+                # class the config does not contain. A schema with no id is not
+                # saved by the merge, so nothing is reported for it.
+                class_name = dc.json_schema.get("$id") or dc.json_schema.get(
+                    "x-aws-idp-document-type"
                 )
+                if not class_name:
+                    logger.warning(
+                        f"Cluster {dc.cluster_id} ('{dc.classification}') produced "
+                        "a schema with no $id, so no class was saved for it"
+                    )
+                    continue
                 saved_classes.append(class_name)
                 logger.info(f"Saved class '{class_name}' from cluster {dc.cluster_id}")
 
