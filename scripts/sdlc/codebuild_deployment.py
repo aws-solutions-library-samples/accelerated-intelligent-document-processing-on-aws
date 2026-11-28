@@ -5748,8 +5748,9 @@ def terraform_convergence_rows(convergence):
 # teardown before the run's verdict is written.
 #
 # What fails the run is the tool's own judgement (Report.ok): an unexplained
-# difference, a resource on one side only, or a stale baseline entry. A type
-# Cloud Control cannot read is listed and does not fail it. A twin that did not
+# difference, a resource on one side only, a resource whose Cloud Control
+# identifier was refused, or a stale baseline entry. A type Cloud Control cannot
+# read is listed and does not fail it. A twin that did not
 # deploy, or a comparison that could not run, fails the row as an error, which
 # the row's wording keeps apart from a difference.
 # ---------------------------------------------------------------------------
@@ -5846,6 +5847,7 @@ def judge_terraform_parity(report):
         f"{len(report.explained)} difference(s) explained by "
         "terraform/tools/parity_baseline.json, "
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
+        f"{len(report.policy_unread)} queue(s) compared without their policy, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
         "their targets"
     )

@@ -859,7 +859,8 @@ def test_a_queue_policy_nothing_compared_is_still_one_sided(parity):
         cfn=POLICY_CFN,
     )
     assert report.only_cfn == ["DocumentQueuePolicy"]
-    assert report.unreadable == ["DocumentQueue (AWS::SQS::Queue Policy)"]
+    assert report.policy_unread == ["DocumentQueue"]
+    assert report.unreadable == []
     # The queue's other properties are still compared.
     assert report.compared == 2
 

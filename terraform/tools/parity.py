@@ -140,6 +140,8 @@ class Report:
     #: Per-target policies, compared through their targets (PER_TARGET_POLICY_TYPES).
     through_target: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    #: Queues compared without their Policy attribute, which SQS did not return.
+    policy_unread: list[str] = field(default_factory=list)
     #: Resources whose identifier could not be built or was refused (REFUSED_CODES).
     refused: list[str] = field(default_factory=list)
     stale: list[tuple[str, str]] = field(default_factory=list)
@@ -664,10 +666,10 @@ def compare(
                     queue_policy(sqs, b.physical_id),
                 )
             except Exception:  # noqa: BLE001 - listed, the rest still compared
-                # The rest of the queue is still compared; the policy alone is
-                # listed as unreadable, and a queue policy on this queue is not
-                # counted as compared through it.
-                report.unreadable.append(f"{a.identity} (AWS::SQS::Queue Policy)")
+                # The rest of the queue is still compared; the policy is listed
+                # on its own, and a queue policy on this queue is not counted as
+                # compared through it.
+                report.policy_unread.append(a.identity)
             else:
                 policy_read.add((a.stack, a.logical_id))
                 for side, policy in zip((left, right), policies):
@@ -741,6 +743,10 @@ def main(argv: list[str] | None = None) -> int:
         ("only in Terraform", report.only_tf),
         ("compared through their targets", report.through_target),
         ("not readable through Cloud Control", report.unreadable),
+        (
+            "queues compared without their policy (SQS read failed)",
+            report.policy_unread,
+        ),
         ("identifier not built or refused by Cloud Control", report.refused),
         ("stale baseline entries", report.stale),
     ):
