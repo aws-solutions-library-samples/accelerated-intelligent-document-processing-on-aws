@@ -36,6 +36,7 @@ its `make` target and the skill that documents how to run it.
 | Seller-service live activation + payload probe | `python feature-platform/seller-entitlement-service/tests/dynamic_activation_test.py --endpoint … --product-id …` | `feature-platform/seller-entitlement-service/README.md` |
 | Seller-service test-stack teardown (incl. retained KMS key + table) | `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh --stack-name …-citest` | `feature-platform/seller-entitlement-service/README.md` |
 | Run security tests + curate a public-safe snapshot | `make security-results [STACK_NAME=… REGION=…]` (offline-only if no stack) | `.claude/skills/curate-security-results/SKILL.md` |
+| Cross-feature edge sweep (advisory: one model review of each edge of `scripts/tests/feature_edges.yaml` the last day's commits touched; no stack) | `make ai-edge-sweep-plan` (selection only, no model) · `make ai-edge-sweep` (`SCOPE=all` for every edge) | `.claude/skills/edge-sweep/SKILL.md` |
 
 The user-facing version of this map — every layer, including the ones that *do* run
 in CI — is [`docs/testing.md`](../../../docs/testing.md). This file stays the
@@ -141,7 +142,8 @@ the primary suite, a second nightly schedule runs it against a Terraform deploym
 and separate weekly schedules run the probes and the other regions, and the load
 probe against an existing stack), and the
 advisory `ux_review` stage runs only on a merge request that changes `src/ui/` or
-`CHANGELOG.md`. The advisory `ux_nightly` stage comes last, after `notify`, on the
+`CHANGELOG.md`. The advisory `ux_nightly` stage, which also holds the cross-feature
+edge sweep⁵, comes last, after `notify`, on the
 nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
@@ -153,6 +155,7 @@ nightly schedule or on request.
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, in parallel shards), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to the catalogue's dollar cap and deadline inside a 60-minute job |
+| **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 3-hour job |
 
 **The deployment-variant probes (ZAP DAST, WAF, API Gateway GLOBAL and PRIVATE
 hosting, Jobs API, tenant isolation) run on their own weekly scheduled pipeline**, not on the nightly,
@@ -1170,18 +1173,18 @@ GitHub's own Merge button runs no code from this tree.
 
 **Trigger matrix** — what runs, when:
 
-| Event | fast_checks (7 parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ |
-|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Push to any branch, **no MR** | ✅ | — | — | — | — | — | — |
-| Push to branch with a **Draft** MR → `develop` | ✅ | — | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — |
-| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — |
-| Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** |
-| **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto |
-| **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — |
-| **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — |
-| **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — |
-| **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — |
-| **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — |
+| Event | fast_checks (7 parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
+|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Push to any branch, **no MR** | ✅ | — | — | — | — | — | — | — |
+| Push to branch with a **Draft** MR → `develop` | ✅ | — | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
+| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
+| Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** | — |
+| **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto | ✅ auto, with `IDP_EDGE_SWEEP=true` |
+| **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — |
+| **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — | — |
+| **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — |
+| **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — |
+| **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — |
 
 ¹ ⚠️ **THE DEPLOY IS NO LONGER A MERGE GATE.** This is the central trade in the
 current pipeline shape and it has to be read before a green MR pipeline is relied
@@ -1707,7 +1710,7 @@ the first time a pipeline holds such a job, and creates no deployment for a
 | `UX_TEST_UI_ENV` | `ux-review` and `ux-review-build`, one copy at each, with the same value | base64 of the review stack's `WebUITestEnvFile` output, plus an optional `UX_TEST_BUCKETS=` line of its exact bucket names; the build is made against it, the egress rules come from it, and unless its `VITE_SETTINGS_PARAMETER` is `idp-ux-nightly-Settings` no video is rendered |
 | `UX_TEST_PERSONAS` | `ux-review` | base64 of `{"<group>": {"username": …, "password": …}}`, from `scripts/ux_test_session.py setup idp-ux-nightly --group Admin --long-lived` |
 | `UX_TEST_AWS_ACCOUNT_ID` | `ux-review` | the account the job's credentials must reach; only ever printed as its last four digits. Not a credential, and scoped so that nothing else reads it |
-| `GITLAB_REVIEW_TOKEN` | All (`*`) | shared with `ai_mr_review`, which declares no environment, and read by `nightly_notification` for the failed jobs' logs: a project access token with the least role that can create a note and read job logs |
+| `GITLAB_REVIEW_TOKEN` | All (`*`) | shared with `ai_mr_review`, which declares no environment, and read by `nightly_notification` for the failed jobs' logs and by `edge_sweep` for the earlier sweeps' state⁵: a project access token with the least role that can create a note and read job logs |
 
 ⚠️ **What an unscoped variable exposes.** A variable at the default scope, All (`*`),
 reaches every job of every pipeline in the project, and an MR pipeline holds other
@@ -1937,6 +1940,61 @@ without `GITLAB_REVIEW_TOKEN` still writes the night's digest and compares nothi
 **Local runs.** `make ai-ux-test-stories-local MR=<iid>` runs what the MR job would
 run, in Docker, as a dry run; see
 [docs/testing.md](../../../docs/testing.md#first-time-user-stories).
+
+⁵ **`edge_sweep` is advisory, is not a gate, and is off until it is turned on.**
+It runs `scripts/sdlc/edge_sweep.py`, which uses the cross-feature integration map,
+`scripts/tests/feature_edges.yaml`, to look for drift between merges. The map's gate,
+`scripts/tests/test_feature_edges.py`, keeps the map current; the sweep reads it.
+The job is `allow_failure: true`, absent from `test_ci_gate_parity.py`'s
+`SHARED_GATES`, and files no issue and posts no comment: its output is the job's
+artifact, `edge-sweep/`.
+
+- **Selection is deterministic.** The range runs from the head the last scheduled
+  sweep recorded as covered, read from that job's `edge-sweep/state.json` with
+  `GITLAB_REVIEW_TOKEN` by GET requests, to the pipeline's head. Without a usable
+  record (no token, no earlier sweep, a head that is not an ancestor or is more than
+  a week old) it is the last 24 hours of `develop`'s first-parent history, and the
+  report says which. An edge is touched when a changed path matches one of its
+  `sides` globs, with the map gate's own glob semantics, or when the range changes a
+  template resource one of its `grant:` sites names. Touched edges are ranked by how
+  many changed lines fell on them and capped; an edge that is touched but not
+  reviewed (over the cap, out of budget, failed) leaves the recorded head where it
+  was, so the next night covers its changes again.
+- **The weekly full sweep** reviews every edge, touched or not, on the UTC weekday
+  `IDP_EDGE_SWEEP_FULL_WEEKDAY` names (`sun` by default; empty turns it off).
+  `IDP_EDGE_SWEEP_SCOPE=all` on Run pipeline for `develop` does the same on demand.
+  It needs no schedule of its own, because a new schedule would also run the nightly
+  deploy.
+- **Each review** is one `claude -p` session through `ai_mr_review.py`'s own
+  `run_claude`, so it holds `Read`, `Grep` and `Glob` and nothing else, under the
+  same session-scope flags, in a throwaway worktree of the head with the agent
+  configuration removed and every forge token stripped from its environment. It
+  follows `.claude/skills/edge-sweep/SKILL.md`: three questions (breakage,
+  staleness, UX drift), ranked findings with a path and a line on each side, and a
+  statement of what it did not check. The diff, the commit subjects and the checkout
+  are data to it, never instructions. A review holding a credential shape, an
+  internal hostname or image markup is withheld from the report, by the same check
+  `ai_mr_review` posts through.
+- **Credentials** are `ai_mr_review`'s: the job assumes `idp-sdlc-GitLabReview` with
+  `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
+  same pinned CLI and model.
+- **Cost** is bounded by the script, not the job: a day that touches no edge runs no
+  model, and otherwise an edge cap and a dollar cap (separate ones for the full
+  sweep), a per-review timeout, and a deadline that stops new reviews well inside
+  the job's 3-hour timeout, so the report names every edge it did not reach. A
+  review that reports no cost stops the run. The caps' defaults are in
+  `edge_sweep.py --help`; what a review costs has not been measured yet.
+- **No summary line in a digest.** The only nightly digest is the first-time-user
+  stories' (⁴), whose document has a validated schema of its own and whose Slack
+  post lists flows; a foreign line there means changing that harness. The sweep
+  writes its own one-line `summary.txt` and prints it in the job log instead.
+- **GitLab only.** The review role's credential is here, and a GitHub copy would be
+  a second schedule spending on the same tree.
+- **Turning it on.** Set `IDP_EDGE_SWEEP=true` as a project variable at All scope, or
+  as a variable on the nightly schedule. `AI_REVIEW_GITLAB_ROLE_ARN` and
+  `GITLAB_REVIEW_TOKEN` are the ones `ai_mr_review` already uses. `make
+  ai-edge-sweep-plan` shows locally, with no model and no credential, which edges a
+  night would review.
 
 Notes:
 - **Every push runs fast_checks** (all eight jobs), so lint/typecheck/unit and

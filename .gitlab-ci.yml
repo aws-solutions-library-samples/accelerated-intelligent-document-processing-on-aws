@@ -84,8 +84,9 @@ stages:
   # nightly_notification.
   - notify
   # The nightly first-time-user stories (ai_ux_test_stories_nightly, then
-  # ai_ux_test_stories_digest). Last, so nightly_notification neither waits for
-  # them nor downloads what they write. Not gates.
+  # ai_ux_test_stories_digest) and the cross-feature edge sweep (edge_sweep).
+  # Last, so nightly_notification neither waits for them nor downloads what they
+  # write. Not gates.
   - ux_nightly
 
 # ---------------------------------------------------------------------------
@@ -1607,7 +1608,7 @@ ai_mr_review:
     REVIEW_HARNESS_DIR: "/tmp/review-harness"
     REVIEW_HARNESS: "scripts/sdlc/ai_mr_review.py scripts/ux_runner/__init__.py scripts/ux_runner/redact.py scripts/hooks/check_commit_text.py"
 
-  before_script:
+  before_script: &claude_cli_setup
     - apt-get update -y
     - apt-get install curl git -y
     # Node 26, the major .node_setup pins (the floor check below stays at 22, the
@@ -1693,6 +1694,90 @@ ai_mr_review:
     paths:
       - ai-reviews/
     expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py). For each edge
+# of scripts/tests/feature_edges.yaml that the commits merged to develop since the
+# last sweep touched, one Claude Code review following
+# .claude/skills/edge-sweep/SKILL.md; on the UTC weekday IDP_EDGE_SWEEP_FULL_WEEKDAY
+# names, every edge. The report is the job's artifact, edge-sweep/report.md.
+#
+# NOT A GATE, like ai_mr_review above: `allow_failure: true`, absent from
+# test_ci_gate_parity.py's SHARED_GATES, and it files no issue and posts no
+# comment. GitLab-only, because the review role's credential is here; a GitHub
+# copy would add a second schedule spending on the same tree.
+#
+# INERT UNTIL ENABLED. Every rule that admits it also requires IDP_EDGE_SWEEP=true,
+# set as a project variable at All scope or on the nightly schedule. It runs on the
+# scheduled develop pipeline (not the weekly variant-probe, region, Terraform or
+# load-probe schedules, which run the same tree) and on Run pipeline for develop.
+# IDP_EDGE_SWEEP_SCOPE=all on Run pipeline reviews every edge; an empty
+# IDP_EDGE_SWEEP_FULL_WEEKDAY turns the weekly full sweep off.
+#
+# The checkout's own copy of the sweep runs, as `python3 -I`, because no rule
+# admits a merge-request pipeline: on a scheduled or Run pipeline for develop the
+# checkout is develop, the branch the reviewer's harness is staged from. It reads
+# the map with the map gate's own module (scripts/tests/test_feature_edges.py),
+# which is why PyYAML and pytest are installed, at the versions uv.lock records.
+#
+# Credentials are ai_mr_review's: the same Bedrock-only role, assumed from the
+# job's own session with AI_REVIEW_GITLAB_ROLE_ARN and confirmed with STS before
+# any review runs, and the same pinned CLI and model. GITLAB_REVIEW_TOKEN is used
+# only to GET the earlier scheduled sweeps' edge-sweep/state.json, which says where
+# the last sweep stopped; it is stripped from the model's environment. The cost
+# bounds are the script's (--max-edges, --max-usd, --timeout and a deadline that
+# fires before this job's timeout), and a day that touches no edge runs no model.
+edge_sweep:
+  stage: ux_nightly
+  interruptible: false
+  timeout: 3h
+  allow_failure: true
+  tags:
+    - arch:amd64
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - when: never
+  variables:
+    CLAUDE_CODE_VERSION: "2.1.281"
+    ANTHROPIC_MODEL: "us.anthropic.claude-opus-5"
+    AWS_REGION: "us-east-1"
+    GIT_DEPTH: 0
+    REVIEW_ROLE_NAME: "idp-sdlc-GitLabReview"
+    IDP_EDGE_SWEEP_SCOPE: "changed"
+    IDP_EDGE_SWEEP_FULL_WEEKDAY: "sun"
+  before_script:
+    - *claude_cli_setup
+    - python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2' 'pytest==9.0.3'
+  script:
+    - >-
+      python3 -I scripts/sdlc/edge_sweep.py
+      --require-aws-role "$REVIEW_ROLE_NAME"
+      --assume-role-from AI_REVIEW_GITLAB_ROLE_ARN
+      --since-last-sweep
+      --scope "$IDP_EDGE_SWEEP_SCOPE"
+      --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
+      --artifact-dir edge-sweep
+  artifacts:
+    when: always
+    paths:
+      - edge-sweep/
+    expire_in: 30 days
 
 # ---------------------------------------------------------------------------
 # Advisory UX test of a merge request's web UI, with a narrated video added to

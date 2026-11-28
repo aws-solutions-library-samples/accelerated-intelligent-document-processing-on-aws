@@ -76,6 +76,11 @@ vocabulary:
     change_under_review:
       origin: external
       note: A merge or pull request's diff, description and discussion.
+    merged_changes:
+      origin: external
+      note: >-
+        Commits already merged to develop, their diffs and their subjects. They
+        include contributions from outside the team, so they count as external text.
     build_log:
       origin: external
       note: A CI build log, which includes output of code from the change under test.
@@ -178,6 +183,11 @@ vocabulary:
     ci_job_log:
       external: false
       note: The CI job's own log.
+    ci_job_artifact:
+      external: false
+      note: >-
+        A file kept with the CI job's artifacts and posted nowhere; whoever can read
+        the job can read it.
     none:
       external: false
       note: The output goes nowhere outside the harness.
@@ -729,6 +739,27 @@ entries:
     test:
       - scripts/tests/test_ai_mr_review.py::test_the_posting_check_refuses_each_kind
       - scripts/tests/test_ai_mr_review.py::test_the_allowlist_grants_reading_and_nothing_else
+
+  edge-sweep-harness:
+    declared:
+      - scripts/sdlc/edge_sweep.py::review_edges
+    note: >-
+      The nightly cross-feature edge sweep (edge_sweep job, make ai-edge-sweep): one
+      review per edge of scripts/tests/feature_edges.yaml that the day's merges to
+      develop touched, or of every edge on the weekly full sweep. Each review runs
+      through ai_mr_review's run_claude, so its argv is claude_command's (Read, Grep
+      and Glob, the session-scope flags, no forge token), in a worktree of develop.
+      Declared because that argv is ai_mr_review's, which ai-review-harness claims.
+      Its reviews are written to the job's artifacts and posted nowhere.
+    reads: [repository_checkout]
+    inputs: [merged_changes]
+    outputs: [ci_job_artifact]
+    control:
+      - {symbol: scripts/sdlc/edge_sweep.py::kept_text, limits: ci_job_artifact}
+      - {symbol: scripts/sdlc/ai_mr_review.py::SESSION_SCOPE_FLAGS, limits: repository_checkout}
+    test:
+      - scripts/sdlc/tests/test_edge_sweep.py::test_a_review_holding_a_token_shape_is_withheld_whole
+      - scripts/sdlc/tests/test_edge_sweep.py::test_the_review_runs_through_the_reviewers_own_session
 
   ux-test-harness:
     surfaces: [harness:scripts/ux_runner/agent.py::claude_argv]
