@@ -118,7 +118,8 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
             named_agents, opt_ins=opt_ins, holds_data_results=False
         )
         # Naming an agent opts in to it, so the selection keeps every named
-        # agent. The single-agent path below is chosen on what the request
+        # agent and this check cannot fire today: it is a tripwire against a
+        # future change to the selection. The single-agent path below is chosen on what the request
         # named, so a selection that dropped one could never turn a multi-agent
         # job into an ungated single-agent run.
         if len(agent_ids) != len(named_agents):

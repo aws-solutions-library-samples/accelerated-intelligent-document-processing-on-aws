@@ -62,8 +62,8 @@ SESSION_REPLACED_EVENT = "session_replaced"
 #: What an opt-in agent answers with in a turn where a data agent already ran.
 UNAVAILABLE_MESSAGE = (
     "This agent is not available once Analytics or Error Analyzer results have "
-    "been returned. Ask it on its own, with no Analytics or Error Analyzer "
-    "results before it."
+    "been returned. Ask it where there are none: in the chat, start a new "
+    "conversation; on the Agent Analysis page, ask it in a separate query."
 )
 
 
@@ -207,8 +207,10 @@ class SessionAgentGate:
         record: called once, the first time a data agent returns a result in a
             session that was not yet flagged. It persists the flag; if it
             raises, :meth:`note_data_result` raises too and the result is not
-            handed on. ``None`` records nothing (a turn with no signed-in user,
-            which has no memory to carry the result forward).
+            handed on. ``None`` records nothing: a chat turn with no signed-in
+            user, which has no memory to carry the result forward, or a route
+            with no conversation memory at all (a ``submitAgentQuery`` job, the
+            SDK/CLI chat, whose gate lives as long as its orchestrator).
     """
 
     def __init__(

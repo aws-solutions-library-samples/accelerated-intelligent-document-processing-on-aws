@@ -856,6 +856,20 @@ class TestOrchestratorComposition:
 
             assert reply.agent_names == ["Analytics-Agent", "Error-Analyzer-Agent"]
 
+    def test_the_processor_exposes_the_sessions_agent_names(
+        self, aws_credentials, monkeypatch
+    ):
+        """What ``idp-cli chat`` prints on its ``Agents:`` line."""
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND):
+            proc = _chat_processor()
+            proc._ensure_orchestrator(enable_code_intelligence=True)
+
+            assert proc.agent_names == [
+                "Analytics-Agent",
+                "Error-Analyzer-Agent",
+                "Code-Intelligence-Agent",
+            ]
+
     def test_the_orchestrator_gets_the_session_gate(self, aws_credentials, monkeypatch):
         """Once a data agent has returned a result, opt-in agents are refused.
 
