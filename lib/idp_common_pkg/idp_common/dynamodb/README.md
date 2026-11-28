@@ -121,7 +121,10 @@ High-level service for document operations:
 - `claim_for_execution(object_key)` - A conditional write that changes nothing
   and returns False if the document is ABORTED or has no tracking record. The
   queue processor calls it immediately before starting an execution, so a
-  QUEUED document aborted after the processor read it is not started
+  QUEUED document aborted after the processor read it is not started. A
+  document aborted while held at the malware gate never reaches the queue: its
+  abort is written with `expected_status=MALWARE_SCANNING`, and the queue
+  sender does not admit an ABORTED row when its verdict arrives
 - `update_document_section(document_id, section_index, section)` - Write one
   section as `SET Sections[i]`, for the per-section steps inside the
   `ProcessSections` map. `section_index` is the section's position in the full

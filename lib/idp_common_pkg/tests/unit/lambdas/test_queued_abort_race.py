@@ -698,3 +698,139 @@ def test_an_abort_in_the_window_is_stopped_when_the_post_start_write_fails(
     assert execution["status"] == "ABORTED"
     assert _status(stack, key) == "ABORTED"
     assert _active(stack) == 1
+
+
+# --- A document held at the malware gate -------------------------------------
+#
+# MALWARE_SCANNING is abortable like QUEUED: no execution, and no message on the
+# queue yet. Its verdict can admit it (MALWARE_SCANNING -> QUEUED) and the
+# processor can then start it, both after the abort has read it, so the abort's
+# write is conditional on the status it read, and it follows the document as it
+# moves.
+
+
+def _hold(stack, key):
+    """Record a document the way the queue sender holds one at the gate."""
+    document = Document(
+        id=key,
+        input_key=key,
+        status=Status.MALWARE_SCANNING,
+        queued_time="2026-10-25T03:17:30+00:00",
+    )
+    document.malware_scan_version_id = "v:vid"
+    stack["workflow"].document_service.create_document(document)
+    return _queue(stack, key, record=False)
+
+
+def _admit(stack, key):
+    """The queue sender's clean-verdict compare-and-set, against the real table."""
+    stack["workflow"].document_service.update_document_status(
+        key,
+        Status.QUEUED,
+        condition_expression="attribute_exists(PK) AND #ObjectStatus = :scanning",
+        extra_attributes={":scanning": Status.MALWARE_SCANNING.value},
+    )
+
+
+def test_a_document_held_at_the_malware_gate_can_be_aborted(stack, monkeypatch):
+    key = "held/abort.pdf"
+    _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.update_document
+    calls = []
+
+    def update_document(document, **kwargs):
+        calls.append(kwargs)
+        return real(document, **kwargs)
+
+    monkeypatch.setattr(workflow.document_service, "update_document", update_document)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 1, result
+    assert _status(stack, key) == "ABORTED"
+    # Conditional on the document still being held, like the QUEUED abort.
+    assert calls == [{"expected_status": Status.MALWARE_SCANNING}], calls
+    assert _executions(stack) == []
+
+
+def test_a_verdict_that_admits_after_the_aborts_read_is_still_aborted(
+    stack, monkeypatch
+):
+    """The verdict admitted the document between the abort's read and its write.
+
+    The held-status write is refused, the abort re-reads QUEUED, and aborts it as
+    a queued document; the queue message the admission sent is then skipped.
+    """
+    key = "held/admitted-under-the-abort.pdf"
+    record = _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.get_document
+    admitted = []
+
+    def get_document(object_key, **kwargs):
+        document = real(object_key, **kwargs)
+        if not admitted:
+            admitted.append(_admit(stack, key))
+        return document
+
+    monkeypatch.setattr(workflow.document_service, "get_document", get_document)
+
+    assert _abort(stack, key)["abortedCount"] == 1
+    assert _status(stack, key) == "ABORTED"
+
+    assert stack["processor"].process_message(record) == (True, record["messageId"])
+    assert _executions(stack) == []
+    assert _active(stack) == 0
+
+
+def test_a_held_document_admitted_and_started_under_the_abort_is_stopped(
+    stack, monkeypatch
+):
+    """Admitted and started before the abort's write: held, queued, then running."""
+    key = "held/started-under-the-abort.pdf"
+    record = _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.get_document
+    reads = []
+
+    def get_document(object_key, **kwargs):
+        document = real(object_key, **kwargs)
+        reads.append(document.status)
+        if len(reads) == 1:
+            _admit(stack, key)
+        elif len(reads) == 2:
+            stack["processor"].process_message(record)
+        return document
+
+    monkeypatch.setattr(workflow.document_service, "get_document", get_document)
+
+    result = _abort(stack, key)
+
+    assert reads == [Status.MALWARE_SCANNING, Status.QUEUED, Status.RUNNING], reads
+    assert result["abortedCount"] == 1, result
+    (execution,) = _executions(stack)
+    assert execution["status"] == "ABORTED"
+    assert _status(stack, key) == "ABORTED"
+
+
+def test_a_held_document_that_keeps_changing_is_not_reported_aborted(
+    stack, monkeypatch
+):
+    workflow = stack["workflow"]
+    DynamoDBError = workflow.DynamoDBError  # noqa: N806
+    CONDITIONAL_CHECK_FAILED = workflow.CONDITIONAL_CHECK_FAILED  # noqa: N806
+    key = "held/keeps-changing.pdf"
+    _hold(stack, key)
+    calls = []
+
+    def refused(document, **kwargs):
+        calls.append(kwargs)
+        raise DynamoDBError("The conditional request failed", CONDITIONAL_CHECK_FAILED)
+
+    monkeypatch.setattr(workflow.document_service, "update_document", refused)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 0 and result["failedCount"] == 1, result
+    assert calls == [{"expected_status": Status.MALWARE_SCANNING}] * 3, calls

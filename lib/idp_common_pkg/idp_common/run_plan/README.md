@@ -352,7 +352,7 @@ document as loaded. Check a whole selection before queueing any of it.
 
 | Code | Refused when |
 |---|---|
-| `MALWARE_GATE` | The status is one the malware gate refuses (`MALWARE_REFUSED_STATUSES`), the scan is still running, or the status cannot be read |
+| `MALWARE_GATE` | The status is one the malware gate refuses (`MALWARE_REFUSED_STATUSES`), the scan is still running, the document was aborted at the gate before a verdict was recorded (`aborted_before_malware_verdict`: `ABORTED` with a `malware_scan_version_id` and no `malware_scan_time`), or the status cannot be read |
 | `RUN_IN_PROGRESS` | The kind is `reprocess`, `sent_back`, `restart_failed` or `saved_edits`, and the status is in `IN_PROGRESS_STATUSES` |
 | `NOT_FAILED` | The start is `resume` and the status is not `FAILED` |
 | `UNKNOWN_STEP` | The start or a skip value is not in the step list, or the start is an internal one |

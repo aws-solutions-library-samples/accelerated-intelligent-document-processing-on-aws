@@ -19,11 +19,15 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 
 from idp_common.dynamodb import DocumentDynamoDBService
+from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED, DynamoDBError
 from idp_common.models import Status
 from idp_sdk._core.stack_info import StackInfo
 
 logger = logging.getLogger(__name__)
 console = Console()
+
+#: Statuses of a document that has not started and has no execution to stop.
+WAITING_STATUSES = (Status.QUEUED, Status.MALWARE_SCANNING)
 
 
 class WorkflowStopper:
@@ -216,7 +220,13 @@ class WorkflowStopper:
         }
 
     def abort_queued_documents(self) -> dict:
-        """Abort all documents with QUEUED status in DynamoDB.
+        """Abort every document that is waiting to start, in DynamoDB.
+
+        Waiting means QUEUED, or MALWARE_SCANNING: held at the malware-scanning
+        ingest gate, where the verdict would otherwise admit it after the queue
+        was purged. Neither has an execution to stop. Each ABORTED write is made
+        only if the document is still in the status it was read in, so a document
+        that started in the meantime is left to the execution stop instead.
 
         Uses the idp_common DocumentDynamoDBService for proper abstraction.
         Updates status to ABORTED per the models.Status enum.
@@ -240,8 +250,11 @@ class WorkflowStopper:
             # The DynamoDB schema uses ObjectStatus field
             queued_docs = []
             scan_kwargs = {
-                "filter_expression": "ObjectStatus = :status",
-                "expression_attribute_values": {":status": Status.QUEUED.value},
+                "filter_expression": "ObjectStatus IN (:queued, :held)",
+                "expression_attribute_values": {
+                    ":queued": Status.QUEUED.value,
+                    ":held": Status.MALWARE_SCANNING.value,
+                },
             }
 
             # Paginate through all queued documents using the client directly
@@ -287,10 +300,21 @@ class WorkflowStopper:
 
                         # Get the document using the service
                         doc = doc_service.get_document(object_key)
-                        if doc and doc.status == Status.QUEUED:
-                            # Update status to ABORTED
+                        if doc and doc.status in WAITING_STATUSES:
+                            # Update status to ABORTED, only if it has not
+                            # moved on since the read.
+                            read_status = doc.status
                             doc.status = Status.ABORTED
-                            doc_service.update_document(doc)
+                            try:
+                                doc_service.update_document(
+                                    doc, expected_status=read_status
+                                )
+                            except DynamoDBError as e:
+                                if e.error_code != CONDITIONAL_CHECK_FAILED:
+                                    raise
+                                # It started (or was admitted) after the read;
+                                # counted as below, like any document that had
+                                # already changed status.
                             aborted_count += 1
                         else:
                             # Document already changed status

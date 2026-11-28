@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **A document waiting for its malware scan verdict can now be aborted.** Abort, from the web UI or the API, accepts a document in `MALWARE_SCANNING`, and `idp-cli stop-workflows` aborts such documents along with queued ones. A clean verdict that arrives afterwards does not start the document, and a threat verdict is still applied: the document is quarantined and the alert is sent. Reprocess refuses an aborted document until its verdict is recorded. See [Aborting a document that is waiting for its verdict](docs/malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
+
 ### Fixed
 
 - **Revoking or creating an MCP service credential on the MCP Configuration page no longer times out while the gateway is slow to update.** A revoke now returns as soon as the credential is refused, and takes it off the gateway and deletes its app client and secret straight afterwards. A create or rotation waits up to 8 seconds for the gateway. If the gateway takes longer, the credential is kept and its secret is still shown once, with a note that it is still activating, which the credentials table also shows. It starts working when the gateway update finishes, and a rotation with no overlap keeps the old credential working until then. The daily sweep finishes any of this work that is left. Before, the request could fail even though the change had been made, and a create could lose the new secret. See [Service credentials](docs/mcp-server.md#service-credentials).

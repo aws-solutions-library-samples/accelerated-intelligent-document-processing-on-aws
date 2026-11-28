@@ -930,7 +930,7 @@ print(f"Queued: {result.documents_queued}")
 
 ### batch.stop_workflows()
 
-Stop all running Step Functions workflows and purge the SQS queue.
+Stop all running Step Functions workflows and purge the SQS queue. Unless `skip_purge` is set, it also aborts the documents that have not started: `QUEUED` ones, and `MALWARE_SCANNING` ones held at the malware-scanning gate.
 
 **Parameters:**
 - `stack_name` (str, optional): Stack name override

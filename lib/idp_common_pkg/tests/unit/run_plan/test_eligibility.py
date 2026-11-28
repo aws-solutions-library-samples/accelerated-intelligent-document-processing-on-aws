@@ -175,6 +175,31 @@ class TestMalwareGate:
         assert answer.code == "MALWARE_GATE"
         assert "still being scanned" in answer.message
 
+    def test_a_document_aborted_before_its_verdict_is_refused(self):
+        """Aborted at the gate: nothing has scanned the file, so it is not run."""
+        answer = _check(
+            _document(status=Status.ABORTED, malware_scan_version_id="v:vid")
+        )
+
+        assert (answer.ok, answer.code) == (False, "MALWARE_GATE")
+        assert "aborted while it waited" in answer.message
+
+    def test_a_document_aborted_before_its_verdict_can_run_once_it_has_one(self):
+        """The queue sender records a verdict that arrives after the abort."""
+        answer = _check(
+            _document(
+                status=Status.ABORTED,
+                malware_scan_version_id="v:vid",
+                malware_scan_time="2026-10-11T00:00:00Z",
+            )
+        )
+
+        assert answer.ok, answer
+
+    def test_an_aborted_document_that_was_never_held_can_run(self):
+        """Uploaded with scanning off: no gate, nothing to wait for."""
+        assert _check(_document(status=Status.ABORTED)).ok
+
     def test_a_quarantined_document_is_told_it_cannot_be_reprocessed(self):
         answer = _check(_document(status=Status.QUARANTINED))
 

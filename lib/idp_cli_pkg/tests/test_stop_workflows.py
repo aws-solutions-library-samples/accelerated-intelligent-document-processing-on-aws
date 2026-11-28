@@ -341,6 +341,72 @@ class TestAbortQueuedDocuments:
             # Verify update was called
             assert mock_service.update_document.call_count == 2
 
+    def test_abort_includes_documents_held_at_the_malware_gate(
+        self, mock_stack_info, mock_boto
+    ):
+        """A held document's verdict would otherwise admit it after the purge."""
+        from idp_common.models import Status
+        from idp_sdk._core.stop_workflows import WorkflowStopper
+
+        with patch(
+            "idp_sdk._core.stop_workflows.DocumentDynamoDBService"
+        ) as mock_service_class:
+            mock_service = Mock()
+            mock_service_class.return_value = mock_service
+            mock_service.client.scan.return_value = {
+                "Items": [{"ObjectKey": "held.pdf"}, {"ObjectKey": "queued.pdf"}]
+            }
+            statuses = {
+                "held.pdf": Status.MALWARE_SCANNING,
+                "queued.pdf": Status.QUEUED,
+            }
+
+            def get_document(key):
+                doc = Mock()
+                doc.status = statuses[key]
+                return doc
+
+            mock_service.get_document.side_effect = get_document
+
+            result = WorkflowStopper("test-stack").abort_queued_documents()
+
+        assert result["documents_aborted"] == 2
+        scan = mock_service.client.scan.call_args.kwargs
+        assert set(scan["expression_attribute_values"].values()) == {
+            "QUEUED",
+            "MALWARE_SCANNING",
+        }
+        # Each write is conditional on the status the document was read in.
+        assert [
+            call.kwargs["expected_status"]
+            for call in mock_service.update_document.call_args_list
+        ] == [Status.MALWARE_SCANNING, Status.QUEUED]
+
+    def test_a_document_that_moved_on_is_not_a_failure(
+        self, mock_stack_info, mock_boto
+    ):
+        from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED, DynamoDBError
+        from idp_common.models import Status
+        from idp_sdk._core.stop_workflows import WorkflowStopper
+
+        with patch(
+            "idp_sdk._core.stop_workflows.DocumentDynamoDBService"
+        ) as mock_service_class:
+            mock_service = Mock()
+            mock_service_class.return_value = mock_service
+            mock_service.client.scan.return_value = {"Items": [{"ObjectKey": "a"}]}
+            doc = Mock()
+            doc.status = Status.MALWARE_SCANNING
+            mock_service.get_document.return_value = doc
+            mock_service.update_document.side_effect = DynamoDBError(
+                "The conditional request failed", CONDITIONAL_CHECK_FAILED
+            )
+
+            result = WorkflowStopper("test-stack").abort_queued_documents()
+
+        assert result["documents_aborted"] == 1
+        assert result["documents_failed"] == 0
+
     def test_abort_handles_errors(self, mock_stack_info, mock_boto):
         """Test abort handles individual document errors gracefully"""
         from idp_common.models import Status

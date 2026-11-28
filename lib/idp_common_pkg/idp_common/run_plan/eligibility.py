@@ -69,6 +69,27 @@ MALWARE_REFUSED_STATUSES = frozenset(
     }
 )
 
+
+def aborted_before_malware_verdict(document: Any) -> bool:
+    """Whether a document was aborted at the malware gate before its verdict.
+
+    Such a document is ``ABORTED`` like any other, but nothing has scanned the
+    file: a run would push it into OCR and Bedrock unscanned, which is what the
+    ``MALWARE_SCANNING`` refusal above exists to prevent. It is recognised by
+    the row the gate leaves behind: the gate records which upload it is waiting
+    on (``malware_scan_version_id``) when it holds a document, and the verdict
+    time (``malware_scan_time``) when a verdict is applied -- including a verdict
+    that arrives after the abort, which the queue sender records without
+    admitting the document. A document uploaded with scanning off has neither,
+    and one aborted after admission has both, so both stay runnable.
+    """
+    if document is None or _status_of(document) != Status.ABORTED.value:
+        return False
+    return bool(getattr(document, "malware_scan_version_id", None)) and not getattr(
+        document, "malware_scan_time", None
+    )
+
+
 #: Statuses of a document that a run is working on.
 IN_PROGRESS_STATUSES = frozenset(
     status.value
@@ -318,6 +339,15 @@ def check(request: ReprocessRequest, context: EligibilityContext) -> Eligibility
             f"available once the scan verdict arrives — usually within a few "
             f"minutes. Reprocessing now would process the file before anything "
             f"has decided whether it is safe.",
+            document=document,
+        )
+    if aborted_before_malware_verdict(document):
+        return _refused(
+            MALWARE_GATE,
+            f"Document {key} was aborted while it waited for its malware scan "
+            f"verdict, and no verdict has been recorded for it, so it cannot be "
+            f"reprocessed yet. Reprocess is available once the verdict arrives; "
+            f"if none does, re-upload the file so it is scanned again.",
             document=document,
         )
     if status in MALWARE_REFUSED_STATUSES:
