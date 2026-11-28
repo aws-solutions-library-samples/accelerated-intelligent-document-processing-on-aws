@@ -117,6 +117,9 @@ class _Cfn:
     def describe_stacks(self, StackName):
         return {"Stacks": [self.described[StackName]]}
 
+    def describe_type(self, Type, TypeName):
+        return {"Schema": json.dumps({"primaryIdentifier": ["/properties/Id"]})}
+
 
 class _S3:
     def __init__(self, objects):

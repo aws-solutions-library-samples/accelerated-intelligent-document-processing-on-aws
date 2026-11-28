@@ -96,10 +96,17 @@ POLICY_TARGET_PROPERTIES = {
 #: Cloud Control error codes that mean "this type cannot be read": the resource
 #: is listed as unreadable, and the run goes on.
 UNREADABLE_CODES = ("UnsupportedActionException", "TypeNotFoundException")
-#: Codes that mean "not with this identifier". The resource is listed apart, as
+#: Codes that mean "not with this identifier" (malformed, or naming nothing, as
+#: a built identifier whose guessed part is wrong does). The resource is listed apart, as
 #: refused, and counted on its own, because a wrong identifier is something this
 #: tool built, and a rise in that count is how a regression in the builder shows.
-REFUSED_CODES = ("ValidationException", "InvalidRequestException")
+REFUSED_CODES = (
+    "ValidationException",
+    "InvalidRequestException",
+    "ResourceNotFoundException",
+)
+#: DescribeType's codes for a type that has no schema to read.
+SCHEMA_ABSENT_CODES = ("TypeNotFoundException", "ValidationException")
 #: The marker read_or_refused returns for a refused identifier.
 REFUSED = "refused"
 #: The shortest name read out of an ARN or URL that is substituted on its own;
@@ -413,7 +420,13 @@ class Identifiers:
                     p.removeprefix("/properties/")
                     for p in schema.get("primaryIdentifier", [])
                 ]
-            except Exception:  # noqa: BLE001 - an unknown schema reads as before
+            except Exception as exc:  # noqa: BLE001 - narrowed below
+                # A type with no registry schema is read by its physical id, as
+                # before. Anything else (a denial, a throttle the retries did
+                # not absorb) stops the run, rather than quietly turning every
+                # compound identifier into a refusal.
+                if _error_code(exc) not in SCHEMA_ABSENT_CODES:
+                    raise
                 found = None
             self._schemas[cfn_type] = found
         return self._schemas[cfn_type]
@@ -473,8 +486,9 @@ class Identifiers:
 
 
 def cfn_templates(cfn: Any, names: dict) -> Callable[[str], dict]:
-    """``path -> template`` for the CloudFormation side, read once per stack;
-    an empty template when one cannot be read."""
+    """``path -> template`` for the CloudFormation side, read once per stack. A
+    stack CloudFormation has no template for, or a body that is not JSON, reads
+    as an empty template; any other error stops the run."""
     cache: dict[str, dict] = {}
 
     def template(path: str) -> dict:
@@ -486,7 +500,11 @@ def cfn_templates(cfn: Any, names: dict) -> Callable[[str], dict]:
                 )["TemplateBody"]
                 if isinstance(body, str):
                     body = json.loads(body)
-            except Exception:  # noqa: BLE001 - YAML, missing or denied
+            except ValueError:  # a YAML body: nothing to resolve against
+                body = {}
+            except Exception as exc:  # noqa: BLE001 - narrowed below
+                if _error_code(exc) != "ValidationException":
+                    raise
                 body = {}
             cache[path] = body if isinstance(body, dict) else {}
         return cache[path]
@@ -590,6 +608,7 @@ def compare(
         subs.extend((alias, f"<{a.identity}>") for alias in aliases(b.physical_id))
     names = Substitutions(subs)
     ids_cfn = ids_tf = None
+    templates: Callable[[str], dict] = lambda _path: {}  # noqa: E731
     if cfn is not None:
         templates = cfn_templates(cfn, cfn_side[1])
         ids_cfn = Identifiers(cfn, cc, cfn_side, templates)
@@ -659,7 +678,7 @@ def compare(
         )
         for _, prop, text in unexplained:
             log(f"    {prop}: {text}")
-    templates_cfn = cfn_templates(cfn, cfn_side[1]) if cfn is not None else None
+    templates_cfn = templates if cfn is not None else None
     for res in per_target:
         done = policy_read if res.cfn_type == "AWS::SQS::QueuePolicy" else compared_ids
         targets = (

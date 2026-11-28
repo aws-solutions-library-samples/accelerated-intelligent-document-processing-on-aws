@@ -562,6 +562,10 @@ def test_the_real_preflight_runs_with_the_drivers_own_settings(tmp_path):
             f"{PUBLISHED}/idp-terraform-0.6.14.zip",
             "--to-module-url",
             f"{PUBLISHED}/idp-terraform-0.6.15.zip",
+            # A path, so parse_args does not look for terraform on PATH; the
+            # binary is never run (terraform_capture is replaced below).
+            "--terraform-bin",
+            str(tmp_path / "bin" / "terraform"),
         ]
     )
     run = _Preflight(settings, _preflight_clients())

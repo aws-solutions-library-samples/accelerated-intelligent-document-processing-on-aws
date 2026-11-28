@@ -520,6 +520,64 @@ def test_an_identifier_that_cannot_be_built_or_read_is_listed_not_fatal(parity):
     assert cc.asked == []
 
 
+def test_an_identifier_naming_nothing_is_refused(parity):
+    """ResourceNotFoundException is what a built identifier whose guessed part
+    is wrong gets; it is a refusal, not the end of the comparison."""
+    cc = ReadingCloudControl({}, errors={"b1": "ResourceNotFoundException"})
+    report = compare_sides(
+        parity,
+        side("idp", ("", "B", "AWS::S3::Bucket", "b1")),
+        side("tfidp", ("", "B", "AWS::S3::Bucket", "b2")),
+        cc,
+    )
+    assert report.refused == ["B (AWS::S3::Bucket)"]
+
+
+def test_a_denied_schema_or_template_read_stops_the_run(parity):
+    """A denial on DescribeType or GetTemplate would otherwise turn every
+    compound identifier into a refusal with nothing louder than a count."""
+
+    class Denied(SchemaCfn):
+        def __init__(self, on):
+            super().__init__({"AWS::Cognito::UserPoolGroup": ["A", "B"]}, {"idp": {}})
+            self.on = on
+
+        def describe_type(self, Type, TypeName):
+            if self.on == "describe_type":
+                raise ClientError("AccessDeniedException")
+            return super().describe_type(Type, TypeName)
+
+        def get_template(self, StackName, TemplateStage):
+            if self.on == "get_template":
+                raise ClientError("AccessDenied")
+            return super().get_template(StackName, TemplateStage)
+
+    for on in ("describe_type", "get_template"):
+        with pytest.raises(ClientError):
+            compare_sides(
+                parity,
+                side("idp", ("", "G", "AWS::Cognito::UserPoolGroup", "g1")),
+                side("tfidp", ("", "G", "AWS::Cognito::UserPoolGroup", "g2")),
+                ReadingCloudControl({}),
+                cfn=Denied(on),
+            )
+    # A type with no registry schema is read by its physical id, as before.
+    missing = SchemaCfn({}, {"idp": {}})
+    missing.describe_type = lambda **_kw: (_ for _ in ()).throw(
+        ClientError("TypeNotFoundException")
+    )
+    report = compare_sides(
+        parity,
+        side("idp", ("", "B", "AWS::S3::Bucket", "b1")),
+        side("tfidp", ("", "B", "AWS::S3::Bucket", "b2")),
+        ReadingCloudControl(
+            {("AWS::S3::Bucket", "b1"): {}, ("AWS::S3::Bucket", "b2"): {}}
+        ),
+        cfn=missing,
+    )
+    assert report.compared == 1
+
+
 def test_another_cloud_control_error_still_stops_the_run(parity):
     cc = ReadingCloudControl({}, errors={"b1": "ThrottlingException"})
     with pytest.raises(ClientError):
@@ -754,6 +812,16 @@ def test_a_per_target_policy_is_compared_through_its_target(parity):
     )
     assert [(who, prop) for who, prop, _ in report.differences] == [
         ("DocumentQueue", ".Policy")
+    ]
+
+    # And one Terraform wrote differently is a difference on the role.
+    props[("AWS::IAM::Role", "rt")] = {"Policies": [{"PolicyName": "other"}]}
+    sqs = Sqs({cfn_q: policy(cfn_arn), tf_q: policy(tf_arn)})
+    report = compare_sides(
+        parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs, cfn=POLICY_CFN
+    )
+    assert [(who, prop) for who, prop, _ in report.differences] == [
+        ("Role", ".Policies")
     ]
 
 
