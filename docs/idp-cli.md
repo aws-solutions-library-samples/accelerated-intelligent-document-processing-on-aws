@@ -1282,10 +1282,10 @@ and refuse the same requests. See
 - `--skip`: An optional step to leave out of the run (`assessment`,
   `policy_rule_validation`, `summarization`, `evaluation`); repeat for several. A
   skipped step keeps the output it has
-- `--profile`: Configuration profile to process the documents under (default: the
-  profile each document was processed with). Another profile starts at the beginning
-  only
-- `--revision`: Revision of `--profile` to process the documents under
+- `--config-profile`: Configuration profile to process the documents under (default:
+  the profile each document was processed with). Another profile starts at the
+  beginning only. (`--profile` is the AWS profile on every command.)
+- `--config-revision`: Revision of `--config-profile` to process the documents under
 - **Document Source** (choose ONE):
   - `--document-ids`: Comma-separated document IDs
   - `--batch-id`: Batch ID to get all documents from
@@ -3571,7 +3571,8 @@ and download its own tenant's document and is refused the other's. On a Strict
 stack it also uploads a document outside every tenant, which must be refused at
 ingest, and one under the first tenant's prefix whose metadata names the second
 tenant's profile, which must be refused or processed under the first tenant's own
-profile, never the second's. It temporarily enables
+profile, never the second's; a document held for review under the first tenant's
+profile counts as processed under it. It temporarily enables
 admin password authentication on the app client and restores the original setting,
 and it removes every user and object it created; a cleanup failure is reported as an
 error. Each tenant needs an enabled prefix mapping to one of its own profiles before
@@ -3866,7 +3867,7 @@ UI has no control for it.
 
 ### `chat`
 
-Interactive Agent Companion Chat from the terminal. Provides access to the full multi-agent orchestrator including Analytics, Error Analyzer, Code Intelligence, and any configured External MCP Agents.
+Interactive Agent Companion Chat from the terminal. Provides access to the multi-agent orchestrator with the Analytics and Error Analyzer agents, and, when you enable them, the Code Intelligence Agent and any configured External MCP Agents. The Quick Start agent is not included.
 
 The chat command runs the same orchestrator as the Web UI's Agent Companion Chat, but locally in your terminal — with real-time streaming and multi-turn conversation support.
 
@@ -3882,6 +3883,9 @@ idp-cli chat [OPTIONS]
 - `--region`: AWS region (optional)
 - `--prompt`: Single-shot prompt — sends one message, prints the response, and exits. Useful for scripts and CI/CD.
 - `--enable-code-intelligence`: Enable the Code Intelligence Agent (disabled by default because it uses external third-party services)
+- `--enable-external-mcp-agents`: Enable the External MCP agents configured for the stack (disabled by default because they send queries to servers outside the deployment)
+
+The agents are chosen the way the Web UI's Agent Companion Chat chooses them: once the Analytics or Error Analyzer agent has returned a result in the session, the Code Intelligence Agent and External MCP agents answer that they are not available for the rest of it (see [Opt-in agents and conversations that hold your data](agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The `Agents:` line lists the agents the session was started with.
 
 **Examples:**
 
@@ -3904,7 +3908,7 @@ idp-cli chat --stack-name my-stack --prompt "How many documents failed today?" 2
 IDP Agent Chat
 Stack: my-stack
 
-✓ Ready  Agents: Analytics Agent · Error Analyzer Agent · Code Intelligence Agent
+✓ Ready  Agents: Analytics Agent · Error Analyzer Agent
 Type /quit to exit
 
 You: What is the avg accuracy for test run Fake-W2-Tax-Forms-20260320?

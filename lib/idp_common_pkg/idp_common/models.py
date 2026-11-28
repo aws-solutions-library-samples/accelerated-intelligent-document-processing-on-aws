@@ -325,6 +325,8 @@ class ProcessingIssue:
             section had nothing to assess),
             ``"assessment_pages_missing"`` (some of the section's pages were absent
             from the document, so their values were scored without their evidence),
+            ``"assessment_ocr_confidence_unavailable"`` (the confidence prompt asks
+            for OCR confidence and some pages supplied none),
             ``"extraction_class_not_configured"`` (the section's class is absent
             from the configuration, so there was no schema to extract against),
             ``"extraction_failed"`` (the section's extraction step RAISED — see

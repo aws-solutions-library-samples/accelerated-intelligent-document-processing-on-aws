@@ -93,6 +93,12 @@ import terraform_migration_test as tmt  # noqa: E402
 
 PhaseFailed = tmt.PhaseFailed
 
+#: The configuration that switches Review Routing off in a profile, the file the
+#: integration test and the GovCloud transform test upload
+#: (``codebuild_deployment.REVIEW_ROUTING_OFF_CONFIG``). It sets ``hitl.enabled``
+#: and nothing else, so no model id in it needs a regional swap.
+REVIEW_ROUTING_OFF_CONFIG = HERE / "config" / "review-routing-off.yaml"
+
 #: Where the module's resources sit in the root configuration ``idp-cli`` writes.
 #: Spelled here rather than imported: ``idp_sdk._core`` is off limits outside the
 #: SDK (ruff TID251), and this test reads the module's own files the way a customer
@@ -423,6 +429,19 @@ class Settings:
     #: Inherited plumbing reads this; this test keeps its state in its work
     #: directory, so there is no mirror and no flag for one.
     state_mirror: Optional[str] = field(default=None, init=False)
+    #: The migration test's settings for its variant and upstream IAM path. The
+    #: inherited sweep's ``Sweeper._gateways`` reads ``variant`` during preflight
+    #: (to decide whether to look for AgentCore gateways). Every reader of
+    #: ``upstream_iam_path`` (identity_problems, execute, prepare_old_root) is on a
+    #: path this driver overrides or does not run; it is defined beside
+    #: ``variant`` because the two are read together there. This test deploys
+    #: the standard module and pre-creates nothing, so both hold the migration
+    #: test's base values and neither is a flag. ``variant`` here is the
+    #: migration test's seeding variant (base, mcp, mcp-datasets); the module
+    #: variant (headless, govcloud) is read from the module URLs and recorded as
+    #: ``ctx["variant"]``.
+    variant: str = field(default=tmt.BASE_VARIANT, init=False)
+    upstream_iam_path: Optional[str] = field(default=None, init=False)
 
     # The inherited sweep and leftover check take the run's names from these two.
     # One deployment owns one name, so both are it.
@@ -552,6 +571,73 @@ class Run(tmt.Run):
         code, _ = self.idp_cli(*args, log=log, check=False)
         text = (self.work / "logs" / log).read_text(errors="replace")
         return code, text
+
+    def switch_off_review_routing(self, log: str) -> None:
+        """Switch Review Routing off in the ``default`` profile, the one every
+        document this test uploads is processed under.
+
+        A deployment of 0.6.16 or later has Review Routing on, so a document with
+        a field under its confidence threshold waits in a review queue for a
+        reviewer and never reaches a final status, and the wait would run out
+        ``document_timeout`` and fail as if the deployment could not process it.
+        The upload changes that one setting and keeps the rest of the profile."""
+        code, _ = self.idp_cli(
+            "config-upload",
+            "--stack-name",
+            self.s.stack_name,
+            "--region",
+            self.s.region,
+            "--config-file",
+            str(REVIEW_ROUTING_OFF_CONFIG),
+            "--config-version",
+            tmt.SCOPED_CONFIG_VERSION,
+            log=log,
+            check=False,
+        )
+        if code != 0:
+            raise PhaseFailed(
+                f"could not switch Review Routing off in the "
+                f"{tmt.SCOPED_CONFIG_VERSION!r} profile: idp-cli config-upload "
+                f"exited {code}; see logs/{log}"
+            )
+
+    def verify_processing(self, handles: Dict[str, Any], findings: List[str]) -> None:
+        """Switch Review Routing off, then check one new document. A failed
+        switch-off is one more finding rather than a raise, so it cannot hide
+        the findings phase_verify already holds, and the document check is
+        skipped rather than left to wait for a reviewer."""
+        try:
+            self.switch_off_review_routing("review-routing-off-after.log")
+        except PhaseFailed as e:
+            findings.append(f"no document was processed after the upgrade: {e}")
+            self.ctx["newDocument"] = {"key": None, "status": "NOT RUN", "runs": 0}
+            return
+        self.check_new_document(handles, findings)
+
+    def check_new_document(self, handles: Dict[str, Any], findings: List[str]) -> None:
+        """Upload one document to the upgraded deployment and add a finding unless
+        it completes through a state machine execution of its own."""
+        key = f"upgrade-check/{self.ctx['runId']}-{Path(tmt.NEW_DOCUMENT).name}"
+        started = datetime.now(timezone.utc)
+        self.boto("s3").upload_file(
+            str(REPO_ROOT / tmt.NEW_DOCUMENT), handles["inputBucket"], key
+        )
+        statuses = self.wait_documents(handles["trackingTable"], [key])
+        if statuses[key] != "COMPLETED":
+            findings.append(
+                f"the document uploaded after the upgrade ended {statuses[key]}"
+            )
+        time.sleep(30)
+        runs = self._executions_since(handles["stateMachine"], started, key)
+        if not runs:
+            findings.append(
+                "the upgraded deployment's state machine ran no execution for it"
+            )
+        self.ctx["newDocument"] = {
+            "key": key,
+            "status": statuses[key],
+            "runs": len(runs),
+        }
 
     # -- phases ----------------------------------------------------------------
 
@@ -688,7 +774,8 @@ class Run(tmt.Run):
             Permanent=True,
         )
 
-        # Documents, processed by the release being upgraded from.
+        # Documents, processed by the release being upgraded from, unattended.
+        self.switch_off_review_routing("review-routing-off.log")
         keys = []
         for rel in tmt.SAMPLE_DOCUMENTS:
             key = tmt.SEED_PREFIX + Path(rel).name
@@ -969,28 +1056,11 @@ class Run(tmt.Run):
                 "upgraded deployment"
             )
 
-        # And it still processes a document.
-        key = f"upgrade-check/{self.ctx['runId']}-{Path(tmt.NEW_DOCUMENT).name}"
-        started = datetime.now(timezone.utc)
-        self.boto("s3").upload_file(
-            str(REPO_ROOT / tmt.NEW_DOCUMENT), handles["inputBucket"], key
-        )
-        statuses = self.wait_documents(handles["trackingTable"], [key])
-        if statuses[key] != "COMPLETED":
-            findings.append(
-                f"the document uploaded after the upgrade ended {statuses[key]}"
-            )
-        time.sleep(30)
-        runs = self._executions_since(handles["stateMachine"], started, key)
-        if not runs:
-            findings.append(
-                "the upgraded deployment's state machine ran no execution for it"
-            )
-        self.ctx["newDocument"] = {
-            "key": key,
-            "status": statuses[key],
-            "runs": len(runs),
-        }
+        # And it still processes a document. Review Routing is switched off again
+        # first, after the check above, so the document measures processing even
+        # if the upgrade's config rewrite reset that one setting; whether the
+        # profile's own edits survived is what the marker check measures.
+        self.verify_processing(handles, findings)
 
         if findings:
             raise PhaseFailed("; ".join(findings))
@@ -998,7 +1068,7 @@ class Run(tmt.Run):
         return (
             f"every bucket, table, pool and key kept its identity; data preserved "
             f"({added} objects added since); both users sign in with their old "
-            f"passwords; config edit kept; a new document reached {statuses[key]}"
+            f"passwords; config edit kept; a new document reached {self.ctx['newDocument']['status']}"
         )
 
     # -- teardown --------------------------------------------------------------

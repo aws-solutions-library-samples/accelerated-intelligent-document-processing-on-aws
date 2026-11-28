@@ -58,6 +58,7 @@ from failure_agent import (  # noqa: E402
     _update_configuration_module,
     build_evidence_brief,
     fetch_full_build_log,
+    redact_report,
     regional_model_id,
     run_failure_agent,
 )
@@ -5748,8 +5749,9 @@ def terraform_convergence_rows(convergence):
 # teardown before the run's verdict is written.
 #
 # What fails the run is the tool's own judgement (Report.ok): an unexplained
-# difference, a resource on one side only, or a stale baseline entry. A type
-# Cloud Control cannot read is listed and does not fail it. A twin that did not
+# difference, a resource on one side only, a resource whose Cloud Control
+# identifier was refused, or a stale baseline entry. A type Cloud Control cannot
+# read is listed and does not fail it. A twin that did not
 # deploy, or a comparison that could not run, fails the row as an error, which
 # the row's wording keeps apart from a difference.
 # ---------------------------------------------------------------------------
@@ -5829,7 +5831,9 @@ def judge_terraform_parity(report):
     secret is one), so values stay out of the build log, the way the re-plan's
     planned values do.
     """
-    findings = [f"{who} {prop}" for who, prop, _ in report.differences]
+    # Refusals first: one is a defect in the tool, and the list is truncated.
+    findings = [f"{who} (identifier refused)" for who in report.refused]
+    findings += [f"{who} {prop}" for who, prop, _ in report.differences]
     findings += [f"{who} (only in CloudFormation)" for who in report.only_cfn]
     findings += [f"{who} (only in Terraform)" for who in report.only_tf]
     findings += [f"stale baseline entry {kind} {path}" for kind, path in report.stale]
@@ -5837,13 +5841,17 @@ def judge_terraform_parity(report):
         f"{len(report.differences)} unexplained difference(s), "
         f"{len(report.only_cfn)} resource(s) only in CloudFormation, "
         f"{len(report.only_tf)} only in Terraform, "
+        f"{len(report.refused)} whose Cloud Control identifier was refused, "
         f"{len(report.stale)} stale baseline entr(y/ies)"
     )
     context = (
         f"{report.compared} resources compared, "
         f"{len(report.explained)} difference(s) explained by "
         "terraform/tools/parity_baseline.json, "
-        f"{len(report.unreadable)} resource(s) Cloud Control cannot read"
+        f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
+        f"{len(report.policy_unread)} queue(s) compared without their policy, "
+        f"{len(report.through_target)} per-target polic(y/ies) compared through "
+        "their targets"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}
@@ -5872,7 +5880,7 @@ def check_terraform_parity(twin_name, stack_name, role_arn, *, session=None, too
     try:
         tool = tool or _terraform_parity_tool()
         session = session or _role_session(role_arn)
-        cfn = session.client("cloudformation")
+        cfn = session.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
         baseline = json.loads(tool.BASELINE.read_text(encoding="utf-8"))["entries"]
         report = tool.compare(
             tool.cfn_tree(cfn, twin_name),
@@ -5885,6 +5893,10 @@ def check_terraform_parity(twin_name, stack_name, role_arn, *, session=None, too
             # The tool's per-resource lines carry property values; see
             # judge_terraform_parity for why those are not printed.
             log=lambda _line: None,
+            # Builds compound Cloud Control identifiers, and reads each queue's
+            # policy, which is how a queue policy is compared.
+            cfn=cfn,
+            sqs=session.client("sqs", config=_THROTTLE_RETRY_CONFIG),
         )
     except (Exception, SystemExit) as e:  # noqa: BLE001 - reported as the row
         verdict = {
@@ -7993,7 +8005,14 @@ def _filter_root_cause_events(failed_events):
 
 
 def _invoke_bedrock(prompt):
-    """Invoke Bedrock with a prompt and return the response text"""
+    """Invoke Bedrock with a prompt and return the response text, redacted.
+
+    Every model-written summary reaches S3, the failure email, a GitLab artifact
+    and the team's chat channel, so the text goes through the same redactor as
+    the failure agent's report (`failure_agent.redact_report`) before it is
+    returned. That applies to every caller, the success narrative included, so
+    account ids and addresses in any of them read `[account]` and `[email]`.
+    """
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)
     # Opus 4.8 rejects sampling params (temperature/top_p/top_k) with a 400 —
@@ -8013,7 +8032,7 @@ def _invoke_bedrock(prompt):
     # first text block rather than assuming content[0] is text.
     for block in response_body["content"]:
         if block.get("type") == "text":
-            return block["text"]
+            return redact_report(block["text"])
     # No text block (e.g. truncated response) — raise so callers fall back to
     # their manual summary instead of silently printing nothing.
     raise ValueError(
