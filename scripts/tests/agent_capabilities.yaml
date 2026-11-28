@@ -464,7 +464,8 @@ entries:
       On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse
       it too. After an upload, the panel sends the document type names Discovery
       reported in a hidden panel-context block, reduced to class names
-      (contextClassNames). refuse_protected_profile limits activate_config_version as
+      (contextClassNames), which bounds their characters and length but not their
+      wording; the prompt treats them as data. refuse_protected_profile limits activate_config_version as
       well as the write tools, so it activates no 'default' or stack-managed profile.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction]
     reads: [configuration_profiles]

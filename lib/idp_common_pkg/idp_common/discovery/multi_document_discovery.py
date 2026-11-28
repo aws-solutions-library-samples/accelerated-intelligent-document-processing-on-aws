@@ -387,8 +387,9 @@ class MultiDocumentDiscovery:
                 # the schema's $id in place, and the model writes $id and
                 # dc.classification separately, so the two can differ
                 # ("BankStatement" vs "Bank-Statement"); preferring the label
-                # would name a class the config does not contain. The label is
-                # already a class name (DiscoveredClass), so it is the fallback.
+                # would name a class the config does not contain. The label (already
+                # a class name, see DiscoveredClass) is the fallback for a schema
+                # that carries no id, and in that case the merge saved nothing.
                 class_name = (
                     dc.json_schema.get("$id")
                     or dc.json_schema.get("x-aws-idp-document-type")

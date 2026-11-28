@@ -1085,8 +1085,9 @@ Notes:
 - **Multi-document discovery's type name** for each cluster (the `classification`
   in the job's results) follows the same character rule, with two differences: it
   is cut to 64 characters, and a name with nothing usable in it is reported as
-  `Cluster_<n>`. It is a label for the results, the reflection report and Quick
-  Start, not the saved class id.
+  `Cluster_<n>`. It is a label for the results, the reflection report, Quick
+  Start and the per-class file names `idp-cli discovery --output-dir` writes, not
+  the saved class id, whose length is not bounded.
 
 ### Re-discovering a class you have configured
 
