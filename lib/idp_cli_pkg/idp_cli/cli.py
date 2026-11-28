@@ -8343,16 +8343,25 @@ def publish(
     default=False,
     help="Enable Code Intelligence Agent (uses external third-party services)",
 )
+@click.option(
+    "--enable-external-mcp-agents",
+    is_flag=True,
+    default=False,
+    help="Enable the External MCP agents configured for the stack (send queries "
+    "to servers outside the deployment)",
+)
 def chat(
     stack_name: str,
     region: Optional[str],
     prompt: Optional[str],
     enable_code_intelligence: bool,
+    enable_external_mcp_agents: bool,
 ):
     """Interactive Agent Companion Chat from the terminal.
 
-    Provides access to the full multi-agent orchestrator including
-    Analytics, Error Analyzer, and other agents.
+    Provides the multi-agent orchestrator with the Analytics and Error
+    Analyzer agents, plus the Code Intelligence Agent and External MCP agents
+    when their flags are given. The Quick Start agent is not included.
 
     \b
     Examples:
@@ -8364,6 +8373,9 @@ def chat(
 
       # With Code Intelligence (external services)
       idp-cli chat --stack-name IDP --enable-code-intelligence
+
+      # With the stack's External MCP agents (servers outside the deployment)
+      idp-cli chat --stack-name IDP --enable-external-mcp-agents
     """
     try:
         from .chat import run_chat
@@ -8386,6 +8398,7 @@ def chat(
         region=region,
         prompt=prompt,
         enable_code_intelligence=enable_code_intelligence,
+        enable_external_mcp_agents=enable_external_mcp_agents,
     )
 
 
