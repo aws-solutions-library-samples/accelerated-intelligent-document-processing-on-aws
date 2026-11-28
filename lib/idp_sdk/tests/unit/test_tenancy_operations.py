@@ -896,6 +896,23 @@ def test_held_for_review_under_its_own_tenants_profile_is_a_pass(
 
 
 @pytest.mark.unit
+def test_superseded_by_a_redacted_copy_under_its_own_profile_is_a_pass():
+    """A preprocessing hook in redacted-only mode ends the original on
+    REDACTED_SUPERSEDED, which the SDK declares a success; the original was
+    admitted under its own tenant's profile."""
+    stack = FakeStack(strict_refuses=False, admitted_status="REDACTED_SUPERSEDED")
+    row = _rows(_verify(stack))[CROSS]
+    assert row.outcome == TenantVerifyOutcome.PASS, row.detail
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("terminal", ["ABORTED", "REJECTED", "QUARANTINED"])
+def test_a_terminal_status_that_is_not_a_success_is_not_a_pass(terminal):
+    stack = FakeStack(strict_refuses=False, admitted_status=terminal)
+    assert _rows(_verify(stack))[CROSS].outcome == TenantVerifyOutcome.FAIL
+
+
+@pytest.mark.unit
 def test_completed_under_its_own_tenants_profile_is_a_pass():
     row = _rows(_verify(FakeStack(strict_refuses=False)))[CROSS]
     assert row.outcome == TenantVerifyOutcome.PASS
@@ -932,7 +949,13 @@ def test_processed_under_the_other_tenants_profile_fails_in_any_status(
 @pytest.mark.unit
 @pytest.mark.parametrize("admitted_status", ["COMPLETED", "HITL_IN_PROGRESS"])
 def test_a_refusal_is_a_pass_on_both_strict_rows(admitted_status):
-    rows = _rows(_verify(FakeStack(admitted_status=admitted_status)))
+    """And the whole matrix passes when admitted documents are held for review,
+    which is what the throwaway profiles do on a stack with Review Routing on."""
+    result = _verify(FakeStack(admitted_status=admitted_status))
+    assert result.outcome == TenantVerifyOutcome.PASS, [
+        (c.name, c.outcome, c.detail) for c in result.checks
+    ]
+    rows = _rows(result)
     assert rows[CROSS].outcome == TenantVerifyOutcome.PASS
     assert rows[OUTSIDE].outcome == TenantVerifyOutcome.PASS
     assert "Refused" in rows[CROSS].detail
@@ -989,6 +1012,8 @@ def test_the_wait_ends_on_a_review_hold_and_not_before():
     assert _settled({"ObjectStatus": "COMPLETED"})
     assert _settled({"ObjectStatus": "FAILED"})
     assert _settled({"ObjectStatus": "CLASSIFYING", "HITLStatus": "PendingReview"})
+    for terminal in ("REDACTED_SUPERSEDED", "ABORTED", "REJECTED", "QUARANTINED"):
+        assert _settled({"ObjectStatus": terminal}), terminal
     assert not _settled({"ObjectStatus": "RUNNING"})
     assert not _settled({"ObjectStatus": "EXTRACTING", "HITLStatus": "Completed"})
 

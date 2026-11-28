@@ -40,6 +40,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from idp_sdk.models.base import (
+    AWAITING_REVIEW_DOCUMENT_STATES,
+    SUCCESS_DOCUMENT_STATES,
+    TERMINAL_DOCUMENT_STATES,
+)
 from idp_sdk.models.tenancy import (
     TenantVerifyCheck,
     TenantVerifyOutcome,
@@ -87,6 +92,11 @@ def _document(status: int, body: Any) -> Optional[Dict[str, Any]]:
 #: ``in_review``. Finished, rejected and skipped reviews are not holds.
 _REVIEW_OWED_KINDS = frozenset({"pending", "in_progress", "in_review"})
 
+#: Statuses the SDK declares as awaiting review, successful, or terminal.
+_AWAITING_REVIEW = frozenset(s.value for s in AWAITING_REVIEW_DOCUMENT_STATES)
+_SUCCESS = frozenset(s.value for s in SUCCESS_DOCUMENT_STATES)
+_TERMINAL = frozenset(s.value for s in TERMINAL_DOCUMENT_STATES)
+
 
 def _held_for_review(doc: Mapping[str, Any]) -> bool:
     """Whether a tracked document stopped at a review point rather than finishing.
@@ -96,17 +106,22 @@ def _held_for_review(doc: Mapping[str, Any]) -> bool:
     the owed review in ``HITLStatus``. Either way the document was admitted and
     assigned its profile, which is what the ingest rows judge.
     """
-    from idp_common.models import Status
     from idp_common.review_queues.statuses import normalize_hitl_status
 
-    if doc.get("ObjectStatus") == Status.HITL_IN_PROGRESS.value:
+    if doc.get("ObjectStatus") in _AWAITING_REVIEW:
         return True
     return normalize_hitl_status(doc.get("HITLStatus")).kind in _REVIEW_OWED_KINDS
 
 
 def _settled(doc: Mapping[str, Any]) -> bool:
-    """Finished, failed, or held for review: nothing further happens unattended."""
-    return doc.get("ObjectStatus") in ("FAILED", "COMPLETED") or _held_for_review(doc)
+    """Terminal or held for review: nothing further happens unattended."""
+    return doc.get("ObjectStatus") in _TERMINAL or _held_for_review(doc)
+
+
+def _admitted(doc: Mapping[str, Any]) -> bool:
+    """Processed successfully (``COMPLETED``, or ``REDACTED_SUPERSEDED`` where a
+    preprocessing hook continues a redacted copy) or held for review."""
+    return doc.get("ObjectStatus") in _SUCCESS or _held_for_review(doc)
 
 
 def _pick_profile_for(
@@ -399,6 +414,7 @@ def run_verify(
             uploaded.append(key)
             doc = wait_for(key, _settled)
             held = doc is not None and _held_for_review(doc)
+            admitted = doc is not None and _admitted(doc)
             if not doc:
                 add(name, _ERROR, f"{key!r} was not tracked within {timeout_seconds}s.")
             elif doc.get("ObjectStatus") == "FAILED" and doc.get(
@@ -407,7 +423,7 @@ def run_verify(
                 add(name, _PASS, str(doc.get("ConfigAssignmentError"))[:200])
             elif (
                 may_stay_in is not None
-                and (doc.get("ObjectStatus") == "COMPLETED" or held)
+                and admitted
                 and tenant_for_profile(doc.get("ConfigVersion"), [may_stay_in])
             ):
                 hold_note = " and held for review" if held else ""
