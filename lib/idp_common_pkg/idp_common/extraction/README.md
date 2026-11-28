@@ -1378,7 +1378,7 @@ The extraction service is designed to be thread-safe, supporting concurrent proc
 > counts), `ExtractionService._simple_integrated_list_downgrade` switches the section
 > to the plain extraction prompt and emits no inline confidence, so the standalone
 > Assessment step (which skips only when `explainability_info` is already present)
-> scores it separately. Benchmarked reason: Simple + integrated returned 1–10 of 100
+> scores it separately. Benchmarked reason: at v0.6.5 Simple + integrated returned 1–10 of 100
 > rows on 4/4 repeats and an 800-row list came back absent, all reporting COMPLETED
 > (config-guidance §2.1). The cost delta is model-dependent: ~2.5× per 100-row document
 > at Sonnet 5, cheaper than the integrated call at Sonnet 4.6 (live pass 2026-09-09). Recorded

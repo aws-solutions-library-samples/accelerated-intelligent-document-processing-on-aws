@@ -156,15 +156,15 @@ classification* as `SectionClassification/…`. The combined strategy stays unde
 - **A declared document shape skips the boundary work.** Under
   `sectionSplitting: disabled` or `page`, split-then-classify makes no splitting calls:
   the segments are known, so it goes straight to section classification.
-- **The model choice outweighs all of it.** On the v0.6.14 benchmark grid (133
+- **The model choice outweighs all of it.** On the v0.6.16 benchmark grid (133
   runs per model) Nova 2 Lite, Claude Haiku 5.5 and Claude Sonnet 5 placed the
-  section boundary correctly on 132, 133 and 133 runs, with the same downstream
-  extraction accuracy, at a classification cost of $0.0069, at least $0.0086 and
-  $0.1263 per document respectively. Haiku 5.5's figure is a lower bound, because
+  section boundary correctly on 131, 133 and 133 runs, with the same downstream
+  extraction recall and accuracy, at a classification cost of $0.0069, at least $0.0083 and
+  $0.1268 per document respectively. Haiku 5.5's figure is a lower bound, because
   its banded pricing is held as one flat rate — see
   [config-guidance §5.3](./benchmarking/config-guidance.md#53-classification-model).
   Classification was about 1% of the whole per-document bill with Nova 2 Lite and
-  about 16% with Sonnet 5, rising to 35% on one 4-page run.
+  about a sixth with Sonnet 5.
 
 ### Combinations refused when you save
 
@@ -1845,12 +1845,16 @@ The durable reasons to pick split-then-classify are not the prefix:
   statement, the combined strategy makes 40 classification calls to produce one answer
   and split-then-classify makes one splitting pass plus one classification call. That
   is call arithmetic, not a measurement: long sections have not been benchmarked. On
-  the 5–20-page packets of the v0.6.14 classification benchmark, split-then-classify at
-  packet granularity cost 72% of the default's classification spend per page, placed
-  more section boundaries correctly (0.688 against the default's 0.509), labelled fewer
-  of them correctly (0.854 against 0.926), and reported a confidence that barely
-  separates right pages from wrong ones; at page granularity it cost the same as the
-  default ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)).
+  the 5–20-page packets of the v0.6.16 classification benchmark, split-then-classify at
+  packet granularity cost 74% of the default's classification spend per page, placed
+  more section boundaries correctly (0.675 against the default's 0.501) and labelled
+  slightly fewer of them correctly (0.926 against 0.936). At page granularity it cost
+  the same as the default and scored higher on every accuracy column (boundaries 0.711,
+  labels 0.979, page classes 0.869 against the default's 0.839), but reported a
+  confidence that barely separates right pages from wrong ones (a calibration separation
+  of 0.015 against the default's 0.039). Twenty packets were run once each, so read
+  these as a direction rather than a ranking
+  ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)).
 - **A different model per call.** Splitting and classification are
   different problems and the cheapest model that is good at one is often not the
   other. The combined strategy has a single model field for both.
