@@ -177,6 +177,20 @@ class UpgradeRewrite:
     reason: str
 
 
+#: Custom resources whose physical id is the id of the run they start, so an
+#: upgrade that runs them again records a new one, and whose old physical
+#: resource is nothing that persists: a finished build or a file copy.
+BRIDGE_PER_RUN_PHYSICAL_IDS = frozenset(
+    (
+        "CodeBuildRun",
+        "CopyConfigurationFiles",
+        "CopySampleFiles",
+        "DockerBuildRun",
+        "UpdateSettingsValues",
+    )
+)
+
+
 #: What an upgrade is expected to rewrite, one entry per kind of object. Everything
 #: else in every snapshotted bucket must come through unchanged; in particular the
 #: configuration bucket's ``config_revisions/`` (the stored revision bodies, a
@@ -187,12 +201,17 @@ UPGRADE_REWRITES = (
         "bridge-custom-resource-record",
         "cfn_bridge",
         "changed",
-        re.compile(r"state/[^/]+/[A-Za-z0-9]+\.json"),
-        "the bridge keeps the last response of each custom resource it runs at "
-        "state/<stack>/<LogicalId>.json; a custom resource whose properties the "
-        "release changes runs again and rewrites its record (a new physical id "
-        "there is caught by the identity check over IDENTITY_KINDS and the "
-        "translator's offline check of stable custom-resource outputs, not here)",
+        re.compile(
+            r"state/[^/]+/(?:"
+            + "|".join(sorted(BRIDGE_PER_RUN_PHYSICAL_IDS))
+            + r")\.json"
+        ),
+        "the bridge keeps each custom resource's physical id at "
+        "state/<stack>/<LogicalId>.json (terraform/bridge/index.py), so the record "
+        "changes only when the id does, and for an Update the bridge then deletes "
+        "the old physical resource. Only the custom resources in "
+        "BRIDGE_PER_RUN_PHYSICAL_IDS are covered: each returns a new id per run "
+        "and owns nothing that persists. Any other record that changed is reported",
     ),
     UpgradeRewrite(
         "bridge-resource-directory",
@@ -242,7 +261,8 @@ def upgrade_rewrite(
 ) -> Optional[UpgradeRewrite]:
     """The rule that accounts for ``key``'s ``kind`` of change in a bucket of
     ``role``, or None. A missing key is accounted for only by a ``replaced`` rule
-    and only when a key matching the same pattern was added."""
+    and only when a key matching the same pattern was added; :func:`compare_bucket`
+    spends each added key on one missing key."""
     for rule in UPGRADE_REWRITES:
         if rule.role != role or not rule.pattern.fullmatch(key):
             continue
@@ -270,6 +290,8 @@ def compare_bucket(
         unexplained = []
         for key in cmp[kind]:
             rule = upgrade_rewrite(role, key, kind, added)
+            if rule and kind == "missing":
+                added.remove(next(k for k in added if rule.pattern.fullmatch(k)))
             if rule:
                 expected.append({"key": key, "kind": kind, "rule": rule.name})
             else:
@@ -1221,6 +1243,14 @@ class Run(tmt.Run):
         return verdict["detail"]
 
     def phase_verify(self) -> str:
+        if "bucketRoles" not in self.ctx:
+            raise PhaseFailed(
+                "this work directory's snapshot was taken by an earlier version of "
+                "the driver, which recorded no bucket roles and seeded its "
+                "configuration edit into another profile, so its comparison "
+                "would report the upgrade's own rewrites as lost data; start a "
+                "new run in a fresh work directory"
+            )
         findings: List[str] = []
         handles = self.new_handles()
         before_handles = self.ctx["handles"]
@@ -1263,7 +1293,7 @@ class Run(tmt.Run):
         before = json.loads((self.work / "snapshot-before.json").read_text())
         after = self.snapshot("after")
         kinds = self.ctx.get("tableKinds") or {}
-        roles = self.ctx.get("bucketRoles") or {}
+        roles = self.ctx["bucketRoles"]
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
         for bucket, objects in before["buckets"].items():
             cmp = compare_bucket(
