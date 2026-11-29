@@ -3009,11 +3009,19 @@ def _cpm_settle(
     Returns `(unsettled, keep_rows)`. `unsettled` describes every document still
     in flight when the bound was hit, or when `stop()` (the run's ABORT_TESTS)
     turned true; it is reported, never failed on, since the step asserts routing
-    only. `keep_rows` holds the documents that were aborted
-    while QUEUED: their SQS message may not have been consumed yet, and the queue
-    processor refuses to start a document only while its tracking row reads
-    ABORTED -- with no row at all it starts it, and the execution then fails at
-    OCR on the deleted object. Those rows must be left in place.
+    only. `keep_rows` holds the documents aborted before any execution started
+    (ABORTED with no execution), which happens in two ways, and in both the row
+    is what refuses them later:
+
+    * held at the malware gate (MALWARE_SCANNING, the integration deploy's
+      default): no message is on the queue yet, and the ABORTED row is what
+      stops the scan verdict from admitting the document;
+    * QUEUED, with scanning off: the message may still be on the queue, and the
+      queue processor refuses to start a document only while its row reads
+      ABORTED.
+
+    With no row at all either path starts the document, and it then fails at OCR
+    on the deleted object. Those rows must be left in place.
     """
     deadline = clock() + timeout
     pending = list(keys)
@@ -3264,14 +3272,17 @@ def test_step15_config_prefix_mappings(stack_name):
                 print(f"  ⚠️  could not locate the abortWorkflow resolver: {e}")
             if abort_fn:
                 print(f"  aborting {len(to_stop)} documents through abortWorkflow")
-                _cpm_invoke_abort(
-                    boto3.client("lambda", config=_CPM_ABORT_CLIENT_CONFIG),
-                    abort_fn,
-                    to_stop,
-                )
-        # Drop the mappings next, before the wait, so a reject rule cannot catch
-        # an unrelated upload while the rest of the cleanup runs. Resolution
-        # happened at ingest, so in-flight documents no longer read them.
+                try:
+                    lam = boto3.client("lambda", config=_CPM_ABORT_CLIENT_CONFIG)
+                except Exception as e:  # noqa: BLE001 - never replace the result
+                    lam = None
+                    print(f"  ⚠️  could not create a Lambda client: {e}")
+                if lam is not None:
+                    _cpm_invoke_abort(lam, abort_fn, to_stop)
+        # Drop the mappings next, straight after the abort and before the wait.
+        # Their prefixes are run-scoped, so no other step's upload can match
+        # them meanwhile, and resolution happened at ingest, so in-flight
+        # documents no longer read them.
         for prefix in prefixes:
             try:
                 store.delete(prefix)
@@ -3279,8 +3290,13 @@ def test_step15_config_prefix_mappings(stack_name):
                 print(f"  ⚠️  could not delete mapping {prefix}: {e}")
         keep_rows = set()
         in_flight = set()
+        sfn = None
         if to_stop:
-            sfn = boto3.client("stepfunctions", config=_THROTTLE_RETRY_CONFIG)
+            try:
+                sfn = boto3.client("stepfunctions", config=_THROTTLE_RETRY_CONFIG)
+            except Exception as e:  # noqa: BLE001 - never replace the result
+                print(f"  ⚠️  could not create a Step Functions client: {e}")
+        if to_stop and sfn is not None:
 
             def _observe(key):
                 item = (
@@ -3324,10 +3340,10 @@ def test_step15_config_prefix_mappings(stack_name):
                 continue
             try:
                 s3.delete_object(Bucket=input_bucket, Key=key)
-                # A document aborted while QUEUED keeps its ABORTED row: it is
-                # what makes the queue processor refuse the message still on the
-                # queue (with no row it would start it). The stack is torn down
-                # with the run, row included.
+                # A document aborted before any execution started keeps its
+                # ABORTED row: it is what refuses the scan verdict's admission
+                # (held at the malware gate) or the queued message (scanning
+                # off); see _cpm_settle. The row goes with the stack.
                 if key not in keep_rows:
                     ddb.delete_item(
                         TableName=tracking_table,
@@ -4803,9 +4819,10 @@ PARALLEL_TEST_STEPS = [
     # Step 15: the composition no offline suite can see -- a mapping as the API
     # stores it, against the key an upload creates, resolved by the real ingest
     # Lambda. Reads tracking-row provenance rather than waiting for extraction, so
-    # it is cheap enough for the parallel pool; creates and deletes its own
-    # profile, mappings and documents, so it does not mutate shared stack state
-    # other steps depend on.
+    # it is cheap enough for the parallel pool; creates its own profile, mappings
+    # and documents and always deletes the mappings (anything else it leaves is
+    # run-scoped and goes with the stack), so it does not mutate shared stack
+    # state other steps depend on.
     (
         test_step15_config_prefix_mappings,
         "Step 15",

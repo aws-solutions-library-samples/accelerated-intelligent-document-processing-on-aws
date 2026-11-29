@@ -2434,14 +2434,19 @@ without an upload tag.
   `_CPM_SETTLE_TIMEOUT_SECONDS` before cleaning up, and reports any still in
   flight rather than failing.
 - **Isolation**: creates its own run-scoped Configuration Profile and three
-  run-scoped prefixes, and removes the mappings **before** the profile in its
-  `finally` — `deleteConfigVersion` refuses while a mapping still names the
-  profile, which is a guard the feature adds and this cleanup respects rather than
-  fights. Dropping the mappings first also stops a `reject` rule catching an
-  unrelated upload while the rest of the cleanup runs. Objects and rows are
-  deleted only after the abort, so no execution of its own fails on a missing
-  object; the row of a document aborted while still queued is kept, because the
-  queue processor refuses to start a document only while its row reads `ABORTED`.
+  run-scoped prefixes. Its `finally` aborts its documents, then removes the
+  mappings at once (the prefixes are run-scoped, so no other step's upload can
+  match them meanwhile), and removes the mappings **before** the profile —
+  `deleteConfigVersion` refuses while a mapping still names the profile, which is
+  a guard the feature adds and this cleanup respects rather than fights. Objects
+  and rows are deleted only after the abort has settled, so no execution of its
+  own fails on a missing object. The row of a document aborted before any
+  execution started is kept: it is what refuses the scan verdict's admission of a
+  document held at the malware gate (the integration deploy's default) or, with
+  scanning off, the queued message. **What it can leave on a stack:** those
+  `ABORTED` rows, and — only when a document did not settle in time — that
+  document's object and row and the run's profile. All of it goes with the
+  stack; the mappings, the one cross-step hazard, are always deleted.
 
 
 ### Step 16: Quick Start Bootstrap ⚡ *Parallel*

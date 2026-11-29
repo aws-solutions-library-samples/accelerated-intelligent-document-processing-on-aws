@@ -6,13 +6,13 @@
 Three resolvers are invoked directly, with no identity in the event, as well as
 through the REST API: the reprocess resolver (by the SDK, the CLI and the MCP
 ``reprocess`` tool), the review queues resolver (by the SDK and the CLI) and the
-abort resolver (by the integration suite's prefix-mapping step, which finds it by
-logical id in the nested stack). Each
-caller finds the function a different way, and a wrong name on either side fails
-only at run time, on a deployed stack:
+abort resolver (by the integration suite's prefix-mapping step). Each caller
+finds the function a different way, and a wrong name on either side fails only at
+run time, on a deployed stack:
 
 * the SDK reads the function's ARN from an output of the nested API resolver
   stack, by a name it holds as a constant;
+* the integration step finds the function by logical id in the nested stack;
 * the MCP handler is handed the ARN in its environment and its role names the
   function it may invoke.
 
@@ -159,7 +159,8 @@ def test_the_reprocess_resolver_reads_the_acting_caller_only_without_an_identity
 
 def test_the_integration_step_names_the_abort_resolver_the_templates_declare():
     """Step 15 of the integration suite aborts its own documents through the abort
-    resolver, found by two logical ids. A rename on either side would leave the
+    resolver, found by the nested stack's logical id and the function's (the
+    pre-AppSync-removal stack name it also accepts is in no current template). A rename on either side would leave the
     step unable to abort while it still passes."""
     harness = "scripts/sdlc/codebuild_deployment.py"
     stack = _constant(harness, "_CPM_API_STACK")

@@ -1,3 +1,5 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
 """Step 15 (config prefix mappings) stops its own documents before cleaning up.
 
 The step asserts routing from the tracking row seconds after upload, while most of
