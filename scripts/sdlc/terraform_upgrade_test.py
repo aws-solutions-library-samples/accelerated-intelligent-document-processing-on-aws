@@ -190,7 +190,9 @@ UPGRADE_REWRITES = (
         re.compile(r"state/[^/]+/[A-Za-z0-9]+\.json"),
         "the bridge keeps the last response of each custom resource it runs at "
         "state/<stack>/<LogicalId>.json; a custom resource whose properties the "
-        "release changes runs again and rewrites its record",
+        "release changes runs again and rewrites its record (a new physical id "
+        "there is caught by the identity check over IDENTITY_KINDS and the "
+        "translator's offline check of stable custom-resource outputs, not here)",
     ),
     UpgradeRewrite(
         "bridge-resource-directory",
@@ -279,11 +281,14 @@ def compare_bucket(
 
 def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
     """Physical bucket name -> the bucket's resource name in the module."""
-    return {
-        inst["attributes"]["bucket"]: inst["name"]
-        for inst in tmt.state_instances(state)
-        if inst["type"] == "aws_s3_bucket" and inst["attributes"].get("bucket")
-    }
+    roles = {}
+    for inst in tmt.state_instances(state):
+        if inst["type"] not in ("aws_s3_bucket", "awscc_s3_bucket"):
+            continue
+        name = inst["attributes"].get("bucket") or inst["attributes"].get("bucket_name")
+        if name:
+            roles[name] = inst["name"]
+    return roles
 
 
 #: The attributes of a ``Config#<profile>`` row a stack deployment's save writes:
@@ -333,6 +338,26 @@ def keeps_every_setting(before: Any, after: Any, top: bool = True) -> bool:
     return before == after
 
 
+def _same_format(
+    old: Dict[str, Any], new: Dict[str, Any]
+) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``old`` and ``new`` in one configuration format. When the upgrade moved the
+    format, a migration relocates settings, so both are brought to the current
+    format with ``idp_common``'s own ``migrate_config`` before they are compared.
+    None when that cannot be done, which the caller reads as a change it cannot
+    account for."""
+    if old.get("config_format_version") == new.get("config_format_version"):
+        return old, new
+    try:
+        from idp_common.config.migrations import migrate_config
+    except ImportError:
+        return None
+    try:
+        return migrate_config(old), migrate_config(new)
+    except Exception:  # noqa: BLE001 - an unreadable body is an unexplained change
+        return None
+
+
 def upgrade_item_change(
     table_kind: str,
     before: Dict[str, Any],
@@ -368,7 +393,8 @@ def upgrade_item_change(
         if managed and after.get("Managed") == {"BOOL": True}:
             return True
         old, new = _stored_config(before), _stored_config(after)
-        return old is not None and new is not None and keeps_every_setting(old, new)
+        pair = _same_format(old, new) if old is not None and new is not None else None
+        return pair is not None and keeps_every_setting(*pair)
     if key.startswith("ConfigRevIndex#"):
         if not changed <= REVISION_INDEX_ATTRIBUTES:
             return False

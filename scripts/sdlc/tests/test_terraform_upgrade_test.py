@@ -861,7 +861,10 @@ def test_the_snapshot_targets_are_recorded_once(tmp_path):
 # library copy beside its stored revisions, the web UI's entry page, and the
 # configuration-table rows of `default` and of one stack-managed profile. The
 # stored configurations are replaced by short stand-ins that differ where the real
-# ones did, and the deployment name is shortened.
+# ones did, and the deployment name is shortened. The run predates the seed's
+# move to a profile of its own, so its `default` rows carry the test's edit as a
+# user revision; the custom-profile rules (settings filled in by `system`) have no
+# recorded row behind them and are covered by the synthetic `_custom_row` tests.
 
 FIXTURE = json.loads(
     (
@@ -1080,6 +1083,38 @@ def test_a_custom_profile_that_loses_a_setting_is_reported(after_config):
     assert not tut.upgrade_item_change(
         "configuration", before, _custom_row(after_config)
     )
+
+
+def test_a_format_move_that_relocates_a_setting_is_not_read_as_a_loss(monkeypatch):
+    import idp_common.config.migrations as migrations
+
+    def migrate(config, **_kw):
+        out = json.loads(json.dumps(config))
+        if "old" in out:
+            out["new"] = out.pop("old")
+        out["config_format_version"] = "2"
+        return out
+
+    monkeypatch.setattr(migrations, "migrate_config", migrate)
+    before = _custom_row({"config_format_version": "1", "old": {"notes": "mine"}})
+    after = _custom_row({"config_format_version": "2", "new": {"notes": "mine"}})
+    assert tut.upgrade_item_change("configuration", before, after)
+    lost = _custom_row({"config_format_version": "2", "new": {}})
+    assert not tut.upgrade_item_change("configuration", before, lost)
+
+
+def test_bucket_roles_read_an_awscc_bucket_too():
+    state = {
+        "resources": [
+            {
+                "mode": "managed",
+                "type": "awscc_s3_bucket",
+                "name": "web_ui_bucket",
+                "instances": [{"attributes": {"bucket_name": "b-ui"}}],
+            }
+        ]
+    }
+    assert tut.bucket_roles(state) == {"b-ui": "web_ui_bucket"}
 
 
 def test_the_seed_edits_a_profile_of_its_own_and_not_default(tmp_path):
