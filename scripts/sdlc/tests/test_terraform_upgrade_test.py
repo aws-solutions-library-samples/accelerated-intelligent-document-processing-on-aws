@@ -966,6 +966,23 @@ def test_a_rule_reaches_only_the_bucket_role_it_names():
     assert tut.compare_bucket("unknown", before, after)["changed"] == ["index.html"]
 
 
+def test_a_changed_record_of_a_custom_resource_that_owns_data_is_reported():
+    """The bridge record holds the physical id, so it changes only when the id
+    does, and the bridge then deletes the old physical resource."""
+    role, before, after = _bucket("cfn_bridge:root")
+    key = "state/tfup/S3VectorBucketAndIndex.json"
+    before[key] = {"etag": '"1"', "size": 80}
+    after[key] = {"etag": '"2"', "size": 80}
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+
+
+def test_one_new_label_template_accounts_for_one_missing_one():
+    role, before, after = _bucket("cfn_bridge:root")
+    second = "terraform/label-template-" + "0" * 32 + ".json"
+    before[second] = {"etag": '"1"', "size": 1}
+    assert len(tut.compare_bucket(role, before, after)["missing"]) == 1
+
+
 def test_a_changed_web_ui_asset_is_reported():
     role, before, after = _bucket("web_ui_bucket")
     after["assets/index-DYzbiiOb.js"]["etag"] = '"0"'
@@ -1167,6 +1184,24 @@ def test_verify_reads_the_edit_back_from_the_profile_the_seed_edited():
     source = inspect.getsource(tut.Run.phase_verify)
     assert '{"versionName": EDITED_PROFILE}' in source
     assert "SCOPED_CONFIG_VERSION" not in source
+
+
+def test_verify_refuses_a_snapshot_with_no_recorded_bucket_roles(tmp_path):
+    class Verify(_Recording):
+        def new_handles(self):
+            return {}
+
+        def state(self):
+            return {}
+
+    run = Verify(_settings(tmp_path))
+    run.ctx["handles"] = {}
+    run.ctx["toVersion"] = "x"
+    run._boto_cache["cloudformation"] = _Client(
+        {"describe_stacks": {"Stacks": [{"Description": "x"}]}}
+    )
+    with pytest.raises(tut.PhaseFailed, match="no bucket roles"):
+        run.phase_verify()
 
 
 def test_verify_judges_with_the_upgrade_rules_and_the_recorded_roles():
