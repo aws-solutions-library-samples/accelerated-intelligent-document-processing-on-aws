@@ -946,7 +946,11 @@ print(f"Queue purged: {result.queue_purged}")
 if result.executions_stopped:
     print(f"Executions stopped: {result.executions_stopped.total_stopped}")
 if result.documents_aborted:
-    print(f"Documents aborted: {result.documents_aborted.documents_aborted}")
+    aborted = result.documents_aborted
+    print(f"Documents aborted: {aborted.documents_aborted}")
+    # Admitted, started or re-uploaded before the abort's write; left as they were
+    print(f"Already moved on: {aborted.documents_moved_on}")
+    print(f"Could not be updated: {aborted.documents_failed}")
 ```
 
 ---

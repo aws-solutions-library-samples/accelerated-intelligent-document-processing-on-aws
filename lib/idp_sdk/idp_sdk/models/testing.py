@@ -30,6 +30,16 @@ class DocumentsAbortedResult(BaseModel):
         default=0,
         description="Number of queued or malware-gate-held documents set to ABORTED",
     )
+    documents_failed: int = Field(
+        default=0, description="Number of waiting documents that could not be updated"
+    )
+    documents_moved_on: int = Field(
+        default=0,
+        description=(
+            "Number of waiting documents that were admitted, started or re-uploaded "
+            "before the abort's write, and so were left as they were"
+        ),
+    )
     error: Optional[str] = Field(
         default=None, description="Error message if abort operation failed"
     )

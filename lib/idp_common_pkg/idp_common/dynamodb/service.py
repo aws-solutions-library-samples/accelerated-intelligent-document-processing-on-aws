@@ -1423,11 +1423,10 @@ class DocumentDynamoDBService:
             expected_status: When given, the write lands only if the stored
                 ``ObjectStatus`` is still this value, so a caller that read the
                 document and decided from its status learns, instead of
-                overwriting, that something else changed it in between. The
-                abort resolver uses this for a document it read as QUEUED: if
-                the queue processor has started it since, the abort must stop
-                the execution rather than write ABORTED over a running document
-                (#1612). Raises ``DynamoDBError`` with error_code
+                overwriting, that something else changed it in between. Aborts
+                do not use it: they go through ``mark_aborted``, which also pins
+                the write to the upload version read and writes only the abort's
+                own fields, rather than writing the whole document back. Raises ``DynamoDBError`` with error_code
                 ``ConditionalCheckFailedException`` when it does not hold.
             unless_status: When given, the write lands unless the stored
                 ``ObjectStatus`` is this value; a record with no status, or no
