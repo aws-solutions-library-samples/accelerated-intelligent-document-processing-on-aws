@@ -2428,14 +2428,25 @@ without an upload tag.
   - `reject`: a tagged upload is written `FAILED` with a reason on the row, and no
     workflow starts
 - **Cost**: reads the tracking row rather than waiting for extraction, since
-  resolution happens in `queue_sender` when the object lands. That is what keeps
-  it cheap enough for the parallel pool.
+  resolution happens in `queue_sender` when the object lands. Its documents are
+  then aborted through the stack's `abortWorkflow` resolver, so they do not run
+  the pipeline; the step waits for them to settle for at most
+  `_CPM_SETTLE_TIMEOUT_SECONDS` before cleaning up, and reports any still in
+  flight rather than failing.
 - **Isolation**: creates its own run-scoped Configuration Profile and three
-  run-scoped prefixes, and removes the mappings **before** the profile in its
-  `finally` — `deleteConfigVersion` refuses while a mapping still names the
-  profile, which is a guard the feature adds and this cleanup respects rather than
-  fights. Dropping the mappings first also stops a `reject` rule catching an
-  unrelated upload while the rest of the cleanup runs.
+  run-scoped prefixes. Its `finally` aborts its documents, then removes the
+  mappings at once (the prefixes are run-scoped, so no other step's upload can
+  match them meanwhile), and removes the mappings **before** the profile —
+  `deleteConfigVersion` refuses while a mapping still names the profile, which is
+  a guard the feature adds and this cleanup respects rather than fights. Objects
+  and rows are deleted only after the abort has settled, so no execution of its
+  own fails on a missing object. The row of a document aborted before any
+  execution started is kept: it is what refuses the scan verdict's admission of a
+  document held at the malware gate (the integration deploy's default) or, with
+  scanning off, the queued message. **What it can leave on a stack:** those
+  `ABORTED` rows, and — only when a document did not settle in time — that
+  document's object and row and the run's profile. All of it goes with the
+  stack; the mappings, the one cross-step hazard, are always deleted.
 
 
 ### Step 16: Quick Start Bootstrap ⚡ *Parallel*
