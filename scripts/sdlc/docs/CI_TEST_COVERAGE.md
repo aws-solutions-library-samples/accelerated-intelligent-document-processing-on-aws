@@ -439,15 +439,17 @@ What fails the row is the tool's own verdict against
 
 | Outcome | Row |
 |---|---|
-| no difference beyond what the baseline explains, and every baseline entry explained something | passes; the build log gives the counts, including how many differences the baseline explained and how many resources Cloud Control cannot read (listed by the tool, not compared) |
-| a property difference the baseline does not explain, a resource on one side only, or a baseline entry that explained nothing (stale) | fails, beginning `differs:` with the four counts, then each finding by resource and property path (at most `TERRAFORM_PARITY_LISTED_DIFFERENCES`, then a count) |
+| no difference beyond what the baseline explains, and every baseline entry explained something | passes; the build log gives the counts, including how many differences the baseline explained, how many resources Cloud Control cannot read (listed by the tool, not compared), how many queues were compared without their policy because the SQS read of it failed, and how many per-target policies (`AWS::SQS::QueuePolicy`, `AWS::IAM::Policy`, which Terraform writes once per target and lists nowhere) were compared through their queues' and roles' policies instead |
+| a property difference the baseline does not explain, a resource on one side only (other than a per-target policy compared through its targets), a resource whose Cloud Control identifier Cloud Control refused (one the tool cannot build from the template is listed with the unreadable types instead), or a baseline entry that explained nothing (stale) | fails, beginning `differs:` with the five counts, then each finding by resource and property path (at most `TERRAFORM_PARITY_LISTED_DIFFERENCES`, then a count) |
 | the twin did not deploy, had not finished `TERRAFORM_PARITY_TWIN_WAIT_SECONDS` after the Terraform deployment, or the comparison raised | fails, beginning `not compared:` with the reason, so it is not read as a difference |
 
 A difference the baseline should explain is fixed by adding one entry to the
 baseline, with its reason, which `scripts/tests/gate_exemptions.json` already
 registers; a real difference is fixed in the translator. ⚠️ The baseline was measured
-on one nested stack of the prototype and the tool has not been run against the full
-stack, so expect the first parity runs to fail on differences nobody has triaged yet.
+on one nested stack of the prototype. The normaliser now covers the representation
+differences a full-stack comparison of 0.6.16 showed (generated queue names, key ARNs,
+empty `VpcConfig`, CloudFormation's own tags), but that run also showed differences
+nobody has triaged yet, so expect the first parity runs to fail on some.
 
 The findings name a resource and a property path, never a value. The tool's
 per-property text carries both sides' values, and some resources return a secret
@@ -1349,6 +1351,22 @@ no CLI at the pinned version is installed, which includes both CIs. The measured
 cases, with and without the flags, are in the script's docstring. The worktree also
 has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
 `AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
+
+**The CI failure agent's session is scoped the same way.** `failure_agent.py`'s
+argv carries the same two flags plus `--strict-mcp-config` and
+`--permission-mode manual`, names `Bash` in `--tools` because `--restricted`
+removes it otherwise, denies the `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
+`WebSearch`, `WebFetch` and `Task` tools, and denies `git ... --output`,
+`git ... --no-index`, `git ... --contents`, and `aws ... --endpoint-url`, `--debug`,
+`file://` and `fileb://`.
+It runs only on its read-only role (unset or a failed assume skips it), in an
+allowlisted environment, and its report is redacted before it is published. Its
+CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
+measures what the argv admits and refuses against a scripted model, and skips
+in both CIs for the same reason as the review's probe, so no CI lane runs these
+flags against the real CLI. A flag the pinned CLI rejects would show up as the
+agent's analysis missing from the summary, not as a red build; run that file with
+`FAILURE_AGENT_CLAUDE_BIN` pointing at a pinned install before moving the pin.
 
 **A review is checked before it is posted.** `posting_refusals` withholds a review
 whose text contains a value of one of the job's credential variables, a credential
