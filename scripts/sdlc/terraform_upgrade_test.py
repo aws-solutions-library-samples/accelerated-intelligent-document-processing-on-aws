@@ -151,6 +151,265 @@ TABLE_KINDS = {
     "tracking_table": "tracking_table",
 }
 
+#: The profile the seed edits and verify reads back. It is a profile of the test's
+#: own rather than ``default``, because an upgrade re-saves ``default`` from the
+#: release's shipped configuration by design (docs/configuration-profiles.md,
+#: "Stack Upgrades and Profile Independence"): an edit saved there is kept as a
+#: revision in its history, not as what the profile runs. A profile a user created
+#: keeps every setting it holds through an upgrade, which is the promise to test.
+EDITED_PROFILE = "tfup-edited"
+
+
+@dataclass(frozen=True)
+class UpgradeRewrite:
+    """One kind of object an upgrade rewrites in a bucket by design.
+
+    ``role`` is the bucket's resource name in the module, so the same rule covers
+    the root module's bridge bucket and each nested module's. ``kind`` is the
+    finding it accounts for: ``changed`` (same key, new ETag or size) or
+    ``replaced`` (the key is gone and a new key matching the same pattern was
+    added, which is how a content-addressed object moves)."""
+
+    name: str
+    role: str
+    kind: str
+    pattern: "re.Pattern[str]"
+    reason: str
+
+
+#: What an upgrade is expected to rewrite, one entry per kind of object. Everything
+#: else in every snapshotted bucket must come through unchanged; in particular the
+#: configuration bucket's ``config_revisions/`` (the stored revision bodies, a
+#: user's saved edits among them) has no entry, so a changed or missing revision is
+#: still reported.
+UPGRADE_REWRITES = (
+    UpgradeRewrite(
+        "bridge-custom-resource-record",
+        "cfn_bridge",
+        "changed",
+        re.compile(r"state/[^/]+/[A-Za-z0-9]+\.json"),
+        "the bridge keeps the last response of each custom resource it runs at "
+        "state/<stack>/<LogicalId>.json; a custom resource whose properties the "
+        "release changes runs again and rewrites its record (a new physical id "
+        "there is caught by the identity check over IDENTITY_KINDS and the "
+        "translator's offline check of stable custom-resource outputs, not here)",
+    ),
+    UpgradeRewrite(
+        "bridge-resource-directory",
+        "cfn_bridge",
+        "changed",
+        re.compile(r"terraform/cfn-resource-directory\.json"),
+        "the directory of the label stack's resources, which the module rewrites "
+        "on every apply that changes one of them",
+    ),
+    UpgradeRewrite(
+        "bridge-label-template",
+        "cfn_bridge",
+        "replaced",
+        re.compile(r"terraform/label-template-[0-9a-f]{32}\.json"),
+        "the label stack's template, stored under its content hash: a release "
+        "that changes the template uploads a new key and removes the old one",
+    ),
+    UpgradeRewrite(
+        "config-library-copy",
+        "configuration_bucket",
+        "changed",
+        re.compile(r"config_library/.+"),
+        "CopyConfigurationFiles copies the release's configuration library over "
+        "the previous release's copy",
+    ),
+    UpgradeRewrite(
+        "sample-documents-copy",
+        "configuration_bucket",
+        "changed",
+        re.compile(r"samples/.+"),
+        "CopySampleFiles copies the release's sample documents over the previous "
+        "release's copy",
+    ),
+    UpgradeRewrite(
+        "web-ui-entry-page",
+        "web_ui_bucket",
+        "changed",
+        re.compile(r"index\.html"),
+        "the web UI build rewrites its entry page to load the release's assets, "
+        "which are added beside the old ones under content-hashed names",
+    ),
+)
+
+
+def upgrade_rewrite(
+    role: str, key: str, kind: str, added: Sequence[str]
+) -> Optional[UpgradeRewrite]:
+    """The rule that accounts for ``key``'s ``kind`` of change in a bucket of
+    ``role``, or None. A missing key is accounted for only by a ``replaced`` rule
+    and only when a key matching the same pattern was added."""
+    for rule in UPGRADE_REWRITES:
+        if rule.role != role or not rule.pattern.fullmatch(key):
+            continue
+        if kind == "changed" and rule.kind == "changed":
+            return rule
+        if (
+            kind == "missing"
+            and rule.kind == "replaced"
+            and any(rule.pattern.fullmatch(k) for k in added)
+        ):
+            return rule
+    return None
+
+
+def compare_bucket(
+    role: str, before: Dict[str, Dict[str, Any]], after: Dict[str, Dict[str, Any]]
+) -> Dict[str, Any]:
+    """``tmt.compare_objects``, with each change :data:`UPGRADE_REWRITES` accounts
+    for moved out of ``missing``/``changed`` into ``expectedRewrites`` under the
+    rule's name, so the report still shows it."""
+    cmp = tmt.compare_objects(before, after)
+    added = [k for k in after if k not in before]
+    expected = []
+    for kind in ("missing", "changed"):
+        unexplained = []
+        for key in cmp[kind]:
+            rule = upgrade_rewrite(role, key, kind, added)
+            if rule:
+                expected.append({"key": key, "kind": kind, "rule": rule.name})
+            else:
+                unexplained.append(key)
+        cmp[kind] = unexplained
+    cmp["expectedRewrites"] = expected
+    return cmp
+
+
+def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
+    """Physical bucket name -> the bucket's resource name in the module."""
+    roles = {}
+    for inst in tmt.state_instances(state):
+        if inst["type"] not in ("aws_s3_bucket", "awscc_s3_bucket"):
+            continue
+        name = inst["attributes"].get("bucket") or inst["attributes"].get("bucket_name")
+        if name:
+            roles[name] = inst["name"]
+    return roles
+
+
+#: The attributes of a ``Config#<profile>`` row a stack deployment's save writes:
+#: the stored configuration, its timestamp and the two revision counters.
+STACK_SAVE_ATTRIBUTES = frozenset(
+    ("_compressed_config", "UpdatedAt", "LatestRevision", "PublishedRevision")
+)
+#: The attributes of a ``ConfigRevIndex#<profile>`` row a new revision writes.
+REVISION_INDEX_ATTRIBUTES = frozenset(("Revisions", "IndexSeq", "UpdatedAt"))
+#: Who records the revisions an upgrade adds: the stack deployment for ``default``
+#: and the stack-managed profiles, and ``system`` for a custom profile that had
+#: settings filled in from ``default`` (docs/configuration-profiles.md, "Settings
+#: filled in from default are recorded as a revision").
+UPGRADE_REVISION_AUTHORS = frozenset(("stack-deployment", "system"))
+
+
+def _changed_attributes(before: Dict[str, Any], after: Dict[str, Any]) -> set:
+    return {a for a in set(before) | set(after) if before.get(a) != after.get(a)}
+
+
+def _stored_config(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The configuration a snapshotted ``Config#`` row stores, or None when it is
+    not in the compressed form the snapshot can read."""
+    import base64
+    import gzip
+
+    blob = (row.get("_compressed_config") or {}).get("B") or {}
+    try:
+        value = json.loads(gzip.decompress(base64.b64decode(blob["base64"])))
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def keeps_every_setting(before: Any, after: Any, top: bool = True) -> bool:
+    """True when every setting ``before`` holds is in ``after`` with the same
+    value; settings ``after`` adds are allowed. ``config_format_version`` at the
+    top is left out, since a release that moves the format stamps it."""
+    if isinstance(before, dict):
+        if not isinstance(after, dict):
+            return False
+        return all(
+            k in after and keeps_every_setting(v, after[k], top=False)
+            for k, v in before.items()
+            if not (top and k == "config_format_version")
+        )
+    return before == after
+
+
+def _same_format(
+    old: Dict[str, Any], new: Dict[str, Any]
+) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``old`` and ``new`` in one configuration format. When the upgrade moved the
+    format, a migration relocates settings, so both are brought to the current
+    format with ``idp_common``'s own ``migrate_config`` before they are compared.
+    None when that cannot be done, which the caller reads as a change it cannot
+    account for."""
+    if old.get("config_format_version") == new.get("config_format_version"):
+        return old, new
+    try:
+        from idp_common.config.migrations import migrate_config
+    except ImportError:
+        return None
+    try:
+        return migrate_config(old), migrate_config(new)
+    except Exception:  # noqa: BLE001 - an unreadable body is an unexplained change
+        return None
+
+
+def upgrade_item_change(
+    table_kind: str,
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+    restored: Sequence[str] = (),
+) -> bool:
+    """Whether a configuration-table row's change is one an upgrade makes by
+    design, on top of what ``tmt.allowed_item_change`` already accepts.
+
+    * ``Config#default``: re-saved from the release's shipped configuration on
+      every stack update, as a new revision when what it runs changes
+      (docs/configuration-profiles.md, "Stack Upgrades and Profile Independence").
+    * A stack-managed ``Config#<profile>`` (``Managed`` true before and after):
+      overwritten with the release's version ("Managed vs Custom Profiles").
+    * Any other ``Config#<profile>``: may gain settings filled in from
+      ``default``, and must keep every setting it held.
+    * ``ConfigRevIndex#<profile>``: may gain revisions, recorded by the stack
+      deployment or by ``system``; every revision it listed stays as it was.
+
+    In each case only the attributes such a save writes may differ."""
+    if tmt.allowed_item_change(table_kind, before, after, restored):
+        return True
+    if table_kind != "configuration":
+        return False
+    key = (before.get("Configuration") or {}).get("S", "")
+    changed = _changed_attributes(before, after)
+    if key.startswith("Config#"):
+        if not changed <= STACK_SAVE_ATTRIBUTES:
+            return False
+        if key == "Config#default":
+            return True
+        managed = before.get("Managed") == {"BOOL": True}
+        if managed and after.get("Managed") == {"BOOL": True}:
+            return True
+        old, new = _stored_config(before), _stored_config(after)
+        pair = _same_format(old, new) if old is not None and new is not None else None
+        return pair is not None and keeps_every_setting(*pair)
+    if key.startswith("ConfigRevIndex#"):
+        if not changed <= REVISION_INDEX_ATTRIBUTES:
+            return False
+        old = (before.get("Revisions") or {}).get("L") or []
+        new = (after.get("Revisions") or {}).get("L") or []
+        if new[: len(old)] != old:
+            return False
+        return all(
+            ((r.get("M") or {}).get("createdBy") or {}).get("S")
+            in UPGRADE_REVISION_AUTHORS
+            for r in new[len(old) :]
+        )
+    return False
+
+
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$")
 #: ``idp-terraform-0.6.15.zip`` and ``idp-terraform-headless-0.6.15.zip``.
 _MODULE_URL_RE = re.compile(
@@ -793,20 +1052,18 @@ class Run(tmt.Run):
             )
         self.ctx["seedKeys"] = keys
 
-        # One configuration edit, through the API as the web UI makes it.
+        # One configuration edit, through the API as the web UI makes it: a
+        # profile of the test's own, created from `default` with the marker in
+        # it (the editor's "Save current edits as new profile"). See
+        # EDITED_PROFILE for why it is not `default` itself.
         marker = f"terraform-upgrade-test {self.ctx['runId']}"
-        current = self.api(
-            api, token, "getConfigVersion", {"versionName": tmt.SCOPED_CONFIG_VERSION}
-        )
-        custom = tmt._json_field(current, "Custom") or {}
-        custom["notes"] = marker
         updated = self.api(
             api,
             token,
             "updateConfiguration",
             {
-                "versionName": tmt.SCOPED_CONFIG_VERSION,
-                "customConfig": json.dumps(custom),
+                "versionName": EDITED_PROFILE,
+                "customConfig": json.dumps({"saveAsVersion": True, "notes": marker}),
                 "description": "edited by the Terraform upgrade test",
             },
         )
@@ -884,7 +1141,9 @@ class Run(tmt.Run):
                 "the deployment's data kept changing for "
                 f"{tmt.SETTLE_ATTEMPTS * tmt.SETTLE_SECONDS // 60} minutes"
             )
-        self.ctx["tableKinds"] = table_kinds(self.state())
+        state = self.state()
+        self.ctx["tableKinds"] = table_kinds(state)
+        self.ctx["bucketRoles"] = bucket_roles(state)
         objects = sum(len(v) for v in snap["buckets"].values())
         items = sum(len(v) for v in snap["tables"].values())
         return (
@@ -1004,9 +1263,12 @@ class Run(tmt.Run):
         before = json.loads((self.work / "snapshot-before.json").read_text())
         after = self.snapshot("after")
         kinds = self.ctx.get("tableKinds") or {}
+        roles = self.ctx.get("bucketRoles") or {}
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
         for bucket, objects in before["buckets"].items():
-            cmp = tmt.compare_objects(objects, after["buckets"].get(bucket, {}))
+            cmp = compare_bucket(
+                roles.get(bucket, "unknown"), objects, after["buckets"].get(bucket, {})
+            )
             report["buckets"][bucket] = cmp
             if cmp["missing"] or cmp["changed"]:
                 findings.append(
@@ -1015,7 +1277,10 @@ class Run(tmt.Run):
                 )
         for table, items in before["tables"].items():
             cmp = tmt.compare_items(
-                kinds.get(table, "unknown"), items, after["tables"].get(table, {})
+                kinds.get(table, "unknown"),
+                items,
+                after["tables"].get(table, {}),
+                judge=upgrade_item_change,
             )
             report["tables"][table] = cmp
             if cmp["missing"] or cmp["changed"]:
@@ -1039,7 +1304,7 @@ class Run(tmt.Run):
         # Both users sign in with the passwords they had, and keep their scope.
         self.check_users(handles, findings)
 
-        # The configuration edit survived the upgrade's own config rewrite.
+        # The configuration edit is still in the profile it was saved to.
         admin = self.secrets()["users"][0]
         token = self.sign_in(
             handles["pool"], handles["client"], admin["username"], admin["password"]
@@ -1048,12 +1313,12 @@ class Run(tmt.Run):
             handles["api"],
             token,
             "getConfigVersion",
-            {"versionName": tmt.SCOPED_CONFIG_VERSION},
+            {"versionName": EDITED_PROFILE},
         )
         if self.ctx["configMarker"] not in json.dumps(config):
             findings.append(
                 "the configuration edit made before the upgrade is not in the "
-                "upgraded deployment"
+                f"{EDITED_PROFILE!r} profile of the upgraded deployment"
             )
 
         # And it still processes a document. Review Routing is switched off again

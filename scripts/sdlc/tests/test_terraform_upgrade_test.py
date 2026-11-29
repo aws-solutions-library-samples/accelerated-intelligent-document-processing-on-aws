@@ -852,3 +852,327 @@ def test_the_snapshot_targets_are_recorded_once(tmp_path):
     assert run.snapshot_targets()["buckets"] == ["idp-input"]
     run._state = _bucket_state(("input_bucket", "idp-input"), ("new_bucket", "idp-new"))
     assert run.snapshot_targets()["buckets"] == ["idp-input"]
+
+
+# -- what an upgrade is expected to rewrite -----------------------------------
+#
+# The fixture is the part of a live 0.6.16 -> develop run's before/after snapshots
+# that its verify phase reported: the bridge buckets, the configuration bucket's
+# library copy beside its stored revisions, the web UI's entry page, and the
+# configuration-table rows of `default` and of one stack-managed profile. The
+# stored configurations are replaced by short stand-ins that differ where the real
+# ones did, and the deployment name is shortened. The run predates the seed's
+# move to a profile of its own, so its `default` rows carry the test's edit as a
+# user revision; the custom-profile rules (settings filled in by `system`) have no
+# recorded row behind them and are covered by the synthetic `_custom_row` tests.
+
+FIXTURE = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "terraform_upgrade_0616_verify.json"
+    ).read_text()
+)
+
+
+def _bucket(label):
+    entry = FIXTURE["buckets"][label]
+    return (
+        entry["role"],
+        json.loads(json.dumps(entry["before"])),
+        json.loads(json.dumps(entry["after"])),
+    )
+
+
+@pytest.mark.parametrize("label", sorted(FIXTURE["buckets"]))
+def test_the_recorded_upgrades_bucket_rewrites_are_each_accounted_for(label):
+    role, before, after = _bucket(label)
+    cmp = tut.compare_bucket(role, before, after)
+    assert (cmp["missing"], cmp["changed"]) == ([], [])
+
+
+def test_without_the_rules_the_recorded_run_reports_what_it_reported():
+    reported = {
+        label: tmt.compare_objects(*_bucket(label)[1:]) for label in FIXTURE["buckets"]
+    }
+    assert reported["cfn_bridge:root"]["missing"] == [
+        "terraform/label-template-3bae6279dc2713ba04b97025870c67b2.json"
+    ]
+    assert len(reported["cfn_bridge:root"]["changed"]) == 5
+    assert reported["web_ui_bucket"]["changed"] == ["index.html"]
+    assert all(
+        k.startswith(("config_library/", "samples/"))
+        for k in reported["configuration_bucket"]["changed"]
+    )
+
+
+def test_each_rewrite_is_reported_under_the_rule_that_accounts_for_it():
+    role, before, after = _bucket("cfn_bridge:root")
+    rules = {
+        (e["key"], e["kind"]): e["rule"]
+        for e in tut.compare_bucket(role, before, after)["expectedRewrites"]
+    }
+    assert (
+        rules[
+            (
+                "terraform/label-template-3bae6279dc2713ba04b97025870c67b2.json",
+                "missing",
+            )
+        ]
+        == "bridge-label-template"
+    )
+    assert rules[("state/tfup/CopySampleFiles.json", "changed")] == (
+        "bridge-custom-resource-record"
+    )
+
+
+def test_a_changed_or_missing_stored_revision_is_still_reported():
+    role, before, after = _bucket("configuration_bucket")
+    after["config_revisions/default/000002.json.gz"]["etag"] = '"0"'
+    del after["config_revisions/default/000003.json.gz"]
+    cmp = tut.compare_bucket(role, before, after)
+    assert cmp["changed"] == ["config_revisions/default/000002.json.gz"]
+    assert cmp["missing"] == ["config_revisions/default/000003.json.gz"]
+
+
+def test_a_missing_library_file_is_reported_although_a_changed_one_is_not():
+    role, before, after = _bucket("configuration_bucket")
+    del after["config_library/catalog.json"]
+    assert tut.compare_bucket(role, before, after)["missing"] == [
+        "config_library/catalog.json"
+    ]
+
+
+def test_a_label_template_gone_with_no_replacement_is_reported():
+    role, before, after = _bucket("cfn_bridge:root")
+    for key in [k for k in after if k.startswith("terraform/label-template-")]:
+        del after[key]
+    assert tut.compare_bucket(role, before, after)["missing"] == [
+        "terraform/label-template-3bae6279dc2713ba04b97025870c67b2.json"
+    ]
+
+
+def test_a_missing_custom_resource_record_is_reported():
+    role, before, after = _bucket("cfn_bridge:root")
+    del after["state/tfup/CodeBuildRun.json"]
+    assert tut.compare_bucket(role, before, after)["missing"] == [
+        "state/tfup/CodeBuildRun.json"
+    ]
+
+
+def test_a_rule_reaches_only_the_bucket_role_it_names():
+    _role, before, after = _bucket("web_ui_bucket")
+    assert tut.compare_bucket("output_bucket", before, after)["changed"] == [
+        "index.html"
+    ]
+    assert tut.compare_bucket("unknown", before, after)["changed"] == ["index.html"]
+
+
+def test_a_changed_web_ui_asset_is_reported():
+    role, before, after = _bucket("web_ui_bucket")
+    after["assets/index-DYzbiiOb.js"]["etag"] = '"0"'
+    assert tut.compare_bucket(role, before, after)["changed"] == [
+        "assets/index-DYzbiiOb.js"
+    ]
+
+
+def test_bucket_roles_come_from_the_deployments_own_state():
+    state = {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": module,
+                "type": "aws_s3_bucket",
+                "name": name,
+                "instances": [{"attributes": {"bucket": bucket}}],
+            }
+            for module, name, bucket in (
+                ("module.idp", "cfn_bridge", "b-root"),
+                ("module.idp.module.patternstack", "cfn_bridge", "b-pattern"),
+                ("module.idp", "web_ui_bucket", "b-ui"),
+            )
+        ]
+    }
+    assert tut.bucket_roles(state) == {
+        "b-root": "cfn_bridge",
+        "b-pattern": "cfn_bridge",
+        "b-ui": "web_ui_bucket",
+    }
+
+
+def _rows():
+    return {
+        json.loads(k)[0]["S"]: (v["before"], v["after"])
+        for k, v in json.loads(json.dumps(FIXTURE["configurationTable"])).items()
+    }
+
+
+def test_the_recorded_upgrades_configuration_rows_are_each_accounted_for():
+    rows = _rows()
+    before = {k: b for k, (b, _a) in rows.items()}
+    after = {k: a for k, (_b, a) in rows.items()}
+    cmp = tmt.compare_items(
+        "configuration", before, after, judge=tut.upgrade_item_change
+    )
+    assert cmp["changed"] == []
+    assert cmp["allowedChanges"] == 3  # default, its index, fake-w2
+    # The migration test's rules alone report the three, as this run did.
+    assert len(tmt.compare_items("configuration", before, after)["changed"]) == 3
+
+
+def test_a_revision_dropped_from_the_index_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    del after["Revisions"]["L"][2]
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_revision_an_upgrade_rewrote_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_revision_added_by_anyone_but_the_deployment_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][3]["M"]["createdBy"] = {"S": "someone@example.com"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_default_may_change_only_what_a_stack_save_writes():
+    before, after = _rows()["Config#default"]
+    after["Description"] = {"S": "something else"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_managed_profile_that_stops_being_managed_is_reported():
+    before, after = _rows()["Config#fake-w2"]
+    after["Managed"] = {"BOOL": False}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def _custom_row(config):
+    import base64
+    import gzip
+
+    blob = base64.b64encode(gzip.compress(json.dumps(config).encode())).decode()
+    return {
+        "Configuration": {"S": "Config#mine"},
+        "Managed": {"BOOL": False},
+        "_compressed_config": {"B": {"base64": blob}},
+        "UpdatedAt": {"S": "t"},
+    }
+
+
+def test_a_custom_profile_may_gain_settings_from_default():
+    before = _custom_row({"notes": "mine", "ocr": {"backend": "textract"}})
+    after = _custom_row(
+        {"notes": "mine", "ocr": {"backend": "textract", "new": 1}, "added": {}}
+    )
+    after["UpdatedAt"] = {"S": "u"}
+    assert tut.upgrade_item_change("configuration", before, after)
+
+
+@pytest.mark.parametrize(
+    "after_config",
+    [
+        {"ocr": {"backend": "textract"}},  # the edit is gone
+        {"notes": "default's", "ocr": {"backend": "textract"}},  # replaced
+        {"notes": "mine", "ocr": {}},  # a nested setting is gone
+    ],
+)
+def test_a_custom_profile_that_loses_a_setting_is_reported(after_config):
+    before = _custom_row({"notes": "mine", "ocr": {"backend": "textract"}})
+    assert not tut.upgrade_item_change(
+        "configuration", before, _custom_row(after_config)
+    )
+
+
+def test_a_format_move_that_relocates_a_setting_is_not_read_as_a_loss(monkeypatch):
+    import idp_common.config.migrations as migrations
+
+    def migrate(config, **_kw):
+        out = json.loads(json.dumps(config))
+        if "old" in out:
+            out["new"] = out.pop("old")
+        out["config_format_version"] = "2"
+        return out
+
+    monkeypatch.setattr(migrations, "migrate_config", migrate)
+    before = _custom_row({"config_format_version": "1", "old": {"notes": "mine"}})
+    after = _custom_row({"config_format_version": "2", "new": {"notes": "mine"}})
+    assert tut.upgrade_item_change("configuration", before, after)
+    lost = _custom_row({"config_format_version": "2", "new": {}})
+    assert not tut.upgrade_item_change("configuration", before, lost)
+
+
+def test_bucket_roles_read_an_awscc_bucket_too():
+    state = {
+        "resources": [
+            {
+                "mode": "managed",
+                "type": "awscc_s3_bucket",
+                "name": "web_ui_bucket",
+                "instances": [{"attributes": {"bucket_name": "b-ui"}}],
+            }
+        ]
+    }
+    assert tut.bucket_roles(state) == {"b-ui": "web_ui_bucket"}
+
+
+def test_the_seed_edits_a_profile_of_its_own_and_not_default(tmp_path):
+    calls = []
+
+    class _Stop(Exception):
+        pass
+
+    class Seed(_Recording):
+        def idp_cli(self, *args, log, timeout=0, check=True):
+            return 0, ""
+
+        def sign_in(self, *args):
+            return "token"
+
+        def wait_documents(self, table, keys):
+            return {k: "COMPLETED" for k in keys}
+
+        def api(self, _url, _token, operation, variables):
+            calls.append((operation, variables))
+            if operation == "updateConfiguration":
+                raise _Stop
+            return {}
+
+    class _S3:
+        def upload_file(self, *args, **kwargs):
+            pass
+
+    run = Seed(_settings(tmp_path))
+    run.ctx["runId"] = "r1"
+    run.ctx["handles"] = {
+        "pool": "p",
+        "client": "c",
+        "api": "https://api",
+        "inputBucket": "in",
+        "trackingTable": "t",
+    }
+    run._boto_cache.update({"cognito-idp": _Cognito(), "s3": _S3()})
+    with pytest.raises(_Stop):
+        run.phase_seed()
+    operation, variables = calls[-1]
+    assert variables["versionName"] == tut.EDITED_PROFILE != tmt.SCOPED_CONFIG_VERSION
+    edit = json.loads(variables["customConfig"])
+    assert edit == {"saveAsVersion": True, "notes": "terraform-upgrade-test r1"}
+
+
+def test_verify_reads_the_edit_back_from_the_profile_the_seed_edited():
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    assert '{"versionName": EDITED_PROFILE}' in source
+    assert "SCOPED_CONFIG_VERSION" not in source
+
+
+def test_verify_judges_with_the_upgrade_rules_and_the_recorded_roles():
+    import inspect
+
+    verify = inspect.getsource(tut.Run.phase_verify)
+    assert "compare_bucket(" in verify and "tmt.compare_objects(" not in verify
+    assert "judge=upgrade_item_change" in verify
+    assert 'self.ctx["bucketRoles"]' in inspect.getsource(tut.Run.phase_snapshot_before)
