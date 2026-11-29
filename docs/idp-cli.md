@@ -2656,6 +2656,8 @@ exit $?
 
 Stop all running workflows for a stack. Useful for halting processing during development or when issues are detected.
 
+Unless `--skip-purge` is given, it also aborts every document that has not started: those in `QUEUED`, and those in `MALWARE_SCANNING`, held at the malware-scanning gate, whose verdict would otherwise admit them after the purge. Each is set to `ABORTED` only if it is still in that status. See [Malware Scanning](malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
+
 **Usage:**
 ```bash
 idp-cli stop-workflows [OPTIONS]

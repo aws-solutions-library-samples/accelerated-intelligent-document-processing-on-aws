@@ -2552,8 +2552,8 @@
     "sourceHash": "1c58c8fb7099f0f8"
   },
   "documents.abortModal.onlyActive": {
-    "message": "Les documents ne peuvent être interrompus que s’ils ont un flux de travail actif (statut : QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING ou EVALUATING).",
-    "sourceHash": "8046ef39c5990e0e"
+    "message": "Les documents ne peuvent être interrompus que pendant qu’ils attendent un verdict d’analyse de maliciel, qu’ils attendent dans la file d’attente ou qu’ils ont un flux de travail actif (statut : {statuses}).",
+    "sourceHash": "d187e0f5443ca96c"
   },
   "documents.abortModal.title": {
     "message": "{count, plural, =0 {Impossible d’interrompre les flux de travail} one {Interrompre le flux de travail} other {Interrompre # flux de travail}}",

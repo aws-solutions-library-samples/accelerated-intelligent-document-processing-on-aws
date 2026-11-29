@@ -5574,12 +5574,26 @@ def stop_workflows(
             abort_result = result.documents_aborted
             if abort_result.error:
                 console.print(
-                    f"[yellow]⚠ Could not abort queued documents: {abort_result.error}[/yellow]"
+                    f"[yellow]⚠ Could not abort waiting documents: {abort_result.error}[/yellow]"
                 )
-            elif abort_result.documents_aborted > 0:
-                console.print(
-                    f"\n[green]✓ Updated {abort_result.documents_aborted} queued documents to ABORTED status[/green]"
-                )
+            else:
+                if abort_result.documents_aborted > 0:
+                    console.print(
+                        f"\n[green]✓ Updated {abort_result.documents_aborted} waiting "
+                        "documents (queued or held for a malware scan) to ABORTED "
+                        "status[/green]"
+                    )
+                if abort_result.documents_moved_on > 0:
+                    console.print(
+                        f"  {abort_result.documents_moved_on} documents had already "
+                        "moved on (admitted, started or re-uploaded) and were left "
+                        "as they were"
+                    )
+                if abort_result.documents_failed > 0:
+                    console.print(
+                        f"[yellow]⚠ {abort_result.documents_failed} waiting documents "
+                        "could not be updated[/yellow]"
+                    )
 
     except Exception as e:
         logger.error(f"Error stopping workflows: {e}", exc_info=True)

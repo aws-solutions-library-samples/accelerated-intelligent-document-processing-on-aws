@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **A document waiting for its malware scan verdict can now be aborted.** Abort, from the web UI or the API, accepts a document in `MALWARE_SCANNING`, and `idp-cli stop-workflows` aborts such documents along with queued ones. A clean verdict that arrives afterwards does not start the document, and a threat verdict is still applied: the document is quarantined and the alert is sent. Such a document cannot be reprocessed; upload the file again to process it. See [Aborting a document that is waiting for its verdict](docs/malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
+
 ### Changed
 
 - **Every route that runs the agent orchestrator now chooses its agents the same way.** The Agent Analysis page (through `submitAgentQuery`), `idp-cli chat` and the SDK's `client.chat` now apply the rule the Agent Companion Chat already applied: once the Analytics or Error Analyzer agent has returned a result, the Code Intelligence Agent and External MCP agents answer that they are not available instead of running. On the Agent Analysis page, selecting one of those agents is what opts in to it, so "Select All Agents" still works; to get both a code answer and an answer about your data, ask them as two queries. `idp-cli chat` and `client.chat` no longer include the Quick Start agent. `idp-cli chat` includes External MCP agents only with the new `--enable-external-mcp-agents` flag, as Code Intelligence already required `--enable-code-intelligence`; `client.chat.send_message` includes neither and takes no option for them, so a Python caller that relied on External MCP agents there uses `idp-cli chat --enable-external-mcp-agents` instead. The `Agents:` line `idp-cli chat` prints now lists the agents the session actually has. See [Opt-in agents and conversations that hold your data](docs/agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data).
