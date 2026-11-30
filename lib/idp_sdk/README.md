@@ -211,8 +211,8 @@ The policy is merged additively — your own statements survive, and a stale
 idempotent. It is applied to **pre-existing** buckets too (unlike Block Public
 Access, which is never modified on a bucket the CLI didn't create, so a manual
 remediation can't be reverted); there it's best-effort, warning and continuing
-if the account restricts `s3:PutBucketPolicy`. The artifacts bucket gets no
-explicit Block Public Access call when it is created; it relies on S3's default,
+if the account restricts `s3:PutBucketPolicy`. When `idp-cli` creates the artifacts
+bucket it makes no explicit Block Public Access call; it relies on S3's default,
 which turns Block Public Access on for every new bucket. ARNs use the region's real
 partition, so GovCloud gets `arn:aws-us-gov:`.
 

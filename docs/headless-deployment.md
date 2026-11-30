@@ -179,7 +179,7 @@ Headless deployment is available through [`idp-cli`](./idp-cli.md) and the [`idp
 ### Prerequisites
 
 - AWS CLI with credentials for the target account/region
-- For any pre-built deploy (no `--from-code`): `sts:GetCallerIdentity`, plus `s3:ListBucket` (the bucket lookup) and `s3:PutObject` on the artifacts bucket. `s3:GetBucketPolicy` and `s3:PutBucketPolicy` are also attempted, to keep the `EnforceSSLOnly` statement in place, and only a warning is printed without them
+- For a pre-built `--headless` or `--govcloud` deploy (no `--from-code`): `sts:GetCallerIdentity`, plus `s3:ListBucket` (the bucket lookup) and `s3:PutObject` on the artifacts bucket. `s3:GetBucketPolicy` and `s3:PutBucketPolicy` are also attempted, to keep the `EnforceSSLOnly` statement in place, and only a warning is printed without them
 - Additionally, on an account where the artifacts bucket does not exist yet: `s3:CreateBucket` and `s3:PutBucketVersioning`, and there the two bucket-policy permissions are required
 - Python 3.12+ with the IDP CLI installed (`make setup-venv && source .venv/bin/activate`)
 - For `--from-code` builds only: AWS SAM CLI, Docker, Node.js >= 26, npm >= 10
