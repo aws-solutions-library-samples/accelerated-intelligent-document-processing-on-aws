@@ -222,6 +222,28 @@ class TestCopyToBaseline:
 
 
 @pytest.mark.unit
+def test_copyable_statuses_match_the_ui_gate(env):
+    """The resolver refuses exactly the statuses the document page disables."""
+    import re
+
+    from tests.unit.lambdas._lambda_loader import REPO_ROOT
+
+    source = (
+        REPO_ROOT / "src/ui/src/components/edit-screen/document-edit-status.ts"
+    ).read_text()
+    match = re.search(r"EDITABLE_STATUSES[^=]*=\s*\[([^\]]*)\]", source)
+    assert match, "EDITABLE_STATUSES not found in the UI source"
+    ui = set(re.findall(r"'([A-Z_]+)'", match.group(1)))
+    assert ui, "EDITABLE_STATUSES parsed as empty"
+
+    mod = load_lambda(
+        "targets_copy_to_baseline_index",
+        "nested/api-resolvers/src/lambda/copy_to_baseline_resolver",
+    )
+    assert set(mod.COPYABLE_STATUSES) == ui
+
+
+@pytest.mark.unit
 class TestDeleteDocument:
     def _module(self, ddb, monkeypatch):
         mod = load_lambda(

@@ -93,10 +93,20 @@ def _redact_arns(text: str) -> str:
 
 
 def _is_tracked(tracking_table, object_key: str) -> bool:
-    """Does a tracking row exist for ``object_key``?"""
-    return not document_scope.is_absent(
-        document_scope.tracked_config_version(tracking_table, object_key)
+    """Does a tracking row exist for ``object_key``?
+
+    A consistent read, so a document created moments before is not refused as
+    absent.
+    """
+    response = tracking_table.get_item(
+        Key={
+            "PK": f"{document_scope.DOCUMENT_PK_PREFIX}{object_key}",
+            "SK": document_scope.DOCUMENT_SK,
+        },
+        ProjectionExpression="PK",
+        ConsistentRead=True,
     )
+    return bool(response.get("Item"))
 
 
 def _caller_in_groups(event, allowed):
