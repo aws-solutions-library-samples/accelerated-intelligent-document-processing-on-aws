@@ -166,6 +166,10 @@ class TestGenerateBodyShape:
                 {"prompt": "a W2", "scenario": {"a": 1}, "testSetName": "X"},
                 "scenario must be a string",
             ),
+            ({"prompt": True, "testSetName": "X"}, "prompt must be a string"),
+            ({"prompt": "a W2", "testSetName": 5}, "testSetName must be a string"),
+            ({"prompt": "a W2", "testSetId": ["x"]}, "testSetId must be a string"),
+            (["a W2"], "the request body must be a JSON object"),
         ],
     )
     def test_a_malformed_body_is_refused_before_anything_is_reserved(
@@ -178,6 +182,75 @@ class TestGenerateBodyShape:
         resp = _post(mod, "/generate", body)
         assert resp["statusCode"] == 400
         assert json.loads(resp["body"])["error"] == error
+
+    @pytest.mark.parametrize(
+        "body,error",
+        [
+            (
+                {"versionName": {"a": 1}, "className": "W2", "testSetName": "X"},
+                "versionName must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": ["W2"], "testSetName": "X"},
+                "className must be a string",
+            ),
+            (
+                {
+                    "versionName": "v1",
+                    "className": "W2",
+                    "scenario": 3,
+                    "testSetName": "X",
+                },
+                "scenario must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": "W2", "testSetName": 5},
+                "testSetName must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": "W2", "testSetId": {"a": 1}},
+                "testSetId must be a string",
+            ),
+        ],
+    )
+    def test_a_malformed_from_config_body_is_refused_before_anything_is_reserved(
+        self, mod, monkeypatch, body, error
+    ):
+        def _must_not_run(message):
+            raise AssertionError("a malformed body reached the reservation")
+
+        monkeypatch.setattr(mod, "_enqueue_job", _must_not_run)
+        resp = _post(mod, "/generate-from-config", body)
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == error
+
+    def test_a_well_formed_from_config_body_still_reaches_the_reservation(
+        self, mod, monkeypatch
+    ):
+        sent = []
+        monkeypatch.setattr(
+            mod, "_enqueue_job", lambda message: sent.append(message) or "j"
+        )
+        resp = _post(
+            mod,
+            "/generate-from-config",
+            {"versionName": "v1", "className": "W2", "testSetName": "X"},
+        )
+        assert resp["statusCode"] == 202
+        assert sent[0]["targetVersion"] == "v1"
+
+    @pytest.mark.parametrize("name", ["className", "versionName", "prompt"])
+    def test_a_malformed_suggest_body_is_refused_before_the_model_is_called(
+        self, mod, monkeypatch, name
+    ):
+        class _NoModel:
+            def invoke_model(self, **_kwargs):
+                raise AssertionError("a malformed body reached the model")
+
+        monkeypatch.setattr(mod, "_bedrock", _NoModel())
+        resp = _post(mod, "/suggest-scenario", {name: 7})
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == f"{name} must be a string"
 
     def test_a_well_formed_body_still_reaches_the_reservation(self, mod, monkeypatch):
         sent = []
