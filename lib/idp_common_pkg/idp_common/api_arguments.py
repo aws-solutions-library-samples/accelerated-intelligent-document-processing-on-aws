@@ -52,7 +52,7 @@ _TOKEN_VERSION = 1
 #: (hash plus range, for a table and an index), and base64 adds a third.
 MAX_PAGE_TOKEN_LENGTH = 8192
 
-INVALID_PAGE_TOKEN = "nextToken is not valid for this listing"
+PAGE_CURSOR_REFUSAL = "nextToken is not valid for this listing"
 
 
 def _b64encode(payload: Dict[str, Any]) -> str:
@@ -62,14 +62,14 @@ def _b64encode(payload: Dict[str, Any]) -> str:
 
 def _b64decode(token: Any) -> Dict[str, Any]:
     if not isinstance(token, str) or not token or len(token) > MAX_PAGE_TOKEN_LENGTH:
-        raise ValueError(INVALID_PAGE_TOKEN)
+        raise ValueError(PAGE_CURSOR_REFUSAL)
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
     except (binascii.Error, ValueError, UnicodeError):
-        raise ValueError(INVALID_PAGE_TOKEN) from None
+        raise ValueError(PAGE_CURSOR_REFUSAL) from None
     if not isinstance(payload, dict) or payload.get("v") != _TOKEN_VERSION:
-        raise ValueError(INVALID_PAGE_TOKEN)
+        raise ValueError(PAGE_CURSOR_REFUSAL)
     return payload
 
 
@@ -89,10 +89,10 @@ def _decode_key_value(value: Any) -> Any:
         try:
             number = Decimal(value["N"])
         except ArithmeticError:
-            raise ValueError(INVALID_PAGE_TOKEN) from None
+            raise ValueError(PAGE_CURSOR_REFUSAL) from None
         if number.is_finite():
             return number
-    raise ValueError(INVALID_PAGE_TOKEN)
+    raise ValueError(PAGE_CURSOR_REFUSAL)
 
 
 def validate_start_key(
@@ -112,13 +112,13 @@ def validate_start_key(
     if not expected:
         raise ValueError("validate_start_key needs the key attributes")
     if not isinstance(key, dict) or set(key) != expected:
-        raise ValueError(INVALID_PAGE_TOKEN)
+        raise ValueError(PAGE_CURSOR_REFUSAL)
     for value in key.values():
         if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-            raise ValueError(INVALID_PAGE_TOKEN)
+            raise ValueError(PAGE_CURSOR_REFUSAL)
     for name, value in (pinned or {}).items():
         if key.get(name) != value:
-            raise ValueError(INVALID_PAGE_TOKEN)
+            raise ValueError(PAGE_CURSOR_REFUSAL)
     return key
 
 
@@ -149,7 +149,7 @@ def decode_page_token(
     payload = _b64decode(token)
     raw = payload.get("k")
     if not isinstance(raw, dict):
-        raise ValueError(INVALID_PAGE_TOKEN)
+        raise ValueError(PAGE_CURSOR_REFUSAL)
     key = {name: _decode_key_value(value) for name, value in raw.items()}
     return validate_start_key(key, attributes=attributes, pinned=pinned)
 
@@ -166,7 +166,7 @@ def decode_opaque_token(token: Any, *, listing: str) -> str:
     payload = _b64decode(token)
     inner = payload.get("c")
     if payload.get("l") != listing or not isinstance(inner, str) or not inner:
-        raise ValueError(INVALID_PAGE_TOKEN)
+        raise ValueError(PAGE_CURSOR_REFUSAL)
     return inner
 
 

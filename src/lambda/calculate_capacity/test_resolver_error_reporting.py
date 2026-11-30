@@ -104,3 +104,21 @@ def test_an_unreadable_response_is_reported_by_request_id(resolver, monkeypatch)
     assert result["success"] is False
     assert _ROLE not in json.dumps(result)
     assert "req-r-3" in result["errorMessage"]
+
+
+@pytest.mark.unit
+def test_a_non_200_status_is_reported_without_the_payload_message(
+    resolver, monkeypatch
+):
+    client = MagicMock()
+    client.invoke.return_value = {
+        "StatusCode": 500,
+        "Payload": io.BytesIO(json.dumps({"errorMessage": f"User: {_ROLE}"}).encode()),
+    }
+    _with_client(monkeypatch, resolver, client)
+
+    result = resolver.lambda_handler(_event(), MagicMock(aws_request_id="req-r-4"))
+
+    assert _ROLE not in json.dumps(result)
+    assert "status 500" in result["errorMessage"]
+    assert "req-r-4" in result["errorMessage"]

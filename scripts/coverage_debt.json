@@ -89,6 +89,7 @@
         "idp_common/agents/utils/conversation_manager.py": 23.64,
         "idp_common/agents/utils/memory_provider.py": 97.3,
         "idp_common/api_adapter.py": 88.82,
+        "idp_common/api_arguments.py": 93.67,
         "idp_common/assessment/__init__.py": 81.82,
         "idp_common/assessment/batching.py": 93.52,
         "idp_common/assessment/decision_model_confidence.py": 93.33,

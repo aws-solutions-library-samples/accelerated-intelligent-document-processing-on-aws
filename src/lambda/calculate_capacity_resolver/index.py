@@ -313,11 +313,15 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             print(f"[RESOLVER] Returning sanitized response, success={sanitized.get('success')}")
             return sanitized
         else:
-            error_msg = f'Capacity calculation service returned status {status_code}'
-            if payload and isinstance(payload, dict) and 'errorMessage' in payload:
-                error_msg += f' - {payload["errorMessage"]}'
-            print(f"[RESOLVER] ERROR: {error_msg}")
-            return build_error_response(error_msg)
+            # The status only; the payload's message stays in the log, as for the
+            # FunctionError branch above.
+            return build_error_response(
+                _logged_reference(
+                    context,
+                    f'Capacity calculation service returned status {status_code}',
+                    payload,
+                )
+            )
             
     except PermissionError:
         # Authorization denial must propagate so the dispatcher returns

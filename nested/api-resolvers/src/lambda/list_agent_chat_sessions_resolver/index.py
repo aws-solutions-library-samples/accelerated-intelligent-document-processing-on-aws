@@ -32,7 +32,7 @@ class ReportedServerError(RuntimeError):
 
 #: The ChatSessionsTable key, which is what a LastEvaluatedKey of its query holds.
 _SESSION_KEY_ATTRIBUTES = frozenset({"userId", "sessionId"})
-_INVALID_PAGE_TOKEN = "nextToken is not valid for this listing"
+_PAGE_CURSOR_REFUSAL = "nextToken is not valid for this listing"
 
 
 def _encode_page_token(last_evaluated_key):
@@ -56,7 +56,7 @@ def _decode_page_token(token, user_id):
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
     except (binascii.Error, ValueError, UnicodeError, TypeError):
-        raise ValueError(_INVALID_PAGE_TOKEN) from None
+        raise ValueError(_PAGE_CURSOR_REFUSAL) from None
     key = payload.get("k") if isinstance(payload, dict) and payload.get("v") == 1 else None
     if (
         not isinstance(key, dict)
@@ -64,7 +64,7 @@ def _decode_page_token(token, user_id):
         or not all(isinstance(v, str) for v in key.values())
         or key["userId"] != user_id
     ):
-        raise ValueError(_INVALID_PAGE_TOKEN)
+        raise ValueError(_PAGE_CURSOR_REFUSAL)
     return key
 
 
