@@ -1540,6 +1540,67 @@ class TestSticklerEvaluationService:
         assert coverage["ratio"] > 0
         assert blob["confidence_metrics"]["overall"]["brier_score"]["value"] is not None
 
+    @pytest.mark.parametrize(
+        "bad_confidence", [2.0, -0.1, float("nan"), float("inf")], ids=str
+    )
+    def test_out_of_range_confidence_does_not_fail_the_section(
+        self, service, bad_confidence
+    ):
+        """One confidence outside [0, 1] must not zero the whole section.
+
+        Stickler's ``ConfidencePair`` rejects such a value, and the resulting
+        ``ValueError`` used to fail every attribute of the section as a schema
+        configuration error. The field is evaluated without a confidence, and
+        the other fields keep theirs.
+        """
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        expected = {"invoice_number": "A-1", "total_amount": 100.0}
+        actual = {"invoice_number": "A-1", "total_amount": 100.0}
+        confidence = {
+            "invoice_number": {"confidence": 0.95},
+            "total_amount": {"confidence": bad_confidence},
+        }
+
+        result = service.evaluate_section(
+            section=section,
+            expected_results=expected,
+            actual_results=actual,
+            confidence_scores=confidence,
+        )
+
+        assert not result.metrics.get("evaluation_failed")
+        assert result.metrics["accuracy"] == 1.0
+        blob = result.stickler_comparison_result or {}
+        assert blob["prediction_confidences"]["invoice_number"] == 0.95
+        assert "total_amount" not in blob["prediction_confidences"]
+
+    @pytest.mark.parametrize("edge", [0.0, 1.0, 0, 1], ids=repr)
+    def test_confidence_at_the_edges_of_the_range_is_kept(self, service, edge):
+        rich = service._convert_to_rich_values(
+            {"invoice_number": "A-1"}, {"invoice_number": {"confidence": edge}}
+        )
+        assert rich == {"invoice_number": {"_value": "A-1", "_confidence": edge}}
+
+    def test_out_of_range_confidence_is_dropped_inside_a_list(self, service, caplog):
+        rich = service._convert_to_rich_values(
+            {"items": [{"qty": 1}, {"qty": 2}]},
+            {
+                "items": [
+                    {"qty": {"confidence": 0.9}},
+                    {"qty": {"confidence": 2.0}},
+                ]
+            },
+        )
+
+        assert rich == {
+            "items": [
+                {"qty": {"_value": 1, "_confidence": 0.9}},
+                {"qty": 2},
+            ]
+        }
+        # The warning names the field so the bad value can be traced.
+        assert "items[1].qty" in caplog.text
+
     def test_evaluate_section_blast_radius_limited_to_bad_field(self):
         """A single unparseable field must not zero out the whole section.
 

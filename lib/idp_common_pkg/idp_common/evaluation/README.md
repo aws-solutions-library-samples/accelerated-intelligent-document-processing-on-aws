@@ -138,6 +138,8 @@ Bulk evaluation surfaces the standard calibration metrics:
 
 These are computed in the aggregation Lambda via Stickler's `BulkStructuredModelEvaluator` (see `patterns/unified/src/test_execution_aggregation_function/index.py`).
 
+**A confidence outside [0, 1] is dropped, not scored.** Stickler's `ConfidencePair` rejects such a value, and the resulting error would fail the whole section. `_convert_to_rich_values` therefore leaves out a numeric confidence that is NaN, infinite or outside [0, 1] and logs a warning with the field path, so the field is evaluated without one and counts as missing in the coverage ratio. Non-numeric values are passed on unchanged.
+
 **The aggregation reads documents in document-key order.** `_load_comparison_results`
 loads the documents' `results.json` in parallel but hands their comparisons to Stickler,
 and sums their scores, sorted by document key, whatever order the tracking-table scan

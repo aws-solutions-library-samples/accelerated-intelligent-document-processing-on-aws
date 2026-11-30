@@ -11,6 +11,7 @@ the Stickler library for structured object comparison.
 import concurrent.futures
 import contextvars
 import logging
+import math
 import os
 import time
 import traceback
@@ -699,6 +700,16 @@ class EvaluationService:
         )
         return inner
 
+    @staticmethod
+    def _is_out_of_range_confidence(confidence: Any) -> bool:
+        """True for a numeric confidence that is NaN, infinite or outside [0, 1].
+
+        Non-numeric values are not judged here; they are passed on as before.
+        """
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            return False
+        return not (math.isfinite(confidence) and 0.0 <= confidence <= 1.0)
+
     def _convert_to_rich_values(
         self,
         inference_result: Dict[str, Any],
@@ -727,14 +738,25 @@ class EvaluationService:
         if not explainability_info:
             return inference_result
 
-        def add_confidence(value: Any, conf_data: Any) -> Any:
+        def add_confidence(value: Any, conf_data: Any, path: str = "") -> Any:
             """Recursively merge value with confidence data."""
             if conf_data is None:
                 return value
 
             # Simple field with confidence
             if isinstance(conf_data, dict) and "confidence" in conf_data:
-                return {"_value": value, "_confidence": conf_data["confidence"]}
+                confidence = conf_data["confidence"]
+                # Stickler rejects a confidence outside [0, 1] and the whole
+                # section then fails evaluation, so one value a model got wrong
+                # would zero every field of the section. Evaluate the field
+                # without a confidence instead.
+                if self._is_out_of_range_confidence(confidence):
+                    logger.warning(
+                        f"Ignoring confidence {confidence!r} for field "
+                        f"'{path or '<root>'}': it is not a number in [0, 1]"
+                    )
+                    return value
+                return {"_value": value, "_confidence": confidence}
 
             # Array field
             if isinstance(value, list):
@@ -748,7 +770,9 @@ class EvaluationService:
                     )
                     return [
                         add_confidence(
-                            value[i], conf_data[i] if i < len(conf_data) else None
+                            value[i],
+                            conf_data[i] if i < len(conf_data) else None,
+                            f"{path}[{i}]",
                         )
                         for i in range(len(value))
                     ]
@@ -758,7 +782,7 @@ class EvaluationService:
                         f"Array: conf_data is dict with keys: {list(conf_data.keys())}"
                     )
                     return [
-                        add_confidence(value[i], conf_data.get(str(i)))
+                        add_confidence(value[i], conf_data.get(str(i)), f"{path}[{i}]")
                         for i in range(len(value))
                     ]
                 else:
@@ -783,7 +807,11 @@ class EvaluationService:
                     # enable bbox metrics in bulk aggregation. See §4 R15 in
                     # STICKLER_INTEGRATION_RECOMMENDATIONS.md.
                     if key not in ("geometry", "confidence_threshold"):
-                        result[key] = add_confidence(value.get(key), conf_data.get(key))
+                        result[key] = add_confidence(
+                            value.get(key),
+                            conf_data.get(key),
+                            f"{path}.{key}" if path else key,
+                        )
                 return result
 
             # No confidence data available
