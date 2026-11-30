@@ -246,10 +246,9 @@ def _escalation_failure_reason(exc: BaseException) -> str:
 #: the agent to report confidence under ``confidence.mode: integrated``: the
 #: shipped prompt's block tag, and the two tool names that block tells the agent
 #: to call. Used only to decide whether to warn (``_agentic_task_prompt``), and
-#: deliberately loose: it is a substring test on the raw class prompt, so a prompt
-#: comment naming a tool also silences it, and under the ``single_shot``/``topk``
-#: integrated strategies the primary tool's own schema carries the confidence
-#: fields, so the warning can fire for a class that does report confidence.
+#: deliberately loose: it is a substring test on the class prompt (prompt comments
+#: are already stripped by then), so any prose mention of a tool name silences it,
+#: including one telling the agent not to call it.
 _INTEGRATED_CONFIDENCE_MARKERS = (
     "<confidence-assessment>",
     "provide_field_assessment",
@@ -359,6 +358,15 @@ class ExtractionService:
         self._assessment_deadline_epoch: float | None = None
         self._integrated_downgrade_reason: str | None = None
         self._integrated_downgrade_checked = False
+        # Short label for why integrated confidence ran as a separate pass, shown
+        # in the Processing Flow box: "list fields" for the Simple list downgrade,
+        # "class prompt" when a class's own prompt asked for no inline confidence.
+        self._integrated_downgrade_label = "list fields"
+        # Set by _agentic_task_prompt when a class prompt under integrated
+        # confidence carries no confidence instruction; turned into a recorded
+        # downgrade by _record_class_prompt_confidence_fallback only if the
+        # section then produced no inline assessment.
+        self._class_prompt_confidence_fallback: str | None = None
         # Memoized model-aware SizingPlan for the current section (item 2).
         self._sizing_plan: Any = None
         # Memoized per-section prompt-overhead estimate (#775); None = not yet
@@ -1457,6 +1465,8 @@ class ExtractionService:
         # _simple_integrated_list_downgrade; surfaced in metadata and the flow.
         self._integrated_downgrade_reason = None
         self._integrated_downgrade_checked = False
+        self._integrated_downgrade_label = "list fields"
+        self._class_prompt_confidence_fallback = None
         self._last_simple_input_estimate: dict[str, Any] | None = None
 
     def _validate_and_find_section(
@@ -5322,13 +5332,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 conf_name = conf_cfg.model or "model"
                 scoring_detail = "1 pass"
             if conf_mode == "integrated" and self._integrated_downgrade_reason:
-                # Configured integrated, ran separately (list-bearing class).
+                # Configured integrated, ran separately (a list-bearing class in
+                # Simple mode, or a class prompt with no confidence instruction).
                 # Report what HAPPENED, not what was configured; the full reason
                 # is in metadata.confidence_mode_downgraded_reason, the box stays
                 # short so the flow graph keeps its shape.
                 c_detail = (
                     f"{conf_cfg.model or 'model'} · separate pass "
-                    "(downgraded: list fields)"
+                    f"(downgraded: {self._integrated_downgrade_label})"
                 )
                 if batch_count and batch_count > 1:
                     c_detail += f" · {batch_count} batches"
@@ -8325,6 +8336,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._grounded_assessment if merged_assessment else None,
         )
 
+        self._record_class_prompt_confidence_fallback(merged_assessment)
+
         # Extraction-completeness issue (BOTH modes): flag empty / suspiciously
         # sparse extractions — e.g. a large list schema field that came back
         # empty (the exact simple-mode failure on large tables). Recommends
@@ -9167,8 +9180,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if (
             class_prompt
             and self._integrated_assessment_enabled()
+            # Under single_shot / topk the primary tool's own schema carries the
+            # confidence fields, so the class is scored inline whatever the
+            # prompt says; only two_step depends on the prompt's instruction.
+            and self.config.extraction.agentic.integrated_confidence_strategy
+            == "two_step"
             and not any(m in class_prompt for m in _INTEGRATED_CONFIDENCE_MARKERS)
         ):
+            self._class_prompt_confidence_fallback = (
+                f"Class '{self._class_label}' sets its own extraction task prompt, "
+                "which replaces the integrated-confidence prompt and carries no "
+                "instruction to report confidence, so confidence for this section "
+                "is scored by the standalone Assessment step instead."
+            )
             logger.warning(
                 "Class '%s' sets its own extraction task prompt under "
                 "confidence.mode: integrated, and that prompt carries no "
@@ -9188,6 +9212,26 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             or self.config.extraction.task_prompt
             or ""
         )
+
+    def _record_class_prompt_confidence_fallback(self, merged_assessment: Any) -> None:
+        """Record the class-prompt confidence fallback when it actually happened.
+
+        ``_agentic_task_prompt`` notes when a class prompt under integrated
+        confidence asks for no inline confidence; the agent may still call the
+        offered ``provide_field_assessment`` tool on its own. Only a section that
+        then produced no inline assessment falls back to the standalone
+        Assessment step, so only then is the downgrade recorded, through the same
+        ``_integrated_downgrade_reason`` the Simple list downgrade uses: that is
+        what makes ``metadata.confidence_mode_effective`` and the Processing Flow
+        report a separate pass rather than "integrated (inline with extraction)".
+        """
+        if (
+            self._class_prompt_confidence_fallback
+            and merged_assessment is None
+            and not self._integrated_downgrade_reason
+        ):
+            self._integrated_downgrade_reason = self._class_prompt_confidence_fallback
+            self._integrated_downgrade_label = "class prompt"
 
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo

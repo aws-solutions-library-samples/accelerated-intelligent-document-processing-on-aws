@@ -765,6 +765,52 @@ class TestClassPromptUnderIntegratedConfidence:
         )
         assert svc._agentic_task_prompt().startswith("INTEGRATED PROMPT")
 
+    def test_silent_under_a_strategy_whose_tool_carries_confidence(self, caplog):
+        # single_shot / topk put the confidence fields in the primary tool's own
+        # schema, so the class is scored inline whatever its prompt says.
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        svc.config.extraction.agentic.integrated_confidence_strategy = "single_shot"
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(svc)
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+    @staticmethod
+    def _confidence_stage(svc: ExtractionService) -> str:
+        flow = svc._build_processing_flow({}, "agentic", False)
+        return next(s["detail"] for s in flow["stages"] if s["key"] == "confidence")
+
+    def test_no_inline_assessment_is_reported_as_a_separate_pass(self):
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        _shard_plan(svc)
+        svc._record_class_prompt_confidence_fallback(None)
+        assert "separate pass (downgraded: class prompt)" in self._confidence_stage(svc)
+        md: dict = {}
+        svc._build_extraction_issues(
+            extracted_fields={"x": "a"}, metadata=md, section_id="s1"
+        )
+        assert md["confidence_mode_effective"] == "separate"
+        assert "'Doc'" in md["confidence_mode_downgraded_reason"]
+
+    def test_an_inline_assessment_keeps_the_integrated_report(self):
+        # The agent can still call the offered tool unprompted; then confidence
+        # WAS inline and the flow must say so.
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        _shard_plan(svc)
+        svc._record_class_prompt_confidence_fallback({"x": {"confidence": 0.9}})
+        assert self._confidence_stage(svc) == "integrated (inline with extraction)"
+
+    def test_save_results_records_the_fallback(self):
+        # A source assertion, because driving _save_results needs a full document
+        # and S3 fixture: the recorder above is only reached through this call,
+        # and the merged assessment it is given is the one explainability_info
+        # is written from.
+        import inspect
+
+        src = inspect.getsource(ExtractionService._save_results)
+        assert "self._record_class_prompt_confidence_fallback(merged_assessment)" in (
+            src
+        )
+
     def test_silent_under_separate_confidence(self, caplog):
         with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
             _shard_plan(self._svc(CLASS_PROMPT_TEXT_ONLY, mode="separate"))

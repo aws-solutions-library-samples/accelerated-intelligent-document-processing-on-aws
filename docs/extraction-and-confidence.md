@@ -717,7 +717,10 @@ integrated confidence that leaves those instructions out is not asked for confid
 inline, so the standalone Assessment step scores that class instead, which costs the
 second inference integrated mode exists to avoid. To keep the single inference, copy
 the `<confidence-assessment>` block of the shipped prompt into the class prompt.
-Advanced extraction logs a warning naming the class when its prompt has none.
+Advanced extraction logs a warning naming the class when its prompt has none, and a
+section that then produced no inline confidence is reported as
+`confidence_mode_effective: separate` in its metadata and as "separate pass
+(downgraded: class prompt)" in the Processing Flow.
 
 ### Model and prompt configuration
 
