@@ -1351,6 +1351,11 @@ holding the owner's Cognito `sub`):
   (`conversation#<sub>#<sessionId>` in the agent memory table), so a turn only ever
   loads the caller's own earlier turns. A turn with no verified user is built with
   no memory and stores nothing.
+- **A Document Knowledge Base conversation belongs to the user who started it.**
+  `queryKnowledgeBase` records each Bedrock knowledge base session it starts in the
+  same table, under a `knowledge-base#<session id>` key, and continues a session
+  only for that user; a request naming another user's session is refused, and one
+  naming a session with no record starts a new conversation.
 - **The caller is always taken from verified claims.** On the REST API those are the
   claims API Gateway's Cognito authorizer verified. On the Function URL they come from
   the Cognito ID token the browser presents in the `x-idp-id-token` header, which the
