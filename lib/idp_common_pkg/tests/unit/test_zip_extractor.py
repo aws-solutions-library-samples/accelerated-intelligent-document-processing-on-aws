@@ -440,3 +440,129 @@ class TestDocumentsOnlyZip:
             _extract_and_capture(
                 {"baseline/document1.pdf/sections/1/result.json": self._RESULT}
             )
+
+
+@pytest.mark.unit
+class TestAnArchiveEntryStaysInsideItsFolder:
+    """Entries are written to `<id>/<role>/<relative path>`, so a `..` or `.`
+    segment, a backslash or a control character in the relative path fails the
+    archive before anything is written."""
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "input/../../other-set/input/x.pdf",
+            "input/../baseline/x.pdf/sections/1/result.json",
+            "input/./x.pdf",
+            "input/sub\\x.pdf",
+            "input/x\x01.pdf",
+        ],
+    )
+    def test_an_entry_that_leaves_its_folder_fails_the_archive(self, entry):
+        payload = _zip_bytes({"input/document1.pdf": b"pdf", entry: b"pdf"})
+
+        def fake_download_fileobj(bucket, key, fileobj):
+            fileobj.write(payload)
+
+        fake_s3 = Mock()
+        fake_s3.download_fileobj.side_effect = fake_download_fileobj
+        with patch.object(zip_extractor, "s3", fake_s3):
+            with pytest.raises(ValueError, match="not a plain relative path"):
+                zip_extractor._extract_uploaded_zip("bkt", "ts1", "ts1/a.zip")
+
+        fake_s3.put_object.assert_not_called()
+
+
+@pytest.mark.unit
+class TestWhichArchivesAreActedOn:
+    """Only `<test_set_id>/<name>.zip`, for a set waiting for an upload."""
+
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [
+            ("my-set/my-set.zip", "my-set"),
+            ("my-set/Archive.zip", "my-set"),
+            ("my-set.zip", None),
+            ("my-set/input/nested.zip", None),
+            ("my-set/versions/1/baseline/result.json.zip", None),
+            ("/my-set.zip", None),
+            ("../my-set.zip", None),
+            ("my-set/report.pdf", None),
+        ],
+    )
+    def test_only_the_upload_depth_names_a_test_set(self, key, expected):
+        assert zip_extractor.archive_test_set_id(key) == expected
+
+    @staticmethod
+    def _run(key, row):
+        """Run the handler for one record; return (extract calls, status writes)."""
+        table = Mock()
+        table.get_item.return_value = {"Item": row} if row is not None else {}
+        fake_ddb = Mock()
+        fake_ddb.Table.return_value = table
+        extract = Mock()
+        count = Mock(return_value=1)
+        status = Mock()
+        event = {
+            "Records": [{"s3": {"bucket": {"name": "bkt"}, "object": {"key": key}}}]
+        }
+        with (
+            patch.dict("os.environ", {"TRACKING_TABLE": "tracking"}),
+            patch.object(zip_extractor, "dynamodb", fake_ddb),
+            patch.object(zip_extractor, "_extract_uploaded_zip", extract),
+            patch.object(zip_extractor, "_count_test_set_files", count),
+            patch.object(zip_extractor, "_update_test_set_status", status),
+        ):
+            zip_extractor.handler(event, None)
+        return extract, status
+
+    @pytest.mark.parametrize("status", ["QUEUED", "UPDATING"])
+    def test_an_archive_for_a_waiting_set_is_extracted(self, status):
+        extract, writes = self._run("my-set/a.zip", {"status": status})
+
+        extract.assert_called_once_with("bkt", "my-set", "my-set/a.zip")
+        assert writes.call_args.args[:2] == ("my-set", "COMPLETED")
+
+    @pytest.mark.parametrize("status", ["COMPLETED", "FAILED", "GENERATING"])
+    def test_an_archive_for_a_set_not_waiting_is_ignored(self, status):
+        extract, writes = self._run("my-set/a.zip", {"status": status})
+
+        extract.assert_not_called()
+        writes.assert_not_called()
+
+    def test_an_archive_for_a_set_that_does_not_exist_is_ignored(self):
+        """Its status is not written either: an unconditional status write would
+        create a test set row from nothing but an object key."""
+        extract, writes = self._run("planted/a.zip", None)
+
+        extract.assert_not_called()
+        writes.assert_not_called()
+
+    def test_an_archive_at_another_depth_is_ignored(self):
+        extract, writes = self._run(
+            "my-set/versions/1/baseline/x.zip", {"status": "QUEUED"}
+        )
+
+        extract.assert_not_called()
+        writes.assert_not_called()
+
+    def test_the_notification_key_is_url_decoded(self):
+        extract, _ = self._run("my-set/my+archive%281%29.zip", {"status": "QUEUED"})
+
+        extract.assert_called_once_with("bkt", "my-set", "my-set/my archive(1).zip")
+
+
+@pytest.mark.unit
+def test_the_status_write_only_updates_an_existing_set():
+    table = Mock()
+    fake_ddb = Mock()
+    fake_ddb.Table.return_value = table
+    with (
+        patch.dict("os.environ", {"TRACKING_TABLE": "tracking"}),
+        patch.object(zip_extractor, "dynamodb", fake_ddb),
+    ):
+        zip_extractor._update_test_set_status("my-set", "COMPLETED", None, 3)
+
+    assert table.update_item.call_args.kwargs["ConditionExpression"] == (
+        "attribute_exists(PK)"
+    )

@@ -14724,3 +14724,56 @@ class TestReextractDiscardsTheSectionsDraft:
         assert self._label(s3, "1")["inference_result"] == {"new_field": "new-1"}
         assert self._draft("1") is None
         assert _draft_keys(s3, "ts1/drafts/packet.pdf/") == []
+
+
+@pytest.mark.unit
+class TestAZipUploadNamesAnArchiveAndDoesNotPlaceIt:
+    """Both zip-upload operations put the archive at `<test_set_id>/<fileName>`,
+    the one depth the extractor acts on. A path in `fileName` would choose a
+    different key inside the set, such as a published version's baseline snapshot."""
+
+    @pytest.mark.parametrize(
+        "file_name",
+        [
+            "versions/1/baseline/doc.pdf/sections/1/result.json.zip",
+            "input/x.zip",
+            "../other-set/x.zip",
+            "a\\b.zip",
+        ],
+    )
+    def test_a_path_is_refused_when_creating_a_set(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_test_set_from_upload(
+                {"input": {"fileName": file_name, "name": "new-set"}}
+            )
+
+        assert "Item" not in table.get_item(
+            Key={"PK": "testset#new-set", "SK": "metadata"}
+        )
+
+    @pytest.mark.parametrize(
+        "file_name", ["versions/1/baseline/x.zip", "input/x.zip", "../x.zip"]
+    )
+    def test_a_path_is_refused_when_appending(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_documents_to_test_set_from_upload(
+                {"input": {"testSetId": "my-set", "fileName": file_name}}
+            )
+
+        # Refused before the set is moved to UPDATING.
+        assert _row(table)["status"] == "COMPLETED"
+
+    def test_a_plain_name_still_lands_at_the_set_root(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        result = test_set_index.add_documents_to_test_set_from_upload(
+            {"input": {"testSetId": "my-set", "fileName": "more.zip"}}
+        )
+
+        assert result["objectKey"] == "my-set/more.zip"

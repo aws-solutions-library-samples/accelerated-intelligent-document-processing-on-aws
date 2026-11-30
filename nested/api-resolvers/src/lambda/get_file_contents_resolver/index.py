@@ -79,6 +79,38 @@ TEST_SET_BUCKET = (os.environ.get("TEST_SET_BUCKET") or "").strip()
 # different store (the tracking table).
 INPUT_BUCKET, OUTPUT_BUCKET = document_scope.resolve_bucket_names()
 
+# The Evaluation Baseline bucket is a document bucket too: each object in it is the
+# ground truth for one document and is written under that document's key, so a read
+# there is answered by the same owner walk as an Output-bucket read.
+EVALUATION_BASELINE_BUCKET = document_scope.resolve_baseline_bucket_name()
+
+# How reads in each allow-listed bucket are scoped, by the environment variable that
+# names it. Every name in `s3_targets.BUCKET_ENV_NAMES` must have an entry, and a
+# bucket whose name has none is refused rather than read unscoped — so a bucket added
+# to the allow-list later is closed until somebody decides its rule here.
+#
+#   document       the owning document's profile against `allowedConfigVersions`
+#                  (`document_scope`)
+#   profile-or-library  `config_revisions/<profile>/` keys against
+#                  `allowedConfigVersions`; `config_library/` and `samples/` are
+#                  bundled content with no per-user partition (`key_scope`)
+#   test-set       `<test_set_id>/` against `allowedTestSets` (`key_scope`)
+#   unpartitioned  no per-user partition exists in the bucket's keys; the group
+#                  floor and the allow-list are the whole control
+READ_SCOPE_RULES = {
+    "INPUT_BUCKET": "document",
+    "OUTPUT_BUCKET": "document",
+    "EVALUATION_BASELINE_BUCKET": "document",
+    "CONFIGURATION_BUCKET": "profile-or-library",
+    "TEST_SET_BUCKET": "test-set",
+    "REPORTING_BUCKET": "unpartitioned",
+    "DISCOVERY_BUCKET": "unpartitioned",
+    "WORKING_BUCKET": "unpartitioned",
+}
+
+# The buckets that have a declared rule, by bucket name.
+_SCOPED_BUCKETS = s3_targets.resolve_allowed_buckets(names=READ_SCOPE_RULES)
+
 # The tracking table, which records a document's `ConfigVersion`. An unset name is a
 # wiring regression rather than a deployment without RBAC, and it denies: with no
 # table there is no way to identify the document a key belongs to, and reading that
@@ -216,7 +248,11 @@ class _DocumentScope:
         lists = []
         for bucket, key in targets:
             candidates = document_scope.document_key_candidates(
-                bucket, key, input_bucket=INPUT_BUCKET, output_bucket=OUTPUT_BUCKET
+                bucket,
+                key,
+                input_bucket=INPUT_BUCKET,
+                output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
             )
             if candidates:
                 lists.append(candidates)
@@ -242,7 +278,10 @@ class _DocumentScope:
         and does not close.
         """
         if not document_scope.is_document_bucket(
-            bucket, input_bucket=INPUT_BUCKET, output_bucket=OUTPUT_BUCKET
+            bucket,
+            input_bucket=INPUT_BUCKET,
+            output_bucket=OUTPUT_BUCKET,
+            baseline_bucket=EVALUATION_BASELINE_BUCKET,
         ):
             return
         allowed = self._resolve()
@@ -254,6 +293,7 @@ class _DocumentScope:
                 self._document_resolver() if allowed is not None else None,
                 input_bucket=INPUT_BUCKET,
                 output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
             )
 
 
@@ -265,6 +305,17 @@ def _validate_bucket(bucket: str) -> None:
     fails closed.
     """
     s3_targets.assert_bucket_allowed(bucket, ALLOWED_BUCKETS, logger=logger)
+    if bucket not in _SCOPED_BUCKETS:
+        # Allow-listed but with no read rule declared in READ_SCOPE_RULES. Same
+        # refusal as a bucket outside the allow-list: the caller learns nothing about
+        # why, and the operator finds the reason in this log line.
+        logger.warning(
+            "Rejecting a read in bucket %r: no read scope rule is declared for it.",
+            bucket,
+        )
+        raise s3_targets.ResourceAccessDenied(
+            "Unauthorized: requested bucket is not accessible from this deployment."
+        )
 
 
 def _validate_key_scope(bucket: str, key: str, event) -> None:
@@ -430,22 +481,38 @@ _NEVER_INLINE_TYPES = frozenset(
 
 
 def _is_executable_type(content_type):
-    """True when a browser would run script while rendering this type."""
+    """True when a browser would run script while rendering this type.
+
+    Also true for a value that does not parse as one media type (`text/html,`, a
+    list, junk): a browser sniffs what it cannot parse, so a near-miss of a blocked
+    type must be treated as the type itself, not as "some other type".
+    """
     if not content_type:
         return False
-    return content_type.split(";")[0].strip().lower() in _NEVER_INLINE_TYPES
+    parsed = s3_targets.media_type(content_type)
+    return parsed is None or parsed in _NEVER_INLINE_TYPES
 
 
 def _is_inline_renderable(content_type):
     """True when a browser can display this type in-page without executing it."""
-    if not content_type:
+    if not content_type or _is_executable_type(content_type):
         return False
-    if _is_executable_type(content_type):
-        return False
-    lowered = content_type.split(";")[0].strip().lower()
-    return lowered in _INLINE_RENDERABLE_TYPES or lowered.startswith(
+    parsed = s3_targets.media_type(content_type)
+    return parsed in _INLINE_RENDERABLE_TYPES or parsed.startswith(
         _INLINE_RENDERABLE_PREFIXES
     )
+
+
+def _response_content_type(content_type):
+    """The Content-Type a presigned GET is told to send back.
+
+    The stored value when it parses as one media type, and
+    `application/octet-stream` otherwise, so the browser is never handed a value it
+    has to guess about.
+    """
+    if s3_targets.media_type(content_type) is None:
+        return "application/octet-stream"
+    return content_type
 
 
 def _handle_presigned_url(event):
@@ -478,7 +545,7 @@ def _handle_presigned_url(event):
     # uploaded without a ContentType are binary/octet-stream, which a browser
     # downloads rather than renders. Overriding here also repairs objects already
     # stored with the wrong type.
-    presign_params["ResponseContentType"] = content_type
+    presign_params["ResponseContentType"] = _response_content_type(content_type)
     if _is_inline_renderable(content_type):
         presign_params["ResponseContentDisposition"] = "inline"
     elif _is_executable_type(content_type):

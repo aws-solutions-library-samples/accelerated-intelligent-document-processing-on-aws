@@ -487,7 +487,10 @@ operations:
       that is in a review queue is refused with QUEUE_MANAGED (400), as
       processChanges and saveSectionReviewEdits refuse it: the queue item's
       finalize run owns those results, so a direct write would be lost or would
-      overwrite the review's input. The groups are unchanged.
+      overwrite the review's input. The destination is one of the Input, Output
+      and Evaluation Baseline buckets only, never the Configuration or Test Set
+      bucket; an Output- or Evaluation-Baseline-bucket key must sit under a tracked
+      document inside the caller's scope. The groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation

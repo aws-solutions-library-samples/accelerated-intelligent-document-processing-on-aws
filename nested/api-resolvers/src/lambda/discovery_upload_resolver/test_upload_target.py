@@ -94,6 +94,45 @@ class TestTheUploadTargetIsConstrained:
 
         assert minted == []
 
+    @pytest.mark.parametrize(
+        "prefix", ["config_library", "config_library/unified/x", "samples"]
+    )
+    def test_the_configuration_bucket_is_not_a_destination(
+        self, index, monkeypatch, prefix
+    ):
+        """This function names the Configuration bucket too, for reading profiles,
+        so the deployment allow-list admits it. A discovery document is not written
+        there."""
+        monkeypatch.setenv("CONFIGURATION_BUCKET", "config-bucket")
+        importlib.reload(index)
+        assert "config-bucket" in index.ALLOWED_BUCKETS
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.create_s3_signed_post_url(
+                "config-bucket", "application/pdf", "x.pdf", "document", prefix
+            )
+
+        assert str(excinfo.value).startswith("Unauthorized")
+
+    @pytest.mark.parametrize("file_name", ["a/b.pdf", "..", "a\\b.pdf"])
+    def test_a_file_name_that_is_a_path_is_refused(self, index, file_name):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "application/pdf", file_name, "document", ""
+            )
+
+    def test_a_parent_segment_in_the_prefix_is_refused(self, index):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "application/pdf", "x.pdf", "document", "a/../b"
+            )
+
+    def test_a_content_type_that_is_not_one_media_type_is_refused(self, index):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "text/html,", "x.pdf", "document", ""
+            )
+
     def test_the_read_path_refuses_a_foreign_bucket_too(self, index):
         """`autoDetectSections` reads a caller-named bucket; the allow-list applies,
         the write-once key rule does not."""

@@ -39,6 +39,9 @@ s3_client = boto3.client("s3", endpoint_url=_s3_endpoint_url, config=s3_config)
 # Which bucket and key this resolver may target. See s3_targets: one allow-list
 # shared with get_file_contents_resolver (read) and upload_resolver (write).
 ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
+# The one bucket a discovery-document upload is for. The allow-list above is wider:
+# this function also names the Configuration bucket, which it reads.
+DISCOVERY_UPLOAD_DESTINATIONS = ("DISCOVERY_BUCKET",)
 sqs_client = boto3.client('sqs')
 dynamodb = boto3.resource('dynamodb')
 
@@ -524,14 +527,24 @@ def _assert_policy_group_change_possible(version, policy_group, mode, superseded
 
 
 def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, prefix):
+    # The name is one key segment and the whole key a canonical relative path, by the
+    # rule every presigned-upload operation shares (s3_targets).
+    s3_targets.assert_object_name(file_name)
     # Sanitize file name to avoid URL encoding issues
     sanitized_file_name = file_name.replace(' ', '_')
     # Build the object key with file type prefix
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    prefix = (prefix or '').strip('/')
     if prefix:
         object_key = f"{prefix}/{file_type}/{timestamp}_{sanitized_file_name}"
     else:
         object_key = f"{file_type}/{timestamp}_{sanitized_file_name}"
+    s3_targets.assert_relative_key(object_key, what="prefix")
+    # Stored and served back to browsers, so it must be one media type.
+    if not content_type:
+        content_type = 'application/octet-stream'
+    if s3_targets.media_type(content_type) is None:
+        raise ValueError("contentType is not a valid media type")
 
     # Constrain the target here, at the one choke point every presign path in this
     # module goes through, rather than at each caller. `bucket` and `prefix` are
@@ -541,6 +554,12 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
     # write-once key rule. Raises PermissionError -> HTTP 403.
     s3_targets.assert_write_target_allowed(
         bucket_name, object_key, ALLOWED_BUCKETS, logger=logger
+    )
+    # Discovery documents go to the Discovery bucket and nowhere else. This function
+    # is wired with the Configuration bucket as well, for reading profiles, and the
+    # allow-list above admits it.
+    s3_targets.assert_destination_bucket(
+        bucket_name, DISCOVERY_UPLOAD_DESTINATIONS, logger=logger
     )
 
     # Generate a presigned POST URL for uploading

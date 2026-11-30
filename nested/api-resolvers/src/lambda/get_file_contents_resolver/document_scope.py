@@ -242,9 +242,19 @@ class DocumentLookupBudgetExceeded(Exception):
 
 
 def is_document_bucket(
-    bucket: str, *, input_bucket: str = "", output_bucket: str = ""
+    bucket: str,
+    *,
+    input_bucket: str = "",
+    output_bucket: str = "",
+    baseline_bucket: str = "",
 ) -> bool:
     """Whether reads in ``bucket`` are scoped to a document.
+
+    The Evaluation Baseline bucket is one: every object in it is written under the
+    key of the document it is the ground truth for (``copyToBaseline`` and the
+    section editor write ``<ObjectKey>/sections/<n>/result.json``, and a test run
+    stages its labels under the run's own documents, ``<test_run_id>/<key>/…``), so
+    its objects have the same owner rule as the Output bucket's.
 
     Bucket names are passed in rather than read from the environment so the caller
     resolves them once and so a test can state them explicitly. An **empty** name
@@ -255,11 +265,17 @@ def is_document_bucket(
     return bool(
         (input_bucket and bucket == input_bucket)
         or (output_bucket and bucket == output_bucket)
+        or (baseline_bucket and bucket == baseline_bucket)
     )
 
 
 def document_key_candidates(
-    bucket: str, key: str, *, input_bucket: str = "", output_bucket: str = ""
+    bucket: str,
+    key: str,
+    *,
+    input_bucket: str = "",
+    output_bucket: str = "",
+    baseline_bucket: str = "",
 ) -> Optional[list]:
     """Object keys that could own ``key``, longest first, or ``None``.
 
@@ -269,7 +285,8 @@ def document_key_candidates(
 
     For the **Input** bucket the key *is* the document's ``ObjectKey`` — that is what
     the uploader writes and what the tracking row is keyed on — so the only candidate
-    is the key itself. For the **Output** bucket it is the key and every ancestor,
+    is the key itself. For the **Output** and **Evaluation Baseline** buckets it is
+    the key and every ancestor,
     **strictly longest first**: the owner is the longest one that exists, and nothing
     about the artifact path is assumed. See the module docstring for why the ordering
     is the whole rule and for what went wrong when it was not strict.
@@ -284,7 +301,10 @@ def document_key_candidates(
     does not control, which is what makes the difference reachable.
     """
     if not is_document_bucket(
-        bucket, input_bucket=input_bucket, output_bucket=output_bucket
+        bucket,
+        input_bucket=input_bucket,
+        output_bucket=output_bucket,
+        baseline_bucket=baseline_bucket,
     ):
         return None
 
@@ -539,6 +559,7 @@ def assert_document_in_scope(
     *,
     input_bucket: str = "",
     output_bucket: str = "",
+    baseline_bucket: str = "",
 ) -> None:
     """Refuse the read unless the caller's profile scope covers this key's document.
 
@@ -559,7 +580,11 @@ def assert_document_in_scope(
     a 500 instead of an unchecked read.
     """
     candidates = document_key_candidates(
-        bucket, key, input_bucket=input_bucket, output_bucket=output_bucket
+        bucket,
+        key,
+        input_bucket=input_bucket,
+        output_bucket=output_bucket,
+        baseline_bucket=baseline_bucket,
     )
     if candidates is None:
         return
@@ -614,3 +639,9 @@ def resolve_bucket_names(env: Optional[Mapping[str, str]] = None) -> tuple:
         (source.get("INPUT_BUCKET") or "").strip(),
         (source.get("OUTPUT_BUCKET") or "").strip(),
     )
+
+
+def resolve_baseline_bucket_name(env: Optional[Mapping[str, str]] = None) -> str:
+    """The Evaluation Baseline bucket's name, stripped like the two above."""
+    source = os.environ if env is None else env
+    return (source.get("EVALUATION_BASELINE_BUCKET") or "").strip()
