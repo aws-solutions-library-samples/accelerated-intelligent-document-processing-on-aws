@@ -209,6 +209,20 @@ if transient is not None:
 The OCR Lambda does exactly this, so `OCRStep` retries such a document instead of
 failing it.
 
+### Pages recovered by a retry are still metered
+
+For a PDF, `process_document` skips a page that already has its image, raw text
+and parsed text URIs on `document.pages`. That is how a retried `OCRStep` avoids
+processing the pages a failed attempt finished: the OCR Lambda finds them in S3
+and hands them in. The failed attempt was billed for those pages, but its metering
+was lost with it, so each processed page also writes its own usage to
+`<input_key>/pages/<page_id>/metering.json` (the same dict the page adds to
+`document.metering`: Textract pages under the key for its API and features,
+Bedrock OCR tokens, or the BDA page unit). When a page is skipped, its record is
+read back and merged into `document.metering`, so the retry reports every page
+once. A skipped page with no record, such as one written before the record
+existed, adds nothing and is logged; it is not processed again.
+
 ### Legacy Pattern (Deprecated)
 
 ```python

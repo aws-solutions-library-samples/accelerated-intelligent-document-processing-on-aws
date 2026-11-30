@@ -55,6 +55,10 @@ DEFAULT_DPI = 300
 DEFAULT_TARGET_WIDTH = 2600
 DEFAULT_TARGET_HEIGHT = 3600
 
+# Per-page usage record written beside each rendered page's OCR output, and read
+# back when a retried attempt recovers that page instead of processing it (#2294).
+PAGE_METERING_FILENAME = "metering.json"
+
 
 class OcrService:
     """Service for OCR processing of documents using AWS Textract or Amazon Bedrock."""
@@ -441,7 +445,7 @@ class OcrService:
                     document.num_pages = num_pages
 
                     pages_to_render = []
-                    pages_skipped = 0
+                    pages_recovered: List[str] = []
                     for i in range(num_pages):
                         page_id = str(i + 1)
                         existing_page = document.pages.get(page_id)
@@ -451,14 +455,25 @@ class OcrService:
                             and existing_page.raw_text_uri
                             and existing_page.parsed_text_uri
                         ):
-                            pages_skipped += 1
+                            pages_recovered.append(page_id)
                         else:
                             pages_to_render.append(i)
 
-                    if pages_skipped > 0:
+                    if pages_recovered:
                         logger.info(
-                            f"Retry-safe OCR: skipping {pages_skipped} already-completed pages, "
+                            f"Retry-safe OCR: skipping {len(pages_recovered)} already-completed pages, "
                             f"rendering and processing {len(pages_to_render)} remaining pages"
+                        )
+                        # The attempt that processed these pages was billed for
+                        # them but returned no metering, so add the usage it
+                        # recorded beside each page's output (#2294).
+                        document.metering = utils.merge_metering_data(
+                            document.metering,
+                            self._read_recovered_page_metering(
+                                document.output_bucket,
+                                document.input_key,
+                                pages_recovered,
+                            ),
                         )
 
                     # Phase 1: Render ONLY needed page images SEQUENTIALLY
@@ -1290,6 +1305,16 @@ class OcrService:
             page_data_text = parsed_result.get("text", "")
             page_data_provider = "textract"
 
+        # Record this page's usage beside its OCR output, so that a retried
+        # attempt which recovers the page from S3 instead of processing it again
+        # can still meter it (see _read_recovered_page_metering).
+        s3.write_content(
+            metering,
+            output_bucket,
+            f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}",
+            content_type="application/json",
+        )
+
         # Persist consolidated OCR page data (text + confidence + geometry)
         page_data_uri = self._write_page_data(
             page_id,
@@ -1318,6 +1343,43 @@ class OcrService:
         }
 
         return result, metering
+
+    def _read_recovered_page_metering(
+        self, output_bucket: str, prefix: str, page_ids: List[str]
+    ) -> Dict[str, Any]:
+        """Return the summed usage recorded for pages an earlier attempt processed.
+
+        A retried OCR step recovers the pages a failed attempt finished and skips
+        them. That attempt was billed for those pages, by Textract, Bedrock or
+        BDA, but its metering was lost with it, so the usage each page recorded
+        in ``pages/<id>/metering.json`` when it was processed is read back here.
+        The exact usage is recorded rather than rebuilt from a page count because
+        Bedrock OCR meters tokens and Textract's key depends on its features.
+
+        A page with no readable record, such as one written before the record
+        existed, contributes nothing and is logged; it is not processed again.
+        """
+
+        def read_one(page_id: str) -> Dict[str, Any]:
+            key = f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}"
+            try:
+                response = self.s3_client.get_object(Bucket=output_bucket, Key=key)
+                recorded = json.loads(response["Body"].read().decode("utf-8"))
+            except Exception as e:
+                logger.warning(
+                    f"Retry-safe OCR: no usage record for recovered page {page_id} "
+                    f"(s3://{output_bucket}/{key}): {e}; its OCR usage is not metered"
+                )
+                return {}
+            return recorded if isinstance(recorded, dict) else {}
+
+        merged: Dict[str, Any] = {}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, min(self.max_workers, len(page_ids)))
+        ) as executor:
+            for recorded in executor.map(read_one, page_ids):
+                merged = utils.merge_metering_data(merged, recorded)
+        return merged
 
     def _start_memory_monitoring(self):
         """

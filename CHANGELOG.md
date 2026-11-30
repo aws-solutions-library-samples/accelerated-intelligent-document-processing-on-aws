@@ -17,6 +17,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **The OCR usage of a document whose OCR step was retried now counts every page.** A retry reuses the pages the failed attempt had finished, and those pages were billed but not counted, so the document under-reported its Textract pages, Bedrock OCR tokens or BDA pages, and its cost. Each page now records its usage beside its OCR output, and a retry adds the usage of the pages it reuses. See [Cost Calculator](docs/cost-calculator.md) ([#2294](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2294)).
+
 - **Page tokens of review queue, bulk review job, document and fine-tuning listings are sealed and bound to the caller and the listing.** Tokens are sealed with the stack's KMS key and accepted only from the same user, for the same listing, for one hour. A token issued before the upgrade is refused once, and the list loads again from the start. A CLI `--next-token` must come from a call made within the hour. See [Page tokens](docs/rbac.md#page-tokens).
 
 - **Review queue and bulk review operations look up a user's configuration-profile scope with their email address as issued**, whatever its letter case. Bulk Skip All Reviews jobs requested by a non-Admin that were queued or running at the upgrade stop with `resubmit_required`; submit them again.
