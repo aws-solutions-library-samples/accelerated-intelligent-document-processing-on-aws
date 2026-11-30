@@ -75,7 +75,10 @@ def nested_document_keys(
 
     One listing of ``<input_key>/`` in the input bucket, which is empty in the
     ordinary case of a key with nothing stored beneath it. Folder placeholder
-    objects (keys ending in ``/``) are not documents and are skipped. A listing
+    objects (keys ending in ``/``) are not documents and are skipped. Any other
+    object there counts, tracked or not: an untracked one makes callers leave its
+    subtree alone, which errs toward keeping objects rather than deleting another
+    document's. A listing
     failure propagates: every caller deletes or copies with the answer, and
     reading a failure as "nothing nested" could only widen what it touches.
     """

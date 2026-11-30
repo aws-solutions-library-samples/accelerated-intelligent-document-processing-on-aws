@@ -167,6 +167,14 @@ def handler(event, context):
             # and unscoped callers. Skipped rather than refusing the whole
             # selection, so a test-run cleanup that names one never-tracked
             # document still removes the rest.
+            #
+            # The trade-off: a delete whose output purge failed has already removed
+            # the tracking row (an S3 failure does not hold it back, see
+            # ``delete_single_document``), so retrying it through this API is
+            # refused and the surviving objects need the library path. Through the
+            # web UI nothing changes, since the document has already left the list
+            # it would be retried from. ``idp_common.delete_documents`` (the CLI and
+            # SDK) applies no tracking-row gate and still finishes such a delete.
             if not _is_tracked(tracking_table, object_key):
                 logger.warning(
                     "Rejecting delete of %s: no tracked document has that key",
