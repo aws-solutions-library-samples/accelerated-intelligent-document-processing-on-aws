@@ -331,7 +331,7 @@ The solution creates various IAM roles to run different components of the system
 
 * **Delete Document Resolver Role** (API resolver Lambda for deleting documents from the web UI):
   * SAM `S3CrudPolicy` on the Input and Output buckets
-  * `s3:ListBucketVersions` on the Input and Output buckets and `s3:DeleteObjectVersion` on their objects: both buckets are versioned, and a delete removes every version and delete marker of the document's keys. `S3CrudPolicy` grants only the unversioned forms
+  * `s3:ListBucketVersions` on the Input and Output buckets and `s3:DeleteObjectVersion` on their objects: both buckets are versioned, and a delete removes every version and delete marker of the document's keys. `S3CrudPolicy` grants only the unversioned forms. Its `s3:ListBucket` on the Input bucket also covers the listing that finds documents stored beneath a deleted key, as the Reprocess resolver's `S3ReadPolicy` does for a reprocess
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
 
 * **Inbox producers**. A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):

@@ -168,6 +168,10 @@ def test_document_delete_purges_nothing_when_nested_documents_cannot_be_listed(s
     assert result["success"] is False
     assert result["deleted"]["output_files"] == 0
     assert _current_keys(s3, OUTPUT) == set(PARENT_OUTPUTS + OTHER_OUTPUTS)
+    # Nothing else went either, so the delete can be retried as it stands.
+    assert PARENT in _current_keys(s3, INPUT)
+    assert result["deleted"]["document_record"] is False
+    assert result["deleted"]["list_entries"] is False
 
 
 @pytest.mark.unit

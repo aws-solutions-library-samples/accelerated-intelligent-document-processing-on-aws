@@ -205,14 +205,16 @@ def test_the_delete_path_issues_s3_operations_this_gate_recognises():
     gained an S3 call whose required action nobody has written down, so the coverage
     check silently stops covering it.
     """
-    called = _s3_operations_called(DELETE_PATH_MODULE)
-    assert called, f"no S3 operations were found in {DELETE_PATH_MODULE}"
-    # The helper's listing is what the nested-document exclusion depends on.
-    assert "list_objects_v2" in _delete_path_operations()
+    assert _s3_operations_called(DELETE_PATH_MODULE), (
+        f"no S3 operations were found in {DELETE_PATH_MODULE}"
+    )
     called = _delete_path_operations()
+    # The helper's listing is what the nested-document exclusion depends on.
+    assert "list_objects_v2" in called
+    modules = ", ".join((DELETE_PATH_MODULE,) + DELETE_PATH_HELPER_MODULES)
     unknown = sorted(called - set(OPERATION_REQUIRES))
     assert not unknown, (
-        f"{DELETE_PATH_MODULE} calls S3 operations with no entry in "
+        f"{modules} call S3 operations with no entry in "
         f"OPERATION_REQUIRES: {unknown}. Add each one with the AWS documentation for "
         "the action it needs, rather than leaving it uncovered."
     )

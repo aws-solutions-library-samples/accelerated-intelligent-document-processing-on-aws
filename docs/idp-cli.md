@@ -1851,6 +1851,12 @@ listing itself is refused) stay in the bucket, and the document is reported as f
 the input bucket named. Use `--dry-run` first: nothing a delete
 removes can be recovered.
 
+Before deleting anything, each document's delete also lists `<key>/` in the input bucket
+(`s3:ListBucket`), to find documents stored beneath the key, whose outputs share its
+output prefix and are left alone. If that listing is refused, nothing of the document is
+deleted and it is reported as failed, so the delete can be run again once the permission
+is in place.
+
 **Exit codes:** `No documents found for batch …` with exit 0 means the selector matched
 nothing, and that is all it means. A failure while finding the documents — a throttled or
 rejected table scan, a table that is not there — prints the cause and exits 1 instead of
