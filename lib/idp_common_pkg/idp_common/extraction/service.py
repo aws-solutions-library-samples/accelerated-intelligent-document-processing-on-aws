@@ -245,7 +245,11 @@ def _escalation_failure_reason(exc: BaseException) -> str:
 #: Wording whose presence in a class's own extraction task prompt shows it asks
 #: the agent to report confidence under ``confidence.mode: integrated``: the
 #: shipped prompt's block tag, and the two tool names that block tells the agent
-#: to call. Used only to decide whether to warn (``_agentic_task_prompt``).
+#: to call. Used only to decide whether to warn (``_agentic_task_prompt``), and
+#: deliberately loose: it is a substring test on the raw class prompt, so a prompt
+#: comment naming a tool also silences it, and under the ``single_shot``/``topk``
+#: integrated strategies the primary tool's own schema carries the confidence
+#: fields, so the warning can fire for a class that does report confidence.
 _INTEGRATED_CONFIDENCE_MARKERS = (
     "<confidence-assessment>",
     "provide_field_assessment",
@@ -9149,9 +9153,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         class prompt replaces that prompt wholesale, as it does in Simple mode
         (where a user-controlled prompt is never half-applied). A class prompt
         that carries no confidence-reporting instruction therefore yields no
-        inline confidence for that class, so that case is logged as a warning
-        naming the class rather than left to the per-shard "did not call
-        provide_field_assessment" line.
+        inline confidence for that class. The section is not left unscored: with
+        no ``explainability_info`` in the result, the standalone Assessment step
+        runs as the fallback, as it does for a flat 1S-TopK response. What is
+        lost is integrated mode's single inference, so that case is logged as a
+        warning naming the class.
         """
         from idp_common.extraction.prompt_assembly import (
             select_extraction_task_prompt,
@@ -9167,10 +9173,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "Class '%s' sets its own extraction task prompt under "
                 "confidence.mode: integrated, and that prompt carries no "
                 "confidence-reporting instruction (none of %s), so the agent is "
-                "not asked to report confidence for this class. Add the "
+                "not asked to report confidence inline; the standalone Assessment "
+                "step will score this class instead, at the cost of a second "
+                "inference. To keep the single inference, add the "
                 "<confidence-assessment> block from "
                 "extraction.task_prompt_extraction_with_confidence to the class "
-                "prompt, or use confidence.mode: separate.",
+                "prompt.",
                 self._class_label,
                 ", ".join(_INTEGRATED_CONFIDENCE_MARKERS),
             )

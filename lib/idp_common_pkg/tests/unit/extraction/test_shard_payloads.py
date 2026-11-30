@@ -728,9 +728,10 @@ class TestClassTaskPromptOnAgenticPaths:
 class TestClassPromptUnderIntegratedConfidence:
     """Under ``confidence.mode: integrated`` a class prompt replaces the
     confidence-bearing prompt, so one with no confidence instruction asks the
-    agent for none. That is logged as a warning naming the class (#2301 review),
-    and only then: a class prompt that carries the instruction, or a class under
-    ``separate`` mode, is silent.
+    agent for none, and the standalone Assessment step scores the class instead.
+    That is logged as a warning naming the class, and only then: a class prompt
+    that carries the instruction, or a class under ``separate`` mode, is silent.
+    Without a class prompt, integrated mode keeps its confidence-bearing prompt.
     """
 
     WARNING = "carries no confidence-reporting instruction"
@@ -755,6 +756,14 @@ class TestClassPromptUnderIntegratedConfidence:
         with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
             _shard_plan(self._svc(prompt))
         assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+    def test_no_class_prompt_keeps_the_integrated_prompt(self):
+        svc = _table_doc_service(lazy_images=False)
+        svc.config.extraction.confidence.mode = "integrated"
+        svc.config.extraction.task_prompt_extraction_with_confidence = (
+            "INTEGRATED PROMPT\n{DOCUMENT_TEXT}\n{DOCUMENT_IMAGE}"
+        )
+        assert svc._agentic_task_prompt().startswith("INTEGRATED PROMPT")
 
     def test_silent_under_separate_confidence(self, caplog):
         with caplog.at_level("WARNING", logger="idp_common.extraction.service"):

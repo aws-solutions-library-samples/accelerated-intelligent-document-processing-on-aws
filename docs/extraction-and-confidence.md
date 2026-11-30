@@ -713,10 +713,11 @@ Advanced mode the in-shard pass reuses the extraction images, sized by
 Under `extraction.confidence.mode: integrated`, the instruction that asks the model
 to report confidence is part of `extraction.task_prompt_extraction_with_confidence`,
 and a class task prompt replaces that prompt in full. A class prompt used with
-integrated confidence must therefore carry its own confidence instructions (the
-`<confidence-assessment>` block of the shipped prompt), or that class gets no
-confidence. Advanced extraction logs a warning naming the class when the class prompt
-has none.
+integrated confidence that leaves those instructions out is not asked for confidence
+inline, so the standalone Assessment step scores that class instead, which costs the
+second inference integrated mode exists to avoid. To keep the single inference, copy
+the `<confidence-assessment>` block of the shipped prompt into the class prompt.
+Advanced extraction logs a warning naming the class when its prompt has none.
 
 ### Model and prompt configuration
 
