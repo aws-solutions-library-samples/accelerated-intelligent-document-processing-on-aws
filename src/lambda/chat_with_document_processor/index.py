@@ -14,7 +14,11 @@ budget:
   3. Loads the ``chat`` section from the document's config version via
      ``idp_common.config.get_config``.
   4. Fetches the full document text from S3 (cached per-document under
-     ``<objectKey>/summary/fulltext.txt``).
+     ``<objectKey>/summary/fulltext.txt``). An empty cached object counts as
+     missing. A turn writes the cache only for a finished document whose every
+     page's text it read, with a conditional put that cannot overwrite a copy
+     written in the meantime, and a turn with no page text answers that the
+     text is not available yet instead of querying the model.
   5. Invokes Bedrock via the Converse Stream API and publishes incremental
      token deltas (``assistant_stream``) to the AppSync subscription with
      light throttling (~200 ms / 200-char batches) so the UI can render the
@@ -226,16 +230,6 @@ def _default_model_for_region() -> str:
     it is the model the deploy-time swap would have written for this Region.
     """
     return regional_default(CHAT_MODEL_ID, os.environ.get("AWS_REGION"))
-
-
-def _s3_object_exists(bucket: str, key: str) -> bool:
-    try:
-        _s3.head_object(Bucket=bucket, Key=key)
-        return True
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "404":
-            return False
-        raise
 
 
 def _get_document_record(object_key: str) -> dict:
@@ -522,13 +516,21 @@ def _caller_groups(identity: dict) -> list[str]:
     return [str(g) for g in groups]
 
 
-def _get_full_text(bucket: str, object_key: str, document: dict) -> str:
+def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, bool]:
+    """Assemble the document's text from its per-page text objects.
+
+    Returns ``(text, complete)``. ``complete`` is true only when the document has
+    at least one page and every page has a ``TextUri`` whose object was read, which
+    is one of the conditions for caching the text (see ``_load_full_text``).
+    """
     pages = document.get("Pages") or []
     sorted_pages = sorted(pages, key=lambda p: p.get("Id", 0))
     parts: list[str] = []
+    complete = bool(sorted_pages)
     for page in sorted_pages:
         text_uri = page.get("TextUri")
         if not text_uri:
+            complete = False
             continue
         text_key = text_uri.replace(f"s3://{bucket}/", "")
         try:
@@ -539,8 +541,99 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> str:
                 + "\n"
             )
         except Exception as e:  # noqa: BLE001
+            complete = False
             logger.warning("Failed to load page %s: %s", page.get("Id"), e)
-    return "\n".join(parts)
+    return "\n".join(parts), complete
+
+
+#: The tracking-row status of a document whose processing has finished. A chat
+#: turn writes the full-text cache only for such a document: while a run is in
+#: flight (queued, or reprocessing after its output prefix was cleared) its page
+#: set and page text can still change.
+_CACHEABLE_OBJECT_STATUS = "COMPLETED"
+
+#: Error codes S3 returns when a conditional put loses to a concurrent write.
+_CONDITIONAL_WRITE_LOST = frozenset(
+    {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}
+)
+
+
+def _read_cached_full_text(bucket: str, key: str) -> tuple[str | None, str | None]:
+    """The cached full text and its ETag, or ``(None, None)`` when there is none."""
+    try:
+        resp = _s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return None, None
+        raise
+    return resp["Body"].read().decode("utf-8"), resp.get("ETag")
+
+
+def _store_full_text(
+    bucket: str, key: str, text: str, replace_etag: str | None
+) -> None:
+    """Write the full-text cache with a conditional put, without failing the turn.
+
+    A chat turn creates the cache only when no object exists (``IfNoneMatch``), or
+    replaces exactly the empty object it read (``IfMatch``), so it cannot overwrite
+    text that the summarization step or another turn wrote in the meantime. A put
+    that loses that race, or fails for any other reason, is logged, and the turn
+    goes on with the text it assembled.
+    """
+    condition = {"IfMatch": replace_etag} if replace_etag else {"IfNoneMatch": "*"}
+    try:
+        _s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=text.encode("utf-8"),
+            ContentType="text/plain",
+            **condition,
+        )
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code")
+        if code in _CONDITIONAL_WRITE_LOST:
+            logger.info("Full-text cache was written concurrently; keeping that copy")
+        else:
+            logger.warning("Could not write the full-text cache: %s", code or e)
+
+
+def _load_full_text(
+    bucket: str, object_key: str, document: dict, session_id: str
+) -> str:
+    """The text a chat turn answers from: the cache, or the pages assembled now.
+
+    A non-empty cached object is used as it is. An absent or empty one is treated
+    as missing, and the text is assembled from the per-page text objects. The
+    result is cached only when the document has finished processing, every page's
+    text was read and the text is not empty, so a turn that arrives while a run is
+    in flight cannot leave an empty or partial cache behind.
+    """
+    fulltext_key = object_key + "/summary/fulltext.txt"
+    cached, etag = _read_cached_full_text(bucket, fulltext_key)
+    if cached and cached.strip():
+        return cached
+
+    page_count = len(document.get("Pages") or [])
+    _emit(
+        session_id=session_id,
+        method="assistant_status",
+        status="LOADING_DOCUMENT",
+        content=f"Loading document text ({page_count} pages)…",
+    )
+    content_str, complete = _get_full_text(bucket, object_key, document)
+    finished = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
+    if complete and finished and content_str.strip():
+        _store_full_text(
+            bucket, fulltext_key, content_str, etag if cached is not None else None
+        )
+    else:
+        logger.info(
+            "Not caching document text: complete=%s finished=%s pages=%d",
+            complete,
+            finished,
+            page_count,
+        )
+    return content_str
 
 
 def _resolve_chat_settings(config_version: str | None):
@@ -1032,24 +1125,24 @@ def handler(event, _context):  # noqa: ANN001
 
         # --- 4. Assemble or load cached full text ---------------------------
         output_bucket = os.environ["OUTPUT_BUCKET"]
-        fulltext_key = object_key + "/summary/fulltext.txt"
-        if not _s3_object_exists(output_bucket, fulltext_key):
-            page_count = len(document.get("Pages") or [])
+        content_str = _load_full_text(output_bucket, object_key, document, session_id)
+        if not content_str.strip():
+            # No page text yet: the document is still being processed, or its
+            # output is being rebuilt. Answering would mean asking the model about
+            # an empty document.
+            message = (
+                "This document's text is not available yet. Try again when "
+                "processing has finished."
+            )
             _emit(
                 session_id=session_id,
-                method="assistant_status",
-                status="LOADING_DOCUMENT",
-                content=f"Loading document text ({page_count} pages)…",
+                method="assistant_error",
+                status="ERROR",
+                content=message,
+                is_processing=False,
             )
-            content_str = _get_full_text(output_bucket, object_key, document)
-            _s3.put_object(
-                Bucket=output_bucket,
-                Key=fulltext_key,
-                Body=content_str.encode("utf-8"),
-            )
-        else:
-            resp = _s3.get_object(Bucket=output_bucket, Key=fulltext_key)
-            content_str = resp["Body"].read().decode("utf-8")
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "text_unavailable"}
 
         # --- 5. Invoke Bedrock (streaming) ---------------------------------
         _emit(

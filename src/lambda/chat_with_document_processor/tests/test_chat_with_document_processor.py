@@ -1114,6 +1114,239 @@ class TestProcessorValidation:
         assert publishes and publishes[0]["method"] == "assistant_error"
 
 
+_DOC_KEY = "uploads/cached.pdf"
+_FULLTEXT_KEY = f"{_DOC_KEY}/summary/fulltext.txt"
+
+
+class TestProcessorFullTextCache:
+    """A chat turn cannot empty, truncate or overwrite the per-document text cache.
+
+    S3 is moto's, so the conditional puts (``IfNoneMatch`` / ``IfMatch``) are
+    evaluated by moto's implementation of them rather than by a stub written for
+    this test. The tracking row is a double, like the rest of this module.
+    """
+
+    @staticmethod
+    def _page(page_id: int) -> dict:
+        return {
+            "Id": page_id,
+            "TextUri": f"s3://output-bucket/{_DOC_KEY}/pages/{page_id}/result.txt",
+        }
+
+    def _turn(self, s3, document: dict, before_put=None):
+        """Run one turn against ``document`` and return ``(result, bedrock, publishes)``.
+
+        ``before_put`` runs just before the processor's first ``put_object``, to
+        model a write that lands between the turn's read of the cache and its own.
+        """
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {"PK": f"doc#{_DOC_KEY}", "SK": "none", "ConfigVersion": "default"}
+            | document
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["answer"]))
+        }
+        publishes: list[dict] = []
+        _install_capture_sink(index, publishes)
+
+        real_put = s3.put_object
+        pending = [before_put] if before_put is not None else []
+
+        def _put(**kwargs):
+            if pending:
+                pending.pop()()
+            return real_put(**kwargs)
+
+        with (
+            patch.object(s3, "put_object", side_effect=_put),
+            patch.object(index, "_s3", s3),
+            patch.object(
+                index, "_dynamodb", _dynamodb_resource(tracking_table, users_items=[])
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": "us.amazon.nova-lite-v1:0",
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                    "reasoning_effort": None,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": _DOC_KEY,
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                None,
+            )
+        return result, bedrock, publishes
+
+    @staticmethod
+    def _cache(s3) -> bytes | None:
+        try:
+            return s3.get_object(Bucket="output-bucket", Key=_FULLTEXT_KEY)[
+                "Body"
+            ].read()
+        except ClientError:
+            return None
+
+    @staticmethod
+    def _sent_text(bedrock) -> str:
+        messages = bedrock.converse_stream.call_args.kwargs["messages"]
+        return messages[-1]["content"][0]["text"]
+
+    @pytest.fixture
+    def s3(self):
+        import boto3
+        from moto import mock_aws
+
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket="output-bucket")
+            for page_id, text in ((1, "PAGE ONE"), (2, "PAGE TWO")):
+                client.put_object(
+                    Bucket="output-bucket",
+                    Key=f"{_DOC_KEY}/pages/{page_id}/result.txt",
+                    Body=text.encode(),
+                )
+            yield client
+
+    @pytest.mark.unit
+    def test_a_turn_before_any_page_text_writes_no_cache_and_skips_the_model(self, s3):
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "Pages": []}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        assert self._cache(s3) is None
+        bedrock.converse_stream.assert_not_called()
+        assert publishes[-1]["method"] == "assistant_error"
+        assert "not available yet" in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    def test_a_turn_while_the_run_is_in_flight_answers_but_writes_no_cache(self, s3):
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "RUNNING", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_finished_document_missing_a_pages_text_is_not_cached(self, s3):
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/2/result.txt")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_page_without_a_text_uri_is_not_cached(self, s3):
+        result, _, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), {"Id": 2}]}
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_finished_document_is_cached_once_with_every_page(self, s3):
+        document = {
+            "ObjectStatus": "COMPLETED",
+            "Pages": [self._page(1), self._page(2)],
+        }
+
+        self._turn(s3, document)
+        cached = self._cache(s3)
+        assert cached is not None
+        assert b"PAGE ONE" in cached and b"PAGE TWO" in cached
+
+        # The second turn reads the cache: changing a page's text does not
+        # reach the model, which is what being built once means.
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=f"{_DOC_KEY}/pages/1/result.txt",
+            Body=b"CHANGED",
+        )
+        _, bedrock, _ = self._turn(s3, document)
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "CHANGED" not in self._sent_text(bedrock)
+
+    @pytest.mark.unit
+    def test_an_empty_cache_is_ignored_and_replaced_with_the_page_text(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE TWO" in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE TWO" in cached
+
+    @pytest.mark.unit
+    def test_an_empty_cache_on_an_unfinished_document_is_left_alone(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        result, bedrock, _ = self._turn(s3, {"ObjectStatus": "QUEUED", "Pages": []})
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert self._cache(s3) == b""
+
+    @pytest.mark.unit
+    def test_a_cache_written_during_the_turn_is_not_overwritten(self, s3):
+        def _summarization_writes():
+            s3.put_object(
+                Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT"
+            )
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_summarization_writes,
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) == b"SUMMARY TEXT"
+
+    @pytest.mark.unit
+    def test_an_empty_cache_rewritten_during_the_turn_is_not_overwritten(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        def _summarization_writes():
+            s3.put_object(
+                Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT"
+            )
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_summarization_writes,
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) == b"SUMMARY TEXT"
+
+
 class TestProcessorModelIdSuffixes:
     """Verify the processor's model-ID-suffix handling for Bedrock Converse:
 

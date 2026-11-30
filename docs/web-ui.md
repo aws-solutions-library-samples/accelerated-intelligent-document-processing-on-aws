@@ -784,6 +784,8 @@ See the [Document Versions guide](document-versions.md) for how versioning works
 
 The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The feature is only available after the document's status is **COMPLETE**.
 
+Chat answers from the document's extracted page text, which it keeps in a per-document cache (`<document key>/summary/fulltext.txt` in the output bucket) so later turns do not re-read every page. A chat turn writes that cache only for a document that has finished processing and whose every page's text it read, and never overwrites a non-empty copy, including one the summarization step writes while the turn is running. An empty cached copy is ignored and rebuilt. A turn on a document that has no page text yet answers that the text is not available yet, without querying the model. Both delivery paths, the streaming endpoint and the REST fallback, behave the same way.
+
 ![Chat with the Document panel answering a question that compares the payslip and W-2 in a lending package](../images/webui-chat-with-document.png)
 
 ### Model selection
