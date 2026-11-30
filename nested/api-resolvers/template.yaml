@@ -2363,11 +2363,12 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          # RBAC: per-DOCUMENT scope on the Input and Output buckets. INPUT_BUCKET
-          # and OUTPUT_BUCKET above are likewise not only allow-list entries — they
-          # name the two buckets whose objects belong to a document, and
-          # `document_scope` needs them to decide which requests carry a document
-          # question. This table is where the answer comes from: the row for
+          # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
+          # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
+          # are likewise not only allow-list entries — they name the three buckets
+          # whose objects belong to a document, and `document_scope` needs them to
+          # decide which requests carry a document question (`READ_SCOPE_RULES` in
+          # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
           # `PK=doc#<ObjectKey>` carries the document's `ConfigVersion`, which is
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that

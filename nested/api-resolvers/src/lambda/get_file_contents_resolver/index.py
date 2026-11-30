@@ -307,9 +307,11 @@ def _validate_bucket(bucket: str) -> None:
     """
     s3_targets.assert_bucket_allowed(bucket, ALLOWED_BUCKETS, logger=logger)
     if bucket not in _SCOPED_BUCKETS:
-        # Allow-listed but with no read rule declared in READ_SCOPE_RULES. Same
-        # refusal as a bucket outside the allow-list: the caller learns nothing about
-        # why, and the operator finds the reason in this log line.
+        # Allow-listed but with no read rule declared in READ_SCOPE_RULES. While
+        # `test_the_rules_cover_exactly_the_allow_list_names` holds this branch is
+        # unreachable; it is what a bucket name added to the allow-list without a
+        # rule meets. Same refusal as a bucket outside the allow-list: the caller
+        # learns nothing about why, and the operator finds the reason in this log.
         logger.warning(
             "Rejecting a read in bucket %r: no read scope rule is declared for it.",
             bucket,

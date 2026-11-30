@@ -547,10 +547,10 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
         raise ValueError("contentType is not a valid media type")
 
     # Constrain the target here, at the one choke point every presigned POST in this
-    # module goes through, rather than at each caller (the multi-document zip's
-    # presigned PUT applies the same rules in handle_upload_multi_doc_discovery_zip). `bucket` and `prefix` are
-    # request arguments and this function's role holds write on the discovery bucket,
-    # so the request is bounded here or not at all. Same allow-list the read path in
+    # module goes through, rather than at each caller. (The multi-document zip's
+    # presigned PUT applies the same rules in handle_upload_multi_doc_discovery_zip.)
+    # `bucket` and `prefix` are request arguments and this function's role holds
+    # write on the discovery bucket, so the request is bounded here or not at all. Same allow-list the read path in
     # get_file_contents_resolver and the write path in upload_resolver use, plus the
     # write-once key rule. Raises PermissionError -> HTTP 403.
     s3_targets.assert_write_target_allowed(
