@@ -14789,6 +14789,27 @@ class TestGroundTruthWritesOnAReviewCopy:
         )
         assert test_set_index.GROUND_TRUTH_WRITE_FIELDS
 
+    def test_every_per_document_save_is_listed_and_calls_the_check(self):
+        """The list is closed over the dispatch: every branch that holds a caller to
+        the document's assignee is a per-document write, and each one either is in
+        GROUND_TRUTH_WRITE_FIELDS and calls the check, or is the one that writes no
+        label (skipping a document hands it back to the queue)."""
+        source = pathlib.Path(test_set_index.__file__).read_text(encoding="utf-8")
+        dispatch = source[source.index("def _dispatch(") :]
+        dispatch = dispatch[: dispatch.index("\ndef ")]
+        branches = re.split(r"\n    (?:el)?if field_name == ", dispatch)[1:]
+        per_document = {}
+        for branch in branches:
+            field = branch.split('"')[1]
+            if "_assert_assignee(" in branch:
+                per_document[field] = "_assert_author_may_edit(" in branch
+        writes_no_label = {"skipTestSetDocument"}
+        assert set(per_document) - writes_no_label == set(
+            test_set_index.GROUND_TRUTH_WRITE_FIELDS
+        )
+        for field in test_set_index.GROUND_TRUTH_WRITE_FIELDS:
+            assert per_document[field], f"{field} does not call _assert_author_may_edit"
+
     @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
     def test_an_author_is_refused_a_document_with_a_review_copy(
         self, drafts_env, field, caplog
