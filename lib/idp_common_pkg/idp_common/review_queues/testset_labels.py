@@ -205,14 +205,13 @@ def append_edit_history(
             "diffs": diffs,
         }
 
-    # The trail is server-owned: seed it from the stored label, since a client that
-    # does not round-trip _editHistory would otherwise erase every prior entry.
-    # Taking the longer of the two also stops a client from truncating it.
+    # The trail is server-owned: it is seeded from the stored label only, and any
+    # ``_editHistory`` in the incoming data is discarded. A client that does not
+    # round-trip it would otherwise erase every prior entry, and one that sends its
+    # own list could truncate the trail, or replace it with entries naming other
+    # people.
     stored = (previous or {}).get("_editHistory")
-    incoming = saved.get("_editHistory")
     history = stored if isinstance(stored, list) else []
-    if isinstance(incoming, list) and len(incoming) > len(history):
-        history = incoming
     saved["_editHistory"] = [*history, entry][-MAX_EDIT_HISTORY_ENTRIES:]
 
 

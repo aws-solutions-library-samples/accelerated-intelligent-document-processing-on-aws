@@ -712,7 +712,8 @@ written when a completed review is applied, never by a draft.
 document with a review copy) call `write_reviewed`, so a reviewed label always carries
 the same provenance: `labelSource = reviewed-human`, an `_editHistory` entry naming the
 editor, the source and the changed fields (`field_diffs`, the flattening the curve
-uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`), and the curve
+uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
+stored label only, so an `_editHistory` in the incoming data is discarded), and the curve
 observations (`record_curve_observations`, only when the replaced label carries
 confidences). The handlers keep the summary, count and HITL bookkeeping;
 `saveTestSetDocumentSection` also ends the assignment once every section is reviewed.
