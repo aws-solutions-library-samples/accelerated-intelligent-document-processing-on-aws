@@ -33,6 +33,13 @@ from idp_common.ocr.document_converter import (
     UnsupportedLegacyFormatError,
 )
 from idp_common.ocr.file_types import routed_file_type
+from idp_common.utils.ocr_markup import (  # noqa: F401 - re-exported
+    HANDWRITING_LEGEND,
+    HANDWRITING_LEGEND_HEADER,
+    HANDWRITING_MARKER,
+    OCR_NOTE_HEADERS,
+    SIGNATURE_SUMMARY_HEADER,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,32 +62,14 @@ DEFAULT_DPI = 300
 DEFAULT_TARGET_WIDTH = 2600
 DEFAULT_TARGET_HEIGHT = 3600
 
-# ocr.mark_handwriting: appended, on each LINE, to the last word of each run of
-# words Textract typed as handwriting (WORD-level TextType). The wording matches the suffix
+# The ocr.mark_handwriting marker and legend and the appended-note headers are
+# defined once in idp_common.utils.ocr_markup, which the code that reads page text
+# also uses to remove them. The marker's wording matches the suffix
 # _generate_text_confidence_data writes into textConfidence.json, but that
 # function reads TextType from LINE blocks, which Textract does not generally
 # populate: its documented response shape carries TextType on WORD blocks
 # (https://docs.aws.amazon.com/textract/latest/dg/how-it-works-lines-words.html).
 # So a Textract page does not usually get that suffix.
-HANDWRITING_MARKER = "(HANDWRITING)"
-# First line of each note the OCR step appends after a page's text. Every such
-# note starts with one of these on its own line, after a blank line.
-# classification/page_order.py keeps its own copy (so classification does not
-# import ocr) to leave the notes out of the printed-page-number footer zone;
-# tests keep the two lists equal, and fail on any "--- OCR ... ---" literal in
-# this module that is not listed here.
-HANDWRITING_LEGEND_HEADER = "--- OCR handwriting markers ---"
-SIGNATURE_SUMMARY_HEADER = "--- OCR signature detections ---"
-OCR_NOTE_HEADERS = (HANDWRITING_LEGEND_HEADER, SIGNATURE_SUMMARY_HEADER)
-# Added to a page's text when at least one marker was inserted, so the model is
-# told what the marker means and not to copy it into a value. Follows the pattern
-# of the signature-detection note appended to page text.
-HANDWRITING_LEGEND = (
-    f"{HANDWRITING_LEGEND_HEADER}\n"
-    f"Text followed by {HANDWRITING_MARKER} was read from handwriting by the OCR "
-    "engine. Handwriting is more likely than printed text to contain misread "
-    "characters. The marker is not part of the text: never copy it into a value."
-)
 
 
 class OcrService:

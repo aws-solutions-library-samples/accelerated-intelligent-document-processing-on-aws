@@ -38,6 +38,7 @@ from idp_common.ocr.service import (
     OCR_NOTE_HEADERS,
     OcrService,
 )
+from idp_common.utils.ocr_markup import without_ocr_notes
 
 
 def _class(name: str) -> Dict[str, Any]:
@@ -758,24 +759,13 @@ class TestReadingAPrintedPageNumber:
         reading = read_printed_page_number(text)
         assert (reading.number, reading.total) == (number, total)
 
-    def test_the_note_headers_page_order_skips_are_the_ones_ocr_writes(self):
-        """page_order keeps its own copy of the OCR note headers so
-        classification does not import ocr. This keeps the copy equal to the
-        OCR module's list, and checks both notes really start with a listed
-        header, so adding or rewording a note fails here."""
-        assert set(page_order._OCR_NOTE_HEADERS) == set(OCR_NOTE_HEADERS)
+    def test_both_ocr_notes_are_cut_from_the_footer_zone(self):
+        """Each note the OCR code writes starts with a listed header, so
+        without_ocr_notes cuts it. Adding or rewording a note fails here."""
         for note in (HANDWRITING_LEGEND, self._signature_note()):
             assert note, "the OCR code wrote no note"
             assert note.splitlines()[0] in OCR_NOTE_HEADERS
-            assert page_order._OCR_NOTE_HEADER_RE.search(f"page text\n\n{note}")
-
-    def test_the_marker_page_order_removes_is_the_one_ocr_writes(self):
-        """page_order keeps its own copy of the marker so classification does
-        not import from ocr. This ties the copy to the constant: renaming
-        HANDWRITING_MARKER fails here rather than silently breaking page-number
-        reading."""
-        assert page_order._HANDWRITING_MARKER_RE.fullmatch(f" {HANDWRITING_MARKER}")
-        assert page_order._HANDWRITING_MARKER_RE.fullmatch(HANDWRITING_MARKER)
+            assert without_ocr_notes(f"page text\n\n{note}") == "page text"
 
     def test_a_printed_line_shaped_like_a_note_header_is_page_text(self):
         """Only the OCR step's own headers start a note. Cutting at a line the

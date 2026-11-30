@@ -90,7 +90,7 @@ from idp_common.utils import (
     extract_structured_data_from_text,
 )
 from idp_common.utils.few_shot_example_builder import build_few_shot_examples_content
-from idp_common.utils.ocr_markup import without_ocr_markup
+from idp_common.utils.ocr_markup import without_handwriting_markup
 from idp_common.utils.transient_errors import is_transient_error, reraise_if_transient
 
 logger = logging.getLogger(__name__)
@@ -1628,9 +1628,9 @@ class ClassificationService:
         if not text_content:
             return None
 
-        # Match what is printed on the page: not the ocr.mark_handwriting
-        # markers or the notes the OCR step appends.
-        text_content = without_ocr_markup(text_content)
+        # Match the page text as it reads with ocr.mark_handwriting off: without
+        # the handwriting markers and legend that setting adds.
+        text_content = without_handwriting_markup(text_content)
 
         for doc_type in self.document_types:
             if (

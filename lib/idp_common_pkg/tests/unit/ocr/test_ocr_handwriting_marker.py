@@ -33,6 +33,7 @@ from idp_common.ocr.service import (
     SIGNATURE_SUMMARY_HEADER,
     OcrService,
 )
+from idp_common.utils import ocr_markup
 
 pytestmark = pytest.mark.unit
 
@@ -158,11 +159,11 @@ class TestConfig:
 
 class TestNoteHeaders:
     def test_every_note_header_in_the_module_is_listed(self):
-        """OCR_NOTE_HEADERS is the inventory classification/page_order.py copies
-        to keep appended notes out of the page-number footer zone. A note added
-        to this module without listing its header would be read as the page's
+        """OCR_NOTE_HEADERS is the inventory page_order uses to keep appended
+        notes out of the page-number footer zone. A note added to the OCR code
+        or to ocr_markup without listing its header would be read as the page's
         last lines."""
-        source = inspect.getsource(service_module)
+        source = inspect.getsource(service_module) + inspect.getsource(ocr_markup)
         literals = set(re.findall(r"--- OCR [^\n\"']*? ---", source))
         literals.discard("--- OCR ... ---")  # the placeholder in a comment
         assert literals == set(OCR_NOTE_HEADERS)

@@ -69,6 +69,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from idp_common.config.models import PAGE_ORDER_VALUES
+from idp_common.utils.ocr_markup import without_handwriting_markers, without_ocr_notes
 
 #: The two values of ``classification.document_shape.pageOrder``, declared beside
 #: the setting in ``idp_common.config.models``.
@@ -146,47 +147,24 @@ class PageOrderPlan:
     problem_page_ids: List[str] = field(default_factory=list)
 
 
-# Notes the OCR step appends after a page's text, each after a blank line and
-# starting with its own header line: the signature-detection summary and the
-# ocr.mark_handwriting legend. They are not printed on the page, so they must not
-# take up the footer zone. This is a copy of idp_common.ocr.service.OCR_NOTE_HEADERS
-# (classification does not import ocr); a test keeps the two equal.
-#
-# Only these exact headers count. A looser pattern would also match text a page
-# prints itself (a "--- OCR Report ---" line, say), and cutting the text there
-# drops the real footer and can move a body line such as "p. 4" into the footer
-# zone, where it would be read as the page number. A page that prints one of these
-# exact headers after a blank line has the same exposure.
-_OCR_NOTE_HEADERS = (
-    "--- OCR handwriting markers ---",
-    "--- OCR signature detections ---",
-)
-_OCR_NOTE_HEADER_RE = re.compile(
-    r"\n[ \t]*\n(?:"
-    + "|".join(re.escape(header) for header in _OCR_NOTE_HEADERS)
-    + r")[ \t]*$",
-    re.M,
-)
-
-
-def _without_ocr_notes(text: str) -> str:
-    """The page text up to the first appended OCR note."""
-    match = _OCR_NOTE_HEADER_RE.search(text)
-    return text[: match.start()] if match else text
-
-
-# The in-line marker ocr.mark_handwriting puts after handwritten words. A page
+# The notes the OCR step appends after a page's text (the signature-detection
+# summary and the ocr.mark_handwriting legend) are not printed on the page, so
+# they must not take up the footer zone: the text is cut at the first one. A page
 # number Textract typed as handwriting ("Page 2 (HANDWRITING)") is still the page
-# number, so the marker is removed before a line is matched. Kept as a literal
-# here rather than imported from idp_common.ocr, so the two packages stay
-# independent.
-_HANDWRITING_MARKER_RE = re.compile(r"[ \t]*\(HANDWRITING\)")
+# number, so the marker is removed before a line is matched. Both come from
+# idp_common.utils.ocr_markup, the one definition the OCR step writes from.
+#
+# Only the OCR step's exact note headers start a note. A looser pattern would
+# also match text a page prints itself (a "--- OCR Report ---" line, say), and
+# cutting the text there drops the real footer and can move a body line such as
+# "p. 4" into the footer zone, where it would be read as the page number. A page
+# that prints one of these exact headers after a blank line has the same exposure.
 
 
 def _zone_lines(text: str) -> List[str]:
     lines = [
-        _HANDWRITING_MARKER_RE.sub("", line).strip(_DECORATION)
-        for line in _without_ocr_notes(text).splitlines()
+        line.strip(_DECORATION)
+        for line in without_handwriting_markers(without_ocr_notes(text)).splitlines()
     ]
     lines = [line for line in lines if line]
     if len(lines) <= 2 * ZONE_LINES:
