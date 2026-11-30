@@ -321,3 +321,43 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
             "reserve, and must not outlive the dispatcher's 20s window by enough to "
             "buy orphaned work"
         )
+
+
+class TestThePageTokenRoundTrips:
+    """The token is decoded as a TrackingTable key, and refused otherwise."""
+
+    def test_the_token_a_page_returns_resumes_the_scan_there(
+        self, endless, monkeypatch
+    ):
+        endless(rcu_per_page=float(index.MAX_SCAN_CAPACITY_UNITS))
+        first = index.list_finetuning_jobs({}, None)
+
+        seen = {}
+
+        class _Resume:
+            def scan(self, **kwargs):
+                seen.update(kwargs)
+                return {"Items": []}
+
+        monkeypatch.setattr(index.dynamodb, "Table", lambda _name: _Resume())
+        index.list_finetuning_jobs({"nextToken": first["nextToken"]}, None)
+
+        assert seen["ExclusiveStartKey"] == {"PK": "p1", "SK": "s"}
+
+    @pytest.mark.parametrize(
+        "token",
+        ['{"PK": "p1", "SK": "s"}', "{not json", '{"PK": "p1", "Other": "x"}'],
+    )
+    def test_a_token_it_did_not_issue_is_a_client_error(self, monkeypatch, token):
+        class _Never:
+            def scan(self, **kwargs):
+                raise AssertionError("the scan must not run")
+
+        monkeypatch.setattr(index.dynamodb, "Table", lambda _name: _Never())
+
+        with pytest.raises(ValueError, match="nextToken is not valid") as excinfo:
+            index.list_finetuning_jobs({"nextToken": token}, None)
+
+        # The dispatcher maps a resolver's error by its class NAME, so a subclass
+        # such as JSONDecodeError would reach the caller as a 500.
+        assert type(excinfo.value) is ValueError

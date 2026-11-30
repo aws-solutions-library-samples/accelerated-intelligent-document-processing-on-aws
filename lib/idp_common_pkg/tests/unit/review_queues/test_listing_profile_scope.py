@@ -379,3 +379,91 @@ class TestQueueSummaryScope:
         result = service.get_my_queues(SCOPED)
         assert _summary(result, "first").claimed_by_me == 1
         assert result.my_claim_count == 1
+
+
+class TestACursorIsAPositionInTheQueueItNames:
+    """A cursor's key must be a key of the index being read, in that partition.
+
+    The cursor is the caller's input, encoded but not signed. An attribute name the
+    index does not have used to reach DynamoDB and come back as a 500; it is now
+    ``BAD_CURSOR``, which the resolver answers with 400. These run against moto,
+    which checks a start key less strictly than DynamoDB does, so the refusal is
+    asserted to happen before the query rather than inferred from its result.
+    """
+
+    def _query_spy(self, service, monkeypatch):
+        calls = []
+        real = service.store.client.query
+
+        def spy(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(service.store.client, "query", spy)
+        return calls
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            {"PK": "doc#a1.pdf", "SK": "ITEM", "Bogus": "x", "QueueSK": "1"},
+            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#first"},
+            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#second", "QueueSK": "1"},
+            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#first", "QueueSK": 1},
+        ],
+    )
+    def test_a_single_queue_cursor_naming_another_key_is_refused(
+        self, service, monkeypatch, key
+    ):
+        from idp_common.review_queues import keys
+        from idp_common.review_queues.exceptions import ReviewValidationError
+
+        _seed(service, "a1.pdf", "profile-a")
+        calls = self._query_spy(service, monkeypatch)
+
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queue_items(
+                UNSCOPED,
+                QueueRef(queue="first"),
+                claimable=True,
+                limit=10,
+                cursor=keys.encode_single_cursor(key),
+            )
+
+        assert refused.value.code == "BAD_CURSOR"
+        assert calls == []
+
+    def test_a_multi_queue_cursor_naming_another_key_is_refused(
+        self, service, monkeypatch
+    ):
+        from idp_common.review_queues import keys
+        from idp_common.review_queues.exceptions import ReviewValidationError
+
+        _seed(service, "a1.pdf", "profile-a")
+        cursor = keys.encode_multi_cursor(
+            {"Q#first": {"PK": "doc#a1.pdf", "SK": "ITEM", "Nope": "x"}}
+        )
+
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queue_items(
+                UNSCOPED, None, claimable=True, limit=10, cursor=cursor
+            )
+
+        assert refused.value.code == "BAD_CURSOR"
+
+    def test_the_cursor_a_page_returns_is_accepted(self, service):
+        """Non-vacuity: the issued cursor passes the same check."""
+        for n in range(3):
+            _seed(service, f"a{n}.pdf", "profile-a")
+
+        first = service.list_queue_items(
+            UNSCOPED, QueueRef(queue="first"), claimable=True, limit=1, cursor=None
+        )
+        second = service.list_queue_items(
+            UNSCOPED,
+            QueueRef(queue="first"),
+            claimable=True,
+            limit=1,
+            cursor=first.next_token,
+        )
+
+        assert _keys(first) == ["a0.pdf"] and _keys(second) == ["a1.pdf"]

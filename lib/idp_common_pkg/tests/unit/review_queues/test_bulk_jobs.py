@@ -304,3 +304,37 @@ class TestScale:
         assert view.status is JobStatus.SUCCEEDED
         assert view.processed == MAX_JOB_DOCS == view.total
         assert steps >= MAX_JOB_DOCS // (env.service.pacing_cap + 25)
+
+
+@pytest.mark.unit
+class TestBulkJobPageTokens:
+    """A page token is a key of the partition being listed, or ``BAD_CURSOR``."""
+
+    def test_the_issued_results_token_resumes_the_page(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        env.service.run_job_step(job_id, wake, PLENTY)
+        first = env.service.get_job(REV, job_id, limit=3)
+
+        second = env.service.get_job(REV, job_id, limit=3, next_token=first.next_token)
+
+        seen = {r.object_key for r in first.results + second.results}
+        assert len(seen) == 6
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            {"PK": "BRJOB#brj-" + "9" * 24, "SK": "R#x"},
+            {"PK": "x", "SK": "y", "Extra": "z"},
+            ["PK", "SK"],
+        ],
+    )
+    def test_a_results_token_naming_another_partition_is_refused(self, env, key):
+        job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        # encode_token only base64-encodes JSON, so it can carry any shape.
+        token = bulk_jobs.encode_token(key)
+
+        with pytest.raises(ReviewValidationError) as refused:
+            env.service.get_job(REV, job_id, next_token=token)
+
+        assert refused.value.code == "BAD_CURSOR"

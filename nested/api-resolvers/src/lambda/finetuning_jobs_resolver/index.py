@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common.api_arguments import decode_page_token, encode_page_token
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -223,7 +224,11 @@ def list_finetuning_jobs(
     scan_kwargs: Dict[str, Any] = {"FilterExpression": filter_expr}
 
     if next_token:
-        scan_kwargs["ExclusiveStartKey"] = json.loads(next_token)
+        # A position in the TrackingTable's key space, as this operation issued it.
+        # Parsed as JSON and passed through, a malformed token was a 500.
+        scan_kwargs["ExclusiveStartKey"] = decode_page_token(
+            next_token, attributes=("PK", "SK")
+        )
 
     # TOTAL makes DynamoDB report what each page actually cost, which is what the
     # budget below is denominated in.
@@ -250,9 +255,7 @@ def list_finetuning_jobs(
         # truncating afterwards: `nextToken` resumes after the last SCANNED page, so
         # anything collected and then truncated away is returned by no page at all.
         if len(items) >= limit:
-            result_next_token = json.dumps(
-                response["LastEvaluatedKey"], cls=DecimalEncoder
-            )
+            result_next_token = encode_page_token(response["LastEvaluatedKey"])
             break
 
         # BOUND the walk. Fine-tuning jobs are sparse in the TrackingTable, which
@@ -264,9 +267,7 @@ def list_finetuning_jobs(
         # way to ask for less than everything.
         stop = _scan_budget_exhausted(consumed, context)
         if stop:
-            result_next_token = json.dumps(
-                response["LastEvaluatedKey"], cls=DecimalEncoder
-            )
+            result_next_token = encode_page_token(response["LastEvaluatedKey"])
             logger.warning(
                 "listFinetuningJobs stopped after %d scan page(s) / %.0f read units "
                 "(%s); returning a nextToken so the caller can resume",

@@ -399,3 +399,151 @@ def test_every_request_problem_is_reported_in_one_pass(env):
     assert "documentConfigs[0].avgPages cannot be negative" in text
     assert "timeSlots[0].hour must be between 0 and 23" in text
     assert text.count("\n  - ") == 5
+
+
+# ============================================================================
+# Bounds on one request: finite numbers in a range, a bounded number of entries,
+# and bounded nesting. Each case below was accepted before the bound existed.
+# ============================================================================
+
+
+def _valid_request():
+    return {
+        "pattern": "unified",
+        "maxAllowedLatency": 600,
+        "documentConfigs": [{"type": "invoice", "avgPages": 3, "ocrTokens": 100}],
+        "timeSlots": [{"hour": 9, "documentType": "invoice", "docsPerHour": 60}],
+    }
+
+
+@pytest.mark.unit
+def test_the_valid_request_passes():
+    """Non-vacuity for the refusals below: they differ from this in one field."""
+    validation.validate_capacity_input(_valid_request())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (
+            lambda r: r.update(maxAllowedLatency=float("nan")),
+            "maxAllowedLatency must be a number",
+        ),
+        (
+            lambda r: r.update(maxAllowedLatency="NaN"),
+            "maxAllowedLatency must be a number",
+        ),
+        (
+            lambda r: r.update(maxAllowedLatency=float("inf")),
+            "maxAllowedLatency must be a number",
+        ),
+        (
+            lambda r: r.update(latencyMetricsHours=0),
+            "latencyMetricsHours must be between",
+        ),
+        (
+            lambda r: r.update(latencyMetricsHours=8761),
+            "latencyMetricsHours must be between",
+        ),
+        (lambda r: r.update(latencyMetricsHours=1.5), "whole number of hours"),
+        (lambda r: r.update(latencyMetricsHours=float("nan")), "whole number of hours"),
+        (
+            lambda r: r.update(escalationRate=float("nan")),
+            "escalationRate must be a number",
+        ),
+        (
+            lambda r: r["documentConfigs"][0].update(avgPages=float("nan")),
+            "avgPages must be a number",
+        ),
+        (
+            lambda r: r["documentConfigs"][0].update(
+                avgPages=validation.MAX_AVG_PAGES + 1
+            ),
+            "avgPages cannot exceed",
+        ),
+        (
+            lambda r: r["documentConfigs"][0].update(docsPerHour=float("inf")),
+            "docsPerHour must be a number",
+        ),
+        (
+            lambda r: r["documentConfigs"][0].update(
+                ocrTokens=validation.MAX_TOKENS_PER_DOCUMENT + 1
+            ),
+            "ocrTokens cannot exceed",
+        ),
+        (
+            lambda r: r["documentConfigs"][0].update(type=["invoice"]),
+            "type must be a string",
+        ),
+        (
+            lambda r: r["timeSlots"][0].update(
+                docsPerHour=validation.MAX_DOCS_PER_HOUR + 1
+            ),
+            "docsPerHour cannot exceed",
+        ),
+        (
+            lambda r: r["timeSlots"][0].update(docsPerHour=1e400),
+            "docsPerHour must be an integer",
+        ),
+        (
+            lambda r: r["timeSlots"][0].update(documentType=["x"]),
+            "documentType must be a string",
+        ),
+        (
+            lambda r: r.update(
+                documentConfigs=[
+                    {"type": f"t{n}"}
+                    for n in range(validation.MAX_DOCUMENT_CONFIGS + 1)
+                ]
+            ),
+            "documentConfigs cannot have more than",
+        ),
+        (
+            lambda r: r.update(
+                timeSlots=[{"hour": 1}] * (validation.MAX_TIME_SLOTS + 1)
+            ),
+            "timeSlots cannot have more than",
+        ),
+        (
+            lambda r: r.update(
+                timeSlots=json.dumps([{"hour": 1}] * (validation.MAX_TIME_SLOTS + 1))
+            ),
+            "timeSlots cannot have more than",
+        ),
+        (lambda r: r.update(extra=[[[[[[[[[[1]]]]]]]]]]), "nests deeper than"),
+    ],
+)
+def test_an_out_of_bounds_request_is_refused(mutate, expected):
+    request = _valid_request()
+    mutate(request)
+
+    with pytest.raises(ValidationError) as excinfo:
+        validation.validate_capacity_input(request)
+
+    assert expected in str(excinfo.value)
+
+
+@pytest.mark.unit
+def test_the_largest_request_the_screen_can_build_passes():
+    """Every type in every hour, at the configured ceiling."""
+    types = [f"type-{n}" for n in range(validation.MAX_DOCUMENT_CONFIGS)]
+    request = _valid_request()
+    request["documentConfigs"] = [{"type": t, "avgPages": 1} for t in types]
+    request["timeSlots"] = [
+        {"hour": h, "documentType": t, "docsPerHour": 1}
+        for h in range(24)
+        for t in types
+    ]
+    request["latencyMetricsHours"] = validation.MAX_LATENCY_METRICS_HOURS
+
+    validation.validate_capacity_input(request)
+
+
+@pytest.mark.unit
+def test_input_nested_past_the_parser_limit_is_a_validation_error():
+    """json.loads raises RecursionError on this, which was not a ValidationError."""
+    with pytest.raises(ValidationError) as excinfo:
+        validation.sanitize_json_input('{"a":' * 100_000 + "1" + "}" * 100_000)
+
+    assert "nests deeper" in str(excinfo.value)

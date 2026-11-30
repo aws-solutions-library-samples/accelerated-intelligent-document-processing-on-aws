@@ -17,6 +17,7 @@ import os
 import threading
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
+from idp_common.api_arguments import validate_start_key
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -24,6 +25,7 @@ from idp_common.dynamodb.client import (
 )
 
 from . import keys
+from .exceptions import ReviewValidationError
 from .models import DraftRecord, HistoryEntry, QueueRef, ReviewItemRecord, to_dynamo
 from .queue_defs import QueueDefStore
 from .statuses import TERMINAL_ITEM_STATES, QueueItemState
@@ -81,6 +83,40 @@ def item_to_dynamo(record: ReviewItemRecord) -> dict[str, Any]:
 
 def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
+
+
+#: Each GSI's range key. A LastEvaluatedKey from an index query is the table's key
+#: (``PK``, ``SK``) plus the index's hash and range keys.
+_INDEX_RANGE_KEY = {
+    keys.QUEUE_INDEX: "QueueSK",
+    keys.OPEN_INDEX: "QueueSK",
+    keys.OWNER_INDEX: "OwnerSK",
+    keys.SWEEP_INDEX: "SweepSK",
+}
+
+
+def _checked_start_key(
+    index: str, hash_name: str, hash_value: str, start_key: Any
+) -> dict[str, Any]:
+    """``start_key`` if it is a position in this index partition; else ``BAD_CURSOR``.
+
+    A page cursor arrives from the caller, encoded but not signed, so the key it
+    carries is checked against the index it is about to be used on: exactly that
+    index's key attributes, with the hash key holding the partition being read.
+    Without this an attribute name the index does not have reached DynamoDB, whose
+    ValidationException answered the caller with a 500.
+    """
+    range_name = _INDEX_RANGE_KEY.get(index)
+    if range_name is None:
+        return start_key
+    try:
+        return validate_start_key(
+            start_key,
+            attributes=("PK", "SK", hash_name, range_name),
+            pinned={hash_name: hash_value},
+        )
+    except ValueError:
+        raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid") from None
 
 
 class ReviewStore:
@@ -357,6 +393,8 @@ class ReviewStore:
         values: Optional[dict[str, Any]] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
+        if start_key is not None:
+            start_key = _checked_start_key(index, hash_name, hash_value, start_key)
         vals = {":h": hash_value, **(values or {})}
         response = (client or self.client).query(
             f"{hash_name} = :h{range_condition}",

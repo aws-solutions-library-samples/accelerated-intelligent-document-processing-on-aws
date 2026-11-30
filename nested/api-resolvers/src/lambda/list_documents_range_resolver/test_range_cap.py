@@ -336,3 +336,36 @@ class TestTheLimitArgumentIsClamped:
         result = index.handler(_event(hours=1, limit=-1), None)
 
         assert [d["ObjectKey"] for d in result["Documents"]] == ["a.pdf"]
+
+
+@pytest.mark.unit
+class TestThePageToken:
+    """A token holds two non-negative positions, as this operation issues it."""
+
+    def test_the_issued_token_resumes_the_walk(self, instrumented, monkeypatch):
+        monkeypatch.setattr(index, "MAX_SHARD_QUERIES_PER_REQUEST", 5)
+        first = index.handler(_event(days=2), None)
+        assert first["nextToken"]
+
+        index.handler(_event(days=2, nextToken=first["nextToken"]), None)
+
+        assert len(instrumented) == 10
+        assert instrumented[5] != instrumented[0], "resumed, not restarted"
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            "not json",
+            '{"si": "1", "io": 0}',
+            '{"si": -1, "io": 0}',
+            '{"si": true, "io": 0}',
+            '{"si": 0, "io": 0, "x": 1}',
+            "[0, 0]",
+        ],
+    )
+    def test_a_token_it_did_not_issue_is_a_client_error(self, instrumented, token):
+        with pytest.raises(ValueError, match="nextToken is not valid") as excinfo:
+            index.handler(_event(days=1, nextToken=token), None)
+
+        assert type(excinfo.value) is ValueError
+        assert instrumented == []

@@ -346,14 +346,26 @@ def _serialize_next_token(shard_index: int, item_offset: int) -> str:
 
 
 def _deserialize_next_token(token: str):
-    """Decode pagination state."""
+    """Decode pagination state; a token this operation did not issue is a 400.
+
+    Both positions must be non-negative integers. A string in either one raised a
+    ``TypeError`` in the shard loop (a 500), and a token that did not parse was
+    ignored, silently restarting the listing.
+    """
     if not token:
         return 0, 0
     try:
         data = json.loads(token)
-        return data.get("si", 0), data.get("io", 0)
-    except (json.JSONDecodeError, AttributeError):
-        return 0, 0
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or set(data) - {"si", "io"}:
+        raise ValueError("nextToken is not valid for this listing")
+    positions = (data.get("si", 0), data.get("io", 0))
+    if not all(
+        isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in positions
+    ):
+        raise ValueError("nextToken is not valid for this listing")
+    return positions
 
 
 # ---------------------------------------------------------------------------

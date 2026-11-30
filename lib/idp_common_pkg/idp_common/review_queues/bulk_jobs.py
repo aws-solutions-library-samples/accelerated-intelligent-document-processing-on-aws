@@ -29,6 +29,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional, Sequence, Tuple
 
+from idp_common.api_arguments import validate_start_key
+
 from . import keys
 from .bulk_models import (
     ACTIVE_JOB_STATUSES,
@@ -86,16 +88,25 @@ def encode_token(last_key: Optional[dict]) -> Optional[str]:
     return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
 
-def decode_token(token: Optional[str]) -> Optional[dict]:
+def decode_token(token: Optional[str], *, pk: Optional[str] = None) -> Optional[dict]:
+    """The ``ExclusiveStartKey`` a page token names, as a key of the HITL table.
+
+    The token is the caller's input. It must decode to exactly the table's key
+    (``PK``, ``SK``), with ``PK`` the partition being listed when ``pk`` is given;
+    any other shape reached DynamoDB and came back as a 500.
+    """
     if not token:
         return None
     try:
         value = json.loads(base64.urlsafe_b64decode(token.encode("ascii")))
     except (ValueError, binascii.Error, UnicodeError):
         raise ReviewValidationError("BAD_CURSOR", "the page token is invalid") from None
-    if not isinstance(value, dict):
-        raise ReviewValidationError("BAD_CURSOR", "the page token is invalid")
-    return value
+    try:
+        return validate_start_key(
+            value, attributes=("PK", "SK"), pinned={"PK": pk} if pk else None
+        )
+    except ValueError:
+        raise ReviewValidationError("BAD_CURSOR", "the page token is invalid") from None
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -295,7 +306,7 @@ class BulkJobStore:
             names or None,
             values,
             max(1, min(limit, 500)),
-            decode_token(next_token),
+            decode_token(next_token, pk=keys.bulk_job_pk(job_id)),
             filter_expression=filter_expression,
         )
         out = [
@@ -323,7 +334,7 @@ class BulkJobStore:
             None,
             {":pk": pk},
             max(1, min(limit, 100)),
-            decode_token(next_token),
+            decode_token(next_token, pk=pk),
             scan_index_forward=False,
         )
         ids = [str(i["JobId"]) for i in response.get("Items") or [] if i.get("JobId")]

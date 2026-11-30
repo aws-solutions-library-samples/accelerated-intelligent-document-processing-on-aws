@@ -482,3 +482,61 @@ def test_the_raw_date_partition_reads_refuse_a_scoped_caller(
     with pytest.raises(PermissionError):
         mod.dispatch(field, _ev(args, groups=("Viewer",)))
     assert "Documents" in mod.dispatch(field, _ev(args))
+
+
+# ----------------------------- agent job paging ---------------------------- #
+def _seed_agent_jobs(ddb, user, count):
+    table = ddb.Table("AgentTable")
+    for i in range(count):
+        table.put_item(
+            Item={"PK": f"agent#{user}", "SK": f"job{i:02d}", "status": "COMPLETED"}
+        )
+
+
+def test_list_agent_jobs_accepts_the_token_it_issued(ddb_env):
+    """Paging through the caller's own history reads every job exactly once.
+
+    The token used to be ``str(LastEvaluatedKey)``, passed back to DynamoDB as a
+    string, so the second page always failed.
+    """
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 5)
+
+    seen, token, pages = [], None, 0
+    while True:
+        args = {"limit": 2, **({"nextToken": token} if token else {})}
+        page = mod.dispatch("listAgentJobs", _ev(args, username="pat@x.com"))
+        seen += [j["jobId"] for j in page["items"]]
+        token = page["nextToken"]
+        pages += 1
+        if not token or pages > 10:
+            break
+
+    assert pages >= 3
+    assert sorted(seen) == [f"job{i:02d}" for i in range(5)]
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "{'PK': 'agent#pat@x.com', 'SK': 'job03'}",
+        '{"PK": "agent#pat@x.com", "SK": "job03"}',
+        "not base64 at all!",
+    ],
+)
+def test_list_agent_jobs_refuses_a_token_it_did_not_issue(ddb_env, token):
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 1)
+
+    with pytest.raises(ValueError, match="nextToken is not valid"):
+        mod.dispatch("listAgentJobs", _ev({"nextToken": token}, username="pat@x.com"))
+
+
+def test_list_agent_jobs_refuses_another_users_position(ddb_env):
+    """A well-formed token naming another partition is refused before the query."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 1)
+    foreign = mod.encode_page_token({"PK": "agent#someone@x.com", "SK": "job00"})
+
+    with pytest.raises(ValueError, match="nextToken is not valid"):
+        mod.dispatch("listAgentJobs", _ev({"nextToken": foreign}, username="pat@x.com"))

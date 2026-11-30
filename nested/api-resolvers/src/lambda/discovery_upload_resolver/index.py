@@ -690,6 +690,22 @@ def send_discovery_message(job_id, document_key, ground_truth_key, version, disc
         # Don't fail the upload if message sending fails
 
 
+def _multi_doc_source_buckets():
+    """The buckets a multi-document discovery job may read: the three the UI offers.
+
+    Read from the environment on each call rather than folded into ``ALLOWED_BUCKETS``,
+    which is the upload allow-list and deliberately excludes the Input and Test Set
+    buckets.
+    """
+    return s3_targets.resolve_allowed_buckets(
+        names=(
+            "DISCOVERY_BUCKET",
+            "SCOPED_SOURCE_INPUT_BUCKET",
+            "MULTI_DOC_SOURCE_TEST_SET_BUCKET",
+        )
+    )
+
+
 def handle_start_multi_doc_discovery(event, context):
     """
     Start a multi-document discovery pipeline via Step Functions.
@@ -721,6 +737,15 @@ def handle_start_multi_doc_discovery(event, context):
 
     if not s3_bucket and not zip_file_name:
         raise ValueError("Either s3Bucket/s3Prefix or zipFileName is required")
+
+    # The pipeline lists and reads whatever bucket it is given, so a bucket outside
+    # the ones the multi-document panel offers is refused here, before a job is
+    # recorded or an execution started. A zip upload always reads the discovery
+    # bucket and names none.
+    if s3_bucket and not zip_file_name:
+        s3_targets.assert_bucket_allowed(
+            s3_bucket, _multi_doc_source_buckets(), logger=logger
+        )
 
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
 

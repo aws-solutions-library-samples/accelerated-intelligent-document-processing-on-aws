@@ -414,10 +414,7 @@ def list_documents(event):
 
     # Handle pagination token
     if next_token:
-        try:
-            query_kwargs["ExclusiveStartKey"] = json.loads(next_token)
-        except (json.JSONDecodeError, TypeError):
-            logger.warning(f"Invalid nextToken: {next_token}")
+        query_kwargs["ExclusiveStartKey"] = _start_key_from_token(next_token, item_type)
 
     logger.info(f"Querying {LIST_INDEX}: limit={limit}, start={start_dt}, end={end_dt}")
 
@@ -467,6 +464,37 @@ def _list_index_unavailable(error):
     return LIST_INDEX.lower() in message and any(
         phrase in message for phrase in _LIST_INDEX_UNAVAILABLE_PHRASES
     )
+
+
+#: The attributes of a LastEvaluatedKey from either list index: the table's key and
+#: the index's. Both indexes have the same key, which is what makes a token from
+#: one valid on the other.
+_LIST_INDEX_KEY_ATTRIBUTES = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
+
+
+def _start_key_from_token(token, item_type):
+    """The ``ExclusiveStartKey`` a ``nextToken`` from this operation names.
+
+    The token is the caller's input. One that does not parse, or is not a key of
+    the list index in the view being listed, is refused with ``ValueError`` (400 at
+    the dispatcher) before the query: DynamoDB refuses a malformed key with a
+    ValidationException, which reached the caller as a 500, and a token that did
+    not parse used to be ignored, silently restarting the listing. The same rule as
+    ``idp_common.api_arguments.validate_start_key``, which this function cannot
+    import: it runs without the ``idp_common`` layer.
+    """
+    try:
+        key = json.loads(token) if isinstance(token, str) else None
+    except ValueError:
+        key = None
+    if (
+        not isinstance(key, dict)
+        or set(key) != _LIST_INDEX_KEY_ATTRIBUTES
+        or not all(isinstance(v, str) for v in key.values())
+        or key["ItemType"] != item_type
+    ):
+        raise ValueError("nextToken is not valid for this listing")
+    return key
 
 
 def _query_list_index(table, query_kwargs):

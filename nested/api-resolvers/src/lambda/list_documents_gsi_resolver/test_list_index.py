@@ -420,3 +420,44 @@ class TestFallback:
             with pytest.raises(ClientError):
                 _list(module)
         assert calls == [NEW_INDEX]
+
+
+class TestThePageToken:
+    """A token is a key of the list index in the view being listed, or a 400."""
+
+    def test_the_issued_token_resumes_the_listing(self, env, tracking_table_properties):
+        dynamodb, table = _create_table(
+            tracking_table_properties, [OLD_INDEX, NEW_INDEX]
+        )
+        for n in range(3):
+            _put_document(table, n)
+        module = _resolver(dynamodb)
+
+        first = _list(module, limit=2)
+        second = _list(module, limit=2, nextToken=first["nextToken"])
+
+        assert [r["ObjectKey"] for r in second["Documents"]] == ["d0.pdf"]
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            "not json",
+            '["PK"]',
+            '{"PK": "doc#d1.pdf", "SK": "none"}',
+            '{"PK": "doc#d1.pdf", "SK": "none", "ItemType": "document", '
+            '"InitialEventTime": "2026-10-01T00:00:01Z", "Extra": "x"}',
+            '{"PK": "doc#d1.pdf", "SK": "none", "ItemType": "test-document", '
+            '"InitialEventTime": "2026-10-01T00:00:01Z"}',
+        ],
+    )
+    def test_a_token_it_did_not_issue_for_this_view_is_refused(
+        self, env, tracking_table_properties, token
+    ):
+        dynamodb, _table = _create_table(
+            tracking_table_properties, [OLD_INDEX, NEW_INDEX]
+        )
+
+        with pytest.raises(ValueError, match="nextToken is not valid") as excinfo:
+            _list(_resolver(dynamodb), nextToken=token)
+
+        assert type(excinfo.value) is ValueError
