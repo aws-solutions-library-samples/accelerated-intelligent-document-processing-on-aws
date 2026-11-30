@@ -18,7 +18,7 @@ from typing import List
 import boto3
 
 from idp_common import document_scope
-from idp_common.api_adapter import ReportedServerError
+from idp_common.api_adapter import ReportedServerError, ResourceNotFound
 from idp_common.delete_documents import delete_single_document
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -92,6 +92,13 @@ def _redact_arns(text: str) -> str:
     return _BARE_ACCOUNT_ID.sub("<account>", _ARN.sub("arn:<redacted>", text))
 
 
+def _is_tracked(tracking_table, object_key: str) -> bool:
+    """Does a tracking row exist for ``object_key``?"""
+    return not document_scope.is_absent(
+        document_scope.tracked_config_version(tracking_table, object_key)
+    )
+
+
 def _caller_in_groups(event, allowed):
     """Defense-in-depth RBAC check against the caller's Cognito groups.
 
@@ -146,10 +153,27 @@ def handler(event, context):
 
         deleted_count = 0
         failures: List[str] = []
+        not_found: List[str] = []
 
         # Delete each document using the shared idp_common implementation
         for object_key in object_keys:
             logger.info(f"Processing deletion for document: {object_key}")
+
+            # Only a tracked document is deleted, for every caller. The delete
+            # purges the output objects under ``<key>/``, so a key that names no
+            # document (a folder, a batch prefix) would otherwise remove the
+            # outputs of every document stored beneath it. The scope check above
+            # already refused such a key for a scoped caller; this covers Admins
+            # and unscoped callers. Skipped rather than refusing the whole
+            # selection, so a test-run cleanup that names one never-tracked
+            # document still removes the rest.
+            if not _is_tracked(tracking_table, object_key):
+                logger.warning(
+                    "Rejecting delete of %s: no tracked document has that key",
+                    object_key,
+                )
+                not_found.append(object_key)
+                continue
 
             result = delete_single_document(
                 object_key=object_key,
@@ -220,6 +244,13 @@ def handler(event, context):
         # `ReportedServerError`, so the dispatcher passes this message through: it
         # is written for the caller, with ARNs redacted, and an unexpected
         # exception's text is replaced by a generic message.
+        if not_found:
+            failures.extend(f"{key}: no such document" for key in not_found)
+        if failures and len(failures) == len(not_found):
+            raise ResourceNotFound(
+                f"{len(not_found)} of {len(object_keys)} document(s) not found "
+                f"({deleted_count} deleted) — " + " | ".join(failures)
+            )
         if failures:
             raise ReportedServerError(
                 f"{len(failures)} of {len(object_keys)} document(s) could not be "
@@ -228,7 +259,7 @@ def handler(event, context):
             )
         return True
 
-    except PermissionError:
+    except (PermissionError, ResourceNotFound):
         # A refusal, already logged at WARNING where it was decided; not a fault,
         # so no ERROR line and no stack trace.
         raise

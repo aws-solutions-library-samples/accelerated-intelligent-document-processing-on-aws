@@ -23,6 +23,8 @@ from botocore.retries.standard import (
     TransientRetryableChecker,
 )
 
+from idp_common.document_versions import is_own_output, nested_document_keys
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -996,13 +998,22 @@ def delete_single_document(
     # object versions. A versionless delete_object would only add delete markers
     # and leak those pinned bytes forever, so on a full document delete we purge
     # ALL versions (and any delete markers) under the prefix to reclaim storage.
+    #
+    # Documents stored beneath this one (``foo/bar.pdf`` under ``foo``) keep their
+    # outputs under ``foo/`` as well, so they are listed from the input bucket first
+    # and skipped. A failure to list them stops the purge: without the answer,
+    # every version under the prefix would be in reach.
     output_tally = _PurgeTally()
     try:
+        nested = nested_document_keys(s3_client, input_bucket, object_key)
         _purge_object_versions(
             s3_client,
             output_bucket,
             object_key,
-            lambda key: _is_document_output(key, object_key),
+            lambda key: (
+                _is_document_output(key, object_key)
+                and is_own_output(key, object_key, nested)
+            ),
             f"output version purge for {object_key}",
             output_tally,
         )

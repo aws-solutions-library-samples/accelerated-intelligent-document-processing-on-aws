@@ -24,6 +24,10 @@ from idp_common.config_scope import (  # type: ignore
     scope_allows,
     user_row_key,
 )
+from idp_common.document_versions import (  # type: ignore
+    is_own_output,
+    nested_document_keys,
+)
 from idp_common.dynamodb import DynamoDBClient  # type: ignore
 from idp_common.dynamodb.client import (  # type: ignore
     DynamoDBError,
@@ -772,6 +776,21 @@ def _write_keep_marker(test_set_id):
         Key=f"{test_set_id}/{KEEP_MARKER}",
         Body=b"",
     )
+
+
+def _object_exists(bucket, key):
+    """True when ``key`` exists in ``bucket``; any error other than not-found raises."""
+    try:
+        s3_client.head_object(Bucket=bucket, Key=key)
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in (
+            "404",
+            "NoSuchKey",
+            "NotFound",
+        ):
+            return False
+        raise
 
 
 def _has_keep_marker(client, bucket, test_set_id):
@@ -5039,16 +5058,38 @@ def remove_documents_from_test_set(args):
     test_set_bucket = os.environ["TEST_SET_BUCKET"]
 
     removed = 0
+    not_found = []
     for file_name in file_names:
-        keys_to_delete = []
-        keys_to_delete.append(f"{test_set_id}/input/{file_name}")
+        input_key = f"{test_set_id}/input/{file_name}"
+        # Only a current member is removed. The baseline folder is purged by
+        # prefix, so a name that is not a document (a directory segment such as
+        # ``folder`` for ``folder/a.pdf``) would otherwise remove the labels of
+        # every document beneath it.
+        if not _object_exists(test_set_bucket, input_key):
+            logger.warning(
+                "Not removing %r from test set %s: it is not a document in the set",
+                file_name,
+                test_set_id,
+            )
+            not_found.append(file_name)
+            continue
+        # Members stored beneath this one keep their baselines under its baseline
+        # folder too; those are not this document's to delete.
+        nested = {
+            key[len(f"{test_set_id}/input/") :]
+            for key in nested_document_keys(s3_client, test_set_bucket, input_key)
+        }
+        baseline_root = f"{test_set_id}/baseline/{file_name}"
+        nested_baselines = {f"{test_set_id}/baseline/{name}" for name in nested}
+        keys_to_delete = [input_key]
         # The baseline folder may contain nested section results.
         paginator = s3_client.get_paginator("list_objects_v2")
         for page in paginator.paginate(
-            Bucket=test_set_bucket, Prefix=f"{test_set_id}/baseline/{file_name}/"
+            Bucket=test_set_bucket, Prefix=f"{baseline_root}/"
         ):
             for obj in page.get("Contents", []):
-                keys_to_delete.append(obj["Key"])
+                if is_own_output(obj["Key"], baseline_root, nested_baselines):
+                    keys_to_delete.append(obj["Key"])
 
         if keys_to_delete:
             # delete_objects caps at 1000 keys per request.
@@ -5068,6 +5109,11 @@ def remove_documents_from_test_set(args):
             logger.warning(
                 f"Could not delete the drafts of {test_set_id}/{file_name}: {e}"
             )
+
+    if not_found and not removed:
+        raise ResourceNotFound(
+            f"Not documents in test set '{test_set_id}': {', '.join(not_found)}"
+        )
 
     # Only the count is used, so an unlabeled set must still recount.
     validation = _validate_test_set_files(
@@ -5095,7 +5141,7 @@ def remove_documents_from_test_set(args):
             "fileCount": _as_int(meta.get("fileCount")) or 0,
             "status": meta.get("status"),
             "createdAt": meta.get("createdAt"),
-            "lastAddResult": f"Removed {removed} document(s)",
+            "lastAddResult": _removal_summary(removed, not_found),
         }
     new_count = validation.get("input_count", 0)
     if new_count == 0:
@@ -5133,8 +5179,15 @@ def remove_documents_from_test_set(args):
         "fileCount": new_count,
         "status": meta.get("status"),
         "createdAt": meta.get("createdAt"),
-        "lastAddResult": f"Removed {removed} document(s)",
+        "lastAddResult": _removal_summary(removed, not_found),
     }
+
+
+def _removal_summary(removed, not_found):
+    summary = f"Removed {removed} document(s)"
+    if not_found:
+        summary += f"; not in the set: {', '.join(not_found)}"
+    return summary
 
 
 def clear_draft_labels(args):
@@ -5629,6 +5682,22 @@ def _record_failed_deletion(test_set_id, message):
         logger.warning(f"Could not record the failed delete of {test_set_id}: {e}")
 
 
+def _is_test_set_id(value):
+    """Is ``value`` usable as a test set's id: one non-empty S3 path segment?
+
+    Looser than :func:`validate_test_set_name` on purpose. A set registered from a
+    folder uploaded straight to the bucket takes the folder's name as its id, which
+    that check need not accept, and such a set must stay deletable. What matters
+    for a delete is that ``<id>/`` names exactly one top-level folder.
+    """
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and "/" not in value
+        and value not in (".", "..")
+    )
+
+
 def delete_test_sets(args):
     """Delete each set's files, then its row; refuse a set a job is still writing.
 
@@ -5645,10 +5714,26 @@ def delete_test_sets(args):
     failed = []
 
     for test_set_id in test_set_ids:
+        # The id becomes the S3 prefix ``<id>/`` every object of the set is deleted
+        # under, so it must be one path segment: ``<set>/input`` or
+        # ``<set>/versions/1`` would otherwise purge part of another set, including
+        # a published version's snapshot.
+        if not _is_test_set_id(test_set_id):
+            logger.warning("Rejecting deleteTestSets entry %r: invalid id", test_set_id)
+            refused.append(f"Invalid test set id: {test_set_id!r}")
+            continue
         try:
             has_row = _claim_test_set_for_deletion(test_set_id)
         except ValueError as e:
             refused.append(str(e))
+            continue
+        # Only a registered set is deleted: with no row there is nothing the
+        # request names, and the prefix may hold data no set owns.
+        if not has_row:
+            logger.warning(
+                "Rejecting deleteTestSets entry %r: no such test set", test_set_id
+            )
+            refused.append(f"Test set '{test_set_id}' not found")
             continue
 
         try:
@@ -5666,8 +5751,7 @@ def delete_test_sets(args):
                 f"Deleting stopped partway: {reason}. Some documents may remain; "
                 "delete the set again."
             )
-            if has_row:
-                _record_failed_deletion(test_set_id, message)
+            _record_failed_deletion(test_set_id, message)
             failed.append(f"Test set '{test_set_id}': {message}")
             continue
 
@@ -5678,8 +5762,6 @@ def delete_test_sets(args):
         # (test-set names are user-chosen), and a stale entry from a deleted
         # namesake would produce spurious signature comparisons on the new set.
         _RECONCILE_MEMO.pop(test_set_id, None)
-        if not has_row:
-            continue
         try:
             # Conditional on our own claim, so a row another writer has put here
             # since (a dataset deployer reclaiming its id) is not deleted with it.

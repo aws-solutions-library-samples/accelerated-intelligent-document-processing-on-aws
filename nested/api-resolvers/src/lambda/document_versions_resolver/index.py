@@ -47,6 +47,9 @@ _dynamodb = boto3.resource("dynamodb")
 _user_scope_cache: Dict[str, Any] = {}
 
 output_bucket = os.environ.get("OUTPUT_BUCKET")
+# Lists the documents stored beneath a key, whose object versions a version delete
+# must leave alone (document_versions.nested_document_keys).
+input_bucket = os.environ.get("INPUT_BUCKET")
 
 
 def _caller_groups(event) -> List[str]:
@@ -344,7 +347,9 @@ def delete_document_version(object_key: str, run_id: str) -> bool:
             )
 
     # Reclaim storage first (pinned object versions + manifest), then the record.
-    delete_run_artifacts(s3_client, output_bucket, object_key, run_id)
+    delete_run_artifacts(
+        s3_client, output_bucket, object_key, run_id, input_bucket=input_bucket
+    )
     document_service.delete_document_run(object_key, run_id)
     return True
 

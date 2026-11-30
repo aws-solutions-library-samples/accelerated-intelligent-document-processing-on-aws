@@ -9564,6 +9564,82 @@ class TestMembershipEditing:
         row = table.get_item(Key={"PK": "testset#ts1", "SK": "metadata"})["Item"]
         assert row["fileCount"] == 0
 
+    def _nested_set(self, table, s3):
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=2,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        objects = [
+            "ts1/input/folder",
+            "ts1/input/folder/a.pdf",
+            "ts1/baseline/folder/sections/1/result.json",
+            "ts1/baseline/folder/a.pdf/sections/1/result.json",
+        ]
+        for key in objects:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+        return objects
+
+    def _set_keys(self, s3):
+        listed = s3.list_objects_v2(Bucket="test-set-bucket", Prefix="ts1/")
+        return {o["Key"] for o in listed.get("Contents", [])}
+
+    def test_a_name_that_is_not_a_member_removes_nothing(self, labeling_env):
+        # ``dir`` is a directory segment of ``dir/a.pdf``, not a document; its
+        # baseline folder holds that member's labels.
+        table, s3 = labeling_env
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=1,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        keys = {"ts1/input/dir/a.pdf", "ts1/baseline/dir/a.pdf/sections/1/result.json"}
+        for key in keys:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+
+        with (
+            patch.object(test_set_index, "s3_client", s3),
+            pytest.raises(test_set_index.ResourceNotFound, match="dir"),
+        ):
+            test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["dir"]}
+            )
+
+        assert self._set_keys(s3) == keys
+
+    def test_removing_a_member_keeps_the_labels_of_members_beneath_it(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        objects = self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder"]}
+            )
+
+        assert result["lastAddResult"] == "Removed 1 document(s)"
+        assert self._set_keys(s3) == {objects[1], objects[3]}
+
+    def test_a_missing_name_beside_a_member_is_reported(self, labeling_env):
+        table, s3 = labeling_env
+        self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder/a.pdf", "ghost.pdf"]}
+            )
+
+        assert result["lastAddResult"] == (
+            "Removed 1 document(s); not in the set: ghost.pdf"
+        )
+
     def test_removing_some_documents_writes_no_marker(self, labeling_env):
         table, s3 = labeling_env
         _seed_test_set(
@@ -10104,14 +10180,34 @@ class TestDeletingATestSet:
         assert _row(table) is None
         assert _set_files(s3) == []
 
-    def test_a_folder_with_no_row_is_still_emptied_and_no_row_appears(self, create_env):
+    def test_a_folder_with_no_row_is_refused_and_left_alone(self, create_env):
+        # A delete names a registered set. Every set getTestSets lists has a row
+        # (it registers a valid folder as it lists it), so a rowless id names
+        # nothing the product shows, and its prefix may hold data no set owns.
         _table, _sqs, _queue_url, s3 = create_env
-        _put_set_files(s3, "stray")
+        keys = _put_set_files(s3, "stray")
 
-        assert self._delete("stray") is True
+        with pytest.raises(ValueError, match="'stray' not found"):
+            self._delete("stray")
 
-        assert _set_files(s3, "stray") == []
+        assert _set_files(s3, "stray") == sorted(keys)
         assert _row(_table, "stray") is None
+
+    @pytest.mark.parametrize(
+        "bad_id", ["my-set/input", "my-set/versions/1", "my-set/", "..", "", " "]
+    )
+    def test_an_id_that_is_not_one_folder_deletes_nothing(self, create_env, bad_id):
+        table, _sqs, _queue_url, s3 = create_env
+        original = _existing_set(table)
+        keys = _put_set_files(s3)
+        snapshot = "my-set/versions/1/baseline/doc0.pdf/sections/1/result.json"
+        s3.put_object(Bucket="test-set-bucket", Key=snapshot, Body=b"{}")
+
+        with pytest.raises(ValueError, match="Invalid test set id"):
+            self._delete(bad_id)
+
+        assert _set_files(s3) == sorted(keys + [snapshot])
+        assert _row(table) == original
 
     def test_keys_delete_objects_reports_failing_keep_the_row(self, create_env):
         # DeleteObjects answers 200 with per-key failures in Errors; reading only
