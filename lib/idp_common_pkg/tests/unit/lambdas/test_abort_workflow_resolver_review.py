@@ -53,6 +53,7 @@ class TestAbortReviewStatuses:
         assert result["abortedCount"] == 0
         assert result["errors"] == ["a.pdf: Cannot abort document with status REJECTED"]
         doc_service.update_document.assert_not_called()
+        doc_service.mark_aborted.assert_not_called()
 
     def test_in_review_is_abortable(self, doc_service):
         doc_service.get_document.return_value = _doc(Status.HITL_IN_PROGRESS)
@@ -60,7 +61,8 @@ class TestAbortReviewStatuses:
         result = abort_index.handler(_event(["a.pdf"]), None)
 
         assert result["abortedCount"] == 1
-        assert doc_service.update_document.call_args.args[0].status is Status.ABORTED
+        assert doc_service.mark_aborted.call_args.args[0] == "a.pdf"
+        doc_service.update_document.assert_not_called()
 
 
 @pytest.mark.unit
@@ -85,7 +87,8 @@ class TestAbortDuringPolicyRuleValidation:
 
         assert result["abortedCount"] == 1
         assert not result["errors"]
-        assert doc_service.update_document.call_args.args[0].status is Status.ABORTED
+        assert doc_service.mark_aborted.call_args.args[0] == "a.pdf"
+        doc_service.update_document.assert_not_called()
 
     def test_every_status_a_running_document_can_have_is_abortable(self):
         """A status a step sets while the workflow runs, and that is not abortable,
