@@ -449,8 +449,8 @@ def _parse_and_validate_one(s3_uri, version_id, event, scope):
     _validate_key_scope(bucket, key, event)
 
     # Then enforce per-DOCUMENT scope, for the Input, Output and Evaluation Baseline
-    # buckets. `key_scope`
-    # has nothing to say about either — `scope_subject` returns None for every bucket
+    # buckets. `key_scope` has nothing to say about any of them — `scope_subject`
+    # returns None for every bucket
     # but the Configuration and Test Set ones, so the call above is a no-op on a
     # document key — which is why this is a separate control rather than another
     # branch in there: it answers "which document owns this key" from the tracking

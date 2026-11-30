@@ -1397,3 +1397,26 @@ class TestADocumentArtifactUploadIsScopedToItsDocument:
         )
 
         assert result["objectKey"] == "ts/labels.pdf/sections/1/result.json"
+
+    def test_an_out_of_scope_document_in_review_gets_the_uniform_refusal(
+        self, artifacts
+    ):
+        """The in-review check answers 400 QUEUE_MANAGED. It runs after the owner
+        check, so for a document outside the caller's scope the answer is the same
+        403 whether or not that document is in a review queue."""
+        index, table = artifacts
+        table.put_item(
+            Item={
+                "PK": "doc#in/a b.pdf",
+                "SK": "none",
+                "ConfigVersion": "finance-prod",
+                "HITLStatus": "in_review",
+            }
+        )
+        _scope("teamA")
+        index._user_scope_cache.clear()
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(_event("uploadDocument", SECTION, groups=("Author",)))
+
+        assert str(excinfo.value) == index._ARTIFACT_REFUSAL

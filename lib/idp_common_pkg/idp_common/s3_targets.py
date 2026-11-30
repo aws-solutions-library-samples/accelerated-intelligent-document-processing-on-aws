@@ -322,7 +322,9 @@ def assert_relative_key(key: str, *, what: str = "key") -> None:
         raise ValueError(f"{what} is not a canonical relative path")
 
 
-# `type/subtype`, both RFC 9110 tokens, optionally followed by `;` parameters.
+# `type/subtype`, optionally followed by `;` parameters. Each half is drawn from a
+# subset of the RFC 9110 token characters; a type outside it parses as `None`, which
+# both consumers treat as unknown (served as a download, or refused on upload).
 _MEDIA_TYPE_PART = r"[A-Za-z0-9!#$&^_.+-]+"
 _MEDIA_TYPE = re.compile(rf"^({_MEDIA_TYPE_PART})/({_MEDIA_TYPE_PART})$")
 

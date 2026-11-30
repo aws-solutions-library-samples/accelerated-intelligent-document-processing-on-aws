@@ -210,9 +210,15 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
 
     segments = object_key.split("/")
     candidates = ["/".join(segments[:n]) for n in range(len(segments) - 1, 0, -1)]
-    if not candidates or len(candidates) > _MAX_OWNER_CANDIDATES:
+    if not candidates:
         logger.warning(
             "Rejecting a document-artifact upload: the key names no document"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+    if len(candidates) > _MAX_OWNER_CANDIDATES:
+        logger.warning(
+            "Rejecting a document-artifact upload: the key has more than %d segments",
+            _MAX_OWNER_CANDIDATES,
         )
         raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
 
@@ -638,10 +644,6 @@ def _handle_upload_document(event):
             bucket_name, object_key, ALLOWED_BUCKETS, logger=logger
         )
 
-        # A document in a review queue is edited only through its queue item, whose
-        # finalize run writes over its section results. Raises ValueError -> 400.
-        _assert_section_result_writable(bucket_name, object_key)
-
         # Which CONFIGURATION this destination implies, and whether this caller may
         # put a document into it. Covers the `version` argument and the destination
         # prefix with one check -- see resolve_destination. Only for the Input
@@ -687,6 +689,13 @@ def _handle_upload_document(event):
             bucket_name, UPLOAD_DOCUMENT_DESTINATIONS, logger=logger
         )
         _assert_document_artifact_target(event, bucket_name, object_key)
+
+        # A document in a review queue is edited only through its queue item, whose
+        # finalize run writes over its section results. Raises ValueError -> 400.
+        # After the owner check, so this answers only for a document the caller may
+        # write: its distinct 400 would otherwise say whether an out-of-scope
+        # document is in a review queue.
+        _assert_section_result_writable(bucket_name, object_key)
 
         if bucket_name == input_bucket:
             resolve_destination(event, object_key, version, revision)

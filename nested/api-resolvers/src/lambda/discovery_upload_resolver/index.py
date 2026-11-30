@@ -546,8 +546,9 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
     if s3_targets.media_type(content_type) is None:
         raise ValueError("contentType is not a valid media type")
 
-    # Constrain the target here, at the one choke point every presign path in this
-    # module goes through, rather than at each caller. `bucket` and `prefix` are
+    # Constrain the target here, at the one choke point every presigned POST in this
+    # module goes through, rather than at each caller (the multi-document zip's
+    # presigned PUT applies the same rules in handle_upload_multi_doc_discovery_zip). `bucket` and `prefix` are
     # request arguments and this function's role holds write on the discovery bucket,
     # so the request is bounded here or not at all. Same allow-list the read path in
     # get_file_contents_resolver and the write path in upload_resolver use, plus the
@@ -878,8 +879,9 @@ def handle_upload_multi_doc_discovery_zip(event, context):
     file_size = arguments.get('fileSize', 0)
     config_version = arguments.get('configVersion')
 
-    if not file_name:
-        raise ValueError("fileName is required")
+    # A file name, not a path: the key below is built from it, and
+    # startMultiDocDiscovery rebuilds the same key from the same name.
+    s3_targets.assert_object_name(file_name)
     if not file_name.lower().endswith('.zip'):
         raise ValueError("File must be a .zip file")
     if not config_version:
@@ -889,6 +891,10 @@ def handle_upload_multi_doc_discovery_zip(event, context):
 
     bucket = os.environ.get('DISCOVERY_BUCKET', '')
     object_key = multi_doc_zip_key(file_name)
+    s3_targets.assert_relative_key(object_key, what="fileName")
+    s3_targets.assert_write_target_allowed(
+        bucket, object_key, ALLOWED_BUCKETS, logger=logger
+    )
 
     logger.info(
         f"Generating presigned PUT URL for multi-doc zip: "

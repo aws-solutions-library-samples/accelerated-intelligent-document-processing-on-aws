@@ -133,6 +133,27 @@ class TestTheUploadTargetIsConstrained:
                 DISCOVERY_BUCKET, "text/html,", "x.pdf", "document", ""
             )
 
+    @pytest.mark.parametrize("file_name", ["../../x.zip", "a/b.zip", "a\\b.zip"])
+    def test_the_multi_document_zip_takes_a_file_name_not_a_path(
+        self, index, monkeypatch, file_name
+    ):
+        """The multi-document zip upload mints a presigned PUT at a key built from
+        `fileName`, so it applies the same rule as the presigned POSTs."""
+        minted = []
+        monkeypatch.setattr(
+            index.s3_client,
+            "generate_presigned_url",
+            lambda *a, **kw: minted.append(kw) or "https://example.invalid/",
+        )
+
+        with pytest.raises(ValueError):
+            index.handle_upload_multi_doc_discovery_zip(
+                {"arguments": {"fileName": file_name, "configVersion": "default"}},
+                None,
+            )
+
+        assert minted == []
+
     def test_the_read_path_refuses_a_foreign_bucket_too(self, index):
         """`autoDetectSections` reads a caller-named bucket; the allow-list applies,
         the write-once key rule does not."""
