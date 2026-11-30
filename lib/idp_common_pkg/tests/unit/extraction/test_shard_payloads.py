@@ -807,9 +807,14 @@ class TestClassPromptUnderIntegratedConfidence:
         import inspect
 
         src = inspect.getsource(ExtractionService._save_results)
-        assert "self._record_class_prompt_confidence_fallback(merged_assessment)" in (
-            src
-        )
+        call = "self._record_class_prompt_confidence_fallback(merged_assessment)"
+        assert call in src
+        # The recorder's write flips _integrated_assessment_enabled() to False
+        # for the rest of the section (the downgrade check memoizes), so it must
+        # come after the method's last read of it.
+        last_read = src.rfind("self._integrated_assessment_enabled()")
+        assert last_read != -1, "the read this ordering is about has moved"
+        assert src.index(call) > last_read
 
     def test_silent_under_separate_confidence(self, caplog):
         with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
