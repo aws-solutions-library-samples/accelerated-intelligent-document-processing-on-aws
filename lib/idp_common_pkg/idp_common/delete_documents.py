@@ -23,6 +23,8 @@ from botocore.retries.standard import (
     TransientRetryableChecker,
 )
 
+from idp_common.document_attributes import sidecar_key_for
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -946,6 +948,14 @@ def delete_single_document(
     # stop* mode above all — promise the upload is gone, so every version and delete
     # marker of the **exact** key is purged (#2166). Exact, not prefix: the document's
     # outputs never live in this bucket, and ``a.pdf`` must not reach ``a.pdf.bak``.
+    #
+    # The document's attributes sidecar goes with it (#1851), and only that one: the
+    # key is derived from the document's own key (``sidecar_key_for``), the same rule
+    # intake uses to decide which sidecar a document may read, and never taken from
+    # the ``idp-attributes-uri`` metadata, which names whatever the uploader wrote. It
+    # sits under the same listing prefix, so this costs no extra call, and its
+    # versions are counted in ``input_versions``.
+    sidecar_key = sidecar_key_for(object_key)
     input_tally = _PurgeTally()
     try:
         logger.debug(f"Purging from input bucket: {input_bucket}/{object_key}")
@@ -953,7 +963,7 @@ def delete_single_document(
             s3_client,
             input_bucket,
             object_key,
-            lambda key: key == object_key,
+            lambda key: key == object_key or key == sidecar_key,
             f"input version purge for {object_key}",
             input_tally,
         )

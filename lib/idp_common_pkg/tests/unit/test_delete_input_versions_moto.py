@@ -162,3 +162,54 @@ def test_a_caller_denied_the_version_listing_still_hides_the_upload(aws):
     with pytest.raises(ClientError) as raised:
         s3.head_object(Bucket=IN, Key=KEY)
     assert raised.value.response["Error"]["Code"] in ("404", "NoSuchKey")
+
+
+SIDECAR = KEY + ".idp-attributes.json"
+
+
+@pytest.mark.unit
+def test_the_documents_own_attributes_sidecar_goes_with_it(aws):
+    """#1851: the sidecar at ``<key>.idp-attributes.json`` is the document's, by the
+    rule intake applies (``sidecar_key_for``), so it is purged with the document,
+    every version of it, and counted in ``input_versions``."""
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=SIDECAR, Body=b'{"account_id": "A"}')
+    s3.put_object(Bucket=IN, Key=SIDECAR, Body=b'{"account_id": "B"}')
+    s3.put_object(
+        Bucket=IN,
+        Key=KEY,
+        Body=b"%PDF",
+        Metadata={"idp-attributes-uri": f"s3://{IN}/{SIDECAR}"},
+    )
+
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert result["errors"] == []
+    assert result["deleted"]["input_versions"] == 3
+    assert _versions(s3, IN) == []
+
+
+@pytest.mark.unit
+def test_no_other_object_is_deleted_as_a_sidecar(aws):
+    """Only the sidecar derived from the document's own key goes. Another document's
+    sidecar stays, and so does an object the document's ``idp-attributes-uri``
+    metadata names elsewhere: that value is whatever the uploader wrote, so it is
+    never what decides a delete."""
+    s3, table = aws
+    others = [
+        f"{KEY}2.idp-attributes.json",  # a neighbouring document's sidecar
+        "elsewhere/keep.pdf.idp-attributes.json",  # named by the metadata below
+        "elsewhere/keep.json",
+    ]
+    for key in others:
+        s3.put_object(Bucket=IN, Key=key, Body=b"{}")
+    s3.put_object(
+        Bucket=IN,
+        Key=KEY,
+        Body=b"%PDF",
+        Metadata={"idp-attributes-uri": f"s3://{IN}/{others[1]}"},
+    )
+
+    delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert sorted(_versions(s3, IN)) == sorted((k, "version") for k in others)
