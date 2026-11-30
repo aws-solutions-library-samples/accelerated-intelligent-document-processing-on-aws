@@ -111,8 +111,9 @@ _How a document moves through review: processing decides whether it is queued, a
 which profiles' items they can work. An item whose profile is outside it isn't listed
 in any queue or in Tasks, is skipped by **Next item**, and can't be opened, claimed,
 saved, skipped or finished. That holds even for an item the user already holds, if
-their scope has been narrowed since. A user with no restriction works every profile's
-items. See [rbac.md](rbac.md).
+their scope has been narrowed since, and whatever the letter case of the address their
+user record stores. A list's page token names nothing outside the scope either. A user
+with no restriction works every profile's items. See [rbac.md](rbac.md#page-tokens).
 
 **What reviewers see.** A Reviewer or Annotator whose only work is review (no Admin,
 Author or Viewer role) sees **Home** (**Inbox**, **Tasks** and **Queues**) and
@@ -411,9 +412,9 @@ field highlights (see [extraction-and-confidence.md](extraction-and-confidence.m
 2. On **Processing Settings**, find the **Review Routing (Optional)** section.
 3. Set **Confidence threshold** (0.0–1.0, the `hitl.confidence_threshold` key):
    - `0.8` = 80% confidence threshold. With the default confidence model (Amazon
-     Nova Lite) a threshold in this range rarely triggers review: on the v0.6.14
-     benchmark grid it scored 0 of 119,937 confidence leaves below 0.9, including
-     on values that were wrong. See [Threshold Optimization](#threshold-optimization)
+     Nova Lite) a threshold in this range rarely triggers review: on the v0.6.16
+     benchmark grid it scored about 6 of 119,951 confidence leaves below 0.9, and
+     about 3 of 6,667 on the one configuration that produced wrong values. See [Threshold Optimization](#threshold-optimization)
    - A confidence that is NaN or infinite is not a usable score and is read as 0.0, so
      it triggers review too
 4. Choose **Save**.
@@ -532,11 +533,11 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 - **Choose the confidence model and the threshold together**: the default confidence
   model (Amazon Nova Lite) is well calibrated but does not rank wrong values below
-  right ones, so with the defaults review rarely triggers — on the v0.6.14 benchmark
-  grid it scored 0 of 119,937 confidence leaves below 0.9, and 0 of 6,664 on the one
-  configuration whose extraction got about 0.5% of values wrong. Claude Sonnet 5 as
-  the confidence model scored about 638 leaves below 0.9 over the same grid, and 173
-  of 6,668 on that configuration, for $160.70 against $90.33 for the whole grid
+  right ones, so with the defaults review rarely triggers — on the v0.6.16 benchmark
+  grid it scored about 6 of 119,951 confidence leaves below 0.9, and about 3 of 6,667 on
+  the one configuration whose extraction got about 0.4% of values wrong. Claude Sonnet 5
+  as the confidence model scored about 631 leaves below 0.9 over the same grid, and about
+  132 of 6,669 on that configuration, for $147.51 against $77.08 for the whole grid
   ([config-guidance §5.4](./benchmarking/config-guidance.md#54-confidence-model),
   [confidence calibration study](./benchmarking/studies/confidence-calibration.md)).
   No measurement here supports a particular threshold: check how many known-wrong
@@ -660,6 +661,11 @@ Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
   active job first.
 
 A Reviewer can cancel and delete their own jobs; an Admin can cancel and delete any job.
+
+A job re-checks the requester's scope before each step. A Reviewer's job that was
+queued or running when the stack was upgraded to a release that records the
+requester's address for that re-check stops as **Failed** with `resubmit_required`;
+submit it again. Admins' jobs are not affected.
 
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test

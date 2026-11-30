@@ -336,12 +336,49 @@ def create_config_version_impl(schema_text: str, version_name: str = "") -> str:
 
 
 def activate_config_version_impl(version_name: str) -> str:
+    """Activate ``version_name``, refusing 'default' and stack-managed profiles.
+
+    Every profile Quick Start creates is neither: ``create_config_version`` refuses
+    to write one, and Discovery saves the panel's uploads into a new profile. So the
+    same rule as the write tools applies to activation, and switching back to
+    'default' or to a preset stays on Configuration > View/Edit Configuration, where
+    an Admin selects it themselves. Any other profile can still be activated.
+    """
     from idp_common.config.configuration_manager import ConfigurationManager
+    from idp_common.synthesis import bootstrap as bootstrap_mod
 
     if not version_name:
         return json.dumps({"activated": False, "error": "version_name is required"})
+    config_manager = ConfigurationManager()
     try:
-        ConfigurationManager().activate_version(version_name)
+        bootstrap_mod.refuse_protected_profile(
+            version_name, config_manager=config_manager
+        )
+    except bootstrap_mod.ProtectedProfileError:
+        return json.dumps(
+            {
+                "config_version": version_name,
+                "activated": False,
+                "refused": True,
+                "error": (
+                    f"'{version_name}' is 'default' or a stack-managed profile, "
+                    "which Quick Start does not activate; the user can activate "
+                    "it on Configuration > View/Edit Configuration."
+                ),
+            }
+        )
+    except Exception:
+        logger.error(f"Could not check profile '{version_name}'", exc_info=True)
+        return json.dumps(
+            {
+                "config_version": version_name,
+                "activated": False,
+                "refused": False,
+                "error": "The profile could not be checked; try again.",
+            }
+        )
+    try:
+        config_manager.activate_version(version_name)
         return json.dumps({"config_version": version_name, "activated": True})
     except Exception as e:
         logger.error(f"Error activating config version '{version_name}': {e}")
@@ -433,6 +470,14 @@ def request_document_generation_impl(
         schema = json.loads(schema_text)
     except json.JSONDecodeError:
         return json.dumps({"error": "schema_text is not valid JSON"})
+    if not isinstance(schema, dict):
+        return json.dumps({"error": "schema_text must be a JSON object"})
+    try:
+        schema_bridge.field_names(schema)
+    except ValueError as e:
+        return json.dumps(
+            {"enqueued": False, "reason": f"The schema cannot be generated from: {e}"}
+        )
 
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.synthesis import bootstrap as bootstrap_mod
@@ -454,7 +499,6 @@ def request_document_generation_impl(
         )
 
     job_id = uuid.uuid4().hex
-    allowed = schema_bridge.field_names(schema)
     message = {
         "jobId": job_id,
         "prompt": "",
@@ -465,7 +509,6 @@ def request_document_generation_impl(
         "scenario": scenario or "",
         "generateDocs": True,
         "preauthoredSchema": schema,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -576,9 +619,15 @@ def generate_from_existing_config_impl(
                 "availableClasses": available_classes,
             }
         )
-
-    schema = schema_bridge.config_class_to_generator_schema(target)
-    allowed = schema_bridge.field_names(schema)
+    try:
+        schema_bridge.config_class_to_generator_schema(target)
+    except ValueError as e:
+        return json.dumps(
+            {
+                "enqueued": False,
+                "reason": f"Class '{class_name}' cannot be generated from: {e}",
+            }
+        )
 
     job_id = uuid.uuid4().hex
     message = {
@@ -593,7 +642,6 @@ def generate_from_existing_config_impl(
         "augment": augment,
         "scenario": scenario or "",
         "generateDocs": True,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -723,7 +771,9 @@ def activate_config_version(version_name: str) -> str:
     Activates the named version and deactivates all others, so newly uploaded
     documents are processed with it. Call this after create_config_version (or
     after the user confirms) so the user can start processing without manually
-    activating in the Configuration page.
+    activating in the Configuration page. 'default' and stack-managed profiles
+    are refused: the user activates those on Configuration > View/Edit
+    Configuration.
 
     Args:
         version_name: The config version to activate (e.g. the value returned by

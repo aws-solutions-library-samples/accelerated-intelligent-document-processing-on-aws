@@ -137,6 +137,9 @@ class ReviewCaller(BaseModel):
     #: background job re-checks the requester's scope with it, so a grant is bound
     #: to the account that made the request, not to another one sharing its email.
     sub: str = ""
+    #: The email claim as issued (not lowercased): the address the scope lookup and
+    #: a bulk job's per-step re-check use. ``email`` is the lowercased display form.
+    issued_email: str = ""
 
     def to_context(self) -> CallerContext:
         return CallerContext(
