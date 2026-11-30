@@ -100,7 +100,7 @@ def handler(event, context):
             # Update job status to FAILED if we have a job_id
             if 'job_id' in locals():
                 # Create a user-friendly error message
-                error_msg = _get_user_friendly_error(str(e), job_id)
+                error_msg = _job_error_message(e, job_id)
                 update_job_status(job_id, 'FAILED', error_message=error_msg)
             results.append({'status': 'error', 'error': str(e)})
 
@@ -148,6 +148,32 @@ def _wait_for_s3_object(bucket, key, max_wait_seconds=60, initial_delay=2):
                 raise
     
     raise Exception(f"Timed out waiting for document s3://{bucket}/{key} after {max_wait_seconds}s — the file upload may have failed")
+
+
+def _written_refusal(error):
+    """The message of a ``ValueError`` in ``error``'s chain, or ``None``.
+
+    Discovery refuses input it cannot use — a model that cannot read whole PDFs, a
+    page range outside the document — with a ``ValueError`` written for the person
+    who ran it, and ``ClassesDiscovery`` re-raises every failure wrapped in a plain
+    ``Exception``. The refusal is still the wrapper's ``__cause__`` or
+    ``__context__``, so it is found there rather than recognised by its wording.
+    """
+    seen = 0
+    while error is not None and seen < 8:
+        if isinstance(error, ValueError):
+            return str(error)
+        error = error.__cause__ or error.__context__
+        seen += 1
+    return None
+
+
+def _job_error_message(error, job_id):
+    """The message stored on a failed job: a written refusal as is, else a hint."""
+    refusal = _written_refusal(error)
+    if refusal:
+        return refusal
+    return _get_user_friendly_error(str(error), job_id)
 
 
 def _get_user_friendly_error(error_str, job_id=None):
@@ -362,7 +388,7 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
 
     except Exception as e:
         logger.error(f"Error processing discovery job {job_id}: {str(e)}", exc_info=True)
-        error_msg = _get_user_friendly_error(str(e), job_id)
+        error_msg = _job_error_message(e, job_id)
         update_job_status(job_id, 'FAILED', error_message=error_msg)
         raise
 
@@ -510,7 +536,7 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
         raise
     except Exception as e:
         logger.error(f"Error processing rules discovery job {job_id}: {str(e)}", exc_info=True)
-        update_job_status(job_id, 'FAILED', _get_user_friendly_error(str(e), job_id))
+        update_job_status(job_id, 'FAILED', _job_error_message(e, job_id))
         raise
 
 

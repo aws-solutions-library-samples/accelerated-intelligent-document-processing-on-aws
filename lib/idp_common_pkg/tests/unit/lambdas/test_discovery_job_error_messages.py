@@ -108,3 +108,32 @@ def test_the_multi_document_failure_record_does_not_copy_the_error_cause():
     expression = fail["S.$"]
     assert "$.error.Error" in expression
     assert "$.error)" not in expression and "$.error.Cause" not in expression
+
+
+def test_a_refusal_written_for_the_user_is_kept_through_the_wrapper(processor):
+    """ClassesDiscovery wraps every failure in a plain Exception; its cause survives."""
+    refusal = (
+        "Model 'x' is not supported for discovery. Choose an Anthropic or Nova model."
+    )
+    try:
+        try:
+            raise ValueError(refusal)
+        except ValueError as e:
+            raise Exception(f"Failed to process document doc.pdf: {e}")
+    except Exception as wrapped:
+        message = processor._job_error_message(wrapped, "job-9")
+
+    assert message == refusal
+
+
+def test_an_aws_error_in_the_wrapper_is_not_kept(processor):
+    try:
+        try:
+            raise RuntimeError(f"User: {ROLE} is not authorized")
+        except RuntimeError as e:
+            raise Exception(f"Failed to process document doc.pdf: {e}")
+    except Exception as wrapped:
+        message = processor._job_error_message(wrapped, "job-9")
+
+    assert ROLE not in message
+    assert message.startswith("AI analysis failed")
