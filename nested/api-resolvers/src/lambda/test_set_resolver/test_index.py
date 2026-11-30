@@ -1149,3 +1149,108 @@ def test_an_unknown_bucket_type_is_a_client_error(resolver, bucket_type):
             _event("listBucketFiles", {"bucketType": bucket_type, "filePattern": "*"}),
             None,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Granting the test set on the Annotator's own user row
+# --------------------------------------------------------------------------- #
+USERS_TABLE = "users-table"
+MIXED = "Mixed.Case@Example.com"
+
+
+def _users_table():
+    ddb = boto3.resource("dynamodb", region_name="us-east-1")
+    return ddb.create_table(
+        TableName=USERS_TABLE,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+            {"AttributeName": "email", "AttributeType": "S"},
+        ],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "EmailIndex",
+                "KeySchema": [{"AttributeName": "email", "KeyType": "HASH"}],
+                "Projection": {"ProjectionType": "ALL"},
+            }
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+def _account(email=MIXED, sub="sub-mixed"):
+    return {"sub": sub, "email": email, "groups": frozenset({"Annotator"})}
+
+
+@pytest.mark.unit
+def test_a_mixed_case_annotator_is_granted_on_their_existing_row(resolver, monkeypatch):
+    """The assignee arrives lowercased; the row User Management stored keeps the
+    capitals. The grant lands on that row (and its scope) rather than a new one."""
+    index, _ = resolver
+    monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
+    table = _users_table()
+    table.put_item(
+        Item={
+            "PK": "USER#mixed",
+            "SK": "USER#mixed",
+            "email": MIXED,
+            "allowedConfigVersions": ["acme-*"],
+        }
+    )
+
+    index._grant_allowed_test_set(MIXED.lower(), TEST_SET_ID, _account())
+
+    rows = table.scan()["Items"]
+    assert len(rows) == 1, "a second, lowercased user row was created"
+    assert rows[0]["PK"] == "USER#mixed"
+    assert rows[0]["allowedTestSets"] == [TEST_SET_ID]
+    assert rows[0]["allowedConfigVersions"] == ["acme-*"]
+
+
+@pytest.mark.unit
+def test_a_new_row_keeps_the_address_as_cognito_stores_it(resolver, monkeypatch):
+    index, _ = resolver
+    monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
+    table = _users_table()
+
+    index._grant_allowed_test_set(MIXED.lower(), TEST_SET_ID, _account())
+
+    (row,) = table.scan()["Items"]
+    assert row["email"] == MIXED
+    assert row["cognitoSub"] == "sub-mixed"
+    assert row["allowedTestSets"] == [TEST_SET_ID]
+
+
+@pytest.mark.unit
+def test_cognito_account_returns_the_stored_email():
+    from datetime import datetime, timezone
+
+    from idp_common.review_queues.annotators import cognito_account
+
+    class _Cognito:
+        def list_users(self, **kwargs):
+            return {
+                "Users": [
+                    {
+                        "Username": "u-1",
+                        "UserCreateDate": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                        "Attributes": [
+                            {"Name": "sub", "Value": "sub-1"},
+                            {"Name": "email", "Value": MIXED},
+                        ],
+                    }
+                ]
+            }
+
+        def admin_list_groups_for_user(self, **kwargs):
+            return {"Groups": [{"GroupName": "Annotator"}]}
+
+    account = cognito_account("pool", MIXED.lower(), client_factory=_Cognito)
+
+    assert account["email"] == MIXED
+    assert account["sub"] == "sub-1"
+    assert account["groups"] == frozenset({"Annotator"})

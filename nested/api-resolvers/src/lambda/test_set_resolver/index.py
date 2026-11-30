@@ -99,6 +99,7 @@ from idp_common.testset_scope import (  # type: ignore
     caller_email,
     clear_scope_cache,
 )
+from idp_common.user_scope import find_user_row  # type: ignore
 
 # Constants
 MAX_ZIP_SIZE_BYTES = 1073741824  # 1 GB
@@ -3367,21 +3368,37 @@ def _queue_annotators(meta):
 
 
 def _grant_allowed_test_set(email, test_set_id, account):
-    """Add the set to every UsersTable record for the email (creating one if needed)."""
+    """Add the set to every UsersTable record for the Annotator (creating one only
+    when they have none).
+
+    ``email`` is the lowercased assignee; ``EmailIndex`` matches the stored address
+    exactly, and User Management stores it as typed. So the rows are looked up by
+    the address as Cognito stores it as well as by the lowercased one, then by the
+    account's ``sub``, before a new row is written — a mixed-case user keeps the
+    row (and the scope) they have rather than gaining a second, unscoped one.
+    """
     table_name = os.environ.get("USERS_TABLE_NAME", "")
     if not table_name:
         raise ValueError("The users table is not configured")
     from boto3.dynamodb.conditions import Key
 
     table = boto3.resource("dynamodb").Table(table_name)
-    users = (
-        table.query(
-            IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
-        ).get("Items")
-        or []
-    )
+    stored_email = str(account.get("email") or "").strip()
+    rows = {}
+    for address in dict.fromkeys(a for a in (stored_email, email) if a):
+        for item in (
+            table.query(
+                IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(address)
+            ).get("Items")
+            or []
+        ):
+            rows[(item["PK"], item["SK"])] = item
+    users = list(rows.values())
+    if not users and account.get("sub"):
+        row = find_user_row(table, email="", cognito_sub=account["sub"])
+        users = [row] if row else []
     if not users:
-        users = [_create_user_record(table, email, account)]
+        users = [_create_user_record(table, stored_email or email, account)]
     changed = False
     for user in users:
         allowed = [str(t) for t in (user.get("allowedTestSets") or [])]

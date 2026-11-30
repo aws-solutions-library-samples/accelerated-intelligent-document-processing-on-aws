@@ -155,6 +155,126 @@ class TestWorkerStep:
 
 
 @pytest.mark.unit
+class TestSealedJobTokens:
+    def test_job_results_page_with_a_sealed_token(self, env):
+        keys = [f"d{i}.pdf" for i in range(7)]
+        job_id, wake = _job(env, REV, keys)
+        env.service.run_job_step(job_id, wake, PLENTY)
+        seen, token = [], None
+        for _ in range(10):
+            page = env.service.get_job(REV, job_id, limit=3, next_token=token)
+            seen.extend(r.object_key for r in page.results)
+            token = page.next_token
+            if token is None:
+                break
+            assert token.startswith("pt1.")
+            assert not any(k in token for k in keys)
+            assert "BRJOB#" not in token and "R#" not in token
+        assert sorted(seen) == sorted(keys)
+
+    def test_a_results_token_is_refused_for_another_job_or_outcome(self, env):
+        job_id, wake = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
+        env.service.run_job_step(job_id, wake, PLENTY)
+        other_id, other_wake = _job(env, REV, [f"e{i}.pdf" for i in range(7)])
+        token = env.service.get_job(REV, job_id, limit=3).next_token
+        assert token
+        for kwargs in (
+            {"job_id": other_id},
+            {"job_id": job_id, "outcome": "SKIPPED"},
+        ):
+            with pytest.raises(ReviewValidationError) as refused:
+                env.service.get_job(
+                    REV,
+                    kwargs["job_id"],
+                    outcome=kwargs.get("outcome"),
+                    limit=3,
+                    next_token=token,
+                )
+            assert refused.value.code == "BAD_CURSOR"
+
+    def test_a_job_list_position_that_is_not_a_list_entry_is_refused(self, env):
+        """The sealed position is re-validated: only `<utc_iso>#brj-<24 hex>`."""
+        token = rkeys.encode_cursor(
+            {"sk": "BRJOBS#U#other#brj-" + "a" * 24},
+            operation=bulk_jobs.OP_LIST_JOBS,
+            principal=REV.reviewer_key,
+            listing={"all": False},
+        )
+        with pytest.raises(ReviewValidationError) as refused:
+            env.service.list_jobs(REV, limit=1, next_token=token)
+        assert refused.value.code == "BAD_CURSOR"
+
+    def test_the_job_list_token_is_refused_for_another_requester(self, env):
+        for n in range(3):
+            job_id, wake = _job(env, REV, [f"r{n}-{i}.pdf" for i in range(7)])
+            env.service.run_job_step(job_id, wake, PLENTY)
+        first = env.service.list_jobs(REV, limit=1)
+        assert first.next_token and first.next_token.startswith("pt1.")
+        # The full job ids hold a `#`-free 28-character string, which a random
+        # ciphertext cannot reproduce by chance, unlike a short `brj-` prefix.
+        for job in env.service.list_jobs(REV, limit=10).jobs:
+            assert job.job_id not in first.next_token
+        second = env.service.list_jobs(REV, limit=1, next_token=first.next_token)
+        assert second.jobs and second.jobs[0].job_id != first.jobs[0].job_id
+        with pytest.raises(ReviewValidationError) as refused:
+            env.service.list_jobs(SCOPED, limit=1, next_token=first.next_token)
+        assert refused.value.code == "BAD_CURSOR"
+
+
+@pytest.mark.unit
+class TestRequesterIssuedEmail:
+    """A job keeps the requester's address as issued for the worker's re-check, and a
+    non-Admin job recorded before that fails closed."""
+
+    def test_a_job_records_the_issued_address_beside_the_display_address(self, env):
+        caller = REV.model_copy(
+            update={
+                "email": "mixed.case@example.com",
+                "issued_email": "Mixed.Case@Example.com",
+            }
+        )
+        job_id, _ = _job(env, caller, [f"d{i}.pdf" for i in range(7)])
+        meta = _meta(env, job_id)
+        assert meta["RequesterIssuedEmail"] == "Mixed.Case@Example.com"
+        assert meta["RequesterEmail"] == "mixed.case@example.com"
+        # Always written, even when the transport verified no address.
+        other, _ = _job(env, SCOPED, [f"s{i}.pdf" for i in range(7)])
+        assert "RequesterIssuedEmail" in _meta(env, other)
+
+    def _pre_fix_job(self, review_table, caller, seen):
+        env = make_env(
+            review_table, scope_resolver=lambda meta: seen.append(meta) or None
+        )
+        job_id, wake = _job(env, caller, [f"d{i}.pdf" for i in range(7)])
+        env.jobs.update(job_id, {"Reason": REASON}, removes=("RequesterIssuedEmail",))
+        return env, job_id, wake
+
+    def test_a_non_admin_job_recorded_before_the_fix_fails_closed(
+        self, review_table, caplog
+    ):
+        seen = []
+        env, job_id, wake = self._pre_fix_job(review_table, REV, seen)
+        with caplog.at_level("WARNING"):
+            assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert (view.status, view.error) == (
+            JobStatus.FAILED,
+            bulk_jobs.JOB_ERROR_RESUBMIT_REQUIRED,
+        )
+        assert seen == [], "the scope must not be re-checked with the old address"
+        assert view.processed == 0
+        assert f"job_id={job_id} code=resubmit_required" in caplog.text
+        assert "Rejecting bulk review job step" in caplog.text
+
+    def test_an_admin_job_recorded_before_the_fix_still_runs(self, review_table):
+        seen = []
+        env, job_id, wake = self._pre_fix_job(review_table, ADMIN, seen)
+        assert env.service.run_job_step(job_id, wake, PLENTY) is None
+        view = job_view(_meta(env, job_id))
+        assert view.status is JobStatus.SUCCEEDED and view.processed == 7
+
+
+@pytest.mark.unit
 class TestRequesterSub:
     def test_the_job_records_the_requester_sub_when_there_is_one(self, env):
         with_sub = REV.model_copy(update={"sub": "sub-1"})
@@ -304,37 +424,3 @@ class TestScale:
         assert view.status is JobStatus.SUCCEEDED
         assert view.processed == MAX_JOB_DOCS == view.total
         assert steps >= MAX_JOB_DOCS // (env.service.pacing_cap + 25)
-
-
-@pytest.mark.unit
-class TestBulkJobPageTokens:
-    """A page token is a key of the partition being listed, or ``BAD_CURSOR``."""
-
-    def test_the_issued_results_token_resumes_the_page(self, env):
-        keys = [f"d{i}.pdf" for i in range(7)]
-        job_id, wake = _job(env, REV, keys)
-        env.service.run_job_step(job_id, wake, PLENTY)
-        first = env.service.get_job(REV, job_id, limit=3)
-
-        second = env.service.get_job(REV, job_id, limit=3, next_token=first.next_token)
-
-        seen = {r.object_key for r in first.results + second.results}
-        assert len(seen) == 6
-
-    @pytest.mark.parametrize(
-        "key",
-        [
-            {"PK": "BRJOB#brj-" + "9" * 24, "SK": "R#x"},
-            {"PK": "x", "SK": "y", "Extra": "z"},
-            ["PK", "SK"],
-        ],
-    )
-    def test_a_results_token_naming_another_partition_is_refused(self, env, key):
-        job_id, _ = _job(env, REV, [f"d{i}.pdf" for i in range(7)])
-        # encode_token only base64-encodes JSON, so it can carry any shape.
-        token = bulk_jobs.encode_token(key)
-
-        with pytest.raises(ReviewValidationError) as refused:
-            env.service.get_job(REV, job_id, next_token=token)
-
-        assert refused.value.code == "BAD_CURSOR"

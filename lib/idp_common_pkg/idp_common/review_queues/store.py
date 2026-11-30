@@ -17,7 +17,6 @@ import os
 import threading
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
-from idp_common.api_arguments import validate_start_key
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -25,7 +24,6 @@ from idp_common.dynamodb.client import (
 )
 
 from . import keys
-from .exceptions import ReviewValidationError
 from .models import DraftRecord, HistoryEntry, QueueRef, ReviewItemRecord, to_dynamo
 from .queue_defs import QueueDefStore
 from .statuses import TERMINAL_ITEM_STATES, QueueItemState
@@ -85,38 +83,15 @@ def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
 
 
-#: Each GSI's range key. A LastEvaluatedKey from an index query is the table's key
-#: (``PK``, ``SK``) plus the index's hash and range keys.
-_INDEX_RANGE_KEY = {
-    keys.QUEUE_INDEX: "QueueSK",
-    keys.OPEN_INDEX: "QueueSK",
-    keys.OWNER_INDEX: "OwnerSK",
-    keys.SWEEP_INDEX: "SweepSK",
-}
-
-
-def _checked_start_key(
-    index: str, hash_name: str, hash_value: str, start_key: Any
-) -> dict[str, Any]:
-    """``start_key`` if it is a position in this index partition; else ``BAD_CURSOR``.
-
-    A page cursor arrives from the caller, encoded but not signed, so the key it
-    carries is checked against the index it is about to be used on: exactly that
-    index's key attributes, with the hash key holding the partition being read.
-    Without this an attribute name the index does not have reached DynamoDB, whose
-    ValidationException answered the caller with a 500.
-    """
-    range_name = _INDEX_RANGE_KEY.get(index)
-    if range_name is None:
-        return start_key
-    try:
-        return validate_start_key(
-            start_key,
-            attributes=("PK", "SK", hash_name, range_name),
-            pinned={hash_name: hash_value},
-        )
-    except ValueError:
-        raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid") from None
+def _after_condition(
+    sort_name: str, start_key: Optional[dict[str, Any]], after: Optional[str]
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """The range condition that resumes a query strictly after a sort key."""
+    if start_key is not None and after is not None:
+        raise ValueError("give start_key or after, not both")
+    if after is None:
+        return "", None
+    return f" AND {sort_name} > :after", {":after": after}
 
 
 class ReviewStore:
@@ -393,8 +368,6 @@ class ReviewStore:
         values: Optional[dict[str, Any]] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
-        if start_key is not None:
-            start_key = _checked_start_key(index, hash_name, hash_value, start_key)
         vals = {":h": hash_value, **(values or {})}
         response = (client or self.client).query(
             f"{hash_name} = :h{range_condition}",
@@ -415,24 +388,24 @@ class ReviewStore:
         open_only: bool,
         limit: int,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
-        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED)."""
-        if open_only:
-            return self._query(
-                keys.OPEN_INDEX,
-                "OpenPK",
-                ref.partition,
-                limit=limit,
-                start_key=start_key,
-                client=client,
-            )
+        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED).
+
+        ``after`` resumes strictly after a ``QueueSK`` (a sealed list cursor's
+        position); ``start_key`` resumes from a ``LastEvaluatedKey`` (internal
+        paging). At most one of them may be given.
+        """
+        rc, vals = _after_condition("QueueSK", start_key, after)
         return self._query(
-            keys.QUEUE_INDEX,
-            "QueuePK",
+            keys.OPEN_INDEX if open_only else keys.QUEUE_INDEX,
+            "OpenPK" if open_only else "QueuePK",
             ref.partition,
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 
@@ -479,14 +452,19 @@ class ReviewStore:
         *,
         limit: Optional[int] = None,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
+        """The reviewer's claimed items, oldest first; ``after`` is an ``OwnerSK``."""
+        rc, vals = _after_condition("OwnerSK", start_key, after)
         return self._query(
             keys.OWNER_INDEX,
             "OwnerPK",
             keys.owner_pk(reviewer_key),
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 

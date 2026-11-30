@@ -33,7 +33,9 @@ the service call it parameterises:
 The tokens are encoded, not signed: they bound what a caller can *ask for* to
 positions within the listing they are already entitled to read, which is what the
 query's own key condition enforces too. They do not stop a caller from moving
-their own cursor within that listing.
+their own cursor within that listing. A listing that filters its page after the
+read, so that a position can name an item the caller was not shown, seals its
+token with :mod:`idp_common.page_tokens` instead.
 
 :func:`validate_start_key` applies the same check to a key that has already been
 decoded by a module with its own token format.

@@ -217,6 +217,10 @@ def _all_pages(fetch, *, bound=50):
 
 @pytest.mark.unit
 class TestPagingPastItemsLeftOut:
+    """A listing that leaves items out still pages forward: every item in scope is
+    listed once, in order, and the paging ends. The sealed cursor carries a sort key
+    (one queue) or a merge frontier (all queues), never a document key."""
+
     def _seed_interleaved(self, service):
         # Long runs of items outside scope between the ones in scope, in both queues.
         expected = []
@@ -258,6 +262,55 @@ class TestPagingPastItemsLeftOut:
             )
         )
         assert len(listed) == 32 and len(set(listed)) == 32
+
+    def test_all_queues_page_in_priority_then_enqueue_order(self, service):
+        # "second" (priority 40) items are older than "first" (priority 60) ones,
+        # and still come after them.
+        _seed(service, "second-a0.pdf", "profile-a", queue="second")
+        _seed(service, "second-a1.pdf", "profile-a", queue="second")
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-b0.pdf", "profile-b")
+        _seed(service, "first-a1.pdf", "profile-a")
+        listed = _all_pages(
+            lambda c: service.list_queue_items(
+                SCOPED, None, claimable=True, limit=1, cursor=c
+            )
+        )
+        assert listed == [
+            "first-a0.pdf",
+            "first-a1.pdf",
+            "second-a0.pdf",
+            "second-a1.pdf",
+        ]
+
+    def test_an_all_queues_token_stays_small_with_many_long_queue_ids(
+        self, service, review_table
+    ):
+        def first_token(svc):
+            page = svc.list_queue_items(
+                SCOPED, None, claimable=True, limit=1, cursor=None
+            )
+            assert page.next_token
+            return page.next_token
+
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-a1.pdf", "profile-a")
+        small = first_token(service)
+
+        directory = service.directory
+        ids = [f"{n:03d}" + "q" * 61 for n in range(120)]
+        for queue_id in ids:
+            directory.queue_defs.put(
+                QueueDefinition(id=queue_id, eligible_annotators=[ANN], priority=50),
+                create=True,
+            )
+        directory.invalidate()
+        for queue_id in ids[:3]:
+            _seed(service, f"{queue_id}-a.pdf", "profile-a", queue=queue_id)
+        many = first_token(service)
+
+        assert len(many) <= 1024
+        assert len(many) == len(small)
 
 
 OTHER = _caller(admin=True)  # holds the claims that are not the caller's own
@@ -381,89 +434,177 @@ class TestQueueSummaryScope:
         assert result.my_claim_count == 1
 
 
-class TestACursorIsAPositionInTheQueueItNames:
-    """A cursor's key must be a key of the index being read, in that partition.
+def _token_body(token):
+    """The token's base64url body, decoded (bytes), for a marker search."""
+    import base64
 
-    The cursor is the caller's input, encoded but not signed. An attribute name the
-    index does not have used to reach DynamoDB and come back as a 500; it is now
-    ``BAD_CURSOR``, which the resolver answers with 400. These run against moto,
-    which checks a start key less strictly than DynamoDB does, so the refusal is
-    asserted to happen before the query rather than inferred from its result.
-    """
+    body = token.split(".", 2)[2] if token.count(".") >= 2 else token
+    return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
 
-    def _query_spy(self, service, monkeypatch):
-        calls = []
-        real = service.store.client.query
 
-        def spy(*args, **kwargs):
-            calls.append(args)
-            return real(*args, **kwargs)
+def _markers(service, doc_key):
+    """What a token must never reveal about an item it did not return."""
+    from idp_common.review_queues import keys
 
-        monkeypatch.setattr(service.store.client, "query", spy)
-        return calls
+    record = service.store.get_item(doc_key)
+    return [
+        doc_key,
+        "DOC#",
+        keys.h16(doc_key),
+        keys.queue_sk(record.enqueued_at_ms, doc_key),
+        str(record.enqueued_at_ms),
+    ]
 
-    @pytest.mark.parametrize(
-        "key",
-        [
-            {"PK": "doc#a1.pdf", "SK": "ITEM", "Bogus": "x", "QueueSK": "1"},
-            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#first"},
-            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#second", "QueueSK": "1"},
-            {"PK": "doc#a1.pdf", "SK": "ITEM", "OpenPK": "Q#first", "QueueSK": 1},
-        ],
+
+def _assert_reveals_nothing(token, markers):
+    raw = _token_body(token)
+    for marker in markers:
+        assert marker not in token
+        assert marker.encode() not in raw
+
+
+def _opened(token, operation, caller, listing=None):
+    from idp_common import page_tokens
+
+    return page_tokens.unseal(
+        token, operation=operation, principal=caller.reviewer_key, listing=listing
     )
-    def test_a_single_queue_cursor_naming_another_key_is_refused(
-        self, service, monkeypatch, key
-    ):
-        from idp_common.review_queues import keys
-        from idp_common.review_queues.exceptions import ReviewValidationError
 
-        _seed(service, "a1.pdf", "profile-a")
-        calls = self._query_spy(service, monkeypatch)
 
-        with pytest.raises(ReviewValidationError) as refused:
-            service.list_queue_items(
-                UNSCOPED,
-                QueueRef(queue="first"),
-                claimable=True,
-                limit=10,
-                cursor=keys.encode_single_cursor(key),
-            )
+OTHER_REVIEWER = CallerContext(
+    reviewer_key="bob@example.com",
+    email="bob@example.com",
+    groups=frozenset({"Annotator"}),
+    is_admin=False,
+    allowed_versions=["profile-a"],
+)
 
-        assert refused.value.code == "BAD_CURSOR"
-        assert calls == []
 
-    def test_a_multi_queue_cursor_naming_another_key_is_refused(
-        self, service, monkeypatch
-    ):
-        from idp_common.review_queues import keys
-        from idp_common.review_queues.exceptions import ReviewValidationError
+@pytest.mark.unit
+class TestPageTokensRevealNothing:
+    """A page token names nothing the caller was not returned, and is refused on
+    any other listing or for any other caller."""
 
-        _seed(service, "a1.pdf", "profile-a")
-        cursor = keys.encode_multi_cursor(
-            {"Q#first": {"PK": "doc#a1.pdf", "SK": "ITEM", "Nope": "x"}}
+    def test_one_queue_token_names_no_item_left_out(self, service):
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-out.pdf", "profile-b")  # read last, left out
+        _seed(service, "first-a1.pdf", "profile-a")
+        page = service.list_queue_items(
+            SCOPED, QueueRef(queue="first"), claimable=True, limit=2, cursor=None
         )
+        assert _keys(page) == ["first-a0.pdf"]
+        _assert_reveals_nothing(page.next_token, _markers(service, "first-out.pdf"))
+        opened = _opened(
+            page.next_token,
+            "listReviewQueueItems",
+            SCOPED,
+            {"queue": "first", "claimable": True},
+        )
+        assert "first-out.pdf" not in str(opened) and "DOC#" not in str(opened)
 
-        with pytest.raises(ReviewValidationError) as refused:
-            service.list_queue_items(
-                UNSCOPED, None, claimable=True, limit=10, cursor=cursor
-            )
+    def test_all_queues_token_names_no_item_left_out(self, service):
+        _seed(service, "first-a0.pdf", "profile-a")
+        _seed(service, "first-out.pdf", "profile-b")
+        _seed(service, "second-out.pdf", "profile-b", queue="second")
+        _seed(service, "second-a0.pdf", "profile-a", queue="second")
+        page = service.list_queue_items(
+            SCOPED, None, claimable=True, limit=1, cursor=None
+        )
+        assert _keys(page) == ["first-a0.pdf"]
+        for left_out in ("first-out.pdf", "second-out.pdf"):
+            _assert_reveals_nothing(page.next_token, _markers(service, left_out))
+        opened = _opened(
+            page.next_token,
+            "listReviewQueueItems",
+            SCOPED,
+            {"queue": None, "claimable": True},
+        )
+        assert set(opened) == {"f"}
+        assert "out.pdf" not in str(opened) and "DOC#" not in str(opened)
 
-        assert refused.value.code == "BAD_CURSOR"
+    def test_my_queues_returns_no_token(self, service):
+        for n in range(30):
+            _seed(service, f"first-a{n:02}.pdf", "profile-a")
+        result = service.get_my_queues(SCOPED, item_limit=2)
+        assert len(result.items.items) == 2
+        assert result.items.next_token is None
 
-    def test_the_cursor_a_page_returns_is_accepted(self, service):
-        """Non-vacuity: the issued cursor passes the same check."""
+    def test_my_work_token_names_no_document_key(self, service):
+        _seed(service, "mine-a.pdf", "profile-a", owner=SCOPED)
+        _seed(service, "mine-b.pdf", "profile-b", owner=SCOPED)
+        _seed(service, "mine-c.pdf", "profile-a", owner=SCOPED)
+        page = service.list_my_work(SCOPED, limit=2, cursor=None)
+        assert page.next_token
+        for doc_key in ("mine-a.pdf", "mine-b.pdf"):
+            assert doc_key not in page.next_token
+            assert doc_key.encode() not in _token_body(page.next_token)
+        opened = _opened(page.next_token, "listMyReviewWork", SCOPED)
+        assert set(opened) == {"a"} and "DOC#" not in str(opened)
+        rest = service.list_my_work(SCOPED, limit=2, cursor=page.next_token)
+        assert _keys(rest) == ["mine-c.pdf"]
+
+    def test_a_one_queue_token_is_refused_on_the_all_queues_listing(self, service):
+        from idp_common.review_queues.exceptions import ReviewValidationError
+
         for n in range(3):
-            _seed(service, f"a{n}.pdf", "profile-a")
+            _seed(service, f"first-a{n}.pdf", "profile-a")
+        token = service.list_queue_items(
+            SCOPED, QueueRef(queue="first"), claimable=True, limit=1, cursor=None
+        ).next_token
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queue_items(
+                SCOPED, None, claimable=True, limit=1, cursor=token
+            )
+        assert refused.value.code == "BAD_CURSOR"
 
-        first = service.list_queue_items(
-            UNSCOPED, QueueRef(queue="first"), claimable=True, limit=1, cursor=None
-        )
-        second = service.list_queue_items(
-            UNSCOPED,
-            QueueRef(queue="first"),
-            claimable=True,
-            limit=1,
-            cursor=first.next_token,
-        )
+    def test_a_token_is_refused_for_another_reviewer(self, service):
+        from idp_common.review_queues.exceptions import ReviewValidationError
 
-        assert _keys(first) == ["a0.pdf"] and _keys(second) == ["a1.pdf"]
+        for n in range(3):
+            _seed(service, f"first-a{n}.pdf", "profile-a")
+        token = service.list_queue_items(
+            SCOPED, None, claimable=True, limit=1, cursor=None
+        ).next_token
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queue_items(
+                OTHER_REVIEWER, None, claimable=True, limit=1, cursor=token
+            )
+        assert refused.value.code == "BAD_CURSOR"
+
+    def test_a_claimable_token_is_refused_on_the_full_listing(self, service):
+        from idp_common.review_queues.exceptions import ReviewValidationError
+
+        for n in range(3):
+            _seed(service, f"first-a{n}.pdf", "profile-a")
+        ref = QueueRef(queue="first")
+        token = service.list_queue_items(
+            SCOPED, ref, claimable=True, limit=1, cursor=None
+        ).next_token
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queue_items(
+                SCOPED, ref, claimable=False, limit=1, cursor=token
+            )
+        assert refused.value.code == "BAD_CURSOR"
+
+
+@pytest.mark.unit
+class TestResumeAfterSortKey:
+    def test_query_queue_resumes_strictly_after_a_sort_key(self, service):
+        from idp_common.review_queues import keys
+
+        for n in range(4):
+            _seed(service, f"first-a{n}.pdf", "profile-a")
+        second = service.store.get_item("first-a1.pdf")
+        after = keys.queue_sk(second.enqueued_at_ms, "first-a1.pdf")
+        items, _ = service.store.query_queue(
+            QueueRef(queue="first"), open_only=True, limit=10, after=after
+        )
+        assert [i.doc_key for i in items] == ["first-a2.pdf", "first-a3.pdf"]
+        with pytest.raises(ValueError):
+            service.store.query_queue(
+                QueueRef(queue="first"),
+                open_only=True,
+                limit=10,
+                after=after,
+                start_key={"PK": "x"},
+            )

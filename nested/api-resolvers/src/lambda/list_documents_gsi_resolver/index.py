@@ -36,13 +36,16 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-# Vendored verbatim from idp_common/config_scope.py: this function has no
-# idp_common layer (it is on the hottest UI query and is kept dependency-free).
-# test_config_scope_vendored.py fails if the copies drift.
+# page_tokens and config_scope are vendored verbatim from idp_common/page_tokens.py
+# and idp_common/config_scope.py: this function has no idp_common layer (it is on
+# the hottest UI query and is kept dependency-free). page_tokens seals this
+# listing's nextToken. test_page_tokens_vendored.py and
+# test_config_scope_vendored.py fail if the copies drift.
 # The sys.path insert makes the sibling import work both in Lambda (where the
 # handler directory is already on the path) and when another suite loads this
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import page_tokens  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -69,6 +72,12 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 dynamodb = boto3.resource("dynamodb")
+
+#: The operation a listDocuments page token is bound to.
+_PAGING_OPERATION = "listDocuments"
+#: The principal a direct invoke (no verified claims) pages as.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+_TOKEN_KEYS = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
 
 # User scope cache (TTL-based, per Lambda container)
 _user_scope_cache = {}
@@ -412,9 +421,16 @@ def list_documents(event):
         query_kwargs["FilterExpression"] = list_filter
         logger.info("Applied reviewer filter for the caller")
 
-    # Handle pagination token
+    # The page token is sealed and bound to the caller and to the view and date
+    # range (not to the index: V2 and TypeDateIndex keys are interchangeable while
+    # the fallback is in use). A token that cannot be opened is a bad argument,
+    # never a silent restart.
+    principal = _token_principal(event)
+    listing = {"view": item_type, "start": start_dt, "end": end_dt}
     if next_token:
-        query_kwargs["ExclusiveStartKey"] = _start_key_from_token(next_token, item_type)
+        query_kwargs["ExclusiveStartKey"] = _open_next_token(
+            next_token, principal=principal, listing=listing, item_type=item_type
+        )
 
     logger.info(f"Querying {LIST_INDEX}: limit={limit}, start={start_dt}, end={end_dt}")
 
@@ -449,10 +465,66 @@ def list_documents(event):
 
     result = {
         "Documents": documents,
-        "nextToken": json.dumps(last_key, cls=DecimalEncoder) if last_key else None,
+        "nextToken": (
+            _seal_next_token(last_key, principal=principal, listing=listing)
+            if last_key
+            else None
+        ),
     }
 
     return result
+
+
+def _token_principal(event):
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _bad_token():
+    return ValueError("BAD_CURSOR: nextToken is not valid")
+
+
+def _open_next_token(token, *, principal, listing, item_type):
+    """The ExclusiveStartKey sealed in ``token``, or ``BAD_CURSOR``.
+
+    The key must be exactly a tracking-table document key plus the index key of
+    this view, so a token cannot steer the query anywhere else.
+    """
+    try:
+        position = page_tokens.unseal(
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
+        raise _bad_token() from None
+    key = position.get("k")
+    if (
+        not isinstance(key, dict)
+        or set(key) != _TOKEN_KEYS
+        or not all(isinstance(v, str) for v in key.values())
+        or not key["PK"].startswith("doc#")
+        or key["ItemType"] != item_type
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
+        )
+        raise _bad_token()
+    return key
+
+
+def _seal_next_token(last_key, *, principal, listing):
+    """A sealed token for the query's LastEvaluatedKey (from the caller's own read)."""
+    return page_tokens.seal(
+        {"k": _plain(last_key)},
+        operation=_PAGING_OPERATION,
+        principal=principal,
+        listing=listing,
+    )
+
+
+def _plain(value):
+    """``value`` with DynamoDB's Decimals as JSON numbers, so it can be sealed."""
+    return json.loads(json.dumps(value, cls=DecimalEncoder))
 
 
 def _list_index_unavailable(error):
@@ -464,41 +536,6 @@ def _list_index_unavailable(error):
     return LIST_INDEX.lower() in message and any(
         phrase in message for phrase in _LIST_INDEX_UNAVAILABLE_PHRASES
     )
-
-
-#: The attributes of a LastEvaluatedKey from either list index: the table's key and
-#: the index's. Both indexes have the same key, which is what makes a token from
-#: one valid on the other.
-_LIST_INDEX_KEY_ATTRIBUTES = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
-#: The longest token decoded, as in idp_common.api_arguments.
-_MAX_PAGE_TOKEN_LENGTH = 8192
-
-
-def _start_key_from_token(token, item_type):
-    """The ``ExclusiveStartKey`` a ``nextToken`` from this operation names.
-
-    The token is the caller's input. One that does not parse, or is not a key of
-    the list index in the view being listed, is refused with ``ValueError`` (400 at
-    the dispatcher) before the query: DynamoDB refuses a malformed key with a
-    ValidationException, which reached the caller as a 500, and a token that did
-    not parse used to be ignored, silently restarting the listing. The same rule as
-    ``idp_common.api_arguments.validate_start_key``, which this function cannot
-    import: it runs without the ``idp_common`` layer.
-    """
-    if not isinstance(token, str) or len(token) > _MAX_PAGE_TOKEN_LENGTH:
-        raise ValueError("nextToken is not valid for this listing")
-    try:
-        key = json.loads(token)
-    except (ValueError, RecursionError):
-        key = None
-    if (
-        not isinstance(key, dict)
-        or set(key) != _LIST_INDEX_KEY_ATTRIBUTES
-        or not all(isinstance(v, str) for v in key.values())
-        or key["ItemType"] != item_type
-    ):
-        raise ValueError("nextToken is not valid for this listing")
-    return key
 
 
 def _query_list_index(table, query_kwargs):

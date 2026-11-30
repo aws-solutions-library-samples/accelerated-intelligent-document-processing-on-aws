@@ -65,6 +65,35 @@ def _event(*, days=None, hours=None, start=_START, **extra_args):
     }
 
 
+@pytest.fixture(autouse=True)
+def page_token_key(monkeypatch):
+    """A moto KMS key that seals this listing's page tokens (DynamoDB stays mocked)."""
+    import boto3
+    from moto import mock_aws
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto dummy
+    with mock_aws():
+        arn = boto3.client("kms").create_key()["KeyMetadata"]["Arn"]
+        monkeypatch.setenv(index.page_tokens.KEY_ARN_ENV, arn)
+        index.page_tokens.clear_client_cache()
+        yield arn
+    index.page_tokens.clear_client_cache()
+
+
+def _opened(event, token):
+    """The (shard index, offset) sealed in ``token`` for ``event``'s caller and range."""
+    args = event["arguments"]
+    return index._open_next_token(
+        token,
+        principal=index._token_principal(event),
+        listing={"start": args["startDateTime"], "end": args["endDateTime"]},
+        shard_count=10_000,
+    )
+
+
 @pytest.fixture
 def instrumented(monkeypatch):
     """Count shard reads and serve nothing, so every shard in range is walked."""
@@ -265,9 +294,10 @@ class TestTheWorkBudgetStopsAnInvocationThatIsStillInsideTheCap:
     ):
         monkeypatch.setattr(index, "MAX_SHARD_QUERIES_PER_REQUEST", 7)
 
-        result = index.handler(_event(days=200), None)
+        event = _event(days=200)
+        result = index.handler(event, None)
 
-        assert index._deserialize_next_token(result["nextToken"]) == (7, 0)
+        assert _opened(event, result["nextToken"]) == (7, 0)
 
     def test_an_in_budget_range_carries_no_token(self, instrumented):
         result = index.handler(_event(days=1), _Context(60_000))
@@ -292,13 +322,48 @@ class TestPaginationDoesNotDropTheRestOfTheRange:
         )
         monkeypatch.setattr(index, "dynamodb", MagicMock())
 
-        result = index.handler(_event(days=2, limit=5), None)
+        event = _event(days=2, limit=5)
+        result = index.handler(event, None)
 
         assert len(result["Documents"]) == 5
         assert result["nextToken"], (
             "the page filled exactly and the remaining shards became unreachable"
         )
-        assert index._deserialize_next_token(result["nextToken"]) == (1, 0)
+        assert _opened(event, result["nextToken"]) == (1, 0)
+
+    def test_an_old_format_token_is_refused_not_restarted(self, instrumented):
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.handler(_event(days=2, nextToken='{"si": 3, "io": 0}'), None)
+        assert instrumented == [], "a refused token must not restart the walk"
+
+    def test_the_token_reveals_no_offset(self, monkeypatch):
+        """The offset counts entries the caller's scope left out; sealed, it is
+        not readable, and a token for another caller is refused."""
+        import base64
+
+        entries = [{"PK": "p", "SK": "s", "ObjectKey": f"{i}.pdf"} for i in range(9)]
+        monkeypatch.setattr(
+            index, "_query_shard", lambda *a, **k: entries if a[2] == 0 else []
+        )
+        monkeypatch.setattr(
+            index,
+            "_batch_get_documents",
+            lambda t, keys: {k: {"ObjectKey": k} for k in keys},
+        )
+        monkeypatch.setattr(index, "dynamodb", MagicMock())
+        event = _event(days=1, limit=7)
+        token = index.handler(event, None)["nextToken"]
+
+        assert _opened(event, token) == (0, 7)
+        body = token.split(".", 2)[2]
+        raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+        for marker in ('"io"', '"si"'):
+            assert marker not in token
+            assert marker.encode() not in raw
+        other = _event(days=1, limit=7, nextToken=token)
+        other["identity"]["claims"]["email"] = "b@e.com"
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.handler(other, None)
 
 
 @pytest.mark.unit
@@ -336,38 +401,3 @@ class TestTheLimitArgumentIsClamped:
         result = index.handler(_event(hours=1, limit=-1), None)
 
         assert [d["ObjectKey"] for d in result["Documents"]] == ["a.pdf"]
-
-
-@pytest.mark.unit
-class TestThePageToken:
-    """A token holds two non-negative positions, as this operation issues it."""
-
-    def test_the_issued_token_resumes_the_walk(self, instrumented, monkeypatch):
-        monkeypatch.setattr(index, "MAX_SHARD_QUERIES_PER_REQUEST", 5)
-        first = index.handler(_event(days=2), None)
-        assert first["nextToken"]
-
-        index.handler(_event(days=2, nextToken=first["nextToken"]), None)
-
-        assert len(instrumented) == 10
-        assert instrumented[5] != instrumented[0], "resumed, not restarted"
-
-    @pytest.mark.parametrize(
-        "token",
-        [
-            "not json",
-            '{"si": "1", "io": 0}',
-            '{"si": -1, "io": 0}',
-            '{"si": true, "io": 0}',
-            '{"si": 0, "io": 0, "x": 1}',
-            "[0, 0]",
-            "[" * 200,
-            "[" * 5000,
-        ],
-    )
-    def test_a_token_it_did_not_issue_is_a_client_error(self, instrumented, token):
-        with pytest.raises(ValueError, match="nextToken is not valid") as excinfo:
-            index.handler(_event(days=1, nextToken=token), None)
-
-        assert type(excinfo.value) is ValueError
-        assert instrumented == []
