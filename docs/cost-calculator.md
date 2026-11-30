@@ -143,8 +143,9 @@ attempt's calls are not in it.
 
 **Pages an OCR retry recovers are counted.** When the OCR step is retried, for
 example after Textract or Bedrock throttling, the retry reuses the pages the failed
-attempt had finished instead of processing them again. Each page stores the usage it
-was billed for next to its OCR output, and the retry adds that usage back, so the
+attempt had finished instead of processing them again. This happens only for PDFs,
+the one input whose pages a retry skips. Each page of a PDF stores the usage it was
+billed for next to its OCR output, and the retry adds that usage back, so the
 document's OCR usage counts every page once however many attempts it took. See
 [the OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#pages-recovered-by-a-retry-are-still-metered).
 

@@ -1139,6 +1139,7 @@ class OcrService:
         if self.backend == "none":
             # No OCR processing - create empty results
             metering: Dict[str, Any] = {}
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
             empty_ocr_response = {"DocumentMetadata": {"Pages": 1}, "Blocks": []}
             raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
             s3.write_content(
@@ -1201,6 +1202,7 @@ class OcrService:
 
             extracted_text = bedrock.extract_text_from_response(response_with_metering)
             metering = response_with_metering.get("metering", {})
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
 
             # Persist structured OCR (Textract blocks with confidence + geometry)
             # if the LambdaHook returned it; otherwise store raw text + placeholder.
@@ -1274,6 +1276,7 @@ class OcrService:
                     "pages": textract_result["DocumentMetadata"]["Pages"]
                 }
             }
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
 
             raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
             s3.write_content(
@@ -1305,16 +1308,6 @@ class OcrService:
             page_data_text = parsed_result.get("text", "")
             page_data_provider = "textract"
 
-        # Record this page's usage beside its OCR output, so that a retried
-        # attempt which recovers the page from S3 instead of processing it again
-        # can still meter it (see _read_recovered_page_metering).
-        s3.write_content(
-            metering,
-            output_bucket,
-            f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}",
-            content_type="application/json",
-        )
-
         # Persist consolidated OCR page data (text + confidence + geometry)
         page_data_uri = self._write_page_data(
             page_id,
@@ -1344,6 +1337,30 @@ class OcrService:
 
         return result, metering
 
+    def _record_page_metering(
+        self, output_bucket: str, prefix: str, page_id: Any, metering: Dict[str, Any]
+    ) -> None:
+        """Write a page's usage beside its OCR output, before the output itself.
+
+        A retried attempt that recovers the page from S3 instead of processing it
+        again reads this back (``_read_recovered_page_metering``). It is written
+        before the artifacts that make the page recoverable, so a recoverable page
+        always has one. Best-effort: the page's OCR has succeeded and been billed,
+        so failing to record its usage must not fail the page.
+        """
+        key = f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}"
+        try:
+            s3.write_content(
+                metering, output_bucket, key, content_type="application/json"
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not record OCR usage for page {page_id} at "
+                f"s3://{output_bucket}/{key} ({type(e).__name__}: {e}); if a retry "
+                "recovers this page, its OCR usage will not be metered",
+                exc_info=True,
+            )
+
     def _read_recovered_page_metering(
         self, output_bucket: str, prefix: str, page_ids: List[str]
     ) -> Dict[str, Any]:
@@ -1366,9 +1383,19 @@ class OcrService:
                 response = self.s3_client.get_object(Bucket=output_bucket, Key=key)
                 recorded = json.loads(response["Body"].read().decode("utf-8"))
             except Exception as e:
+                error = getattr(e, "response", None)
+                code = (
+                    error.get("Error", {}).get("Code")
+                    if isinstance(error, dict)
+                    else None
+                )
+                if code in ("NoSuchKey", "404"):
+                    reason = "no usage record (page written before records existed)"
+                else:
+                    reason = f"usage record unreadable ({type(e).__name__}: {e})"
                 logger.warning(
-                    f"Retry-safe OCR: no usage record for recovered page {page_id} "
-                    f"(s3://{output_bucket}/{key}): {e}; its OCR usage is not metered"
+                    f"Retry-safe OCR: recovered page {page_id} has {reason} at "
+                    f"s3://{output_bucket}/{key}; its OCR usage is not metered"
                 )
                 return {}
             return recorded if isinstance(recorded, dict) else {}
@@ -1777,6 +1804,7 @@ class OcrService:
         raw_ocr_blocks, text_confidence_data, parsed_text, metering = self._run_bda_ocr(
             image_s3_uri, original_image_size=original_image_size
         )
+        self._record_page_metering(output_bucket, prefix, page_id, metering)
 
         raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
         s3.write_content(

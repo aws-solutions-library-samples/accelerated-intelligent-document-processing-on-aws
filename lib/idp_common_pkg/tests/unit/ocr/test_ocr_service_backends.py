@@ -1406,7 +1406,9 @@ class TestRunBdaOcr:
         assert raw_key == "doc/pages/4/rawText.json"
         assert confidence_key == "doc/pages/4/textConfidence.json"
         assert parsed_key == "doc/pages/4/result.json"
-        assert set(s3_writes.keys) == {raw_key, confidence_key, parsed_key}
+        usage_key = "doc/pages/4/metering.json"
+        assert set(s3_writes.keys) == {raw_key, confidence_key, parsed_key, usage_key}
+        assert s3_writes.content_for(usage_key) == metering
         assert s3_writes.content_for(parsed_key) == {"text": "x"}
         assert s3_writes.content_for(raw_key) == blocks
         assert text == "x"

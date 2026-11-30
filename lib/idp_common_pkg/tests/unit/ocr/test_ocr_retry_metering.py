@@ -143,6 +143,16 @@ class Backend:
             "metering": usage,
         }
 
+    def bda(self, image_s3_uri: str, original_image_size=None):
+        self._maybe_throttle()
+        usage = {"OCR/bda/documents-standard": {"pages": 1}}
+        self.billed.append(usage)
+        return {"Blocks": []}, {"text": ""}, "page text", usage
+
+    def none(self) -> None:
+        """The ``none`` backend calls nothing; the throttle stands in for S3."""
+        self._maybe_throttle()
+
     def total_billed(self) -> Dict[str, Any]:
         total: Dict[str, Any] = {}
         for usage in self.billed:
@@ -157,10 +167,20 @@ def make_service(backend: Backend, store: InMemoryS3) -> OcrService:
                 backend="bedrock", bedrock_config=dict(BEDROCK_CONFIG), max_workers=1
             )
         else:
-            service = OcrService(backend="textract", max_workers=1)
+            service = OcrService(backend=backend.kind, max_workers=1)
     service.s3_client = store
     if backend.kind == "textract":
         service.textract_client.detect_document_text.side_effect = backend.textract
+    if backend.kind == "bda":
+        service._run_bda_ocr = backend.bda  # type: ignore[method-assign]
+    if backend.kind == "none":
+        original = service._record_page_metering
+
+        def throttled_record(*args: Any) -> None:
+            backend.none()
+            original(*args)
+
+        service._record_page_metering = throttled_record  # type: ignore[method-assign]
     return service
 
 
@@ -182,7 +202,7 @@ def store():
         yield store
 
 
-@pytest.mark.parametrize("kind", ["textract", "bedrock"])
+@pytest.mark.parametrize("kind", ["textract", "bedrock", "bda"])
 def test_a_retry_meters_every_billed_page_once(store, kind):
     backend = Backend(kind)
     with patch.object(service_module.bedrock, "invoke_model", backend.bedrock):
@@ -226,3 +246,81 @@ def test_a_recovered_page_with_no_usage_record_is_kept_and_not_reprocessed(store
     assert retry.status != Status.FAILED, retry.errors
     assert len(backend.billed) == NUM_PAGES
     assert retry.metering == {"OCR/textract/detect_document_text": {"pages": 3}}
+
+
+def test_the_none_backend_records_an_empty_usage_and_meters_nothing(store):
+    backend = Backend("none")
+    make_service(backend, store).process_document(new_document())
+    assert store.objects[("out", "doc.pdf/pages/1/metering.json")] == {}
+    retry_doc = new_document()
+    retry_doc.pages = store.recovered_pages("out", "doc.pdf")
+    assert len(retry_doc.pages) == NUM_PAGES - 1
+
+    retry = make_service(backend, store).process_document(retry_doc)
+
+    assert retry.status != Status.FAILED, retry.errors
+    assert retry.metering == {}
+
+
+def test_a_failed_usage_record_write_does_not_fail_the_page(store):
+    """The page was OCR'd and billed; losing its record must not lose the page."""
+    backend = Backend("textract")
+    backend.throttle_next_call_number = -1
+    real_write = store.write_content
+
+    def write(content, bucket, key, content_type=None):
+        if key.endswith("/metering.json"):
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "PutObject")
+        real_write(content, bucket, key, content_type)
+
+    with patch.object(store, "write_content", side_effect=write):
+        result = make_service(backend, store).process_document(new_document())
+
+    assert result.status != Status.FAILED, result.errors
+    assert sorted(result.pages) == ["1", "2", "3", "4"]
+    assert result.metering == {"OCR/textract/detect_document_text": {"pages": 4}}
+
+
+def test_the_usage_record_is_written_before_the_page_becomes_recoverable(store):
+    """A process stopped after the text artifacts must not leave a recordless page."""
+    backend = Backend("textract")
+    backend.throttle_next_call_number = -1
+    order: List[str] = []
+    real_write = store.write_content
+
+    def write(content, bucket, key, content_type=None):
+        if key.startswith("doc.pdf/pages/1/"):
+            order.append(key.rsplit("/", 1)[1])
+        real_write(content, bucket, key, content_type)
+
+    with patch.object(store, "write_content", side_effect=write):
+        make_service(backend, store).process_document(new_document())
+
+    recoverable = {"rawText.json", "result.json", "textConfidence.json"}
+    assert recoverable <= set(order)
+    assert order.index("metering.json") < min(order.index(f) for f in recoverable)
+
+
+def test_an_unreadable_record_is_reported_differently_from_a_missing_one(store, caplog):
+    backend = Backend("textract")
+    make_service(backend, store).process_document(new_document())
+    del store.objects[("out", "doc.pdf/pages/1/metering.json")]
+    retry_doc = new_document()
+    retry_doc.pages = store.recovered_pages("out", "doc.pdf")
+    service = make_service(backend, store)
+    real_get = store.get_object
+
+    def get(Bucket, Key):
+        if Key == "doc.pdf/pages/2/metering.json":
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+        return real_get(Bucket=Bucket, Key=Key)
+
+    with patch.object(store, "get_object", side_effect=get):
+        service.process_document(retry_doc)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("page 1 has no usage record" in m for m in messages), messages
+    assert any(
+        "page 2 has usage record unreadable" in m and "AccessDenied" in m
+        for m in messages
+    ), messages

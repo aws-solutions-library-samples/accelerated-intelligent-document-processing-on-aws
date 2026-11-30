@@ -220,8 +220,11 @@ was lost with it, so each processed page also writes its own usage to
 `document.metering`: Textract pages under the key for its API and features,
 Bedrock OCR tokens, or the BDA page unit). When a page is skipped, its record is
 read back and merged into `document.metering`, so the retry reports every page
-once. A skipped page with no record, such as one written before the record
-existed, adds nothing and is logged; it is not processed again.
+once. The record is written before the page's text artifacts, so a page complete
+enough to be recovered has one. Writing it is best-effort: a failed write is logged
+and does not fail the page. A skipped page with no record, such as one written
+before the record existed, adds nothing and is logged (a missing record and an
+unreadable one are logged differently); it is not processed again.
 
 ### Legacy Pattern (Deprecated)
 
