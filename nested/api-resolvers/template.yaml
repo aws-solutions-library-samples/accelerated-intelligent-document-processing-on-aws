@@ -4621,8 +4621,9 @@ Resources:
           # assumed-role ARN, and a SignatureDoesNotMatch body also carries the
           # signing access key id, the session token and the canonical request.
           # None of that belongs in a response to an unauthenticated GET. Three
-          # parts make the replacement hold, and scripts/tests/test_web_ui_proxy_error_bodies.py asserts all
-          # three on every error response of every S3 integration in the repo:
+          # parts make the replacement hold, and test_web_ui_proxy_error_bodies.py
+          # (scripts/tests) asserts all three on every error response of every S3
+          # integration in the repository:
           #   * ContentHandling: CONVERT_TO_TEXT. The API declares
           #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
           #     with no ContentHandling API Gateway passes a binary payload through

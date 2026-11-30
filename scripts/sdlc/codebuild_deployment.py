@@ -10828,6 +10828,16 @@ def cleanup_stale_idp_kms_keys():
     return []
 
 
+#: The body WebUIProxyMethod's 4xx integration response returns, from the
+#: ResponseTemplates in nested/api-resolvers/template.yaml.
+WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
+
+#: Accept headers the missing-asset probe sends: curl's default, a browser's
+#: image request, a type no response template is keyed under, and none at all
+#: (an empty value makes curl omit the header).
+WEB_UI_PROXY_PROBE_ACCEPTS = ("*/*", "image/webp,*/*;q=0.8", "text/css", "")
+
+
 def validate_apigw_global_hosting(stack_name):
     """Assert the deployed stack serves the Web UI on a GLOBAL (REGIONAL) REST API.
 
@@ -10972,9 +10982,10 @@ def validate_apigw_global_hosting(stack_name):
     # S3's error document. The offline test (test_web_ui_proxy_error_bodies.py)
     # asserts the template's shape; only a deployed API shows which response
     # template the service actually selects, and the request's Accept header may
-    # take part in that choice, so the request is made with two different ones.
+    # take part in that choice, so the request is made with several, including
+    # one matching no template key and one with no Accept header.
     missing_asset = f"{web_url.rstrip('/')}/assets/idp-probe-missing-asset.js"
-    for accept in ("*/*", "image/webp,*/*;q=0.8"):
+    for accept in WEB_UI_PROXY_PROBE_ACCEPTS:
         probe = run_command(
             f"curl -s -H 'Accept: {accept}' -w '\\n%{{http_code}}' {missing_asset}",
             check=False,
@@ -10996,11 +11007,6 @@ def validate_apigw_global_hosting(stack_name):
     print(f"   CSP: {csp}")
     print("   Missing asset: HTTP 404 with the fixed body")
     return {"success": True, "web_url": web_url, "csp": csp}
-
-
-#: The body WebUIProxyMethod's 4xx integration response returns, from the
-#: ResponseTemplates in nested/api-resolvers/template.yaml.
-WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
 
 
 def _stack_outputs(stack_name):
