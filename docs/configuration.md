@@ -1930,8 +1930,8 @@ the same page gives the model no way to prefer the printed value, short of the
 page image.
 
 `ocr.mark_handwriting: true` adds the missing signal. On each line, every run of
-words Textract typed as handwriting is followed by `(HANDWRITING)`, and a short note after the
-page text explains the marker and tells the model not to copy it into a value.
+words Textract typed as handwriting is followed by `(HANDWRITING)`, and a short
+note after the page text explains the marker and tells the model not to copy it into a value.
 Abridged, with the blank lines between page-text lines left out:
 
 ```text
@@ -1974,15 +1974,16 @@ never sends page images to a model.
   When layout analysis splits one handwritten line across two table cells, only
   the cell holding the end of the run carries the marker.
 - **Every step that reads page text sees it,** including classification,
-  summarization, Chat with Document and the Markdown text on the Document Details page. This is
-  deliberate: one marked copy of the text, rather than a second extraction-only
+  summarization, Chat with Document and the Markdown text on the Document
+  Details page. This is deliberate: one marked copy of the text, rather than a second extraction-only
   copy. Evaluation compares extracted values, not page text, so baselines are
   unaffected unless a model copies the marker into a value; the note on the
   page asks it not to.
 - **Page content regexes ignore the markers.** A
   `x-aws-idp-document-page-content-regex` is matched against the page text with
-  the `(HANDWRITING)` markers and the handwriting legend removed, in all three places
-  that read it: [page-level classification](classification.md#page-content-regex-page-granularity),
+  the `(HANDWRITING)` markers and the handwriting legend removed, in all three
+  places that read it:
+  [page-level classification](classification.md#page-content-regex-page-granularity),
   a [policy class](rule-validation.md#policy-classes) in rule validation, and a
   page type under `x-aws-idp-page-types` in
   [missing-page handling](missing-page-handling.md).

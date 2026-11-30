@@ -589,8 +589,9 @@ LINE-level `TextType` and so does not usually appear on Textract pages. With any
 other backend the setting has no effect, and a warning is logged when the service
 starts.
 
-`classification/page_order.py` removes the marker and skips the legend when it
-reads printed page numbers, so a hand-numbered page is still ordered. For prompt
+`classification/page_order.py` removes the marker and skips the appended OCR
+notes (the handwriting legend and the signature-detection summary) when it reads
+printed page numbers, so a hand-numbered page is still ordered. For prompt
 guidance and limits, see [Marking handwriting in the page text](../../../../docs/configuration.md#marking-handwriting-in-the-page-text).
 
 ## Lambda Integration Example
