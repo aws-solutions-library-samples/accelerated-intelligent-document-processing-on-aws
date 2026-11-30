@@ -488,7 +488,8 @@ publishes beside its templates; the previous release's is the one its
 (`scripts/sdlc/terraform_upgrade_test.py`) deploys `FROM_MODULE_URL` with `idp-cli
 deploy --terraform`, seeds it the way tier J seeds upstream (two sample documents
 processed, an Admin and a scoped Author with random passwords and `@example.com`
-emails, one configuration edit through the API, a baseline and a test set), snapshots
+emails, one configuration edit through the API in a profile of the test's own,
+`tfup-edited`, a baseline and a test set), snapshots
 every bucket and table once the deployment has stopped writing, then runs `idp-cli
 deploy --terraform` again against `TO_MODULE_URL` — with neither `--parameters` nor
 `--admin-email`, so the remembered parameters are exercised, and **never** with
@@ -500,9 +501,14 @@ continues from `WORK_DIR`).
 **Pass:** exit 0 and `result.json` status `PASS`, which means the upgrade applied, every
 bucket, table, user pool and key still has the physical identity it had before (matched
 by name, so a resource a `moved` block relocated passes and a replaced one does not),
-the snapshot compare found no lost or changed object or item beyond the configuration
-rows every deploy rewrites and the attributes the index backfill adds, both users signed
-in with their old passwords and kept their scope, the configuration edit survived, the
+the snapshot compare found no lost or changed object or item beyond the rewrites an
+upgrade makes by design (each a named rule in the driver's `UPGRADE_REWRITES` and
+`upgrade_item_change`: the per-run custom-resource records, the label template, the
+configuration library and sample copies, the web UI entry page, and the configuration
+rows every deploy rewrites, `default` among them, which an upgrade re-saves from the
+preset as a new revision) and the attributes the index backfill adds, both users signed
+in with their old passwords and kept their scope, the configuration edit in `tfup-edited`
+survived, the
 label stack's description names `VERSION`, and a document uploaded after the upgrade
 reached `COMPLETED` on the deployment's own state machine. Record the per-phase table
 from `summary.txt`, the upgrade plan's add / change / destroy counts, and any finding.

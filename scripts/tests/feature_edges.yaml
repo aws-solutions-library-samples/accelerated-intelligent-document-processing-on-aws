@@ -354,7 +354,9 @@ edges:
     summary: >-
       Skip All Reviews by profile offers the profiles the caller may choose from by
       calling the configuration API's getConfigVersions. Reviewers can open the
-      dialog, so that operation's groups decide whether a Reviewer gets a list.
+      dialog, but that operation admits Admin, Author and Viewer only, so today a
+      Reviewer's list is refused and reads "No configuration profiles in your scope"
+      (GitHub issue #2314).
     contract:
       - kind: api-permission
         detail: getConfigVersions, called from the bulk skip dialog that Reviewers open
