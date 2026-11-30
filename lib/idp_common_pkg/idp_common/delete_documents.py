@@ -24,6 +24,7 @@ from botocore.retries.standard import (
 )
 
 from idp_common.document_attributes import sidecar_key_for
+from idp_common.document_versions import is_own_output, nested_document_keys
 
 logger = logging.getLogger(__name__)
 
@@ -940,6 +941,29 @@ def delete_single_document(
         logger.info(f"[DRY RUN] Would delete document: {object_key}")
         return result
 
+    # Documents stored beneath this one (``foo/bar.pdf`` under ``foo``) keep their
+    # outputs under ``foo/`` as well, so the output purge below must skip them. They
+    # are listed from the input bucket BEFORE anything is deleted: without the
+    # answer the output purge cannot run, and deleting the upload and the records
+    # anyway would leave the outputs with nothing left to retry the delete from.
+    try:
+        nested = _call_with_retry(
+            f"nested document listing for {object_key}",
+            nested_document_keys,
+            s3_client=s3_client,
+            input_bucket=input_bucket,
+            input_key=object_key,
+        )
+    except Exception as e:
+        error_msg = (
+            "Error listing the documents stored beneath this key, so nothing was "
+            f"deleted: {str(e)}"
+        )
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+        result["success"] = False
+        return result
+
     # Delete from input bucket. The input bucket is versioning-enabled too, so a
     # versionless ``delete_object`` only adds a delete marker and the uploaded bytes
     # stay as a noncurrent version until the lifecycle rule expires them
@@ -1006,13 +1030,17 @@ def delete_single_document(
     # object versions. A versionless delete_object would only add delete markers
     # and leak those pinned bytes forever, so on a full document delete we purge
     # ALL versions (and any delete markers) under the prefix to reclaim storage.
+    # Objects of the documents listed in ``nested`` above are skipped.
     output_tally = _PurgeTally()
     try:
         _purge_object_versions(
             s3_client,
             output_bucket,
             object_key,
-            lambda key: _is_document_output(key, object_key),
+            lambda key: (
+                _is_document_output(key, object_key)
+                and is_own_output(key, object_key, nested)
+            ),
             f"output version purge for {object_key}",
             output_tally,
         )
