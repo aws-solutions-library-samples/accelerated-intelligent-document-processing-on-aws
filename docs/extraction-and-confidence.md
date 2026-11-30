@@ -700,10 +700,23 @@ images. This holds in Simple mode and in Advanced mode, including every shard of
 sharded section, and an Advanced agent for such a class is not given the
 `view_image` tool's page pool either. It is a way to keep long, dense sections
 (disclosures, terms and conditions) small while form pages keep the images their
-checkboxes, signatures and handwriting need. The separate confidence pass
-(`extraction.confidence.mode: separate`) attaches page images regardless of the
-extraction prompt and sizes them from `extraction.confidence.image`, so set that
-too when the goal is a smaller request.
+checkboxes, signatures and handwriting need.
+
+The confidence pass (`extraction.confidence.mode: separate`) is a request of its own,
+and the extraction prompt does not decide what it carries. It attaches page images
+whenever `extraction.confidence.task_prompt` contains `{DOCUMENT_IMAGE}`, which the
+shipped prompt does. The images' size depends on the mode: in Simple mode the
+standalone Assessment step sizes them from `extraction.confidence.image`, and in
+Advanced mode the in-shard pass reuses the extraction images, sized by
+`extraction.image`.
+
+Under `extraction.confidence.mode: integrated`, the instruction that asks the model
+to report confidence is part of `extraction.task_prompt_extraction_with_confidence`,
+and a class task prompt replaces that prompt in full. A class prompt used with
+integrated confidence must therefore carry its own confidence instructions (the
+`<confidence-assessment>` block of the shipped prompt), or that class gets no
+confidence. Advanced extraction logs a warning naming the class when the class prompt
+has none.
 
 ### Model and prompt configuration
 

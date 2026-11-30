@@ -725,6 +725,43 @@ class TestClassTaskPromptOnAgenticPaths:
         assert self._single_pass_pool(svc, CLASS_PROMPT_WITH_IMAGE)
 
 
+class TestClassPromptUnderIntegratedConfidence:
+    """Under ``confidence.mode: integrated`` a class prompt replaces the
+    confidence-bearing prompt, so one with no confidence instruction asks the
+    agent for none. That is logged as a warning naming the class (#2301 review),
+    and only then: a class prompt that carries the instruction, or a class under
+    ``separate`` mode, is silent.
+    """
+
+    WARNING = "carries no confidence-reporting instruction"
+
+    @staticmethod
+    def _svc(prompt: str, mode: str = "integrated") -> ExtractionService:
+        svc = _with_class_prompt(_table_doc_service(lazy_images=False), prompt)
+        svc.config.extraction.confidence.mode = mode
+        return svc
+
+    def test_warns_when_the_class_prompt_has_no_confidence_instruction(self, caplog):
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(CLASS_PROMPT_TEXT_ONLY))
+        hits = [r for r in caplog.records if self.WARNING in r.getMessage()]
+        assert hits and "'Doc'" in hits[0].getMessage()
+
+    def test_silent_when_the_class_prompt_asks_for_confidence(self, caplog):
+        prompt = (
+            CLASS_PROMPT_TEXT_ONLY
+            + "\n<confidence-assessment>...</confidence-assessment>"
+        )
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(prompt))
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+    def test_silent_under_separate_confidence(self, caplog):
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(CLASS_PROMPT_TEXT_ONLY, mode="separate"))
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+
 class TestAnalyzeSchemaMinItems:
     """minItems can arrive as a string after a config round-trip; the schema
     analysis must coerce it instead of raising TypeError on `min_items > 50`."""

@@ -242,6 +242,17 @@ def _escalation_failure_reason(exc: BaseException) -> str:
     return f"{_ESCALATION_FAILED_PREFIX}{type(exc).__name__}: {text[:160]}"
 
 
+#: Wording whose presence in a class's own extraction task prompt shows it asks
+#: the agent to report confidence under ``confidence.mode: integrated``: the
+#: shipped prompt's block tag, and the two tool names that block tells the agent
+#: to call. Used only to decide whether to warn (``_agentic_task_prompt``).
+_INTEGRATED_CONFIDENCE_MARKERS = (
+    "<confidence-assessment>",
+    "provide_field_assessment",
+    "extraction_with_confidence",
+)
+
+
 class ExtractionService:
     """Service for extracting fields from documents using LLMs."""
 
@@ -9132,13 +9143,39 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         No ``integrated_ok=``: the Simple + integrated downgrade never applies on
         the agentic branch (``cfg.agentic.enabled`` short-circuits
         ``_simple_integrated_list_downgrade``).
+
+        Under ``confidence.mode: integrated`` the instruction to report confidence
+        lives in the configured ``task_prompt_extraction_with_confidence``, and a
+        class prompt replaces that prompt wholesale, as it does in Simple mode
+        (where a user-controlled prompt is never half-applied). A class prompt
+        that carries no confidence-reporting instruction therefore yields no
+        inline confidence for that class, so that case is logged as a warning
+        naming the class rather than left to the per-shard "did not call
+        provide_field_assessment" line.
         """
         from idp_common.extraction.prompt_assembly import (
             select_extraction_task_prompt,
         )
 
+        class_prompt = (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if (
+            class_prompt
+            and self._integrated_assessment_enabled()
+            and not any(m in class_prompt for m in _INTEGRATED_CONFIDENCE_MARKERS)
+        ):
+            logger.warning(
+                "Class '%s' sets its own extraction task prompt under "
+                "confidence.mode: integrated, and that prompt carries no "
+                "confidence-reporting instruction (none of %s), so the agent is "
+                "not asked to report confidence for this class. Add the "
+                "<confidence-assessment> block from "
+                "extraction.task_prompt_extraction_with_confidence to the class "
+                "prompt, or use confidence.mode: separate.",
+                self._class_label,
+                ", ".join(_INTEGRATED_CONFIDENCE_MARKERS),
+            )
         return (
-            (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+            class_prompt
             or select_extraction_task_prompt(self.config.extraction)
             or self.config.extraction.task_prompt
             or ""
