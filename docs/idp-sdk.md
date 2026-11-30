@@ -998,8 +998,11 @@ result = client.evaluation.create_baseline(
 
 Promote a processed document's output to the evaluation baseline — the
 programmatic equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies the document's output into the evaluation baseline bucket and sets its
-`EvaluationStatus` to `BASELINE_AVAILABLE`. Runs synchronously.
+Copies the document's own output (not that of a document stored beneath its key)
+into the evaluation baseline bucket and sets the existing tracking record's
+`EvaluationStatus` to `BASELINE_AVAILABLE`; it never creates a record. Runs
+synchronously. Unlike the web UI action, it does not refuse a document that is
+still processing or one belonging to a Test Studio run.
 
 Unlike `create_baseline()` (which writes a baseline you construct yourself from
 a `baseline_data` dict), this captures an already-processed document's own

@@ -51,7 +51,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from functools import lru_cache
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from boto3.dynamodb.types import TypeDeserializer
@@ -206,7 +206,27 @@ def _s3(pages: list | None = None, input_pages=None) -> MagicMock:
 
     paginator.paginate.side_effect = paginate
     s3.get_paginator.return_value = paginator
+    # The delete first lists ``<key>/`` in the Input bucket for documents stored
+    # beneath the key (``list_objects_v2``). That listing answers "none" here, apart
+    # from the version listings the fixtures above describe.
+    nested_listing = MagicMock()
+    nested_listing.paginate.return_value = [{}]
+    s3.get_paginator.side_effect = lambda name: (
+        nested_listing if name == "list_objects_v2" else DEFAULT
+    )
     return s3
+
+
+def _fail_version_listings(s3):
+    """Refuse every version listing, leaving the nested-document listing working."""
+    listing = s3.get_paginator.side_effect
+
+    def get_paginator(name):
+        if name == "list_object_versions":
+            raise RuntimeError("no access")
+        return listing(name)
+
+    s3.get_paginator.side_effect = get_paginator
 
 
 @pytest.mark.unit
@@ -1409,7 +1429,7 @@ class TestDeleteSingleDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
         result = delete_single_document(KEY, table, s3, "in", "out")
         assert result["success"] is False
         assert result["deleted"]["document_record"] is True, (
@@ -2370,7 +2390,7 @@ class TestAListEntryFaultIsNotReportedAsADeletedDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
 
         result = delete_single_document(KEY, table, s3, "in", "out")
 
