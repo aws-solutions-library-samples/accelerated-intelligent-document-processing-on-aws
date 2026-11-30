@@ -301,7 +301,10 @@ class TestSetLabels:
             if require_existing:
                 raise
             # The label being replaced is evidence, not a precondition: write anyway.
-            logger.warning(f"Could not read the label being replaced at {key}: {e}")
+            logger.warning(
+                f"Could not read the label being replaced at {key}, so its edit "
+                f"trail starts again from this write: {e}"
+            )
             previous = None
         if require_existing and previous is None:
             raise ReviewItemNotFound(
