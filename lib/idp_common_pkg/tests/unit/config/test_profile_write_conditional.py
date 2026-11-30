@@ -196,13 +196,19 @@ class TestConditionalProfileWrites:
         assert head["IsActive"] is True
         assert self._notes(manager) == "second"
 
-    def test_a_revision_a_prefix_mapping_pins_is_not_deleted(self, monkeypatch):
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_a_revision_a_prefix_mapping_pins_is_not_deleted(
+        self, monkeypatch, enabled
+    ):
+        """A disabled mapping too: enabling it again would route to nothing."""
         manager = self._manager(monkeypatch)
         pinned = manager.resolve_published_revision(PROFILE)
         manager.save_configuration(
             CONFIG_TYPE_CONFIG, IDPConfig(notes="second"), version=PROFILE
         )
-        PrefixMappingStore(manager.table).put("acme/", PROFILE, config_revision=pinned)
+        PrefixMappingStore(manager.table).put(
+            "acme/", PROFILE, config_revision=pinned, enabled=enabled
+        )
 
         with pytest.raises(ValueError, match="acme/"):
             manager.delete_revision(PROFILE, pinned)

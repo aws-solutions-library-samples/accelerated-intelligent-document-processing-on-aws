@@ -180,8 +180,9 @@ From the panel you can:
 - **Delete a revision** (Admin only) — permanently removes that revision's stored
   configuration. The current revision cannot be deleted, and neither can a revision
   a [prefix mapping](#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
-  pins: repoint or delete the mapping first, so documents arriving under its prefix
-  are never routed to a configuration that no longer exists.
+  pins, whether the mapping is enabled or disabled: repoint or delete the mapping
+  first, so documents arriving under its prefix are never routed to a configuration
+  that no longer exists, including after the mapping is enabled again.
 
 ### What a revision records
 
