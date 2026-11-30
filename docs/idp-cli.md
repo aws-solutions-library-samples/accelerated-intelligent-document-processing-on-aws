@@ -1753,9 +1753,12 @@ idp-cli download-results \
 
 Promote a processed document's output to the evaluation baseline — the
 scriptable equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies every output object for the document into the evaluation baseline bucket
-and sets the document's `EvaluationStatus` to `BASELINE_AVAILABLE`. Runs
-synchronously (returns once the copy is complete).
+Copies the document's own output objects into the evaluation baseline bucket,
+leaving out the outputs of any document stored beneath its key, and sets the
+existing tracking record's `EvaluationStatus` to `BASELINE_AVAILABLE` (it never
+creates a record). Runs synchronously (returns once the copy is complete). Unlike
+the web UI action, it does not refuse a document that is still processing or one
+belonging to a Test Studio run, so check those yourself.
 
 Use this to capture a manually validated result as the "ground truth" that
 future re-runs of the same document are evaluated against.
@@ -1850,6 +1853,12 @@ longer the current object, but versions the purge could not delete (all of them,
 listing itself is refused) stay in the bucket, and the document is reported as failed with
 the input bucket named. Use `--dry-run` first: nothing a delete
 removes can be recovered.
+
+Before deleting anything, each document's delete also lists `<key>/` in the input bucket
+(`s3:ListBucket`), to find documents stored beneath the key, whose outputs share its
+output prefix and are left alone. If that listing is refused, nothing of the document is
+deleted and it is reported as failed, so the delete can be run again once the permission
+is in place.
 
 **Exit codes:** `No documents found for batch …` with exit 0 means the selector matched
 nothing, and that is all it means. A failure while finding the documents — a throttled or
