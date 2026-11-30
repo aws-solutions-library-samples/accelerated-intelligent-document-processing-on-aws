@@ -187,6 +187,12 @@ operations:
     scope_filtered: true
     enforced_in: nested/api-resolvers/src/lambda/list_documents_gsi_resolver/index.py
     args: {}
+    note: >-
+      Filtered by config-version scope after the query, so the query's resume
+      point can be a document the scope left out: the nextToken is sealed
+      (idp_common.page_tokens, vendored) and bound to the verified caller, the view
+      and the date range, and a token that cannot be opened is refused as
+      BAD_CURSOR rather than restarting the list.
   getDocumentCount:
     groups: ANY_GROUP
     kind: read
@@ -1291,7 +1297,8 @@ operations:
       A bulk Skip All Reviews job's progress and per-document results (object
       keys), which only the roles that can start one need. A Reviewer reads only
       jobs they requested (RequesterKey from verified claims); another user's job
-      reads as not found.
+      reads as not found. The results nextToken is sealed and bound to the caller,
+      the job and the outcome filter.
   listBulkReviewJobs:
     groups: [Admin, Reviewer]
     kind: read
@@ -1300,7 +1307,8 @@ operations:
     args: { limit: 1 }
     note: >-
       Home > Jobs. A Reviewer lists only the jobs they requested (their own index
-      partition, keyed by the verified caller); an Admin lists every job.
+      partition, keyed by the verified caller); an Admin lists every job. The
+      nextToken is sealed and bound to the caller.
   cancelBulkReviewJob:
     groups: [Admin, Reviewer]
     kind: mutation
@@ -1598,7 +1606,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { itemLimit: 1 }
     note: >-
-      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions. It returns no page token for the items.
   listReviewQueueItems:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1607,7 +1615,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions. The nextToken is sealed (idp_common.page_tokens) and bound to the caller, the queue (or all queues) and claimable; its position is a sort key or a merge frontier, never a document key, so it names no item the scope left out.
   listMyReviewWork:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1616,7 +1624,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now.
+      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now. The nextToken is sealed and bound to the caller, and carries an OwnerSK rather than a document key.
   getReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1888,7 +1896,12 @@ operations:
       creator attribute for one to be written against. What that list holds is
       platform state — job and test-set names, base and custom model ids and ARNs,
       status, hyperparameters, training metrics, deployment endpoint — and no
-      document content or document location. Creating and deleting jobs is
+      document content or document location. The list is a filtered Scan of the
+      tracking table, so its resume point can be any row's key, a document's among
+      them: the nextToken is sealed (idp_common.page_tokens, KMS, bound to the
+      verified caller, one hour) so it names no row, and a start key the caller made
+      up, or a token issued to anyone else, is refused as BAD_CURSOR
+      (test_scan_bounded.py). Creating and deleting jobs is
       [Admin, Author]. The whole of this reason is a property of ONE dict literal,
       _format_job_for_graphql, and the row it reads from does carry a dataset
       location: `trainingDataUri` and `validationDataUri` are written onto it by the

@@ -4,11 +4,31 @@
 """Unit tests for Quick Start Agent tool logic (the *_impl functions)."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import jsonschema
 import pytest
 
 pytestmark = pytest.mark.unit
+
+GENERATION_JOB_SCHEMA = (
+    Path(__file__).resolve().parents[5]
+    / "feature-platform"
+    / "idp-data-generator"
+    / "contracts"
+    / "generation-job.schema.json"
+)
+
+
+def _assert_is_generation_job(message):
+    """The message is one the generator's processor reads, and holds nothing else."""
+    assert GENERATION_JOB_SCHEMA.is_file(), (
+        f"the generator's job contract is not at {GENERATION_JOB_SCHEMA}; if the "
+        "extension moved, point this at its contracts/generation-job.schema.json"
+    )
+    schema = json.loads(GENERATION_JOB_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(message)
 
 
 SCHEMA = {
@@ -144,7 +164,8 @@ class TestRequestGenerationGuards:
         assert sent["url"] == "https://sqs/q"
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 4
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        assert sent["body"]["preauthoredSchema"] == SCHEMA
+        _assert_is_generation_job(sent["body"])
 
     @pytest.mark.parametrize(
         ("version", "listed"),
@@ -173,6 +194,30 @@ class TestRequestGenerationGuards:
             )
         assert out["enqueued"] is False
         assert out["refused"] is True
+        enqueue.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "schema_text,key,expected",
+        [
+            ("[1, 2]", "error", "schema_text must be a JSON object"),
+            (
+                json.dumps({**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/X"}}}),
+                "reason",
+                "$ref target not found",
+            ),
+        ],
+    )
+    def test_refuses_a_schema_it_cannot_generate_from(self, schema_text, key, expected):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        enqueue = Mock()
+        with (
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.request_document_generation_impl(schema_text, "v1"))
+        assert expected in out[key]
+        assert out.get("enqueued") is not True
         enqueue.assert_not_called()
 
     def test_queue_url_from_arn(self):
@@ -229,11 +274,31 @@ class TestGenerateFromExistingConfig:
         assert out["enqueued"] is True
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 2
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        _assert_is_generation_job(sent["body"])
         assert sent["body"]["fromExistingConfig"] is True
         assert sent["body"]["configVersion"] == "v1"
         assert sent["body"]["className"] == "Paystub"
         assert "preauthoredSchema" not in sent["body"]
+
+    def test_generate_from_existing_refuses_a_class_it_cannot_convert(self):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        broken = {**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/Missing"}}}
+        mgr = Mock()
+        mgr.get_raw_configuration.return_value = {"classes": [broken]}
+        enqueue = Mock()
+        with (
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.generate_from_existing_config_impl("v1", "Paystub"))
+        assert out["enqueued"] is False
+        assert "$ref target not found" in out["reason"]
+        enqueue.assert_not_called()
 
     def test_generate_from_existing_missing_class(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
