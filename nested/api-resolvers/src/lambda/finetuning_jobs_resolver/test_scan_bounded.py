@@ -392,3 +392,43 @@ class TestThePageCapIsDerivedAndTheTokenIsFaithful:
             "reserve, and must not outlive the dispatcher's 20s window by enough to "
             "buy orphaned work"
         )
+
+
+def test_an_unknown_field_is_a_wiring_error_logged_as_an_error(caplog):
+    """A field this resolver does not serve is a template or dispatcher fault: an
+    ERROR with its stack, not a refused argument at WARNING."""
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ValueError, match="Unknown field"):
+            index.lambda_handler({"info": {"fieldName": "noSuchField"}}, None)
+    errors = [r for r in caplog.records if "Unknown field" in r.getMessage()]
+    assert [r.levelno for r in errors] == [logging.ERROR]
+    assert errors[0].stack_info
+    assert not [r for r in caplog.records if r.getMessage().startswith("Rejecting")]
+
+
+def test_a_bad_argument_is_still_a_warning_without_a_stack(endless, caplog):
+    import json
+    import logging
+
+    endless()
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            index.lambda_handler(
+                {
+                    "info": {"fieldName": "listFinetuningJobs"},
+                    "arguments": {
+                        "nextToken": json.dumps({"PK": "doc#x", "SK": "none"})
+                    },
+                    "identity": {"claims": {"sub": "sub-1"}},
+                },
+                None,
+            )
+    rejected = [
+        r
+        for r in caplog.records
+        if r.getMessage().startswith("Rejecting listFinetuningJobs")
+    ]
+    assert len(rejected) == 1 and rejected[0].levelno == logging.WARNING
+    assert not rejected[0].exc_info

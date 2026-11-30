@@ -74,6 +74,11 @@ def review_identity_from_claims(
     the refusal log lines (``review-queue``, ``bulk review``).
     """
     claims = claims or {}
+    # Two deliberately different forms of the caller's identity, two lines apart.
+    # `reviewer_key` is case-folded: it names the reviewer's rows (owner, Inbox,
+    # job list) and binds their page tokens, compared case-insensitively. The
+    # scope lookup below must use the address AS ISSUED instead: EmailIndex
+    # matches the stored address exactly (rule SCOPE7). Do not unify them.
     try:
         reviewer_key = recipient_key_from_claims(claims)
     except Exception:

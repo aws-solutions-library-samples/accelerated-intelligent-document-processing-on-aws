@@ -43,6 +43,18 @@ FINETUNING_JOBS_GSI_PK = "finetuning#jobs"
 
 #: The operation a listFinetuningJobs page token is bound to.
 _PAGING_OPERATION = "listFinetuningJobs"
+#: The fields this resolver serves.
+_FIELDS = frozenset(
+    {
+        "listFinetuningJobs",
+        "getFinetuningJob",
+        "validateTestSetForFinetuning",
+        "createFinetuningJob",
+        "deleteFinetuningJob",
+        "updateFinetuningJobStatus",
+        "listAvailableModels",
+    }
+)
 #: The principal a direct invoke (no verified claims) pages as.
 _DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
@@ -132,6 +144,13 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
                 f"Unauthorized: {field_name} requires Admin or Author group"
             )
 
+    # Checked before the try below, so a field this function does not serve — a
+    # template or dispatcher wiring fault, not a caller's bad argument — is logged
+    # as an error with its stack, not as a refused argument.
+    if field_name not in _FIELDS:
+        logger.error("Unknown field: %s", field_name, stack_info=True)
+        raise ValueError(f"Unknown field: {field_name}")
+
     try:
         if field_name == "listFinetuningJobs":
             claims = (event.get("identity") or {}).get("claims") or {}
@@ -153,13 +172,12 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
                 arguments.get("status"),
                 arguments.get("errorMessage"),
             )
-        elif field_name == "listAvailableModels":
+        else:  # listAvailableModels, the last of _FIELDS
             return list_available_models()
-        else:
-            raise ValueError(f"Unknown field: {field_name}")
     except ValueError as e:
-        # A bad argument (a refused page token among them): a 400, logged without
-        # a stack trace and without the argument's value.
+        # A bad argument: a 400, logged at WARNING without a stack trace. A refused
+        # page token's message carries no token value; other messages may name the
+        # argument they refuse.
         logger.warning("Rejecting %s: %s", field_name, e)
         raise
     except Exception as e:
