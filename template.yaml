@@ -9838,7 +9838,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
           # Needed to fully delete an original superseded by a redacted copy
-          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook).
+          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook), and
+          # listed by the run snapshot to find documents stored beneath a key.
           INPUT_BUCKET: !Ref InputBucket
           REPORTING_BUCKET:
             !If [

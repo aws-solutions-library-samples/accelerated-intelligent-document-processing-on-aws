@@ -212,6 +212,21 @@ class TestCopyToBaseline:
         assert _row(tracking, DOC)["EvaluationStatus"] == "BASELINE_AVAILABLE"
         assert _row(tracking, DOC)["ObjectStatus"] == "COMPLETED"
 
+    def test_async_copy_without_an_input_bucket_copies_nothing(self, env, monkeypatch):
+        _, tracking, s3 = env
+        _put_document(tracking, DOC, ObjectStatus="COMPLETED")
+        s3.put_object(Bucket="out-bucket", Key=f"{DOC}/summary/x.txt", Body=b"{}")
+        mod, _ = _copy_module(monkeypatch)
+        monkeypatch.delenv("INPUT_BUCKET")
+
+        result = mod.handler(
+            {"async_operation": "copy_files", "object_key": DOC}, _context()
+        )
+
+        assert result["success"] is False
+        assert _keys(s3, "baseline") == set()
+        assert _row(tracking, DOC)["EvaluationStatus"] == "BASELINE_ERROR"
+
     def test_async_status_write_does_not_create_a_row(self, env, monkeypatch):
         _, tracking, _ = env
         mod, _ = _copy_module(monkeypatch)

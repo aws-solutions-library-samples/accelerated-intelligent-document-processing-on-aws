@@ -346,6 +346,12 @@ def delete_document_version(object_key: str, run_id: str) -> bool:
                 "document instead."
             )
 
+    # Without the input bucket the delete cannot tell this document's pinned
+    # versions from those of a document stored beneath its key, and a version
+    # delete is permanent, so refuse rather than fall back to the wider scope.
+    if not input_bucket:
+        raise RuntimeError("INPUT_BUCKET environment variable is not set")
+
     # Reclaim storage first (pinned object versions + manifest), then the record.
     delete_run_artifacts(
         s3_client, output_bucket, object_key, run_id, input_bucket=input_bucket

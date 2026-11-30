@@ -401,7 +401,9 @@ def _run_async_copy(event):
             object_key,
             os.environ["OUTPUT_BUCKET"],
             os.environ["EVALUATION_BASELINE_BUCKET"],
-            os.environ.get("INPUT_BUCKET") or None,
+            # Required: without it the copy cannot tell this document's outputs
+            # from a nested document's. A KeyError records BASELINE_ERROR below.
+            os.environ["INPUT_BUCKET"],
         )
         evaluation_status = (
             "BASELINE_AVAILABLE" if result["success"] else "BASELINE_ERROR"
