@@ -48,6 +48,13 @@ def _review_service():
 
 # Statuses that can be aborted (have active workflows or are waiting to start)
 ABORTABLE_STATUSES = {
+    # Held at the malware-scanning ingest gate, waiting for its GuardDuty verdict.
+    # Like QUEUED there is no execution to stop and, unlike QUEUED, no message on
+    # the queue yet: the verdict is what would send one. Writing ABORTED is the
+    # whole abort, and the queue sender's verdict path treats an ABORTED row with
+    # no recorded verdict as a deliberate outcome -- a clean verdict does not
+    # admit it, and a refusing one is still applied (see handle_scan_result).
+    Status.MALWARE_SCANNING,
     Status.QUEUED,
     Status.RUNNING,
     Status.PREPROCESSING,
@@ -245,7 +252,14 @@ def abort_document(object_key):
     # if that is refused too the document is reported as not aborted rather
     # than chased. A re-read that is running is stopped and written like any
     # running document, unconditionally, as before.
-    for attempt in (1, 2):
+    #
+    # A document held at the malware gate (MALWARE_SCANNING) is handled the same
+    # way, with one more step available: its verdict can admit it to QUEUED and
+    # the processor can then start it, both after the read above. So it gets one
+    # extra attempt -- held, then queued, then running -- and each write is made
+    # only if the status it was read in still holds.
+    attempts = 3 if document and document.status == Status.MALWARE_SCANNING else 2
+    for attempt in range(1, attempts + 1):
         if not document:
             return {"success": False, "error": "Document not found"}
 
@@ -256,34 +270,61 @@ def abort_document(object_key):
                 "error": f"Cannot abort document with status {document.status.value}"
             }
 
-        read_as_queued = document.status == Status.QUEUED
+        # Held or queued: nothing has started, so there is no execution to stop
+        # and the ABORTED write must land only if nothing has started since.
+        read_as_waiting = document.status in (Status.MALWARE_SCANNING, Status.QUEUED)
+        read_status = document.status
 
-        # For documents with active workflows (not QUEUED), stop the Step Functions execution
-        if not read_as_queued and document.workflow_execution_arn:
+        # For documents with active workflows, stop the Step Functions execution
+        if not read_as_waiting and document.workflow_execution_arn:
             _stop_execution(object_key, document.workflow_execution_arn)
 
-        # Update document status to ABORTED
-        document.status = Status.ABORTED
-        document.completion_time = datetime.now(timezone.utc).isoformat()
-
+        # Write ABORTED onto the upload that was read, and nothing else. A
+        # write-back of the document read above would also write back its
+        # MalwareScanVersionId, and a same-key re-upload between the read and
+        # the write would then be stamped ABORTED with the old upload's version
+        # -- after which the old upload's verdict matches the row. So every
+        # abort, running ones included, is a targeted write conditional on the
+        # version read (and, for a waiting document, on the status read).
+        read_version = document.malware_scan_version_id
         try:
-            document_service.update_document(
-                document,
-                expected_status=Status.QUEUED if read_as_queued else None,
+            document_service.mark_aborted(
+                object_key,
+                malware_scan_version_id=read_version,
+                expected_status=read_status if read_as_waiting else None,
+                completion_time=datetime.now(timezone.utc).isoformat(),
             )
-            logger.info(f"Document {object_key} status updated to ABORTED")
+            logger.info(
+                f"Document {object_key} status updated to ABORTED "
+                f"(was {read_status.value})"
+            )
             break
         except DynamoDBError as e:
-            if e.error_code == CONDITIONAL_CHECK_FAILED and attempt == 1:
-                logger.info(
-                    f"Document {object_key} is no longer QUEUED; re-reading it "
-                    "to stop the execution it was started as"
-                )
+            if e.error_code == CONDITIONAL_CHECK_FAILED:
                 document = document_service.get_document(
                     object_key, consistent_read=True
                 )
-                continue
-            if e.error_code == CONDITIONAL_CHECK_FAILED:
+                if document is not None and (
+                    document.malware_scan_version_id != read_version
+                ):
+                    # Another upload of the key replaced the one being aborted.
+                    # It is not what the caller asked to abort; it goes through
+                    # the gate on its own.
+                    logger.warning(
+                        f"Document {object_key} was re-uploaded while being "
+                        "aborted; not aborting the new upload"
+                    )
+                    return {
+                        "success": False,
+                        "error": "Document was re-uploaded while being aborted; "
+                        "abort it again if the new upload should be stopped too",
+                    }
+                if attempt < attempts:
+                    logger.info(
+                        f"Document {object_key} is no longer {read_status.value}; "
+                        "re-reading it to abort it in its current state"
+                    )
+                    continue
                 logger.error(
                     f"Document {object_key} changed again while being aborted"
                 )
