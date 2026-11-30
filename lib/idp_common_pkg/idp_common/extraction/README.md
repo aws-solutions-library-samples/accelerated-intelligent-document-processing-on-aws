@@ -248,6 +248,18 @@ rule in `idp_common/document_image_placeholder.py`) for the whole template, befo
 the few-shot split, and `_build_extraction_content` lets it out instead of falling
 back to the default prompt as it does for other formatting errors.
 
+Which prompt is "the task prompt" is decided per class: a class's
+`x-aws-idp-extraction-task-prompt` replaces the configured one. Three places
+resolve it: `_build_extraction_content` (Simple and single-agent request content),
+`_prompt_overhead_tokens` (the shard token budget), and
+`ExtractionService._agentic_task_prompt`, which both sharded plans (in-process and
+Step Functions) build each shard's content from and which the single-agent branch
+reads to decide whether `view_image` gets a page pool. A class prompt without
+`{DOCUMENT_IMAGE}` therefore extracts that class from text only on every path (#2301).
+Under `confidence.mode: integrated` a class prompt replaces the confidence-bearing
+prompt too, so `_agentic_task_prompt` warns when the class prompt carries no
+confidence-reporting instruction.
+
 Example fields are read under either the `x-aws-idp-*` names or the legacy
 camelCase names (`x-aws-idp-class-prompt` / `x-aws-idp-attributes-prompt` / `x-aws-idp-image-path`). Unreadable
 example images log a warning and the example is sent as text-only rather than
