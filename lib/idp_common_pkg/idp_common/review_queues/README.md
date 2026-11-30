@@ -30,8 +30,9 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 |---|---|
 | `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`removed`, `skipped`). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
 | `models.py` | Pydantic records for the table (`ReviewItemRecord`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject`, `ReviewDecision`, `CallerContext` |
-| `keys.py` | Table key layout and the opaque list cursors |
+| `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
+| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers |
 | `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch, cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
@@ -555,7 +556,8 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `deleteReviewQueue`, which are `ReviewQueueService.list_queues`, `create_queue`,
   `update_queue` and `delete_queue`. Each checks that the caller is an Admin, so
   every caller of the service gets the same rule. `list_queues` returns one page
-  of definitions ordered by id and the next page's token, read past the cache. A
+  of definitions ordered by id and the next page's sealed token (the last id of the
+  page, bound to the caller), read past the cache. A
   routing rule names a queue by its id. Only Default can't be deleted (`PROTECTED_QUEUE`); an
   Escalation queue an earlier release seeded is an ordinary queue.
   `ReviewQueueService.delete_queue` refuses with `QUEUE_FINALIZING` while one of
@@ -652,6 +654,36 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   callers see the whole queue through the cheap counts. The claim cap
   (`max_claims_per_reviewer`) still counts all of the caller's claims, in scope or
   not.
+- **Page tokens are sealed.** Every `nextToken` these listings return
+  (`list_queue_items` for one queue or all queues, `list_my_work`, `list_queues`,
+  and the bulk job list and job results) is sealed by `idp_common.page_tokens`: KMS
+  encryption under the stack's key, bound to the caller (`reviewer_key`; a direct
+  invoke pages as `iam:direct-invoke`), the operation and the arguments that select
+  the listing (the queue, or all queues, and `claimable`), and valid for one hour.
+  A token for another caller, listing or operation, an altered or expired one, or
+  one issued before the upgrade is refused with `BAD_CURSOR`, never used to restart
+  the listing. The position inside is a sort key (`QueueSK`, `OwnerSK`, a job list
+  `SK`), never a document key, so even read last on a page an item the caller's
+  scope left out is named by nothing the caller receives. `get_my_queues` returns no
+  token for its items.
+- **The all-queues listing is a merge with one frontier.** Items are ordered by
+  `(-priority, enqueued ms, queue partition, h16(document key))`. The cursor holds
+  the frontier, the key of the last item settled, so it has one size whatever the
+  number of queues; each queue resumes just after it (or from its start, or is
+  skipped). Only items up to the smallest last-read key of a queue that stopped at
+  its read limit are settled, so every item is listed once and every page advances.
+  A queue whose priority changes during a paging session may skip or repeat its
+  items within that session; loading the list again from the start fixes it.
+- **The scope lookup receives the claim as issued.** `caller_scope.review_identity_from_claims`
+  passes the email and sub to `resolve_allowed_config_versions` exactly as
+  `caller_email_from_claims` and `caller_sub_from_claims` return them: `EmailIndex`
+  matches the stored address exactly, so a lowercased address would miss a
+  mixed-case row with no `SUB#` pointer, and a miss reads as unrestricted. The
+  lowercased address (`CallerContext.email`, `ReviewCaller.email`) is a separate
+  value, kept for what compares addresses case-insensitively or shows them: owner
+  fields, history, drafts, queue membership and display. A bulk job records both
+  (`RequesterEmail` lowercased, `RequesterIssuedEmail` as issued), and the worker's
+  per-step re-check uses `RequesterIssuedEmail`.
 - Admins also have `renewReviewLease`, which the web UI doesn't use.
 - **Test Studio** queues are the test sets. `testset_docs.TestSetDocStore` holds
   each document's summary and assignment (`assignTestSetDocuments`,
@@ -814,8 +846,11 @@ which `queue_processor` uses only to name the execution, so a retried step start
 second run. A dead-lettered job message, or a step that fails on its last receive,
 marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`.
 The requester's scope is snapshotted at submission and intersected with their current
-scope once per step; a by-profile job whose profile leaves the scope fails
-(`scope_revoked`).
+scope once per step, looked up with the address as issued (`RequesterIssuedEmail`) and
+the recorded sub; a by-profile job whose profile leaves the scope fails
+(`scope_revoked`). A non-Admin job recorded before `RequesterIssuedEmail` existed fails
+at its next step (`resubmit_required`), because its scope cannot be re-checked
+reliably; submitting it again records a job that can.
 
 `cancel_job` (the requester or an Admin; another user's job reads as not found) sets a
 `QUEUED` or `RUNNING` job to `CANCELLED` with a conditional write, records
