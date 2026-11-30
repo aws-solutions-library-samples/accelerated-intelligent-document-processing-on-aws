@@ -157,6 +157,16 @@ class TestUseAsBaselineOperation:
 class TestUseAsBaselineProcessor:
     """Test EvaluationProcessor.use_as_baseline copy + status logic."""
 
+    @pytest.fixture(autouse=True)
+    def _no_nested_documents(self, monkeypatch):
+        # The input-bucket listing for documents stored beneath the key is
+        # covered against moto in test_evaluation_processor_extended.py; here it
+        # answers "none" so the one mocked paginator describes the output bucket.
+        monkeypatch.setattr(
+            "idp_common.document_versions.nested_document_keys",
+            lambda *args, **kwargs: frozenset(),
+        )
+
     def _make_processor(self):
         """Build a processor without touching AWS (bypass __init__)."""
         from idp_sdk._core.evaluation_processor import EvaluationProcessor
@@ -165,6 +175,7 @@ class TestUseAsBaselineProcessor:
         proc.s3 = Mock()
         proc.dynamodb = Mock()
         proc.resources = {
+            "InputBucket": "input-bucket",
             "OutputBucket": "output-bucket",
             "EvaluationBaselineBucket": "baseline-bucket",
             "DocumentsTable": "tracking-table",
