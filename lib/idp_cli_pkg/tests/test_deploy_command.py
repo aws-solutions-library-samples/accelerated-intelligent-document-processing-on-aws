@@ -48,6 +48,7 @@ from moto import mock_aws
 
 from idp_cli import cli as cli_module
 from idp_cli.cli import TEMPLATE_URLS
+from idp_sdk.operations.publish import PublishOperation
 
 STACK = "idp-test"
 REGION = "us-west-2"
@@ -1802,7 +1803,15 @@ class TestPreBuiltVariantTemplates:
         bucket = f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
         return f"https://s3.{REGION}.amazonaws.com/{bucket}/idp-cli/idp-{variant}.yaml"
 
-    def _run(self, flag, variant, *, transform_succeeds=True):
+    def _run(
+        self,
+        flag,
+        variant,
+        *,
+        transform_succeeds=True,
+        bucket_exists=True,
+        inspect=None,
+    ):
         transformed_body = json.dumps({"Resources": {"T": {"Type": "AWS::SNS::Topic"}}})
 
         def _transform(*, source_template, output_path, **kwargs):
@@ -1818,12 +1827,21 @@ class TestPreBuiltVariantTemplates:
         patcher, _client_cls, client = _patched_client()
         client.publish.transform_template_govcloud.side_effect = _transform
         client.publish.transform_template_headless.side_effect = _transform
+        # The client is a mock, so the bucket step has to run the real code for a
+        # missing bucket to show up as a missing bucket.
+        client.publish.ensure_artifacts_bucket.side_effect = PublishOperation(
+            None
+        ).ensure_artifacts_bucket
         try:
-            with mock_aws():
-                boto3.client("s3", region_name=REGION).create_bucket(
-                    Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}",
-                    CreateBucketConfiguration={"LocationConstraint": REGION},
-                )
+            # moto enforces the TLS-only bucket policy against its own plain-HTTP
+            # calls, so the upload would be refused. The policy is covered by the
+            # SDK's tests of ensure_artifacts_bucket.
+            with mock_aws(), patch("idp_sdk._core.s3_security.apply_enforce_ssl_only"):
+                if bucket_exists:
+                    boto3.client("s3", region_name=REGION).create_bucket(
+                        Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}",
+                        CreateBucketConfiguration={"LocationConstraint": REGION},
+                    )
                 with patch("requests.get") as http_get:
                     http_get.return_value = SimpleNamespace(
                         content=b"Resources: {}\n",
@@ -1838,6 +1856,9 @@ class TestPreBuiltVariantTemplates:
                         REGION,
                         flag,
                     )
+                if inspect:
+                    # moto state is gone once the context exits.
+                    inspect()
             return result, client, http_get
         finally:
             patcher.stop()
@@ -1858,6 +1879,33 @@ class TestPreBuiltVariantTemplates:
         # TemporaryDirectory that is gone by the time the deploy runs.
         assert client.stack.deploy.call_args.kwargs["template_path"] is None
         assert self._expected_url(variant) in result.output
+
+    @pytest.mark.parametrize(
+        ("flag", "variant"),
+        [("--govcloud", "govcloud"), ("--headless", "headless")],
+    )
+    def test_the_artifacts_bucket_is_created_when_the_account_has_none(
+        self, flag, variant
+    ):
+        """An account that never published has no artifacts bucket.
+
+        The upload then failed with ``NoSuchBucket`` before CloudFormation was
+        reached, so the deploy has to create the bucket first.
+        """
+        bucket = f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
+
+        def inspect():
+            s3 = boto3.client("s3", region_name=REGION)
+            # The template went into the bucket the deploy then points at.
+            body = s3.get_object(Bucket=bucket, Key=f"idp-cli/idp-{variant}.yaml")
+            assert body["ContentType"] == "text/yaml"
+            assert s3.get_bucket_versioning(Bucket=bucket)["Status"] == "Enabled"
+
+        result, client, _http_get = self._run(
+            flag, variant, bucket_exists=False, inspect=inspect
+        )
+        assert result.exit_code == 0, result.output
+        client.publish.ensure_artifacts_bucket.assert_called_once_with(bucket, REGION)
 
     def test_the_govcloud_transform_lints_against_the_sdk_default_region(self):
         """The deploy region is commercial here, so the lint region is the default.

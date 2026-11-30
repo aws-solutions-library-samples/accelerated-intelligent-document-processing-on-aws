@@ -635,6 +635,58 @@ class PublishOperation:
                 error=str(e),
             )
 
+    def ensure_artifacts_bucket(self, bucket: str, region: str) -> bool:
+        """Create the artifacts bucket if it does not exist yet.
+
+        A new bucket gets versioning and the ``EnforceSSLOnly`` policy, the same
+        settings ``publish`` applies. A bucket that already exists is left as it
+        is, apart from the additive TLS-only statement, which is best effort.
+
+        Args:
+            bucket: Name of the bucket, for example
+                ``idp-accelerator-artifacts-<account>-<region>``.
+            region: Region the bucket belongs to.
+
+        Returns:
+            True if the bucket was created, False if it already existed.
+
+        Raises:
+            IDPStackError: If the bucket cannot be read, created or secured.
+        """
+        from botocore.exceptions import ClientError
+
+        from idp_sdk._core.s3_security import apply_enforce_ssl_only
+
+        s3 = boto3.client("s3", region_name=region)
+        try:
+            s3.head_bucket(Bucket=bucket)
+        except ClientError as e:
+            if e.response["Error"]["Code"] not in ("404", "NoSuchBucket"):
+                raise IDPStackError(
+                    f"Cannot access artifacts bucket {bucket}: {e}"
+                ) from e
+        else:
+            apply_enforce_ssl_only(s3, bucket, region, raise_on_error=False)
+            return False
+
+        try:
+            if region == "us-east-1":
+                s3.create_bucket(Bucket=bucket)
+            else:
+                s3.create_bucket(
+                    Bucket=bucket,
+                    CreateBucketConfiguration={"LocationConstraint": region},
+                )
+            s3.put_bucket_versioning(
+                Bucket=bucket, VersioningConfiguration={"Status": "Enabled"}
+            )
+            apply_enforce_ssl_only(s3, bucket, region)
+        except (ClientError, RuntimeError) as e:
+            raise IDPStackError(
+                f"Failed to create artifacts bucket {bucket}: {e}"
+            ) from e
+        return True
+
     def print_deployment_urls(
         self,
         template_url: str,

@@ -1750,6 +1750,24 @@ result = client.publish.transform_template_govcloud(
 )
 ```
 
+### publish.ensure_artifacts_bucket()
+
+Create the artifacts bucket if it does not exist. `idp-cli deploy --headless` and `--govcloud` without `--from-code` use it to hold the transformed template, and an account that has never published has no such bucket. A new bucket is versioned and carries the `EnforceSSLOnly` policy, as in `publish`. An existing bucket is left as it is, apart from the additive TLS-only statement, which is applied on a best-effort basis.
+
+**Parameters:**
+- `bucket` (str, required): Bucket name, for example `idp-accelerator-artifacts-<account>-<region>`
+- `region` (str, required): Region of the bucket
+
+**Returns:** `bool` - `True` if the bucket was created, `False` if it already existed
+
+**Raises:** `IDPStackError` if the bucket cannot be read, created or secured.
+
+```python
+created = client.publish.ensure_artifacts_bucket(
+    "idp-accelerator-artifacts-123456789012-eu-central-1", "eu-central-1"
+)
+```
+
 ### publish.print_deployment_urls()
 
 Print deployment URLs (S3 template URL + 1-click CloudFormation launch link) to stdout. If a headless template URL is provided, also prints the headless variant. Uses the correct console domain for the partition (`aws.amazon.com` vs `amazonaws-us-gov.com`).

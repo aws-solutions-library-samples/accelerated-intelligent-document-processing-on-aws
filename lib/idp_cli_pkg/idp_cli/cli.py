@@ -1342,6 +1342,8 @@ def deploy(
                 sts = _boto3.client("sts", region_name=region)
                 account_id = sts.get_caller_identity()["Account"]
                 bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
+                # The bucket does not exist on an account that has never published.
+                client_tmp.publish.ensure_artifacts_bucket(bucket_name, region)
                 s3 = _boto3.client("s3", region_name=region)
                 s3_key = "idp-cli/idp-govcloud.yaml"
                 s3.upload_file(
@@ -1405,6 +1407,8 @@ def deploy(
                 sts = _boto3.client("sts", region_name=region)
                 account_id = sts.get_caller_identity()["Account"]
                 bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
+                # The bucket does not exist on an account that has never published.
+                client_tmp.publish.ensure_artifacts_bucket(bucket_name, region)
                 s3 = _boto3.client("s3", region_name=region)
                 s3_key = "idp-cli/idp-headless.yaml"
                 s3.upload_file(
