@@ -17,8 +17,8 @@ budget:
      ``<objectKey>/summary/fulltext.txt``). An empty cached object counts as
      missing. A turn writes the cache only for a finished document whose every
      page's text it read, with a conditional put that cannot overwrite a copy
-     written in the meantime, and a turn with no page text answers that the
-     text is not available yet instead of querying the model.
+     written in the meantime, and a turn with no readable page text says so
+     instead of querying the model.
   5. Invokes Bedrock via the Converse Stream API and publishes incremental
      token deltas (``assistant_stream``) to the AppSync subscription with
      light throttling (~200 ms / 200-char batches) so the UI can render the
@@ -594,7 +594,13 @@ def _store_full_text(
         if code in _CONDITIONAL_WRITE_LOST:
             logger.info("Full-text cache was written concurrently; keeping that copy")
         else:
-            logger.warning("Could not write the full-text cache: %s", code or e)
+            logger.warning(
+                "Could not write the full-text cache: %s", code or e, exc_info=True
+            )
+    except Exception:  # noqa: BLE001 - caching is best effort once the text exists
+        # A client-side failure (parameter validation, a connection or read
+        # timeout) is a BotoCoreError, not a ClientError.
+        logger.warning("Could not write the full-text cache", exc_info=True)
 
 
 def _load_full_text(
@@ -1127,13 +1133,20 @@ def handler(event, _context):  # noqa: ANN001
         output_bucket = os.environ["OUTPUT_BUCKET"]
         content_str = _load_full_text(output_bucket, object_key, document, session_id)
         if not content_str.strip():
-            # No page text yet: the document is still being processed, or its
-            # output is being rebuilt. Answering would mean asking the model about
-            # an empty document.
-            message = (
-                "This document's text is not available yet. Try again when "
-                "processing has finished."
-            )
+            # No readable page text. While a run is in flight the text may simply
+            # not exist yet; on a finished document waiting will not help.
+            # Either way, answering would mean asking the model about an empty
+            # document.
+            if document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS:
+                message = (
+                    "No text could be read for this document, so there is "
+                    "nothing to answer from."
+                )
+            else:
+                message = (
+                    "This document's text is not available yet. Try again when "
+                    "processing has finished."
+                )
             _emit(
                 session_id=session_id,
                 method="assistant_error",

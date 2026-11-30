@@ -1236,6 +1236,37 @@ class TestProcessorFullTextCache:
         assert "not available yet" in publishes[-1]["content"]
 
     @pytest.mark.unit
+    def test_a_finished_document_with_no_readable_text_says_so(self, s3):
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/1/result.txt")
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1)]}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert self._cache(s3) is None
+        assert "No text could be read" in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    def test_a_cache_write_that_fails_client_side_does_not_fail_the_turn(self, s3):
+        from botocore.exceptions import EndpointConnectionError
+
+        def _connection_drops():
+            raise EndpointConnectionError(endpoint_url="https://s3.example")
+
+        result, bedrock, publishes = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_connection_drops,
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert publishes[-1]["method"] == "assistant_final"
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
     def test_a_turn_while_the_run_is_in_flight_answers_but_writes_no_cache(self, s3):
         result, bedrock, _ = self._turn(
             s3, {"ObjectStatus": "RUNNING", "Pages": [self._page(1), self._page(2)]}
