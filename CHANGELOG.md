@@ -34,7 +34,7 @@ SPDX-License-Identifier: MIT-0
 
 - **A document sent back from review, or reprocessed from Assessment, now gets real confidence scores.** A document rebuilt from the tracking record for **Send back for reprocessing** or **Reprocess › Start at Assessment** now finds each page's OCR confidence and raw OCR output again, so it is assessed with the same OCR confidence as its first run, including documents processed before this change. Before, every populated field came back at 100% confidence and the document completed without the review its first run had asked for. A section whose pages supplied no OCR confidence to a prompt that asks for it now carries an `assessment_ocr_confidence_unavailable` warning. See [Troubleshooting](docs/troubleshooting.md) (#2258).
 
-- **A page number printed in a multi-line footer is read on a page with a signature.** With `pageOrder: printed_page_numbers`, the signature-detection note the OCR step adds after a page's text (the `SIGNATURES` feature, on by default) took the place of the page's last lines, so a number printed among several footer lines was not read and the document kept its scan order. The note is now skipped when the number is read. See [Page Order](docs/classification.md#page-order). (#2243)
+- **A page number printed in a footer is read on a page with a signature.** With `pageOrder: printed_page_numbers`, the signature-detection note the OCR step adds after a page's text (the `SIGNATURES` feature, on by default) filled the whole footer zone, so no number printed in the footer was read and the document kept its scan order. The note is now skipped when the number is read. See [Page Order](docs/classification.md#page-order). (#2243)
 
 
 ## [0.6.16]
