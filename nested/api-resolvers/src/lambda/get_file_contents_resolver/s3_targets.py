@@ -323,8 +323,8 @@ def assert_relative_key(key: str, *, what: str = "key") -> None:
 
 
 # `type/subtype`, both RFC 9110 tokens, optionally followed by `;` parameters.
-_TOKEN = r"[A-Za-z0-9!#$&^_.+-]+"
-_MEDIA_TYPE = re.compile(rf"^({_TOKEN})/({_TOKEN})$")
+_MEDIA_TYPE_PART = r"[A-Za-z0-9!#$&^_.+-]+"
+_MEDIA_TYPE = re.compile(rf"^({_MEDIA_TYPE_PART})/({_MEDIA_TYPE_PART})$")
 
 
 def media_type(content_type: Optional[str]) -> Optional[str]:

@@ -1,14 +1,15 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Per-DOCUMENT authorization for Input- and Output-bucket object reads.
+"""Per-DOCUMENT authorization for Input-, Output- and Evaluation-Baseline-bucket
+object reads.
 
 ``s3_targets`` bounds *which bucket* a caller-supplied ``s3Uri`` may name and
 ``key_scope`` bounds *which key* within the two buckets that are partitioned by a
 per-user axis. Neither one answers anything about a document:
 ``key_scope.scope_subject`` returns a scope subject only for the Configuration and
 Test Set buckets, so ``key_scope.assert_key_in_scope`` is a **no-op on every
-Input- and Output-bucket key**. Moving a document read behind this resolver
+Input-, Output- and Evaluation-Baseline-bucket key**. Moving a document read behind this resolver
 therefore buys the field-level group floor and the bucket allow-list and nothing
 per-document — a caller holding any group could still name any other document's
 page image. This module is the missing half.

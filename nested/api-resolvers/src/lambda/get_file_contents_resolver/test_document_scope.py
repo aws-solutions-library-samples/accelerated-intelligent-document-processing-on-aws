@@ -1,10 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Per-document authorization on the Input and Output buckets.
+"""Per-document authorization on the Input, Output and Evaluation Baseline buckets.
 
 ``test_key_scope.py`` covers the two buckets partitioned by a **per-user** axis.
-This file covers the two document buckets, where the axis is the **document**:
+This file covers the three document buckets, where the axis is the **document**:
 ``Document.ConfigVersion`` on the tracking table against the caller's
 ``allowedConfigVersions`` on the UsersTable.
 

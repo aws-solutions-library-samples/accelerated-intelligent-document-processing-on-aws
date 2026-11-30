@@ -645,8 +645,10 @@ def _handle_upload_document(event):
         # Which CONFIGURATION this destination implies, and whether this caller may
         # put a document into it. Covers the `version` argument and the destination
         # prefix with one check -- see resolve_destination. Only for the Input
-        # bucket: the other four write targets (ground-truth baselines, page images,
-        # exports) are not documents and no mapping governs them.
+        # bucket, because only a NEW document chooses a configuration profile. The
+        # Output and Evaluation Baseline destinations hold objects of an existing
+        # document, and are bounded instead by the owner check below
+        # (`_assert_document_artifact_target`).
         #
         # ⚠️ The gate below is an equality against an environment variable, so an
         # UNSET `INPUT_BUCKET` makes it false and would SKIP the scope check rather

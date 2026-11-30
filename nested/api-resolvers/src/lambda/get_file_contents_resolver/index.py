@@ -71,7 +71,8 @@ ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
 CONFIGURATION_BUCKET = (os.environ.get("CONFIGURATION_BUCKET") or "").strip()
 TEST_SET_BUCKET = (os.environ.get("TEST_SET_BUCKET") or "").strip()
 
-# The two DOCUMENT buckets, by name, read the same way. `key_scope` has nothing to
+# The Input and Output DOCUMENT buckets, by name, read the same way (the third,
+# the Evaluation Baseline bucket, is resolved just below). `key_scope` has nothing to
 # say about either — `scope_subject` returns None for every bucket but the two above,
 # so `assert_key_in_scope` is a no-op on an Input- or Output-bucket key — which is
 # why `document_scope` exists and why it is applied here rather than inside
@@ -447,7 +448,8 @@ def _parse_and_validate_one(s3_uri, version_id, event, scope):
     # request, so a denial never reaches S3 and cannot be timed against one that does.
     _validate_key_scope(bucket, key, event)
 
-    # Then enforce per-DOCUMENT scope, for the Input and Output buckets. `key_scope`
+    # Then enforce per-DOCUMENT scope, for the Input, Output and Evaluation Baseline
+    # buckets. `key_scope`
     # has nothing to say about either — `scope_subject` returns None for every bucket
     # but the Configuration and Test Set ones, so the call above is a no-op on a
     # document key — which is why this is a separate control rather than another
@@ -564,7 +566,7 @@ def _handle_presigned_url(event):
                 f"contentType={content_type})")
     return {
         'presignedUrl': presigned_url,
-        'contentType': content_type,
+        'contentType': presign_params["ResponseContentType"],
         'size': head['ContentLength'],
     }
 
