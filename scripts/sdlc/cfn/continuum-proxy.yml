@@ -11,10 +11,9 @@ Description: >-
 Parameters:
   ApiHost:
     Type: String
-    Default: example.com
     Description: >-
-      execute-api hostname of the IDP stack (no scheme, no path). The placeholder
-      lets the distribution, and so its hostname, exist before the stack it fronts.
+      execute-api hostname of the IDP stack (no scheme, no path). Pass a placeholder
+      first, so the distribution, and so its hostname, exists before the stack it fronts.
   VerificationToken:
     Type: String
     Default: none
@@ -56,6 +55,9 @@ Resources:
         Comment: !Sub "${AWS::StackName} continuum eval proxy"
         HttpVersion: http2
         PriceClass: PriceClass_100
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+          MinimumProtocolVersion: TLSv1.2_2021
         Origins:
           - Id: api
             DomainName: !Ref ApiHost

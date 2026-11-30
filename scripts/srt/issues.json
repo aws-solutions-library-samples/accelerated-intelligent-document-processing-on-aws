@@ -955,5 +955,31 @@
     "status": "suppressed",
     "isCustomResource": false,
     "suppressionReason": "Scanner limitation: the ImageUri is !Sub of this stack's own ECRRepository (KMS-encrypted with the host's customer-managed key, ScanOnPush true, a repository policy limited to this function), tagged by the image-build custom resource. The scanner cannot resolve the intrinsic to see that it is Amazon ECR."
+  },
+  {
+    "source": "security-matrix",
+    "path": "scripts/sdlc/cfn/continuum-proxy.yml",
+    "resourceType": "AWS::CloudFront::Distribution",
+    "resourceName": "Distribution",
+    "issue": "CloudFront distribution lacks WAF protection (public-facing web distribution without WAF protection)",
+    "fix": "Add a WebACLId property to the DistributionConfig to associate a WAF Web ACL with this distribution",
+    "priority": "HIGH",
+    "check_id": "CFR-002",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "suppressionReason": "Accepted: this distribution is a throwaway harness for `make stacktest-continuum`, created for one penetration-test run and deleted by that run's teardown. A Web ACL would filter the managed penetration-testing service's own traffic and defeat the test; the stack behind it is the thing under test."
+  },
+  {
+    "source": "security-matrix",
+    "path": "scripts/sdlc/cfn/continuum-proxy.yml",
+    "resourceType": "AWS::CloudFront::Distribution",
+    "resourceName": "Distribution",
+    "issue": "CloudFront distribution does not have access logging enabled with proper retention (logging not enabled)",
+    "fix": "Enable CloudFront access logging by adding a Logging configuration with a target S3 bucket and a log prefix.",
+    "priority": "high",
+    "check_id": "CFR-003",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "suppressionReason": "Accepted: this distribution is a throwaway harness for `make stacktest-continuum`, deleted by that run's teardown. It carries no data of its own, and a retained log bucket would have to be emptied before the stack could be deleted. The penetration-testing service keeps its own record of the job."
   }
 ]
