@@ -10968,9 +10968,39 @@ def validate_apigw_global_hosting(stack_name):
             ),
         }
 
+    # 5. An asset that does not exist answers with the fixed error body, not
+    # S3's error document. The offline test (test_web_ui_proxy_error_bodies.py)
+    # asserts the template's shape; only a deployed API shows which response
+    # template the service actually selects, and the request's Accept header may
+    # take part in that choice, so the request is made with two different ones.
+    missing_asset = f"{web_url.rstrip('/')}/assets/idp-probe-missing-asset.js"
+    for accept in ("*/*", "image/webp,*/*;q=0.8"):
+        probe = run_command(
+            f"curl -s -H 'Accept: {accept}' -w '\\n%{{http_code}}' {missing_asset}",
+            check=False,
+        )
+        body, _, code = probe.stdout.rpartition("\n")
+        code = code.strip()
+        if code != "404" or body.strip() != WEB_UI_PROXY_NOT_FOUND_BODY:
+            return {
+                "success": False,
+                "error": (
+                    f"GET of a missing Web UI asset (Accept: {accept}) returned HTTP "
+                    f"{code!r} with a {len(body)}-byte body, expected 404 with the "
+                    f"fixed {WEB_UI_PROXY_NOT_FOUND_BODY!r} body; the S3 integration "
+                    "response template was not applied"
+                ),
+            }
+
     print(f"✅ GLOBAL REST API serving Web UI: {web_url} (types={types}, HTTP 200)")
     print(f"   CSP: {csp}")
+    print("   Missing asset: HTTP 404 with the fixed body")
     return {"success": True, "web_url": web_url, "csp": csp}
+
+
+#: The body WebUIProxyMethod's 4xx integration response returns, from the
+#: ResponseTemplates in nested/api-resolvers/template.yaml.
+WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
 
 
 def _stack_outputs(stack_name):
