@@ -14495,6 +14495,7 @@ class TestExtractedAsClass:
             "a.pdf",
             "W2",
             ["ts1/baseline/a.pdf/sections/1/result.json"],
+            editor=LabelEditor(name="au@example.com"),
         )
 
         label = self._label(s3, "1")
@@ -14938,6 +14939,44 @@ class TestGroundTruthProvenance:
             "test-set-reextract",
         )
 
+    def test_the_trail_outlives_the_write_back_of_the_runs_labels(self, labeling_env):
+        """The re-extract's entry, and every earlier one, survive the harvest that
+        replaces the demoted label's values."""
+        _table, s3 = labeling_env
+        s3.create_bucket(Bucket="trail-output")
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        trail = [{"editedBy": "reviewer"}, {"editedBy": "au", "source": "x"}]
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {"labelSource": "draft-machine", "_editHistory": trail}
+            ).encode(),
+        )
+        s3.put_object(
+            Bucket="trail-output",
+            Key="run/a.pdf/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "2"}}).encode(),
+        )
+        with patch.object(test_set_index, "_clear_draft_extracted_as"):
+            wrote = test_set_index._write_draft_labels_for_doc(
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                [
+                    {
+                        "Id": "1",
+                        "OutputJSONUri": "s3://trail-output/run/a.pdf/sections/1/result.json",
+                    }
+                ],
+            )
+        assert wrote
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert stored["inference_result"] == {"total": "2"}
+        assert stored["_editHistory"] == trail
+
     def test_an_unchanged_class_and_an_authored_label_get_no_entry(self, labeling_env):
         _table, s3 = labeling_env
         key = "ts1/baseline/a.pdf/sections/1/result.json"
@@ -14950,7 +14989,12 @@ class TestGroundTruthProvenance:
         )
         with patch.object(test_set_index, "_clear_draft_extracted_as"):
             test_set_index._set_baseline_document_class(
-                "test-set-bucket", "ts1", "a.pdf", "W2", [key]
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                "W2",
+                [key],
+                editor=LabelEditor(name="au@example.com"),
             )
         stored = json.loads(
             s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()

@@ -3062,7 +3062,7 @@ def _baseline_section_keys(test_set_bucket, test_set_id, object_key):
 
 
 def _set_baseline_document_class(
-    test_set_bucket, test_set_id, object_key, class_type, keys, editor=None
+    test_set_bucket, test_set_id, object_key, class_type, keys, *, editor
 ):
     """Stamp a corrected class onto every section of a document's baseline.
 
@@ -3088,7 +3088,8 @@ def _set_baseline_document_class(
 
     A section whose class changes, or which is demoted, gets an ``_editHistory`` entry
     naming ``editor`` (source ``test-set-reextract``), so the trail shows who replaced
-    a reviewed label and when.
+    a reviewed label and when. The harvest that writes the run's labels back keeps the
+    stored trail, so the entry outlives the write-back.
     """
     prefix = f"{test_set_id}/baseline/{object_key}/sections/"
     demoted = 0
@@ -3114,9 +3115,7 @@ def _set_baseline_document_class(
             section_id = key[len(prefix) :].split("/")[0]
             _clear_draft_extracted_as(test_set_id, object_key, section_id)
         if was_reviewed or previous_class != class_type:
-            append_edit_history(
-                result, result, editor or LabelEditor(), "test-set-reextract"
-            )
+            append_edit_history(result, result, editor, "test-set-reextract")
         s3_client.put_object(
             Bucket=test_set_bucket,
             Key=key,
@@ -4847,7 +4846,8 @@ def _write_draft_labels_for_doc(
         baseline_key = (
             f"{test_set_id}/baseline/{file_name}/sections/{section_id}/result.json"
         )
-        if _existing_label_is_human(test_set_bucket, baseline_key):
+        protected, existing_label = _read_existing_label(test_set_bucket, baseline_key)
+        if protected:
             logger.info(f"Draft labeling: keeping reviewed label at {baseline_key}")
             continue
 
@@ -4919,6 +4919,12 @@ def _write_draft_labels_for_doc(
             threshold = _confidence_threshold(explainability, inference)
             if threshold is not None:
                 result["confidenceThreshold"] = threshold
+        # The trail belongs to the label, not to one revision of its values: a
+        # re-extract replacing a reviewed label records who asked for it there, and
+        # that entry, with every earlier one, must outlive the write-back.
+        history = (existing_label or {}).get("_editHistory")
+        if isinstance(history, list) and history:
+            result["_editHistory"] = history
 
         s3_client.put_object(
             Bucket=test_set_bucket,
@@ -5035,15 +5041,27 @@ def _existing_label_is_human(bucket, key):
     An uploaded baseline carries no labelSource at all, so absence of the tag is
     protective, not permissive: only a prior draft-machine label is replaceable.
     """
+    return _read_existing_label(bucket, key)[0]
+
+
+def _read_existing_label(bucket, key):
+    """``(protected, label)`` for an existing baseline label, read once.
+
+    ``protected`` is :func:`_existing_label_is_human`'s answer; ``label`` is the
+    parsed label when it is a JSON object, else None.
+    """
     try:
         body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
     except Exception:
-        return False  # No existing label (or unreadable) — safe to write.
+        return False, None  # No existing label (or unreadable) — safe to write.
     try:
-        return json.loads(body).get("labelSource") != LABEL_SOURCE_DRAFT
+        label = json.loads(body)
     except Exception:
         # Present but unparseable: not safe to clobber.
-        return True
+        return True, None
+    if not isinstance(label, dict):
+        return True, None
+    return label.get("labelSource") != LABEL_SOURCE_DRAFT, label
 
 
 def _fail_label_job(job, message):
