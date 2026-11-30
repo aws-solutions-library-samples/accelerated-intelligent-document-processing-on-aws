@@ -1087,8 +1087,8 @@ def ssl_only_calls(monkeypatch):
 
     This exists for a moto limitation, not for anything about the code. moto never
     populates ``aws:SecureTransport``, so once the Deny-unless-TLS policy is on a
-    bucket every later request to it answers 403 under moto, including the upload
-    these tests read back (measured). The replacement records ``(bucket, region,
+    bucket, object requests to it (the upload these tests make and read back)
+    answer 403 under moto (measured on ``PutObject``). The replacement records ``(bucket, region,
     raise_on_error)``; the policy's own content is covered against moto in
     ``test_s3_enforce_ssl_only.py``.
     """

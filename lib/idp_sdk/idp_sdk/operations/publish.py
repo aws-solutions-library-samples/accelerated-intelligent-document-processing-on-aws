@@ -697,7 +697,10 @@ class PublishOperation:
         except SystemExit as e:
             raise IDPStackError(
                 f"Cannot use or create the artifacts bucket {bucket} in account "
-                f"{account_id} (see the message above)"
+                f"{account_id} (see the message above). A bucket of that name "
+                "owned by another account, or a missing s3:ListBucket, "
+                "s3:CreateBucket, s3:PutBucketVersioning or s3:PutBucketPolicy "
+                "permission, stops it here"
             ) from e
 
         key = f"idp-cli/idp-{variant}.yaml"
