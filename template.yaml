@@ -9838,7 +9838,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
           # Needed to fully delete an original superseded by a redacted copy
-          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook).
+          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook), and
+          # listed by the run snapshot to find documents stored beneath a key.
           INPUT_BUCKET: !Ref InputBucket
           REPORTING_BUCKET:
             !If [
@@ -9934,7 +9935,9 @@ Resources:
         # redacted copy replaces it). The input bucket is versioned, so the
         # un-redacted upload is purged by VersionId — every version and delete
         # marker of the exact key (#2166): ListBucketVersions to enumerate them,
-        # DeleteObjectVersion to delete them.
+        # DeleteObjectVersion to delete them. ListBucket also serves the run
+        # snapshot, which lists the documents stored beneath a key so its
+        # manifest pins only that document's outputs.
         - Statement:
             - Effect: Allow
               Action:
