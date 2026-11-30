@@ -1857,13 +1857,21 @@ def admitted(groups: object) -> FrozenSet[str]:
 
 @_cached
 def function_url_routes() -> Dict[str, FrozenSet[str]]:
-    """``{path: groups}`` for each Function URL route the expectations file declares."""
+    """``{path: groups}`` for each Function URL route the expectations file declares.
+
+    Routes that share a path keep only the groups every one of them admits, since a
+    page's quoted path does not say which method it sends; a collision can only
+    tighten the gate.
+    """
     found: Dict[str, FrozenSet[str]] = {}
     endpoints = expectations().get("function_url_endpoints") or {}
     assert isinstance(endpoints, dict)
     for endpoint in endpoints.values():
         for route, entry in (endpoint.get("routes") or {}).items():
-            found[route.split(" ", 1)[1]] = admitted(entry["groups"])
+            _, _, path = route.partition(" ")
+            assert path, f"a Function URL route is 'METHOD /path', not {route!r}"
+            groups = admitted(entry["groups"])
+            found[path] = found[path] & groups if path in found else groups
     return found
 
 

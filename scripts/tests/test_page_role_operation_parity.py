@@ -8,7 +8,7 @@ dialog, whose profile list calls ``getConfigVersions``, which the API admits for
 Author and Viewer only; the refusal read as "No configuration profiles in your scope".
 Nothing compared which roles reach a page with which roles the operations it sends
 admit. This gate does, from source, on every run. It is not a security check (the API
-enforces access); it finds pages that show a role refusals.
+enforces access); it finds pages that show a role a refusal.
 
 **What it derives** (``ui_page_operations.py``, reading ``src/ui/src`` as text):
 
@@ -54,7 +54,12 @@ argument nulled for some roles, a condition on data, and a flag read any other w
 run time or a request sent other than through a GraphQL document or a quoted Function
 URL path; a page a feature's bundle routes at run time; a route declared other than as
 a ``react-router-dom`` ``<Route>`` with an ``element``; and a user in several groups,
-whom the API admits by the union and this reads group by group. ``page_calls()``
+whom the API admits by the union and this reads group by group; and scope. It reads
+an operation's ``groups`` and nothing else, so a role the groups admit that the server
+refuses, or answers with an empty list, because of the user's configuration-profile
+or test-set scope (``scope_filtered`` in the expectations file, ``allowedConfigVersions``
+in ``use-user-role.ts``) shows the same symptom as a group refusal and is not seen.
+``page_calls()``
 keeps one path to each sending, so the chain a failure prints is an example, not the
 only route.
 """
@@ -74,11 +79,25 @@ pytestmark = pytest.mark.unit
 #: One call site: the component it is sent under, the operation, and the roles.
 CallSite = Tuple[str, str, Tuple[str, ...]]
 
+#: The GitHub issues that own the open findings below, one per cause. Every open entry
+#: names one, and an issue no entry names any more has been fixed: delete it here and
+#: close it.
+TRACKING_ISSUES: Dict[int, str] = {
+    2314: "Reviewers and Annotators are refused the configuration profile list",
+    2315: "The configuration page offers actions the signed-in role cannot perform",
+    2316: "A Reviewer can open document-area pages outside their navigation",
+    2317: "Viewers can open pages whose operations are Admin and Author only",
+}
+ISSUES_URL = (
+    "https://github.com/aws-solutions-library-samples/"
+    "accelerated-intelligent-document-processing-on-aws/issues/"
+)
+
 #: Calls a role is meant to make, from a page its route admits it to, that the server
-#: refuses: open bugs. Each value is the page the call is measured on, then what the
-#: user sees. Fixing one makes its roles stop being measured, which fails until the
-#: entry is deleted.
-OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
+#: refuses: open bugs. Each value is the page the call is measured on, what the user
+#: sees, and the :data:`TRACKING_ISSUES` issue that owns it. Fixing one makes its roles
+#: stop being measured, which fails until the entry is deleted.
+OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
     (
         "components/common/ReprocessDocumentModal.tsx::ReprocessDocumentModal",
         "getConfigVersions",
@@ -88,6 +107,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "DocumentList and DocumentDetails mount the reprocess dialog hidden, and its "
         "useConfigurationVersions reads the profile list on mount, so a Reviewer on a "
         "document's page sends a refused read for a dialog they are never offered.",
+        2314,
     ),
     (
         "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
@@ -98,6 +118,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "Delete Selected in ConfigurationVersionsTable has no role check while "
         "deleting a profile is Admin only, and the refusal is only logged to the "
         "console.",
+        2315,
     ),
     (
         "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
@@ -107,6 +128,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "/documents/config",
         "Activate in ConfigurationVersionsTable has no role check, so a Viewer's "
         "activation is sent and refused, and the refusal is only logged.",
+        2315,
     ),
     (
         "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
@@ -116,6 +138,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "/documents/config",
         "The Sync from/to BDA actions, and Activate on a BDA profile, depend on the "
         "profile using BDA and not on role, so a Viewer's sync is sent and refused.",
+        2315,
     ),
     (
         "components/document-list/DocumentList.tsx::DocumentList",
@@ -125,6 +148,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "/documents",
         "The document list reads the profile list on mount for every role; a Reviewer "
         "reaches the list from a document's breadcrumbs and the read is refused.",
+        2314,
     ),
     (
         "components/document-panel/DocumentPanel.tsx::DocumentPanel",
@@ -135,6 +159,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "The document page reads the profile list on mount for every role; a Reviewer "
         "reaches it from Home > Jobs results, and the refusal leaves the list empty, "
         "so the document's profile is shown as deleted (formatConfigVersionLink).",
+        2314,
     ),
     (
         "components/edit-screen/TestSetItemEdit.tsx::TestSetItemEdit",
@@ -146,6 +171,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "on mount with no role check; an Annotator opens this page from Tasks and "
         "Queues, and the refusal drops the active profile, so the class list falls "
         "back to the default.",
+        2314,
     ),
     (
         "components/json-schema-builder/SchemaInspector.tsx::SchemaInspector",
@@ -155,6 +181,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "/documents/config",
         "The schema builder has no read-only mode, so a Viewer opening a Z3 policy "
         "rule is offered Generate RuleJSON, which is refused.",
+        2315,
     ),
     (
         "components/review-bulk/BulkSkipModal.tsx::ProfileSelect",
@@ -166,6 +193,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str]] = {
         "the document list; its profile list reads getConfigVersions on mount, which "
         "refuses a Reviewer, and the refusal shows as 'No configuration profiles in "
         "your scope'.",
+        2314,
     ),
 }
 
@@ -844,83 +872,106 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
 
 #: Pages a role reaches without its side navigation linking them, whose own calls the
 #: server refuses for that role: pages of refusals that a route guard would hide. Each
-#: shields every mismatch of its page and role that no call-site entry above records.
-OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], str] = {
+#: shields every mismatch of its page and role that no call-site entry above records,
+#: and its value is what the user sees and the :data:`TRACKING_ISSUES` issue that owns it.
+OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
     ("/agentchat/*", "Reviewer"): (
         "Agent Chat reads the profile list on mount and sends chat turns, both "
-        "refused to a Reviewer."
+        "refused to a Reviewer.",
+        2316,
     ),
     ("/documents/agents", "Reviewer"): (
         "The document agents page lists the available agents on mount, refused to a "
-        "Reviewer."
+        "Reviewer.",
+        2316,
     ),
     ("/documents/agents/*", "Reviewer"): (
         "The document agents page lists the available agents on mount, refused to a "
-        "Reviewer."
+        "Reviewer.",
+        2316,
     ),
     ("/documents/capacity-planning", "Reviewer"): (
-        "Capacity planning reads the profile list on mount, refused to a Reviewer."
+        "Capacity planning reads the profile list on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/config", "Reviewer"): (
-        "The configuration page reads the profile list on mount, refused to a Reviewer."
+        "The configuration page reads the profile list on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/custom-models", "Reviewer"): (
-        "Custom models reads the test sets on mount, refused to a Reviewer."
+        "Custom models reads the test sets on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/custom-models", "Viewer"): (
-        "Custom models reads the test sets on mount, refused to a Viewer."
+        "Custom models reads the test sets on mount, refused to a Viewer.",
+        2317,
     ),
     ("/documents/custom-models/:jobId", "Reviewer"): (
         "A fine-tuning job's page offers Delete and Create profile, both refused to a "
-        "Reviewer."
+        "Reviewer.",
+        2316,
     ),
     ("/documents/custom-models/:jobId", "Viewer"): (
         "A fine-tuning job's page offers Delete and Create profile to a Viewer, and "
-        "both are refused."
+        "both are refused.",
+        2317,
     ),
     ("/documents/discovery", "Reviewer"): (
-        "Discovery lists its jobs on mount, refused to a Reviewer."
+        "Discovery lists its jobs on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/discovery", "Viewer"): (
-        "Discovery lists its jobs on mount, refused to a Viewer."
+        "Discovery lists its jobs on mount, refused to a Viewer.",
+        2317,
     ),
     ("/documents/discovery/job/:jobId", "Reviewer"): (
-        "A discovery job's page lists the jobs on mount, refused to a Reviewer."
+        "A discovery job's page lists the jobs on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/discovery/job/:jobId", "Viewer"): (
-        "A discovery job's page lists the jobs on mount, refused to a Viewer."
+        "A discovery job's page lists the jobs on mount, refused to a Viewer.",
+        2317,
     ),
     ("/documents/mcp", "Reviewer"): (
-        "The MCP page reads the profile list on mount, refused to a Reviewer."
+        "The MCP page reads the profile list on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/model-limits", "Reviewer"): (
-        "Model limits reads the limits on mount, refused to a Reviewer."
+        "Model limits reads the limits on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/prefix-mappings", "Reviewer"): (
-        "Prefix mappings reads the profile list on mount, refused to a Reviewer."
+        "Prefix mappings reads the profile list on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/pricing", "Reviewer"): (
-        "Pricing reads the prices on mount, refused to a Reviewer."
+        "Pricing reads the prices on mount, refused to a Reviewer.",
+        2316,
     ),
     ("/documents/upload", "Reviewer"): (
         "Upload reads the profile list and the samples on mount, and its upload is "
-        "refused to a Reviewer."
+        "refused to a Reviewer.",
+        2316,
     ),
     ("/documents/upload", "Viewer"): (
-        "Upload's purpose, uploading a document, is refused to a Viewer."
+        "Upload's purpose, uploading a document, is refused to a Viewer.",
+        2317,
     ),
     ("/documents/users", "Reviewer"): (
         "User management reads the profile list on mount before its Admin check, "
-        "refused to a Reviewer."
+        "refused to a Reviewer.",
+        2316,
     ),
     ("/test-studio/*", "Viewer"): (
         "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but its test "
-        "set and test run lists are Admin and Author operations."
+        "set and test run lists are Admin and Author operations.",
+        2317,
     ),
     ("/test-studio/sets/:testSetId", "Viewer"): (
         "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but a test "
         "set's page reads its versions and documents with Admin and Author "
-        "operations."
+        "operations.",
+        2317,
     ),
 }
 
@@ -1014,7 +1065,9 @@ def test_every_page_entry_still_shields_a_refusal() -> None:
         if (m.owner, m.operation, m.role) not in recorded
     }
     vacuous = sorted(set(OPEN_PAGE_FINDINGS) - shielded)
-    assert not vacuous, f"these page entries shield nothing; delete them: {vacuous}"
+    assert not vacuous, (
+        f"each of these page entries shields nothing; delete it: {vacuous}"
+    )
 
 
 @pytest.mark.parametrize("page, role", sorted(OPEN_PAGE_FINDINGS))
@@ -1047,6 +1100,39 @@ def test_every_open_finding_is_measured_on_its_page(site: CallSite) -> None:
         if m.owner == owner and m.operation == operation and m.path == page
     }
     assert set(roles) <= measured, f"not measured on {page}: {set(roles) - measured}"
+
+
+def test_every_open_finding_names_a_tracking_issue() -> None:
+    """Ownership: every open entry names its issue, and every listed issue owns one."""
+    cited = [value[-1] for value in OPEN_FINDINGS.values()] + [
+        value[-1] for value in OPEN_PAGE_FINDINGS.values()
+    ]
+    unknown = sorted({issue for issue in cited if issue not in TRACKING_ISSUES})
+    assert not unknown, (
+        f"name an issue listed in TRACKING_ISSUES ({ISSUES_URL}<number>): {unknown}"
+    )
+    fixed = sorted(set(TRACKING_ISSUES) - set(cited))
+    assert not fixed, (
+        "no open entry names these issues any more; delete them from TRACKING_ISSUES "
+        f"and close them: {[ISSUES_URL + str(issue) for issue in fixed]}"
+    )
+
+
+def test_function_url_routes_sharing_a_path_keep_the_groups_both_admit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    routes = {"POST /x": {"groups": ["Admin", "Author"]}}
+    routes["GET /x"] = {"groups": ["Admin", "Viewer"]}
+    monkeypatch.setattr(
+        derived,
+        "expectations",
+        lambda: {"function_url_endpoints": {"e": {"routes": routes}}},
+    )
+    derived.function_url_routes.cache_clear()
+    try:
+        assert derived.function_url_routes() == {"/x": frozenset({"Admin"})}
+    finally:
+        derived.function_url_routes.cache_clear()
 
 
 def test_the_skip_by_profile_case_is_measured_through_its_dialog() -> None:
