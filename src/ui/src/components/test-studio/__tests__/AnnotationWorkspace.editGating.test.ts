@@ -161,6 +161,12 @@ describe('AnnotationWorkspace edit gating', () => {
     expect(roles).toEqual(reextract.sort());
   });
 
+  it('does not offer an Author the class or page grouping of a document with a review copy', () => {
+    // The server refuses an Author every write to such a document's labels, the class
+    // correction and the page grouping save included, so the UI must not invite one.
+    expect(groupsWhere((r) => annotationEditFlags(r, WITH_REVIEW).canChangeClass)).toEqual(['Admin', 'Annotator']);
+  });
+
   it("matches the schema's groups, so the duplicated rule cannot drift", () => {
     const review = groupsFor('completeSectionReview');
     const direct = groupsFor('saveTestSetDocumentSection');

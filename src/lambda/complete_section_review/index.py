@@ -340,6 +340,10 @@ def _assert_production_review_open(object_key, username, is_admin):
     recorded in the label's ``_editHistory``.
     """
     doc = _read_review_row(object_key)
+    if not doc:
+        # No such document: complete_section_review reports it as not found, as
+        # saveSectionReviewEdits does, rather than as an ownership refusal.
+        return
     if doc.get("TestSetId"):
         return
     if _review_finished(doc.get("HITLStatus")):

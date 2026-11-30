@@ -14879,13 +14879,43 @@ class TestGroundTruthProvenance:
         assert entry["source"] == "test-set-reextract"
 
     def test_a_reextract_names_the_caller_from_the_token(self, labeling_env):
-        """The editor comes from the verified token on both re-extract paths."""
-        source = pathlib.Path(test_set_index.__file__).read_text(encoding="utf-8")
-        calls = source.split("_set_baseline_document_class(\n")[1:]
-        callers = [c for c in calls if not c.lstrip().startswith("test_set_bucket, ")]
-        assert len(callers) == 2
-        for call in callers:
-            assert "editor=_caller_editor(event)" in call.split(")\n")[0]
+        """The trail entry's editor comes from the verified token on the request."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=1)
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "labelSource": "reviewed-human",
+                    "document_class": {"type": "Invoice"},
+                    "split_document": {"page_indices": [0]},
+                    "inference_result": {"total": "1"},
+                }
+            ).encode(),
+        )
+        with patch.object(
+            test_set_index, "generate_draft_labels", return_value={"jobId": "j1"}
+        ):
+            test_set_index.reextract_test_set_document(
+                {
+                    "input": {
+                        "testSetId": "ts1",
+                        "objectKey": "a.pdf",
+                        "documentClass": "W2",
+                    }
+                },
+                _caller("au@example.com", "Admin"),
+            )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        entry = stored["_editHistory"][-1]
+        assert (entry["editedBy"], entry["source"]) == (
+            "au@example.com",
+            "test-set-reextract",
+        )
 
     def test_an_unchanged_class_and_an_authored_label_get_no_entry(self, labeling_env):
         _table, s3 = labeling_env

@@ -82,7 +82,10 @@ export interface AnnotationEditFlags {
    * Wider than `!isReadOnly` on purpose. A class correction persists via
    * `reextractTestSetDocument` (Admin, Author, Annotator), which stamps the baseline
    * server-side and needs no review record — so every role that may work this queue may
-   * also correct a class, even on a document whose FIELD edits they could not save.
+   * also correct a class, even on a document whose FIELD edits they could not save. The
+   * one exception is an Author on a document with a review copy: the server refuses an
+   * Author every write to such a document's labels, the class and page grouping
+   * included, because its completion is an Admin's or an Annotator's.
    */
   canChangeClass: boolean;
   canSaveViaReview: boolean;
@@ -120,7 +123,7 @@ export const annotationEditFlags = (
   return {
     isReadOnly: saveViaReview ? !mayEditReviewCopy : !canSaveDirectToBaseline,
     saveViaReview,
-    canChangeClass: roles.canAnnotate,
+    canChangeClass: roles.canAnnotate && (!saveViaReview || mayEditReviewCopy),
     canSaveViaReview,
     canSaveDirectToBaseline,
   };

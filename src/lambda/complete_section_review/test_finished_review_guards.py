@@ -934,6 +934,20 @@ def test_a_reviewer_who_does_not_own_the_review_cannot_complete_it(mod, caplog):
 
 
 @pytest.mark.unit
+def test_a_document_that_does_not_exist_is_reported_as_not_found(mod):
+    """Existence is decided before ownership, as in saveSectionReviewEdits: a key
+    naming no document is a missing object, not an authorization refusal."""
+    with pytest.raises(ValueError, match="not found"):
+        mod.handler(
+            {
+                **event("completeSectionReview", "alice", ["Reviewer"], sectionId="1"),
+                "arguments": {"objectKey": "run-3/missing.pdf", "sectionId": "1"},
+            },
+            None,
+        )
+
+
+@pytest.mark.unit
 def test_an_unclaimed_review_cannot_be_completed_by_a_reviewer(mod):
     with (
         patch.object(mod, "complete_section_review") as worker,
