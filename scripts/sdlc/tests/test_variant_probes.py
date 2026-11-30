@@ -1319,20 +1319,18 @@ def test_apigw_global_hosting_sends_every_accept_header(cbd, monkeypatch):
     accepts = cbd.WEB_UI_PROXY_PROBE_ACCEPTS
     assert "" in accepts and "text/css" in accepts
     sent: list[str] = []
-    original = cbd.run_command
+    # Install the canned fakes, then wrap the fake run_command to record each
+    # missing-asset request's Accept value.
+    _apigw_probe(cbd, monkeypatch, _GOOD_CSP)
+    canned = cbd.run_command
 
     def recording(cmd, check=True, timeout=None):
         if "idp-probe-missing-asset" in cmd:
             sent.append(cmd.split("-H 'Accept: ", 1)[1].split("'", 1)[0])
-        return original(cmd, check=check, timeout=timeout)
+        return canned(cmd, check=check, timeout=timeout)
 
-    def probe_with_recording(*args, **kwargs):
-        monkeypatch.setattr(cbd, "run_command", recording)
-        return cbd.validate_apigw_global_hosting("idp-s")
-
-    _apigw_probe(cbd, monkeypatch, _GOOD_CSP)  # installs the canned fakes
-    original = cbd.run_command
-    res = probe_with_recording()
+    monkeypatch.setattr(cbd, "run_command", recording)
+    res = cbd.validate_apigw_global_hosting("idp-s")
     assert res["success"] is True, res
     assert sent == list(accepts)
 
