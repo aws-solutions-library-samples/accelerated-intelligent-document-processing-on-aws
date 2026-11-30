@@ -1334,6 +1334,38 @@ class TestProcessorFullTextCache:
         assert self._cache(s3) == b"OLD UPLOAD"
 
     @pytest.mark.unit
+    def test_a_previous_uploads_cache_is_not_answered_from_before_new_text(self, s3):
+        # Re-upload under the same key: the purge removed pages/ but not the
+        # previous document's cache, and the new run has no page text yet.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "QueuedTime": self._queued(+1), "Pages": []}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert "not available yet" in publishes[-1]["content"]
+        assert self._cache(s3) == b"OLD UPLOAD"
+
+    @pytest.mark.unit
+    def test_a_cache_deleted_before_the_replacing_write_is_created(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        def _deleted():
+            s3.delete_object(Bucket="output-bucket", Key=_FULLTEXT_KEY)
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_deleted,
+        )
+
+        assert result["ok"] is True
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @pytest.mark.unit
     def test_a_cache_written_for_the_current_run_is_used(self, s3):
         s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT")
 

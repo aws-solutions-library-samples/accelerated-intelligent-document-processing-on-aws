@@ -570,10 +570,11 @@ _FINISHED_OBJECT_STATUSES = frozenset(
     }
 )
 
-#: Error codes S3 returns when a conditional put loses to a concurrent write, or
-#: when the object an ``IfMatch`` put names was deleted in the meantime.
+#: Error codes S3 returns when a conditional put loses to a concurrent write. A
+#: deleted ``IfMatch`` target (``NoSuchKey``) is handled separately in
+#: ``_store_full_text``.
 _CONDITIONAL_WRITE_LOST = frozenset(
-    {"PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey", "412", "409"}
+    {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}
 )
 
 
@@ -631,7 +632,10 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     text after the stamp only by assembling it before a new run starts and putting
     it after; ``_run_unchanged`` narrows that to the interval between its re-read
     of the tracking row and the put. Unknown either way (no timestamp, an
-    unparseable one) counts as current.
+    unparseable one) counts as current. ``LastModified`` has whole-second
+    precision and the stamps have microseconds, so a cache written in the same
+    second its run started can read as stale; that costs one rebuild, whose
+    conditional put then loses to the copy already there.
     """
     started = _current_run_started(document)
     if not isinstance(last_modified, datetime) or started is None:
@@ -682,7 +686,13 @@ def _store_full_text(
         )
     except ClientError as e:
         code = e.response.get("Error", {}).get("Code")
-        if code in _CONDITIONAL_WRITE_LOST:
+        if code == "NoSuchKey" and replace_etag:
+            # The object this turn meant to replace was deleted in the meantime,
+            # so creating it is what the write was for. One retry: the retry is
+            # an IfNoneMatch put and cannot reach this branch again.
+            logger.info("Full-text cache was deleted before the write; creating it")
+            _store_full_text(bucket, key, text, None)
+        elif code in _CONDITIONAL_WRITE_LOST:
             logger.info("Full-text cache was written concurrently; keeping that copy")
         else:
             logger.warning(
