@@ -51,6 +51,7 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -92,6 +93,13 @@ SEC_SCOPED_TOKENS = "SEC-2.1-SCOPE-PAGE-TOKENS"
 # Mirrors test_api_rbac.UNREADABLE_BODY; duplicated rather than imported because
 # that module imports THIS one, and the value is a private marker either way.
 UNREADABLE_BODY = "__unreadable_body__"
+
+
+def _iso_ms(moment: datetime) -> str:
+    """UTC ISO-8601 with millisecond precision, the form the bulk API takes."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
+        f"{moment.microsecond // 1000:03d}Z"
+    )
 
 
 def _inconclusive_response(status, body=None, et=None, treat_5xx=True):
@@ -1423,12 +1431,16 @@ def _run_scoped_reviewer_checks(
     )
 
     # 5. A by-profile bulk dry run on the out-of-scope profile is refused.
+    # The window must be a valid request (the resolver caps it at 365 days and
+    # validates the body before the scope check), or this asserts a 400 for the
+    # wrong reason instead of exercising the 403 scope gate.
+    now = datetime.now(timezone.utc)
     bulk = {
         "input": {
             "mode": "PROFILE",
             "profile": seeded["out_profile"],
-            "submittedFrom": "2026-01-01T00:00:00.000Z",
-            "submittedTo": "2036-01-01T00:00:00.000Z",
+            "submittedFrom": _iso_ms(now - timedelta(days=30)),
+            "submittedTo": _iso_ms(now + timedelta(days=1)),
             "reason": "Duplicate document",
             "dryRun": True,
         }
