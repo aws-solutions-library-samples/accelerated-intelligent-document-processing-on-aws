@@ -36,7 +36,6 @@ SPDX-License-Identifier: MIT-0
 
 - **A page number printed in a footer is read on a page with a signature.** With `pageOrder: printed_page_numbers`, the signature-detection note the OCR step adds after a page's text (the `SIGNATURES` feature, on by default) filled the whole footer zone, so no number printed in the footer was read and the document kept its scan order. The note is now skipped when the number is read. See [Page Order](docs/classification.md#page-order). (#2243)
 
-
 ## [0.6.16]
 
 ### Added

@@ -565,3 +565,22 @@ class TestFilesWrittenForAPage:
         for name in ("1/rawText.json", "1/textConfidence.json", "1/pageData.json"):
             assert on[name] == off[name], name
             assert HANDWRITING_MARKER not in str(on[name]), name
+
+
+def test_handwritten_word_without_id_is_left_unmarked():
+    """A LINE whose CHILD Ids include null must not fail the page."""
+    from idp_common.ocr.service import OcrService
+
+    response = {
+        "Blocks": [
+            {
+                "Id": "l1",
+                "BlockType": "LINE",
+                "Text": "Smlth",
+                "Relationships": [{"Type": "CHILD", "Ids": [None]}],
+            },
+            {"BlockType": "WORD", "Text": "Smlth", "TextType": "HANDWRITING"},
+        ]
+    }
+    marked, _ = OcrService._mark_handwriting_blocks(response)
+    assert "(HANDWRITING)" not in str(marked)

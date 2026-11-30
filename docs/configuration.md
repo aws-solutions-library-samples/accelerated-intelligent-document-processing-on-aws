@@ -1973,8 +1973,8 @@ never sends page images to a model.
   analysis, so a marker follows the run it belongs to, not the end of a sentence.
   When layout analysis splits one handwritten line across two table cells, only
   the cell holding the end of the run carries the marker.
-- **Every step that reads page text sees it,** including classification and
-  summarization, and the Markdown text on the Document Details page. This is
+- **Every step that reads page text sees it,** including classification,
+  summarization, Chat with Document and the Markdown text on the Document Details page. This is
   deliberate: one marked copy of the text, rather than a second extraction-only
   copy. Evaluation compares extracted values, not page text, so baselines are
   unaffected unless a model copies the marker into a value; the note on the

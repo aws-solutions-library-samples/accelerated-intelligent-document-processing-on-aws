@@ -2286,7 +2286,13 @@ class OcrService:
             texts = []
             for i, word in enumerate(words):
                 text = word.get("Text") or ""
-                if handwritten[i] and (i + 1 == len(words) or not handwritten[i + 1]):
+                # A word without an Id cannot be replaced in the copy, so it is
+                # left unmarked rather than failing the page.
+                if (
+                    handwritten[i]
+                    and (i + 1 == len(words) or not handwritten[i + 1])
+                    and word.get("Id") is not None
+                ):
                     text = f"{text} {HANDWRITING_MARKER}"
                     new_text[word["Id"]] = text
                 texts.append(text)
