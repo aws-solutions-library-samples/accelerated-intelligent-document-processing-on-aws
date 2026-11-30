@@ -5112,7 +5112,7 @@ def remove_documents_from_test_set(args):
 
     if not_found and not removed:
         raise ResourceNotFound(
-            f"Not documents in test set '{test_set_id}': {', '.join(not_found)}"
+            f"Not a document in test set '{test_set_id}': {', '.join(not_found)}"
         )
 
     # Only the count is used, so an unlabeled set must still recount.

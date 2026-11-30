@@ -117,6 +117,12 @@ def _is_test_run_document(object_key, item):
     The row's own markers decide it when present. A document stored before they
     were recorded is recognised by its key's first segment naming a test run that
     has a ``testrun#<id>`` record, which only the test runner writes.
+
+    The GSI backfill answers the same question in ``_looks_like_test_run_document``
+    (``backfill_gsi_attributes``), which also requires the run id's timestamp shape
+    and counts any ``SubmissionSource``. This one is broader on the key (the run
+    record decides) and narrower on the source; here a false positive only refuses
+    a copy.
     """
     if item.get("TestSetId"):
         return True
@@ -343,8 +349,8 @@ def copy_files_async(object_key, source_bucket, destination_bucket, input_bucket
 def start_async_copy(object_key):
     """Mark the document as copying, then invoke this Lambda asynchronously.
 
-    Returns False, with nothing invoked, when the document is no longer in a
-    copyable status.
+    Raises ``ValueError``, with nothing invoked, when the document is no longer in
+    a copyable status.
     """
     lambda_client = boto3.client("lambda")
     function_name = os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
@@ -355,7 +361,10 @@ def start_async_copy(object_key):
     if not _set_evaluation_status(
         object_key, "BASELINE_COPYING", require_copyable=True
     ):
-        return False
+        raise ValueError(
+            f"Document '{object_key}' started processing or was removed; try again "
+            "when it has finished"
+        )
 
     payload = {"async_operation": "copy_files", "object_key": object_key}
     try:

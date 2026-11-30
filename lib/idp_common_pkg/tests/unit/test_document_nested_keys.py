@@ -145,6 +145,32 @@ def test_document_delete_keeps_nested_documents_outputs(s3):
 
 
 @pytest.mark.unit
+def test_document_delete_purges_nothing_when_nested_documents_cannot_be_listed(s3):
+    real_paginator = s3.get_paginator
+
+    def paginator(name):
+        if name == "list_objects_v2":
+            raise RuntimeError("listing refused")
+        return real_paginator(name)
+
+    s3.get_paginator = paginator
+    try:
+        result = delete_single_document(
+            object_key=PARENT,
+            tracking_table=_FakeTrackingTable(),
+            s3_client=s3,
+            input_bucket=INPUT,
+            output_bucket=OUTPUT,
+        )
+    finally:
+        s3.get_paginator = real_paginator
+
+    assert result["success"] is False
+    assert result["deleted"]["output_files"] == 0
+    assert _current_keys(s3, OUTPUT) == set(PARENT_OUTPUTS + OTHER_OUTPUTS)
+
+
+@pytest.mark.unit
 def test_snapshot_listing_pins_only_own_outputs(s3):
     listed = list_current_output_versions(s3, OUTPUT, PARENT, input_bucket=INPUT)
     assert {f["key"] for f in listed} == set(PARENT_OUTPUTS)

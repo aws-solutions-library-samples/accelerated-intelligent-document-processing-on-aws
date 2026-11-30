@@ -51,6 +51,21 @@ FUNCTION = "DeleteDocumentResolverFunction"
 #: issues none directly — it hands its client to this shared implementation.
 DELETE_PATH_MODULE = "lib/idp_common_pkg/idp_common/delete_documents.py"
 
+#: Modules the delete path reaches through ``DELETE_PATH_MODULE`` with the same S3
+#: client: ``document_versions.nested_document_keys`` lists the input bucket to find
+#: the documents stored beneath the deleted key. Scanned whole, which over-states
+#: what the delete calls (the module's snapshot and manifest helpers too), and that
+#: is the safe direction for a coverage check.
+DELETE_PATH_HELPER_MODULES = ("lib/idp_common_pkg/idp_common/document_versions.py",)
+
+
+def _delete_path_operations() -> Set[str]:
+    called = set(_s3_operations_called(DELETE_PATH_MODULE))
+    for module in DELETE_PATH_HELPER_MODULES:
+        called |= set(_s3_operations_called(module))
+    return called
+
+
 #: Which IAM action each S3 API operation on the delete path requires.
 #:
 #: Authored, with the AWS documentation that settles each entry, because neither
@@ -192,6 +207,9 @@ def test_the_delete_path_issues_s3_operations_this_gate_recognises():
     """
     called = _s3_operations_called(DELETE_PATH_MODULE)
     assert called, f"no S3 operations were found in {DELETE_PATH_MODULE}"
+    # The helper's listing is what the nested-document exclusion depends on.
+    assert "list_objects_v2" in _delete_path_operations()
+    called = _delete_path_operations()
     unknown = sorted(called - set(OPERATION_REQUIRES))
     assert not unknown, (
         f"{DELETE_PATH_MODULE} calls S3 operations with no entry in "
@@ -208,7 +226,7 @@ def test_the_delete_path_issues_s3_operations_this_gate_recognises():
 def test_every_s3_operation_on_the_delete_path_is_granted():
     granted = _granted_actions(_function_properties().get("Policies") or [])
     required: Set[str] = set()
-    for operation in _s3_operations_called(DELETE_PATH_MODULE):
+    for operation in _delete_path_operations():
         required.update(OPERATION_REQUIRES[operation])
 
     missing = sorted(required - granted)

@@ -151,6 +151,22 @@ class TestCopyToBaseline:
             mod.handler(_ev({"objectKey": key}), _context())
         invoke.assert_not_called()
 
+    def test_a_run_starting_after_the_read_stops_the_copy(self, env, monkeypatch):
+        # The read saw a finished document; by the write a run has started. The
+        # conditional write is what decides, so nothing is marked or invoked.
+        _, tracking, _ = env
+        _put_document(tracking, DOC, ObjectStatus="OCR")
+        mod, invoke = _copy_module(monkeypatch)
+        monkeypatch.setattr(
+            mod, "_tracked_document", lambda key: {"ObjectStatus": "COMPLETED"}
+        )
+
+        with pytest.raises(ValueError, match="started processing"):
+            mod.handler(_ev({"objectKey": DOC}), _context())
+
+        assert "EvaluationStatus" not in _row(tracking, DOC)
+        invoke.assert_not_called()
+
     def test_start_writes_only_the_evaluation_status(self, env, monkeypatch):
         _, tracking, _ = env
         _put_document(tracking, DOC, ObjectStatus="FAILED", WorkflowStatus="FAILED")
