@@ -7,6 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Added
 
+- **AWS Continuum penetration testing is now a per-release validation tier.** `make stacktest-continuum` deploys a throwaway stack behind a CloudFront proxy whose host the service can verify, runs AWS's managed penetration-testing service (`aws securityagent`) against it as an Admin, an Author and a Viewer, exports the findings with credentials masked, and tears everything down. It is manual (`DRY_RUN=1` prints the plan, `CONFIRM=1` starts the job) and bills per task-hour up to `MAX_TASK_HOURS`, so no CI schedule runs it. See [Testing](docs/testing.md).
 - **A document waiting for its malware scan verdict can now be aborted.** Abort, from the web UI or the API, accepts a document in `MALWARE_SCANNING`, and `idp-cli stop-workflows` aborts such documents along with queued ones. A clean verdict that arrives afterwards does not start the document, and a threat verdict is still applied: the document is quarantined and the alert is sent. Such a document cannot be reprocessed; upload the file again to process it. See [Aborting a document that is waiting for its verdict](docs/malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
 
 ### Changed

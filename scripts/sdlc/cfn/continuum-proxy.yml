@@ -1,0 +1,80 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Throwaway harness for `make stacktest-continuum`. A CloudFront distribution
+  that fronts an IDP stack's REST API (WebUIHosting=APIGateway) so the UI and API
+  share one *.cloudfront.net host, and serves the AWS Continuum (aws securityagent)
+  domain-verification token from a CloudFront Function. Delete after the test.
+
+Parameters:
+  ApiHost:
+    Type: String
+    Default: example.com
+    Description: >-
+      execute-api hostname of the IDP stack (no scheme, no path). The placeholder
+      lets the distribution, and so its hostname, exist before the stack it fronts.
+  VerificationToken:
+    Type: String
+    Default: none
+    AllowedPattern: "^[A-Za-z0-9_-]+$"
+    Description: Domain-verification token returned by create-target-domain
+
+Resources:
+  RouterFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-router"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Serve the verification token; map the root onto the api stage
+        Runtime: cloudfront-js-2.0
+      FunctionCode: !Sub |
+        function handler(event) {
+          var r = event.request;
+          var u = r.uri;
+          if (u === '/.well-known/aws/securityagent-domain-verification.json') {
+            return {
+              statusCode: 200,
+              statusDescription: 'OK',
+              headers: { 'content-type': { value: 'application/json' } },
+              body: '{"tokens":["${VerificationToken}"]}'
+            };
+          }
+          if (!(u === '/api' || u.indexOf('/api/') === 0)) {
+            r.uri = '/api' + u;
+          }
+          return r;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${AWS::StackName} continuum eval proxy"
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: api
+            DomainName: !Ref ApiHost
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: api
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          CachedMethods: [GET, HEAD]
+          # Managed-CachingDisabled
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          # Managed-AllViewerExceptHostHeader
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt RouterFunction.FunctionMetadata.FunctionARN
+
+Outputs:
+  Host:
+    Value: !GetAtt Distribution.DomainName
