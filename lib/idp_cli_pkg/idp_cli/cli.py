@@ -1306,7 +1306,6 @@ def deploy(
 
             import tempfile
 
-            import boto3 as _boto3
             import requests
 
             from idp_sdk.operations.publish import DEFAULT_GOVCLOUD_LINT_REGION
@@ -1339,19 +1338,10 @@ def deploy(
                     )
                     sys.exit(1)
 
-                sts = _boto3.client("sts", region_name=region)
-                account_id = sts.get_caller_identity()["Account"]
-                bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
-                s3 = _boto3.client("s3", region_name=region)
-                s3_key = "idp-cli/idp-govcloud.yaml"
-                s3.upload_file(
-                    govcloud_template,
-                    bucket_name,
-                    s3_key,
-                    ExtraArgs={"ContentType": "text/yaml"},
-                )
-                template_url = (
-                    f"https://s3.{region}.amazonaws.com/{bucket_name}/{s3_key}"
+                # The SDK creates the per-account artifacts bucket when it does
+                # not exist yet, the same way `publish` does.
+                template_url = client_tmp.publish.upload_variant_template(
+                    govcloud_template, "govcloud", region=region
                 )
                 console.print(
                     f"[green]✓ GovCloud template uploaded: {template_url}[/green]"
@@ -1374,7 +1364,6 @@ def deploy(
             # Download template, transform, upload
             import tempfile
 
-            import boto3 as _boto3
             import requests
 
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -1401,20 +1390,10 @@ def deploy(
                     )
                     sys.exit(1)
 
-                # Upload to per-account bucket
-                sts = _boto3.client("sts", region_name=region)
-                account_id = sts.get_caller_identity()["Account"]
-                bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
-                s3 = _boto3.client("s3", region_name=region)
-                s3_key = "idp-cli/idp-headless.yaml"
-                s3.upload_file(
-                    headless_template,
-                    bucket_name,
-                    s3_key,
-                    ExtraArgs={"ContentType": "text/yaml"},
-                )
-                template_url = (
-                    f"https://s3.{region}.amazonaws.com/{bucket_name}/{s3_key}"
+                # Upload to the per-account artifacts bucket, which the SDK
+                # creates when it does not exist yet.
+                template_url = client_tmp.publish.upload_variant_template(
+                    headless_template, "headless", region=region
                 )
                 # Note: template_path left as None — the temp file will be deleted
                 # when this `with` block exits. Deploy will use template_url instead.

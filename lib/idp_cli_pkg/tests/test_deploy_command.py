@@ -1794,9 +1794,25 @@ class TestPreBuiltVariantTemplates:
     string interpolation from the account id and region: a wrong bucket or key
     there does not fail here, it fails later inside CloudFormation with a
     template-not-found error that says nothing about the CLI.
+
+    The artifacts bucket is **not** created beforehand. On an account where
+    ``idp-cli publish`` had never run it does not exist, and this path used to
+    fail there with ``NoSuchBucket`` (issue #2293); pre-creating it in the
+    fixture is what hid that. The upload is the real SDK
+    ``publish.upload_variant_template`` against moto, wired through the patched
+    client, so the bucket creation is exercised rather than mocked.
     """
 
     ACCOUNT = "123456789012"
+
+    @pytest.fixture(autouse=True)
+    def _moto_cannot_model_secure_transport(self, monkeypatch):
+        """moto never populates ``aws:SecureTransport``, so the ``EnforceSSLOnly``
+        policy the new bucket gets would 403 the upload under moto. Neutralised
+        here; the policy itself is covered in ``idp_sdk``'s own tests."""
+        monkeypatch.setattr(
+            "idp_sdk._core.publish.apply_enforce_ssl_only", lambda *_a, **_k: True
+        )
 
     def _expected_url(self, variant):
         bucket = f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
@@ -1815,15 +1831,17 @@ class TestPreBuiltVariantTemplates:
                 error=None if transform_succeeds else "unsupported resource",
             )
 
+        from idp_sdk.operations.publish import PublishOperation
+
+        real_publish = PublishOperation(SimpleNamespace(_region=REGION))
         patcher, _client_cls, client = _patched_client()
         client.publish.transform_template_govcloud.side_effect = _transform
         client.publish.transform_template_headless.side_effect = _transform
+        client.publish.upload_variant_template.side_effect = (
+            real_publish.upload_variant_template
+        )
         try:
             with mock_aws():
-                boto3.client("s3", region_name=REGION).create_bucket(
-                    Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}",
-                    CreateBucketConfiguration={"LocationConstraint": REGION},
-                )
                 with patch("requests.get") as http_get:
                     http_get.return_value = SimpleNamespace(
                         content=b"Resources: {}\n",
@@ -1838,6 +1856,15 @@ class TestPreBuiltVariantTemplates:
                         REGION,
                         flag,
                     )
+                self.bucket_versioning = (
+                    boto3.client("s3", region_name=REGION)
+                    .get_bucket_versioning(
+                        Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
+                    )
+                    .get("Status")
+                    if result.exit_code == 0
+                    else None
+                )
             return result, client, http_get
         finally:
             patcher.stop()
@@ -1858,6 +1885,10 @@ class TestPreBuiltVariantTemplates:
         # TemporaryDirectory that is gone by the time the deploy runs.
         assert client.stack.deploy.call_args.kwargs["template_path"] is None
         assert self._expected_url(variant) in result.output
+        # The bucket did not exist; the deploy created it the way publish does.
+        assert self.bucket_versioning == "Enabled"
+        client.publish.upload_variant_template.assert_called_once()
+        assert client.publish.upload_variant_template.call_args.args[1] == variant
 
     def test_the_govcloud_transform_lints_against_the_sdk_default_region(self):
         """The deploy region is commercial here, so the lint region is the default.
