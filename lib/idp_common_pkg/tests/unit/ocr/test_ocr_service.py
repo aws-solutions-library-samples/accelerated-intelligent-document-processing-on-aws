@@ -480,6 +480,42 @@ class TestOcrService:
         assert "Error processing document" in result.errors[0]
         assert "PDF error" in result.errors[0]
 
+    @pytest.mark.parametrize(
+        ("features", "key"),
+        [
+            (False, "OCR/textract/detect_document_text"),
+            (["TABLES"], "OCR/textract/analyze_document-Tables"),
+            (["TABLES", "FORMS"], "OCR/textract/analyze_document-Tables+Forms"),
+        ],
+    )
+    def test_recovered_pages_are_metered_with_the_page_key_textract_uses(
+        self, features, key
+    ):
+        """A page recovered from an earlier attempt costs what it cost to process."""
+        with patch("boto3.client"):
+            service = OcrService(backend="textract", enhanced_features=features)
+            assert service.metering_for_recovered_pages(3) == {key: {"pages": 3}}
+
+    @pytest.mark.parametrize("backend", ["bedrock", "none"])
+    def test_recovered_pages_of_a_backend_without_a_page_unit_add_nothing(
+        self, backend
+    ):
+        """Bedrock OCR meters tokens, which a page count cannot rebuild."""
+        with patch("boto3.client"):
+            service = OcrService(
+                backend=backend,
+                bedrock_config={
+                    "model_id": "anthropic.claude-3-sonnet-20240229-v1:0",
+                    "system_prompt": "s",
+                    "task_prompt": "t",
+                },
+            )
+            assert service.metering_for_recovered_pages(3) == {}
+
+    def test_no_recovered_pages_add_nothing(self):
+        with patch("boto3.client"):
+            assert OcrService().metering_for_recovered_pages(0) == {}
+
     def test_feature_combo_no_features(self):
         """Test feature combination with no enhanced features."""
         with patch("boto3.client"):

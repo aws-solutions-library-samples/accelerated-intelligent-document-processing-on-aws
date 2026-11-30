@@ -1529,6 +1529,23 @@ class OcrService:
             )
             raise
 
+    def metering_for_recovered_pages(self, page_count: int) -> Dict[str, Any]:
+        """Metering for pages whose OCR finished in an earlier, failed attempt.
+
+        When a throttled OCR step is retried, pages already processed are recovered
+        from S3 and skipped, so ``process_document`` meters only the rest. The failed
+        attempt returned nothing, so the recovered pages' usage is added here, once
+        per recovered page, with the key the Textract path would have used.
+
+        Only the Textract backend meters a fixed unit per page. For the other
+        backends the usage depends on the response (tokens), cannot be rebuilt from
+        a page count, and an empty dict is returned.
+        """
+        if self.backend != "textract" or page_count <= 0:
+            return {}
+        key = f"OCR/textract/{self._get_api_name()}{self._feature_combo()}"
+        return {key: {"pages": page_count}}
+
     def _get_api_name(self) -> str:
         """Get the name of the Textract API being used."""
         # If enhanced_features is a non-empty list, we're using analyze_document

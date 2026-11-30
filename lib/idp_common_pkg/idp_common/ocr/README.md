@@ -134,6 +134,7 @@ When `backend="bedrock"` and `model_id="LambdaHook"`, the hook receives a Conver
 - S3 storage of intermediate and final results
 - **Text confidence data generation** for efficient assessment prompts
 - Metering data collection for usage tracking
+- Retry-safe metering: pages recovered after a throttled attempt are metered with `metering_for_recovered_pages()` (Textract backend only; Bedrock OCR meters tokens, which a page count cannot rebuild)
 - Comprehensive error handling
 - Rich markdown output for tables and forms when using enhanced features
 

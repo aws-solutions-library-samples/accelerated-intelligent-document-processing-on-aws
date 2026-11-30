@@ -296,6 +296,12 @@ def _handle(event, context):
             document.pages = existing_pages
             # Clear any stale errors from previous failed attempt
             document.errors = []
+            # The failed attempt returned no metering, and the service meters only
+            # the pages it processes, so add the recovered pages' OCR usage here.
+            document.metering = merge_metering_data(
+                document.metering,
+                service.metering_for_recovered_pages(len(existing_pages)),
+            )
             logger.info(
                 f"Retry-safe OCR: recovered {len(existing_pages)} completed pages from S3, "
                 f"only failed pages will be re-processed"
