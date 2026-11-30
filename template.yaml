@@ -18034,6 +18034,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           FINETUNING_STATE_MACHINE_ARN: !Ref FinetuningStateMachine
           FINETUNING_DATA_BUCKET: !Ref FinetuningDataBucket
+          # Seals and opens listFinetuningJobs page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       LoggingConfig:
         LogGroup: !Ref FinetuningJobsResolverLogGroup
       Policies:
@@ -18064,6 +18066,15 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # Seals listFinetuningJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
 
 
