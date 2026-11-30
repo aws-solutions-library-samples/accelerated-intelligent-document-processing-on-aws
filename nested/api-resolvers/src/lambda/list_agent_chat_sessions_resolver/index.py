@@ -33,6 +33,8 @@ class ReportedServerError(RuntimeError):
 #: The ChatSessionsTable key, which is what a LastEvaluatedKey of its query holds.
 _SESSION_KEY_ATTRIBUTES = frozenset({"userId", "sessionId"})
 _PAGE_CURSOR_REFUSAL = "nextToken is not valid for this listing"
+#: The longest token decoded, as in idp_common.api_arguments.
+_MAX_PAGE_TOKEN_LENGTH = 8192
 
 
 def _encode_page_token(last_evaluated_key):
@@ -52,6 +54,8 @@ def _decode_page_token(token, user_id):
     ``idp_common.api_arguments.decode_page_token``, which this function cannot
     import: it runs without the ``idp_common`` layer.
     """
+    if not isinstance(token, str) or len(token) > _MAX_PAGE_TOKEN_LENGTH:
+        raise ValueError(_PAGE_CURSOR_REFUSAL)
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))

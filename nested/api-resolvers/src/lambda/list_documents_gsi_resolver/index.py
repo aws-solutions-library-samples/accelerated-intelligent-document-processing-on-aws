@@ -470,6 +470,8 @@ def _list_index_unavailable(error):
 #: the index's. Both indexes have the same key, which is what makes a token from
 #: one valid on the other.
 _LIST_INDEX_KEY_ATTRIBUTES = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
+#: The longest token decoded, as in idp_common.api_arguments.
+_MAX_PAGE_TOKEN_LENGTH = 8192
 
 
 def _start_key_from_token(token, item_type):
@@ -483,8 +485,10 @@ def _start_key_from_token(token, item_type):
     ``idp_common.api_arguments.validate_start_key``, which this function cannot
     import: it runs without the ``idp_common`` layer.
     """
+    if not isinstance(token, str) or len(token) > _MAX_PAGE_TOKEN_LENGTH:
+        raise ValueError("nextToken is not valid for this listing")
     try:
-        key = json.loads(token) if isinstance(token, str) else None
+        key = json.loads(token)
     except ValueError:
         key = None
     if (

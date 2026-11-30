@@ -68,6 +68,7 @@ def test_the_token_a_page_returns_is_accepted_for_the_next():
         encode_page_token({"userId": USER, "sessionId": "s-1", "extra": "x"}),
         encode_page_token({"userId": USER}),
         "!!!",
+        "A" * (index._MAX_PAGE_TOKEN_LENGTH + 1),
     ],
 )
 def test_a_token_it_did_not_issue_for_this_caller_is_refused(token):

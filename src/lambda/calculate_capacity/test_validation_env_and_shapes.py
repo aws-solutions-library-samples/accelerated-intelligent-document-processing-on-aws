@@ -403,7 +403,9 @@ def test_every_request_problem_is_reported_in_one_pass(env):
 
 # ============================================================================
 # Bounds on one request: finite numbers in a range, a bounded number of entries,
-# and bounded nesting. Each case below was accepted before the bound existed.
+# and bounded nesting. Each case below is refused with a message naming the field;
+# most were accepted before these bounds, and the rest were refused for another
+# reason or failed with an unhandled OverflowError.
 # ============================================================================
 
 
