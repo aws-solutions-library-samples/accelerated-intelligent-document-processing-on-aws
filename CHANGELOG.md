@@ -39,6 +39,8 @@ SPDX-License-Identifier: MIT-0
 
 - **A document sent back from review, or reprocessed from Assessment, now gets real confidence scores.** A document rebuilt from the tracking record for **Send back for reprocessing** or **Reprocess › Start at Assessment** now finds each page's OCR confidence and raw OCR output again, so it is assessed with the same OCR confidence as its first run, including documents processed before this change. Before, every populated field came back at 100% confidence and the document completed without the review its first run had asked for. A section whose pages supplied no OCR confidence to a prompt that asks for it now carries an `assessment_ocr_confidence_unavailable` warning. See [Troubleshooting](docs/troubleshooting.md) (#2258).
 
+- **An out-of-range assessment confidence no longer fails the evaluation of its section.** A confidence that is not a number between 0 and 1, such as `2.0` or `100`, made the whole section fail as a schema configuration error with every field scored 0. Such a value is now left out of the confidence calibration metrics, with a warning, and the section is evaluated normally; it is not clamped. Test results that already stored one no longer lose their empty-prediction calibration block. See [Assessment Confidence Integration](docs/evaluation.md#assessment-confidence-integration) (#2295).
+
 ## [0.6.16]
 
 ### Added

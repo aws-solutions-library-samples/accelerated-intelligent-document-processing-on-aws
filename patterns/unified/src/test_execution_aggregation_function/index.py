@@ -1851,6 +1851,7 @@ def _empty_value_confidence_metrics(
         EMPTY_PREDICTION_CONFIDENCES_KEY,
         empty_value_observations,
         has_empty_prediction_record,
+        usable_confidence,
     )
 
     if metrics is None:
@@ -1879,9 +1880,15 @@ def _empty_value_confidence_metrics(
         field_comparisons = scr.get("field_comparisons") or []
         if not field_comparisons:
             continue
-        confidences = {
+        merged = {
             **(scr.get(EMPTY_PREDICTION_CONFIDENCES_KEY) or {}),
             **(scr.get("prediction_confidences") or {}),
+        }
+        # A result written before #2295 can hold a value ConfidencePair rejects.
+        confidences = {
+            path: usable
+            for path, value in merged.items()
+            if (usable := usable_confidence(value)) is not None
         }
         extraction = calculator.extract_from_dicts(field_comparisons, confidences)
         for pairs in extraction.keyed_pairs.values():

@@ -30,6 +30,7 @@ from idp_common.evaluation.contract import (
 from idp_common.evaluation.empty_values import (
     EMPTY_PREDICTION_CONFIDENCES_KEY,
     empty_prediction_confidences,
+    usable_confidence,
 )
 from idp_common.evaluation.models import (
     AttributeEvaluationResult,
@@ -727,14 +728,25 @@ class EvaluationService:
         if not explainability_info:
             return inference_result
 
-        def add_confidence(value: Any, conf_data: Any) -> Any:
+        # Field paths whose confidence Stickler would reject (#2295).
+        unusable: List[str] = []
+
+        def add_confidence(value: Any, conf_data: Any, path: str = "") -> Any:
             """Recursively merge value with confidence data."""
             if conf_data is None:
                 return value
 
-            # Simple field with confidence
+            # Simple field with confidence. A value Stickler cannot score is
+            # treated as missing, so the field is still evaluated (#2295).
             if isinstance(conf_data, dict) and "confidence" in conf_data:
-                return {"_value": value, "_confidence": conf_data["confidence"]}
+                confidence = usable_confidence(conf_data["confidence"])
+                if confidence is None:
+                    if conf_data["confidence"] is not None:
+                        unusable.append(
+                            f"{path or '<root>'}={conf_data['confidence']!r}"
+                        )
+                    return value
+                return {"_value": value, "_confidence": confidence}
 
             # Array field
             if isinstance(value, list):
@@ -748,7 +760,9 @@ class EvaluationService:
                     )
                     return [
                         add_confidence(
-                            value[i], conf_data[i] if i < len(conf_data) else None
+                            value[i],
+                            conf_data[i] if i < len(conf_data) else None,
+                            f"{path}[{i}]",
                         )
                         for i in range(len(value))
                     ]
@@ -758,7 +772,7 @@ class EvaluationService:
                         f"Array: conf_data is dict with keys: {list(conf_data.keys())}"
                     )
                     return [
-                        add_confidence(value[i], conf_data.get(str(i)))
+                        add_confidence(value[i], conf_data.get(str(i)), f"{path}[{i}]")
                         for i in range(len(value))
                     ]
                 else:
@@ -783,13 +797,24 @@ class EvaluationService:
                     # enable bbox metrics in bulk aggregation. See §4 R15 in
                     # STICKLER_INTEGRATION_RECOMMENDATIONS.md.
                     if key not in ("geometry", "confidence_threshold"):
-                        result[key] = add_confidence(value.get(key), conf_data.get(key))
+                        result[key] = add_confidence(
+                            value.get(key),
+                            conf_data.get(key),
+                            f"{path}.{key}" if path else str(key),
+                        )
                 return result
 
             # No confidence data available
             return value
 
-        return add_confidence(inference_result, explainability_info)
+        rich = add_confidence(inference_result, explainability_info)
+        if unusable:
+            logger.warning(
+                f"{len(unusable)} confidence value(s) are not a finite number in "
+                f"[0, 1] and were treated as missing; those fields are still "
+                f"evaluated, without a confidence: {', '.join(unusable)}"
+            )
+        return rich
 
     def _get_nested_value(self, obj: Any, path: str) -> Any:
         """
