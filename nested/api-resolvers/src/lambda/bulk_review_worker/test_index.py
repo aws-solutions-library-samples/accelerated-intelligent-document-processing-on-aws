@@ -79,7 +79,9 @@ class TestWorker:
         record = {**_record(), "body": "not json"}
         assert mod.handler({"Records": [record]}, CONTEXT) == {"batchItemFailures": []}
 
-    def test_the_scope_recheck_uses_the_recorded_sub(self, mod, monkeypatch):
+    def test_the_scope_recheck_uses_the_issued_address_and_sub(self, mod, monkeypatch):
+        """The re-check gets the address as issued and the recorded sub, never the
+        lowercased display address (EmailIndex matches the stored address exactly)."""
         import idp_common.config_scope as config_scope
 
         seen = []
@@ -88,10 +90,26 @@ class TestWorker:
             "resolve_allowed_config_versions",
             lambda email, **kw: seen.append((email, kw["caller_sub"])) or ["claims"],
         )
-        meta = {"RequesterEmail": "rev@example.com", "RequesterSub": "sub-1"}
+        meta = {
+            "RequesterEmail": "mixed.case@example.com",
+            "RequesterIssuedEmail": "Mixed.Case@Example.com",
+            "RequesterSub": "sub-1",
+        }
         assert mod._scope_resolver(meta) == ["claims"]
-        mod._scope_resolver({"RequesterEmail": "old@example.com"})
-        assert seen == [("rev@example.com", "sub-1"), ("old@example.com", "")]
+        # No sub recorded: the issued address alone, still not the display address.
+        mod._scope_resolver(
+            {
+                "RequesterEmail": "old@example.com",
+                "RequesterIssuedEmail": "Old@Example.com",
+            }
+        )
+        # No issued address: nothing to fall back to.
+        mod._scope_resolver({"RequesterEmail": "legacy@example.com"})
+        assert seen == [
+            ("Mixed.Case@Example.com", "sub-1"),
+            ("Old@Example.com", ""),
+            ("", ""),
+        ]
 
     def test_queue_depth_adds_visible_and_delayed(self, mod, monkeypatch):
         monkeypatch.setenv("QUEUE_URL", "q")

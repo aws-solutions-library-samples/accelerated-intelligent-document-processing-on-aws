@@ -13,8 +13,9 @@ complementary layers that share one source of truth:
    op universe, the schema directives, and the expectations file for drift and
    missing server-side checks.
 2. **Dynamic tests** (`make api-test STACK_NAME=<stack>`) — spins up temporary
-   Cognito users (one per group + a config-version-scoped Author + a second
-   independent user for IDOR), calls every op as every role + unauthenticated +
+   Cognito users (one per group + a user in no group + a config-version-scoped
+   Author + a config-version-scoped Reviewer + a second independent user for IDOR),
+   calls every op as every role + unauthenticated +
    with malformed tokens against a *deployed* stack, PLUS the mandatory
    security-focused suites below, and writes an auditable report.
 
@@ -27,8 +28,13 @@ complementary layers that share one source of truth:
 > `getConfigVersions` and the three discovery operations in
 > `SCOPED_DISCOVERY_CELLS` (`startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip`,
 > `uploadDiscoveryDocument`), each naming the out-of-scope profile and each built so
-> that no job starts whatever the stack answers. No other scope-enforcing
-> operation is exercised live. Ops marked `skip_allowed:` in the expectations file are called
+> that no job starts whatever the stack answers. The scoped-reviewer suite
+> (`SEC-2.1-SCOPE-PAGE-TOKENS`, `run_scoped_reviewer_suite`) drives the review
+> operations with a Reviewer whose stored address has capitals and whose user row has
+> no `sub` pointer: in-scope and out-of-scope `getReviewItem`, both review listings
+> paged to the end with every token checked, `getMyReviewQueues`, a by-profile bulk dry
+> run, three forged tokens, and the `listDocuments` and `listFinetuningJobs` tokens.
+> No other scope-enforcing operation is exercised live. Ops marked `skip_allowed:` in the expectations file are called
 > only in their *denied* role, because an allowed-role call would start real work —
 > `sendChatDocumentMessage` starts a chat turn — so their scope enforcement is not
 > reached here and is covered by that component's own unit suite instead. The
@@ -59,6 +65,7 @@ for APIs" checklist. Mapping (suite → checklist item), implemented in
 | 2 / 2.2 | Authorization matrix, negative + positive; role X not authorized for API Y | `run_group_matrix` (every op × every role) |
 | 2.1 | IDOR — User A's data unreachable by User B | `run_idor_suite` (chat session ownership); `run_inbox_idor_suite` (Inbox ownership: another user's message id is not listed, marked or deleted) |
 | 2.1 | Caller-supplied resource reference bounded to the deployment and the caller's config scope | `run_caller_supplied_ref_suite` — `getStepFunctionExecution` must refuse an ARN naming another state machine, still serve this deployment's own, and refuse a config-scoped caller an out-of-scope execution. **Needs a processed document**, else all three SKIP (see below) |
+| 2.1 | Configuration scope holds on the review operations and page tokens reveal nothing | `run_scoped_reviewer_suite` (`SEC-2.1-SCOPE-PAGE-TOKENS`) — a seeded scoped Reviewer with a mixed-case stored address and no `sub` pointer. A claim whose case Cognito changed, or a pointer that appears, is an **ERROR** and the remaining rows SKIP; no HITL or users table is a SKIP; each row records the longest token seen |
 | 2.3 | Tokens rejected after expiry | `run_token_lifecycle_suite` (+ token negatives); real-expiry wait via `IDP_SECTEST_WAIT_EXPIRY=<seconds>` |
 | 2.4 | Tokens revoked after logout | `run_token_lifecycle_suite` — global sign-out then re-test; **stateless-JWT reuse is a documented gap** (`GAP-SEC-LOGOUT`, WARN — see AUTH.T10) |
 | 2.5 | Deleted resources no longer accessible | `run_deleted_resource_suite` (config version create→delete→read-gone) |
@@ -114,10 +121,11 @@ Notes:
   Viewer(4), defined in `template.yaml`. That template is where the group
   vocabulary lives — `generate_api_rbac_manifest.py` reads it to resolve
   `ANY_GROUP` and to reject a group name no `AWS::Cognito::UserPoolGroup` creates.
-  ⚠️ `make api-test`'s live matrix drives four of them (`ROLES` in
-  `scripts/test_api_rbac.py`) — **`Annotator` is not one** — and it creates **no
-  groupless user**. 28 operations are declared `ANY_GROUP` today, and "denied to a
-  caller in no group" — the whole point of that policy — is asserted offline only, in
+  `make api-test`'s live matrix drives every one of them (`ROLES` in
+  `scripts/test_api_rbac.py` is read from the template by `template_group_names`) and a
+  user in no group (`NO_GROUP`, so `MATRIX_PRINCIPALS`). 28 operations are declared
+  `ANY_GROUP` today, and "denied to a caller in no group" — the whole point of that
+  policy — is also asserted offline, in
   `test_http_api_dispatcher_authz.py`. The *mechanism* is live-proven: step 4 of the
   chain measured in
   [#1033](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1033)

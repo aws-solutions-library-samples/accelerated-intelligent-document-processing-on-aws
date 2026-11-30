@@ -190,7 +190,10 @@ Once the secret is created, the External MCP Agent will automatically:
 External MCP agents are off in every Agent Companion Chat conversation until the
 user turns on "Enable External MCP agents" under the chat input (or an API caller
 sends `enableExternalMcpAgents: true`), and they are never used in a conversation
-that already holds Analytics or Error Analyzer results. See
+that already holds Analytics or Error Analyzer results. On the Agent Analysis page
+selecting the agent is the opt-in, and `idp-cli chat` includes them only with
+`--enable-external-mcp-agents`; on both, an External MCP agent answers that it is
+not available once the Analytics or Error Analyzer agent has returned a result. See
 [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data).
 
 **Check Agent Registration:**

@@ -251,7 +251,9 @@ class TestStopWorkflowsReporting:
         client = _stop_workflows_client(
             StopWorkflowsResult(
                 executions_stopped=ExecutionsStoppedResult(total_stopped=1),
-                documents_aborted=DocumentsAbortedResult(documents_aborted=42),
+                documents_aborted=DocumentsAbortedResult(
+                    documents_aborted=42, documents_moved_on=3, documents_failed=2
+                ),
             )
         )
 
@@ -261,7 +263,9 @@ class TestStopWorkflowsReporting:
             )
 
         assert result.exit_code == 0
-        assert "Updated 42 queued documents to ABORTED status" in result.output
+        assert "Updated 42 waiting documents" in result.output
+        assert "3 documents had already moved on" in result.output
+        assert "2 waiting documents could not be updated" in result.output
 
     def test_a_failure_to_abort_queued_documents_is_a_warning_not_a_failure(self):
         """The executions are already stopped, so this is a tidy-up that can fail.
@@ -284,7 +288,7 @@ class TestStopWorkflowsReporting:
             )
 
         assert result.exit_code == 0
-        assert "Could not abort queued documents" in result.output
+        assert "Could not abort waiting documents" in result.output
         assert "ProvisionedThroughputExceededException" in result.output
 
     def test_zero_aborted_documents_prints_no_abort_line(self):

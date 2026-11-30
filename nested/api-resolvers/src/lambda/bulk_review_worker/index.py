@@ -29,11 +29,16 @@ _SERVICE: Any = None
 def _scope_resolver(meta: dict) -> Optional[list]:
     """The requester's current ``allowedConfigVersions`` (``None`` = unscoped),
     looked up with the ``sub`` recorded at submission so a grant stays bound to the
-    requesting account (a job recorded without one falls back to the email join)."""
+    requesting account (a job recorded without one falls back to the email join).
+
+    The email is ``RequesterIssuedEmail``, the claim as issued: the lookup matches
+    the stored address exactly, so the lowercased ``RequesterEmail`` would miss a
+    mixed-case row and read as unrestricted. There is no fallback to it; a non-Admin
+    job recorded without the issued address fails closed before this runs."""
     from idp_common.config_scope import resolve_allowed_config_versions
 
     return resolve_allowed_config_versions(
-        str(meta.get("RequesterEmail") or ""),
+        str(meta.get("RequesterIssuedEmail") or ""),
         users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
         dynamodb=_DYNAMODB,
         caller_sub=str(meta.get("RequesterSub") or ""),

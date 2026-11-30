@@ -321,7 +321,7 @@ to compare, so this gate says nothing about it.
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
 | `retired_models.py` | `RETIRED_MODELS` / `is_retired()` — the single registry of Bedrock models past their end-of-life date. See [Retired models](#retired-models). |
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
-| `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`. See [Class ids](#class-ids). |
+| `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
 | `class_settings.py` | `carry_forward_authored_settings()` — preserve a class's hand-authored class-level `x-aws-idp-*` keys when a generator (Discovery, BDA blueprint optimization) regenerates that class. See [Regenerating a class](#regenerating-a-class). |
 | `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`). |
 | `schema_utils.py` | `deref_schema()` — resolve a local `#/$defs/<name>` `$ref` against a class schema. See [Dereferencing `$ref` subschemas](#dereferencing-ref-subschemas). |
@@ -411,7 +411,9 @@ re-discovery replaces it rather than duplicating it, and sanitizes the
 `class_name_hint` before injecting it into the prompt),
 `bda/bda_blueprint_service.py` (blueprint create, lookup, and orphan-cleanup
 prefixes — all three must agree), `bda/blueprint_optimizer.py`,
-`discovery/multi_document_discovery.py` (reports the id that was saved).
+`discovery/discovery_agent.py` (`discovered_class_name`, the type name reported
+for a multi-document cluster; `save_to_config` reports the saved `$id` instead, and
+nothing for a schema with no id). The length of a saved class id is not bounded here.
 The Web UI's `SchemaBuilder.tsx` enforces the same pattern for hand-authored
 classes.
 

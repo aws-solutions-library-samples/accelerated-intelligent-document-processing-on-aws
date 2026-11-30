@@ -2867,17 +2867,22 @@ def _reprocess_options(command):
             type=click.Choice(_skippable_step_choices()),
             help="Optional step to leave out of the run (repeat for several)",
         ),
+        # Named --config-profile, as on `process`: main() reads `--profile`
+        # anywhere on the command line as the AWS profile and removes it before
+        # Click sees it, so an option of that name here could never be set.
         click.option(
-            "--profile",
+            "--config-profile",
+            "profile",
             help=(
                 "Configuration profile to process the documents under "
                 "(default: the profile each document was processed with)"
             ),
         ),
         click.option(
-            "--revision",
+            "--config-revision",
+            "revision",
             type=int,
-            help="Revision of --profile to process the documents under",
+            help="Revision of --config-profile to process the documents under",
         ),
         click.option(
             "--document-ids",
@@ -2958,7 +2963,7 @@ def reprocess(
       idp-cli reprocess \\
           --stack-name my-stack \\
           --step resume \\
-          --profile claims --revision 4 \\
+          --config-profile claims --config-revision 4 \\
           --batch-id cli-batch-20251015-143000-7f3a9c1e
     """
     # Call the shared implementation directly. `rerun_inference` is the
@@ -3252,7 +3257,9 @@ def _rerun_inference_impl(
             sys.exit(1)
 
         if revision is not None and not profile:
-            console.print("[red]✗ Error: --revision needs --profile[/red]")
+            console.print(
+                "[red]✗ Error: --config-revision needs --config-profile[/red]"
+            )
             sys.exit(1)
 
         from idp_sdk import IDPClient
@@ -5567,12 +5574,26 @@ def stop_workflows(
             abort_result = result.documents_aborted
             if abort_result.error:
                 console.print(
-                    f"[yellow]⚠ Could not abort queued documents: {abort_result.error}[/yellow]"
+                    f"[yellow]⚠ Could not abort waiting documents: {abort_result.error}[/yellow]"
                 )
-            elif abort_result.documents_aborted > 0:
-                console.print(
-                    f"\n[green]✓ Updated {abort_result.documents_aborted} queued documents to ABORTED status[/green]"
-                )
+            else:
+                if abort_result.documents_aborted > 0:
+                    console.print(
+                        f"\n[green]✓ Updated {abort_result.documents_aborted} waiting "
+                        "documents (queued or held for a malware scan) to ABORTED "
+                        "status[/green]"
+                    )
+                if abort_result.documents_moved_on > 0:
+                    console.print(
+                        f"  {abort_result.documents_moved_on} documents had already "
+                        "moved on (admitted, started or re-uploaded) and were left "
+                        "as they were"
+                    )
+                if abort_result.documents_failed > 0:
+                    console.print(
+                        f"[yellow]⚠ {abort_result.documents_failed} waiting documents "
+                        "could not be updated[/yellow]"
+                    )
 
     except Exception as e:
         logger.error(f"Error stopping workflows: {e}", exc_info=True)
@@ -8343,16 +8364,25 @@ def publish(
     default=False,
     help="Enable Code Intelligence Agent (uses external third-party services)",
 )
+@click.option(
+    "--enable-external-mcp-agents",
+    is_flag=True,
+    default=False,
+    help="Enable the External MCP agents configured for the stack (send queries "
+    "to servers outside the deployment)",
+)
 def chat(
     stack_name: str,
     region: Optional[str],
     prompt: Optional[str],
     enable_code_intelligence: bool,
+    enable_external_mcp_agents: bool,
 ):
     """Interactive Agent Companion Chat from the terminal.
 
-    Provides access to the full multi-agent orchestrator including
-    Analytics, Error Analyzer, and other agents.
+    Provides the multi-agent orchestrator with the Analytics and Error
+    Analyzer agents, plus the Code Intelligence Agent and External MCP agents
+    when their flags are given. The Quick Start agent is not included.
 
     \b
     Examples:
@@ -8364,6 +8394,9 @@ def chat(
 
       # With Code Intelligence (external services)
       idp-cli chat --stack-name IDP --enable-code-intelligence
+
+      # With the stack's External MCP agents (servers outside the deployment)
+      idp-cli chat --stack-name IDP --enable-external-mcp-agents
     """
     try:
         from .chat import run_chat
@@ -8386,6 +8419,7 @@ def chat(
         region=region,
         prompt=prompt,
         enable_code_intelligence=enable_code_intelligence,
+        enable_external_mcp_agents=enable_external_mcp_agents,
     )
 
 

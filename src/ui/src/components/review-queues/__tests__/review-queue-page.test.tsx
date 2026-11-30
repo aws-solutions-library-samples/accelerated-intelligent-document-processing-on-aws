@@ -37,11 +37,30 @@ const defaultQueue = {
   enabled: true,
   version: 4,
 };
-const { listReviewQueues, getReviewQueueReferences, role } = vi.hoisted(() => ({
+const { listReviewQueues, getReviewQueueReferences, fetchQueueItems, role } = vi.hoisted(() => ({
   listReviewQueues: vi.fn(),
   getReviewQueueReferences: vi.fn(),
+  fetchQueueItems: vi.fn(),
   role: { isAdmin: true },
 }));
+
+const firstPage = (nextToken: string | null = null) => ({
+  items: [
+    {
+      objectKey: 'in/doc.pdf',
+      cycleId: 'c1',
+      profile: 'default',
+      queue: 'default',
+      priority: 50,
+      state: 'OPEN',
+      enqueuedAt: '2026-10-22T00:00:00.000Z',
+      reasons: [],
+      reasonCount: 0,
+      isMine: false,
+    },
+  ],
+  nextToken,
+});
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
 vi.mock('../../../contexts/app', () => ({ default: () => ({ setSuccessMessage: vi.fn(), setErrorMessage: vi.fn() }) }));
@@ -55,23 +74,7 @@ vi.mock('../reviewer-assignment', async (importOriginal) => ({
 }));
 vi.mock('../review-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../review-api')>()),
-  fetchQueueItems: async () => ({
-    items: [
-      {
-        objectKey: 'in/doc.pdf',
-        cycleId: 'c1',
-        profile: 'default',
-        queue: 'default',
-        priority: 50,
-        state: 'OPEN',
-        enqueuedAt: '2026-10-22T00:00:00.000Z',
-        reasons: [],
-        reasonCount: 0,
-        isMine: false,
-      },
-    ],
-    nextToken: null,
-  }),
+  fetchQueueItems: (args: unknown) => fetchQueueItems(args),
   fetchQueuesOverview: async () => ({
     queues: [
       {
@@ -115,6 +118,7 @@ const renderPage = async (onName?: (name: string) => void) => {
 beforeEach(() => {
   listReviewQueues.mockReset().mockResolvedValue([defaultQueue]);
   getReviewQueueReferences.mockReset().mockResolvedValue([]);
+  fetchQueueItems.mockReset().mockResolvedValue(firstPage());
   role.isAdmin = true;
   // The Documents table keeps its settings in the browser.
   localStorage.clear();
@@ -405,3 +409,37 @@ describe('the queue Settings dialog', () => {
     expect(description().getTextareaValue()).toBe('typed, not saved');
   });
 });
+
+describe('a refused page token', () => {
+  it('keeps the loaded items and offers to load the list from the start', async () => {
+    fetchQueueItems.mockResolvedValue(firstPage('pt1.token-of-the-first-page'));
+    await renderPage();
+
+    fetchQueueItems.mockRejectedValueOnce({ errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] });
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
+    expect(itemsTable().findRows()).toHaveLength(1);
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.objectContaining({ nextToken: 'pt1.token-of-the-first-page' }));
+
+    fetchQueueItems.mockResolvedValue(firstPage());
+    await act(async () => {
+      fireEvent.click(await findButton('Load from the start'));
+    });
+
+    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded'));
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
+    expect(itemsTable().findRows()).toHaveLength(1);
+  });
+});
+
+const findButton = async (name: string): Promise<HTMLElement> => {
+  let found: HTMLElement | undefined;
+  await waitFor(() => {
+    found = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === name);
+    expect(found).toBeTruthy();
+  });
+  return found as HTMLElement;
+};

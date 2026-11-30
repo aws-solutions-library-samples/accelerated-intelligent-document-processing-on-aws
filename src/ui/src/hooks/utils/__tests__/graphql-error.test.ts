@@ -17,7 +17,7 @@ import { createIntl, defineMessages, type NoMessageValues } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import { onIntlError } from '../../../i18n/LocaleProvider';
-import { describeApiError, FILE_ACCESS_DENIED_MESSAGE, isAuthorizationError } from '../graphql-error';
+import { describeApiError, FILE_ACCESS_DENIED_MESSAGE, isAuthorizationError, isRefusedPageToken } from '../graphql-error';
 
 /** What the dispatcher's 403 body looks like once rest-client.ts has thrown it. */
 const dispatcherDenial = (field: string) => ({
@@ -146,5 +146,31 @@ describe('FILE_ACCESS_DENIED_MESSAGE', () => {
   it('does not tell the user to retry', () => {
     expect(FILE_ACCESS_DENIED_MESSAGE).not.toMatch(/try again/i);
     expect(FILE_ACCESS_DENIED_MESSAGE).toMatch(/administrator/);
+  });
+});
+
+/** What a refused page token looks like once rest-client.ts has thrown the 400 body. */
+const refusedToken = { errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] };
+
+describe('isRefusedPageToken', () => {
+  it('recognises the BAD_CURSOR refusal in an envelope, an Error and a string', () => {
+    expect(isRefusedPageToken(refusedToken)).toBe(true);
+    expect(isRefusedPageToken(new Error('BAD_CURSOR: nextToken is not valid'))).toBe(true);
+    expect(isRefusedPageToken('BAD_CURSOR')).toBe(true);
+  });
+
+  it('does not match other failures or a code that merely contains the word', () => {
+    expect(isRefusedPageToken({ errors: [{ message: 'Internal error' }] })).toBe(false);
+    expect(isRefusedPageToken(new Error('NOT_BAD_CURSORS'))).toBe(false);
+    expect(isRefusedPageToken(undefined)).toBe(false);
+    expect(isRefusedPageToken(null)).toBe(false);
+  });
+});
+
+describe('describeApiError for a refused page token', () => {
+  it('says the place in the list is no longer valid and to load it from the start', () => {
+    expect(describeApiError(refusedToken, 'load jobs')).toBe(
+      'Could not load jobs: your place in this list is no longer valid. Load the list again from the start.',
+    );
   });
 });

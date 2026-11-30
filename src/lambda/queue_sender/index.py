@@ -15,7 +15,8 @@ decides what it does:
 
 With scanning enabled the upload path stops short of SQS and parks the document
 in ``MALWARE_SCANNING``; the verdict path moves it to ``QUEUED``, ``QUARANTINED``
-or ``MALWARE_SCAN_FAILED``. **Gating here rather than inside the Step Functions
+or ``MALWARE_SCAN_FAILED``. A held document can also be aborted, which a later
+clean verdict does not undo and a refusing one still overrides. **Gating here rather than inside the Step Functions
 workflow is the point**: a refused document never starts an execution, so its
 bytes never reach OCR, page rendering or Bedrock, and it never occupies a
 concurrency slot while an asynchronous scan runs.
@@ -1315,6 +1316,7 @@ def handle_scan_result(event, *, _rewrite_retries_left: int = 1):
             verdict_version,
             event=event,
             rewrite_retries_left=_rewrite_retries_left,
+            alert_on_block=policy["alert_on_block"],
         )
 
     if new_status == Status.QUEUED:
@@ -1449,6 +1451,7 @@ def _handle_verdict_condition_failure(
     *,
     event,
     rewrite_retries_left,
+    alert_on_block=True,
 ):
     """The compare-and-set lost. Work out why: each cause needs its own response.
 
@@ -1457,9 +1460,11 @@ def _handle_verdict_condition_failure(
     no longer holds: discarded as superseded. A row back at MALWARE_SCANNING for
     this verdict's upload by the time it is re-read: the upload event rewrote it
     after the compare-and-set ran, so the verdict is handled again from the top.
-    A row that has left the gate for this same upload: a duplicate, or a refusal
-    that must still be applied. Collapsing any of these would either drop a
-    verdict that should be retried or re-apply one that should be ignored.
+    A row aborted while it waited at the gate: the abort stands against a clean
+    verdict and a refusal is still applied. A row that has left the gate for
+    this same upload otherwise: a duplicate, or a refusal that must still be
+    applied. Collapsing any of these would either drop a verdict that should be
+    retried or re-apply one that should be ignored.
     """
     existing = None
     try:
@@ -1620,6 +1625,26 @@ def _handle_verdict_condition_failure(
             f"re-delivers it"
         )
 
+    # ABORTED AT THE GATE: someone aborted the document while it waited for this
+    # verdict. Told apart from a document aborted after it was admitted by the
+    # verdict it lacks: an admitted row carries `MalwareScanTime`, a row aborted
+    # at the gate never had one. Placed before the unapplied-refusal branch,
+    # because that branch's alarm says the document was processed unscanned, and
+    # one aborted at the gate never started.
+    if current == Status.ABORTED.value and not existing.malware_scan_time:
+        return _apply_verdict_to_aborted_document(
+            document,
+            bucket,
+            object_key,
+            new_status,
+            reason,
+            verdict_version,
+            stored_version,
+            event=event,
+            rewrite_retries_left=rewrite_retries_left,
+            alert_on_block=alert_on_block,
+        )
+
     # ⚠️ UNAPPLIED REFUSAL: the row left MALWARE_SCANNING *without* this refusal
     # having been recorded. That is not a duplicate, and reading it as one is how
     # a THREATS_FOUND verdict gets dropped at INFO level with a metric whose name
@@ -1704,6 +1729,137 @@ def _handle_verdict_condition_failure(
         "document_id": document.id,
         "malware_verdict": reason,
         "duplicate": True,
+    }
+
+
+def _apply_verdict_to_aborted_document(
+    document,
+    bucket,
+    object_key,
+    new_status,
+    reason,
+    verdict_version,
+    stored_version,
+    *,
+    event,
+    rewrite_retries_left,
+    alert_on_block,
+):
+    """Apply a verdict to a document that was aborted while it waited for it.
+
+    An abort at the gate is a deliberate, terminal decision, so an ADMITTING
+    verdict does not undo it: nothing is sent to the queue and the row stays
+    ABORTED. The verdict is still recorded on the row, as the observation that
+    the file was scanned. It does not make the document runnable: the abort's
+    ``MalwareAbortedBeforeVerdict`` marker is left in place, and Reprocess
+    refuses on it (``idp_common.run_plan.eligibility``), because a run reads the
+    object the key holds when it starts and this verdict vouches only for the
+    version it scanned. That is also why an *unscannable but allowed* verdict
+    raises no alert here although admitting one does: the alert on that path
+    says an unscanned file entered the pipeline, and here none does.
+
+    A REFUSING verdict is applied in full, and its status replaces ABORTED. The
+    security handling -- the alert, the metrics, the /Jobs bookkeeping -- is the
+    same as for a document still at the gate, and does not depend on the status
+    write. The status wins over ABORTED because it is what keeps the file from
+    being processed later -- Reprocess refuses QUARANTINED and MALWARE_SCAN_FAILED
+    by status, whatever else the row carries -- and it says what the file is,
+    which ABORTED does not. GuardDuty
+    tags the object with its scan result itself, whatever this function does.
+
+    The write is a compare-and-set on the row still being this aborted,
+    unverdicted upload. If it moved (a re-upload, a concurrent delivery of the
+    same verdict), the verdict is handled again from the top, once, and then
+    left to Lambda's asynchronous retry.
+    """
+    refusing = new_status in (Status.QUARANTINED, Status.MALWARE_SCAN_FAILED)
+    stored_status = new_status if refusing else Status.ABORTED
+    extra_attributes = dict(_verdict_attributes(document))
+    extra_attributes[":aborted"] = Status.ABORTED.value
+    condition = (
+        "attribute_exists(PK) AND #ObjectStatus = :aborted "
+        "AND attribute_not_exists(#MalwareScanTime)"
+    )
+    # SET as well as compared, so a SET clause registers `#MalwareScanTime`. The
+    # verdict always carries a time (the event's, or now).
+    extra_attributes["MalwareScanTime"] = (
+        document.malware_scan_time or datetime.now(timezone.utc).isoformat()
+    )
+    if version_kinds_are_comparable(verdict_version, stored_version):
+        # Pinned to this upload at write time as well: the branch that routed
+        # here compared versions on a read, and a re-upload can land after it.
+        # Only when the two are comparable, for the reason the admission's own
+        # version clause gives in `handle_scan_result`.
+        condition += " AND #MalwareScanVersionId = :verdict_version"
+        extra_attributes[":verdict_version"] = verdict_version
+        extra_attributes["MalwareScanVersionId"] = verdict_version
+
+    try:
+        document_service.update_document_status(
+            document.input_key,
+            stored_status,
+            condition_expression=condition,
+            extra_attributes=extra_attributes,
+        )
+    except Exception as e:  # noqa: BLE001
+        if getattr(e, "error_code", "") != "ConditionalCheckFailedException":
+            raise
+        if rewrite_retries_left > 0:
+            logger.warning(
+                "Malware verdict for aborted document %s lost its compare-and-set: "
+                "the row changed after it was read. Handling the verdict again.",
+                object_key,
+            )
+            return handle_scan_result(
+                event, _rewrite_retries_left=rewrite_retries_left - 1
+            )
+        raise ScanVerdictBeforeIngestError(
+            f"Malware verdict for aborted document {object_key} could not be "
+            f"recorded: the row kept changing under the compare-and-set; raising "
+            f"so Lambda's asynchronous retry re-delivers it"
+        ) from e
+
+    document.status = stored_status
+    if refusing:
+        logger.warning(
+            "Malware verdict for %s, aborted while it waited at the gate: %s. "
+            "Applying it; the document is now %s.",
+            object_key,
+            reason,
+            stored_status.value,
+        )
+        _handle_refusal(document, bucket, object_key, reason, alert=alert_on_block)
+        return {
+            "statusCode": 200,
+            "document_id": document.id,
+            "malware_verdict": reason,
+            "queued": False,
+            "aborted_before_verdict": True,
+        }
+
+    logger.info(
+        "Skipped admitting %s: it was aborted while it waited at the malware gate. "
+        "Recorded its verdict (%s); it stays ABORTED and is not queued.",
+        object_key,
+        reason,
+    )
+    # A verdict arrived and was applied, so the no-verdicts alarm must hear about
+    # it: a stack whose only held document was aborted would otherwise read as
+    # GuardDuty having stopped answering.
+    _put_metric(METRIC_SCAN_VERDICT_APPLIED)
+    if reason == "clean":
+        _put_metric(METRIC_SCAN_CLEAN)
+    elif reason == "unscannable_allowed":
+        _put_metric(METRIC_SCAN_UNSCANNABLE_ALLOWED)
+    # No execution will ever start for it, so nothing else marks a /Jobs file
+    # terminal; without this its batch would report IN_PROGRESS for good.
+    _finalize_job_file_if_job_document(object_key, Status.ABORTED)
+    return {
+        "statusCode": 200,
+        "document_id": document.id,
+        "malware_verdict": reason,
+        "queued": False,
+        "aborted_before_verdict": True,
     }
 
 

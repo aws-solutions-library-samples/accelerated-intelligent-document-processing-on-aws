@@ -24,6 +24,7 @@ from moto import mock_aws
 
 from idp_common.api_adapter import ResourceNotFound
 from idp_common.models import Document, Section
+from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.models import ReviewItemRecord
 from idp_common.review_queues.queue_defs import QueueDefinition
@@ -109,7 +110,7 @@ def module(monkeypatch):
         # these callers have none unless a case gives them one.
         m.scope = None
         monkeypatch.setattr(
-            m, "resolve_allowed_config_versions", lambda *a, **kw: m.scope
+            _caller_scope, "resolve_allowed_config_versions", lambda *a, **kw: m.scope
         )
         m.store = store
         m.document = _placed()

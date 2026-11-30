@@ -964,15 +964,19 @@ def compare_items(
     before: Dict[str, Dict[str, Any]],
     after: Dict[str, Dict[str, Any]],
     restored: Iterable[str] = (),
+    judge: Optional[Callable[..., bool]] = None,
 ) -> Dict[str, Any]:
     """Items present before must be present after, unchanged except as
-    :func:`allowed_item_change` allows. Items added since are counted."""
+    :func:`allowed_item_change` allows (or ``judge``, which takes the same
+    arguments, for a run whose expected changes differ). Items added since are
+    counted."""
+    judge = judge or allowed_item_change
     missing = sorted(k for k in before if k not in after)
     changed, allowed = [], []
     for k, item in before.items():
         if k not in after or after[k] == item:
             continue
-        if allowed_item_change(table_kind, item, after[k], restored):
+        if judge(table_kind, item, after[k], restored):
             allowed.append(k)
         else:
             changed.append(

@@ -107,6 +107,10 @@ class ProtectedProfileError(ValueError):
 def refuse_protected_profile(version: str, *, config_manager: Any) -> None:
     """Raise ProtectedProfileError when ``version`` is 'default' or stack-managed.
 
+    Called before every bootstrap write and before Quick Start activates a profile.
+    The messages describe the write case; ``activate_config_version_impl`` replaces
+    them with its own text, because no profile is written there.
+
     A stack update records a new revision of a stack-managed profile from its preset,
     and 'default' changes only through Save as default or idp-cli config-upload, so a
     class written into either by bootstrap is lost or applied to every document. The

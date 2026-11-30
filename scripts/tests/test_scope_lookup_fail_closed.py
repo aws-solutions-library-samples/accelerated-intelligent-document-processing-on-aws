@@ -258,6 +258,9 @@ LOOKUP_CALL_NAMES = frozenset(
         "_caller_allowed_versions",
         "_allowed_config_versions_for_event",
         "_caller_scope_or_deny",
+        # The shared review caller helper in idp_common.review_queues.caller_scope,
+        # which resolves the scope for the review queue and bulk review resolvers.
+        "review_identity_from_claims",
     }
 )
 
@@ -1547,6 +1550,168 @@ def _check_pointer_guard(
     ]
 
 
+# SCOPE7. String methods that change letter case, and the ones that only trim.
+CASE_CHANGING_METHODS = frozenset(
+    {"lower", "upper", "casefold", "title", "capitalize", "swapcase"}
+)
+CASE_PRESERVING_METHODS = frozenset({"strip", "lstrip", "rstrip"})
+# The shared helpers that return a claim as issued (stripped, never case-changed).
+CLAIM_HELPER_CALLS = frozenset({"caller_email_from_claims", "caller_sub_from_claims"})
+# Helpers that return a lowercased identity: a membership key, never a lookup key.
+CASE_FOLDING_CALLS = frozenset({"recipient_key_from_claims", "normalize_recipient_key"})
+# Fields that hold a lowercased identity (owner, requester and reviewer keys and the
+# display address), so a value read from one is case-changed wherever it came from.
+LOWERCASED_IDENTITY_FIELDS = frozenset(
+    {
+        "RequesterEmail",
+        "RequesterKey",
+        "OwnerEmail",
+        "OwnerKey",
+        "reviewer_key",
+        "owner_email",
+        "owner_key",
+    }
+)
+
+
+def _peel(node: ast.AST) -> ast.AST:
+    """``_unwrap``, then strip trimming calls: ``x.strip()`` keeps the case of ``x``."""
+    node = _unwrap(node)
+    while (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in CASE_PRESERVING_METHODS
+        and not node.args
+    ):
+        node = _unwrap(node.func.value)
+    return node
+
+
+def _names_a_lowercased_field(node: ast.AST) -> bool:
+    if isinstance(node, ast.Subscript):
+        key = node.slice
+        return isinstance(key, ast.Constant) and key.value in LOWERCASED_IDENTITY_FIELDS
+    if isinstance(node, ast.Attribute):
+        return node.attr in LOWERCASED_IDENTITY_FIELDS
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ):
+        return node.args[0].value in LOWERCASED_IDENTITY_FIELDS
+    return False
+
+
+def _is_identity_value(
+    node: ast.AST, identity: set[str], bindings: Mapping[str, str]
+) -> bool:
+    """An identity claim, as issued: a claim read, a claim helper, or a name holding one."""
+    inner = _peel(node)
+    if isinstance(inner, ast.Name):
+        return inner.id in identity
+    if _is_claim_read(inner, bindings) in IDENTITY_CLAIMS:
+        return True
+    return _call_name(inner) in CLAIM_HELPER_CALLS
+
+
+def _is_case_changed(
+    node: ast.AST,
+    identity: set[str],
+    changed: set[str],
+    bindings: Mapping[str, str],
+) -> bool:
+    """Whether ``node`` is an identity whose letter case may have been changed."""
+    inner = _peel(node)
+    if isinstance(inner, ast.BoolOp):
+        return any(
+            _is_case_changed(v, identity, changed, bindings) for v in inner.values
+        )
+    if isinstance(inner, ast.Name):
+        return inner.id in changed
+    if (
+        isinstance(inner, ast.Call)
+        and isinstance(inner.func, ast.Attribute)
+        and inner.func.attr in CASE_CHANGING_METHODS
+    ):
+        receiver = inner.func.value
+        return _is_identity_value(receiver, identity, bindings) or _is_case_changed(
+            receiver, identity, changed, bindings
+        )
+    if _call_name(inner) in CASE_FOLDING_CALLS:
+        return True
+    return _names_a_lowercased_field(inner)
+
+
+def _scope_sinks(node: ast.AST, bindings: Mapping[str, str]) -> list[ast.expr]:
+    """The values a node hands to a scope lookup's email or sub."""
+    name = _call_name(node)
+    if isinstance(node, ast.Call) and (
+        name in LOOKUP_CALL_NAMES or name in SUB_POINTER_KEY_BUILDERS
+    ):
+        return [*node.args, *(k.value for k in node.keywords)]
+    value = _email_key_condition_value(node, bindings)
+    return [value] if value is not None else []
+
+
+def _check_case_changed_identity(
+    path: str, tree: ast.AST, bindings: Mapping[str, str] = CLAIM_CONSTANTS
+) -> list[Finding]:
+    """SCOPE7 — the scope lookup receives the caller's email and sub as issued.
+
+    ``EmailIndex`` matches the stored address exactly, and user management stores it
+    as typed. A lookup handed a lowercased (or otherwise case-changed) address misses
+    the row of a user whose stored address has capitals, and a miss reads as
+    "unrestricted" — so a case change before the lookup silently lifts that user's
+    scope whenever the ``SUB#`` pointer is absent. Where display or membership needs
+    a lowercased form, it is a separate value that never reaches the lookup.
+
+    Run per function body and per module body: an identity source (a claim read or a
+    claim helper) that is case-changed (a case-changing string method, a case-folding
+    helper, or a field that holds a lowercased identity), followed through aliases to
+    a fixpoint, must not reach a scope lookup's arguments, the ``EmailIndex`` key
+    condition, or a ``SUB#`` pointer key.
+    """
+    findings: dict[int, Finding] = {}
+    scopes = [tree] + [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    for scope in scopes:
+        assigned = _assignments_by_name(scope)
+        identity: set[str] = set()
+        changed: set[str] = set()
+        while True:
+            before = (len(identity), len(changed))
+            for name, nodes in assigned.items():
+                for node in nodes:
+                    value = node.value
+                    if _is_case_changed(value, identity, changed, bindings):
+                        changed.add(name)
+                    elif _is_identity_value(value, identity, bindings):
+                        identity.add(name)
+            if (len(identity), len(changed)) == before:
+                break
+        for node in ast.walk(scope):
+            for sink in _scope_sinks(node, bindings):
+                if _is_case_changed(sink, identity, changed, bindings):
+                    line = getattr(node, "lineno", 1)
+                    findings[line] = Finding(
+                        "SCOPE7",
+                        path,
+                        line,
+                        "an identity claim reaches the scope lookup with its letter "
+                        "case changed. EmailIndex matches the stored address exactly, "
+                        "so a scoped user whose address has capitals and no SUB# "
+                        "pointer then reads as unrestricted. Pass the value "
+                        "caller_email_from_claims / caller_sub_from_claims return, "
+                        "and keep any lowercased form in a separate value.",
+                    )
+    return [findings[line] for line in sorted(findings)]
+
+
 def scan(root: Path) -> tuple[list[Path], list[Finding]]:
     """Every module that resolves a caller's scope, and every rule it breaks.
 
@@ -1578,6 +1743,9 @@ def scan(root: Path) -> tuple[list[Path], list[Finding]]:
             _check_pointer_guard(rel, tree, _string_bindings(tree, path))
         )
         findings.extend(_check_failure_denies(rel, tree, bindings, resolvers))
+        findings.extend(
+            _check_case_changed_identity(rel, tree, _string_bindings(tree, path))
+        )
 
     return discovered, findings
 
@@ -1618,7 +1786,7 @@ def test_the_scan_finds_the_consumers_it_is_meant_to_police(scanned):
     # discovered would mean nine consumers could drop out of discovery — and a module
     # that escapes discovery has NO rule applied to it, silently — while the assertion
     # still passed. Raise this when a consumer is added; lowering it needs a reason.
-    assert len(discovered) >= 17, (
+    assert len(discovered) >= 30, (
         f"the scope-lookup scan discovered only {len(discovered)} modules. A module "
         "that escapes discovery has no rule applied to it at all, so a drop here is "
         f"a silent loss of coverage, not a cleanup. Found: {sorted(names)}"
@@ -1636,6 +1804,11 @@ def test_the_scan_finds_the_consumers_it_is_meant_to_police(scanned):
         "list_documents_gsi_resolver",
         "list_documents_range_resolver",
         "reprocess_document_resolver",
+        # The review queue and bulk review resolvers and the bulk worker's per-step
+        # re-check: the consumers SCOPE7 was written for.
+        "review_queues_resolver",
+        "bulk_review_resolver",
+        "bulk_review_worker",
         "sync_bda_idp_resolver",
         "user_management",
         "chat_with_document_processor",
@@ -1680,6 +1853,14 @@ def test_every_reader_of_the_sub_key_space_normalises_the_row_it_finds(scanned):
     offenders = _enforced(findings, {"SCOPE6"})
 
     assert not offenders, "\n".join(["stale-pointer guard:", *map(str, offenders)])
+
+
+def test_no_identity_claim_changes_case_before_a_scope_lookup(scanned):
+    """SCOPE7. See `_check_case_changed_identity` for why a case change fails open."""
+    _, findings = scanned
+    offenders = _enforced(findings, {"SCOPE7"})
+
+    assert not offenders, "\n".join(["claim case:", *map(str, offenders)])
 
 
 def test_no_module_repoints_a_claim_constant(scanned):
@@ -2152,6 +2333,89 @@ def lookup(caller_email, caller_sub):
     return normalize_scope(row.get("allowedConfigVersions")) if row else None
 '''
 
+_LOWERED_EMAIL_CLAIM = '''
+def _caller(claims):
+    email = caller_email_from_claims(claims).lower()
+    return resolve_allowed_config_versions(
+        email, users_table_name="t", caller_sub=caller_sub_from_claims(claims)
+    )
+'''
+
+_LOWERED_THROUGH_AN_ALIAS = '''
+def _caller(claims):
+    issued = claims.get("email", "").strip()
+    folded = issued.casefold()
+    key = folded
+    return resolve_allowed_config_versions(key, users_table_name="t")
+'''
+
+_LOWERED_SUB_CLAIM = '''
+def _caller(claims):
+    email = caller_email_from_claims(claims)
+    return resolve_allowed_config_versions(
+        email, users_table_name="t", caller_sub=claims["sub"].upper()
+    )
+'''
+
+_LOWERED_EMAIL_INDEX_KEY = '''
+def lookup(claims):
+    try:
+        return table.query(
+            IndexName="EmailIndex",
+            KeyConditionExpression=Key("email").eq(claims.get("email", "").lower()),
+        )
+    except Exception as e:
+        raise ScopeLookupError(str(e)) from e
+'''
+
+_LOWERED_POINTER_KEY = '''
+def lookup(claims):
+    sub = caller_sub_from_claims(claims).lower()
+    return users_table.get_item(Key=sub_pointer_key(sub))
+'''
+
+_RECIPIENT_KEY_AS_LOOKUP_KEY = '''
+def _caller(claims):
+    key = recipient_key_from_claims(claims)
+    return resolve_allowed_config_versions(key, users_table_name="t")
+'''
+
+_LOWERCASED_RECORD_FIELD_TO_LOOKUP = '''
+def _scope_resolver(meta):
+    return resolve_allowed_config_versions(
+        str(meta.get("RequesterEmail") or ""),
+        users_table_name="t",
+        caller_sub=str(meta.get("RequesterSub") or ""),
+    )
+'''
+
+_COMPLIANT_LOWERED_FOR_DISPLAY_ONLY = '''
+def _caller(claims):
+    issued = caller_email_from_claims(claims)
+    email = issued.lower()
+    allowed = resolve_allowed_config_versions(
+        issued, users_table_name="t", caller_sub=caller_sub_from_claims(claims)
+    )
+    return {"email": email, "owner_key": recipient_key_from_claims(claims), "allowed": allowed}
+'''
+
+_COMPLIANT_STRIPPED_ONLY = '''
+def _caller(claims):
+    email = str(claims.get("email") or "").strip()
+    return resolve_allowed_config_versions(
+        email, users_table_name="t", caller_sub=str(claims.get("sub") or "").strip()
+    )
+'''
+
+_COMPLIANT_LOWERED_REQUEST_ARGUMENT = '''
+def handler(event, claims):
+    status = event["arguments"]["status"].lower()
+    allowed = resolve_allowed_config_versions(
+        caller_email_from_claims(claims), users_table_name="t"
+    )
+    return status, allowed
+'''
+
 _COMPLIANT = '''
 def _caller_email(claims):
     return str(claims.get("email") or "")
@@ -2276,6 +2540,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         _check_key_provenance("snippet.py", tree, source_path=source_path)
         + _check_failure_denies("snippet.py", tree, tables, resolvers)
         + _check_pointer_guard("snippet.py", tree, _string_bindings(tree, source_path))
+        + _check_case_changed_identity(
+            "snippet.py", tree, _string_bindings(tree, source_path)
+        )
     )
 
 
@@ -2311,6 +2578,13 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         (_A_REPOINTED_SUB_CLAIM_CONSTANT_USED_CORRECTLY, "SCOPE5"),
         (_AN_ANNOTATED_REPOINTED_CLAIM_CONSTANT, "SCOPE5"),
         (_A_POINTER_READER_WITH_NO_GUARD, "SCOPE6"),
+        (_LOWERED_EMAIL_CLAIM, "SCOPE7"),
+        (_LOWERED_THROUGH_AN_ALIAS, "SCOPE7"),
+        (_LOWERED_SUB_CLAIM, "SCOPE7"),
+        (_LOWERED_EMAIL_INDEX_KEY, "SCOPE7"),
+        (_LOWERED_POINTER_KEY, "SCOPE7"),
+        (_RECIPIENT_KEY_AS_LOOKUP_KEY, "SCOPE7"),
+        (_LOWERCASED_RECORD_FIELD_TO_LOOKUP, "SCOPE7"),
     ],
     ids=[
         "or-chain-key",
@@ -2342,6 +2616,13 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         "repointed-sub-claim-constant-used-correctly",
         "annotated-repointed-claim-constant",
         "pointer-reader-with-no-guard",
+        "lowered-email-claim",
+        "lowered-through-an-alias",
+        "lowered-sub-claim",
+        "lowered-email-index-key",
+        "lowered-pointer-key",
+        "recipient-key-as-lookup-key",
+        "lowercased-record-field-to-lookup",
     ],
 )
 def test_the_rule_catches_the_shape_it_is_for(source, rule):
@@ -2470,6 +2751,9 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         _COMPLIANT_NON_IDENTITY_NESTED_GET,
         _COMPLIANT_TWO_KEY_SPACES,
         _A_POINTER_READER_WITH_THE_GUARD,
+        _COMPLIANT_LOWERED_FOR_DISPLAY_ONLY,
+        _COMPLIANT_STRIPPED_ONLY,
+        _COMPLIANT_LOWERED_REQUEST_ARGUMENT,
     ],
     ids=[
         "raises",
@@ -2480,6 +2764,9 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         "non-identity-nested-get",
         "two-key-spaces",
         "pointer-reader-with-the-guard",
+        "lowered-for-display-only",
+        "stripped-only",
+        "lowered-request-argument",
     ],
 )
 def test_the_compliant_shapes_are_accepted(source):

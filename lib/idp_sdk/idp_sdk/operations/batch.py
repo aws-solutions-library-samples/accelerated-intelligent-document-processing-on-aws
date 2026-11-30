@@ -1515,6 +1515,8 @@ class BatchOperation:
             else None,
             documents_aborted=DocumentsAbortedResult(
                 documents_aborted=abort_raw.get("documents_aborted", 0),
+                documents_failed=abort_raw.get("documents_failed", 0),
+                documents_moved_on=abort_raw.get("documents_moved_on", 0),
                 error=abort_raw.get("error"),
             )
             if abort_raw

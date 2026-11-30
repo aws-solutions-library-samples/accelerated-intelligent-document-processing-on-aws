@@ -1558,7 +1558,7 @@ Confidence results automatically appear in the web interface with color-coded di
 ### Best Practices for Confidence Configuration
 
 1. **Enable Selectively**: Disable confidence (`enabled: false` or `mode: off`) for non-critical document types to control costs
-2. **Use Advanced (agentic) for Large Lists**: For sections that can hold more than about 400 list rows, and for very large documents, use agentic extraction — it shards both extraction and confidence assessment, and in the v0.6.14 benchmark it was the only mode that returned every row with every row confidence-scored at 1,200 rows and above (at the study's control extraction model). On real-world forms Simple mode was as accurate at about half the cost, so do not switch for forms ([config-guidance §2c, §3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size))
+2. **Use Advanced (agentic) for Large Lists**: For sections that can hold more than about 400 list rows, and for very large documents, use agentic extraction — it shards both extraction and confidence assessment, and in the v0.6.16 benchmark it was the only mode that returned every row with every row confidence-scored at 1,200 rows and above (at the study's control extraction model). With Textract `TABLES` or BDA OCR it was also the cheaper mode on statements of 100 rows or more. On real-world forms Simple mode was as accurate at less than half the cost, so do not switch for forms ([config-guidance §2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark), [§3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size))
 3. **Lower `list_batch_size` for Large Lists** if a chunk under-enumerates. It is a ceiling on a derived size, so raising it does not cut the inference count
 4. **Configure Appropriate Image Dimensions**: Use original resolution for maximum accuracy
 5. **Monitor Resource Usage**: Track processing time and costs when using confidence features
@@ -1695,7 +1695,7 @@ ocr:
 |---|---|
 | `textract` | Amazon Textract (the default) |
 | `bedrock` | LLM-based OCR through the model in `ocr.model_id`, as configured above |
-| `bda` | Amazon Bedrock Data Automation. On the table-heavy statements of the v0.6.14 benchmark it tied Textract `TABLES` and `LAYOUT` on accuracy (every row and every value right) and was not measurably cheaper ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)) |
+| `bda` | Amazon Bedrock Data Automation. On the table-heavy statements of the v0.6.16 benchmark it tied Textract `TABLES` and `LAYOUT` on accuracy (every row and every value right) and cost the same as `TABLES` in both extraction modes; in Advanced mode both cost well under half of `LAYOUT` ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)) |
 | `none` | No text extraction; page images only |
 
 > ⚠️ **The value is not validated when the config is saved.** A misspelled
@@ -1717,7 +1717,7 @@ what had happened to the list this paragraph replaced.
 Commonly used choices:
 
 - `us.amazon.nova-2-lite-v1:0` — the default `ocr.model_id` (used only when the
-  backend is `bedrock`), and the one the v0.6.14 benchmark measured (below)
+  backend is `bedrock`), and the one the v0.6.16 benchmark measured (below)
 - `us.amazon.nova-lite-v1:0`, `us.amazon.nova-pro-v1:0` — Amazon Nova
 - `us.anthropic.claude-haiku-4-5-20251001-v1:0`, `us.anthropic.claude-sonnet-4-6` —
   Anthropic Claude
@@ -1732,13 +1732,15 @@ Select `LambdaHook` instead of a model to route OCR to your own Lambda function.
 
 #### When to Configure Bedrock OCR
 
-> ⚠️ **Bedrock OCR is the one backend measured to get values wrong.** On the v0.6.14
+> ⚠️ **Bedrock OCR is the one backend measured to get values wrong.** On the v0.6.16
 > benchmark (typed synthetic bank statements, the default OCR model Amazon Nova 2
-> Lite) it returned every row, but at cell accuracy **0.990** where Textract
-> `TABLES`, Textract `LAYOUT` and BDA were all at 1.000, and it perturbed fixed-width
-> identifiers such as account numbers. It was also the cheapest backend: $0.3821
-> per document against $0.5238 for Textract `TABLES`, and about $0.004 per page for
-> OCR against `TABLES`' $0.015 (the per-page figures are the OCR phase of
+> Lite) it returned every row, but at cell accuracy **0.9956** where Textract
+> `TABLES`, Textract `LAYOUT` and BDA were all at 1.000, it got the document's
+> account number and statement period right 10 times in 14 where every other
+> configuration got 13 or 14, and it perturbed fixed-width identifiers such as
+> account numbers. It was also the cheapest Simple-mode backend: $0.3465 per
+> document against $0.5592 for Textract `TABLES`. Its OCR phase cost about $0.004
+> per page against `TABLES`' $0.015 on the v0.6.14 benchmark (the OCR phase of
 > `benchmarks/results/v0.6.14/core/summary.json`). Do not use it where identifiers
 > or amounts matter ([config-guidance §2a, finding 4](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode)).
 > Handwritten and low-quality documents were not measured, so the list below is
@@ -1873,8 +1875,8 @@ extraction:
 ```
 
 `integrated` does not save money: in Simple mode it cost the same as `separate`,
-and in Advanced mode it cost more — about 42% more at the shipped default on a
-100-row statement, and 4.8× at the benchmark's control model over seven statements
+and in Advanced mode it cost more — about 11% more at the shipped default on a
+100-row statement, and 8.6× at the benchmark's control model over seven statements
 ([config-guidance §2a, §2.1](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode)).
 `"off"` is the setting that saves money, when you do not need confidence. Unlike most of the settings on this page,
 `mode` *is* validated: a value other than `off`, `separate` or `integrated` is

@@ -5,7 +5,8 @@
 Chat command for idp-cli.
 
 Runs the Agent Companion Chat orchestrator locally, providing interactive
-access to Analytics, Error Analyzer, and other agents from the terminal.
+access to the Analytics and Error Analyzer agents from the terminal, and to the
+Code Intelligence Agent and External MCP agents when their flags are given.
 """
 
 import asyncio
@@ -30,6 +31,7 @@ def run_chat(
     region: Optional[str] = None,
     prompt: Optional[str] = None,
     enable_code_intelligence: bool = False,
+    enable_external_mcp_agents: bool = False,
 ):
     """
     Run the chat command — interactive REPL or single-shot.
@@ -38,6 +40,8 @@ def run_chat(
         stack_name: CloudFormation stack name
         region: AWS region
         prompt: If provided, run single-shot and exit
+        enable_code_intelligence: Include the Code Intelligence Agent
+        enable_external_mcp_agents: Include the External MCP agents
     """
     console.print("[bold blue]IDP Agent Chat[/bold blue]")
     console.print(f"[dim]Stack: {stack_name}[/dim]")
@@ -62,13 +66,11 @@ def run_chat(
             processor._ensure_orchestrator(
                 session_id,
                 enable_code_intelligence=enable_code_intelligence,
+                enable_external_mcp_agents=enable_external_mcp_agents,
             )
 
-        # Show available agents
-        from idp_common.agents.factory import agent_factory
-
-        agents = agent_factory.list_available_agents()
-        agent_names = [a["agent_name"] for a in agents]
+        # Show the agents this session's orchestrator was built with
+        agent_names = processor.agent_names
         console.print(
             f"[green]✓ Ready[/green]  [dim]Agents: {' · '.join(agent_names)}[/dim]"
         )

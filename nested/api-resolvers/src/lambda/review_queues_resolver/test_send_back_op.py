@@ -20,6 +20,7 @@ import pytest
 from _harness import event, load
 
 from idp_common.review_queues import ReviewAccessDenied, ReviewConflict
+from idp_common.review_queues import caller_scope as _caller_scope
 
 pytestmark = pytest.mark.unit
 
@@ -56,7 +57,9 @@ def module(monkeypatch):
     m = load()
     # A caller who is not an Admin has their configuration scope looked up; these
     # callers have none.
-    monkeypatch.setattr(m, "resolve_allowed_config_versions", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        _caller_scope, "resolve_allowed_config_versions", lambda *a, **kw: None
+    )
     m._SERVICE = MagicMock(name="ReviewQueueService")
     m._SERVICE.authorize_send_back.return_value = MagicMock(cycle_id=CYCLE)
     m._LAMBDA = MagicMock(name="lambda")

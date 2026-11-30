@@ -30,9 +30,10 @@ import useAppContext from '../../contexts/app';
 import usePolling from '../../hooks/use-polling';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import useUserRole from '../../hooks/use-user-role';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
+import ListRestartAlert from '../common/ListRestartAlert';
 import QueueAnnotatorsTable, { queueAnnotatorRows } from './QueueAnnotatorsTable';
 import QueueProgress from './QueueProgress';
 import { QueueReferencesContainer } from './QueueReferences';
@@ -460,6 +461,10 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // The server refused the token for the next page (BAD_CURSOR): the items already
+  // shown stay, and the list can be loaded again from the start.
+  const [tokenRefused, setTokenRefused] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const savedDefinitions = useSavedQueueDefinitions();
@@ -495,6 +500,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       setItems(loaded);
       setSelected((prev) => prev.filter((s) => loaded.some((i) => i.id === s.id)));
       setNextToken(page.nextToken ?? null);
+      setTokenRefused(false);
       setError(null);
     } catch (err) {
       logger.error('queue load failed', err);
@@ -681,9 +687,23 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       setItems((prev) => [...(prev ?? []), ...page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'))]);
       setNextToken(page.nextToken ?? null);
     } catch (err) {
-      setErrorMessage(describeApiError(err, messages.loadMoreItemsAction, intl));
+      if (isRefusedPageToken(err)) {
+        setTokenRefused(true);
+        setNextToken(null);
+      } else {
+        setErrorMessage(describeApiError(err, messages.loadMoreItemsAction, intl));
+      }
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  const restartList = async () => {
+    setRestarting(true);
+    try {
+      await load();
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -878,6 +898,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>
+            ) : tokenRefused ? (
+              // Where Load more was, so the explanation appears where the user clicked.
+              <ListRestartAlert onRestart={() => void restartList()} restarting={restarting} />
             ) : undefined
           }
         />

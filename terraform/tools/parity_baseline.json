@@ -3,9 +3,12 @@
     "Explained property differences for `make terraform-parity` (terraform/tools/parity.py).",
     "One entry per (CloudFormation type, property path) with its reason; a path covers",
     "everything below it. Measured on the nested/multi-doc-discovery prototype run of",
-    "2026-11-05 (terraform/prototype/RESULTS.md); the full-stack run has not been made",
-    "with this tool yet, so expect to add entries, one at a time and each with its reason,",
-    "on its first run. An entry that explains nothing in a run is reported stale."
+    "2026-11-05 (terraform/prototype/RESULTS.md). A full-stack comparison of 0.6.16 showed",
+    "representation differences that the normaliser in parity.py now handles (generated",
+    "queue names, key ARNs, empty VpcConfig, CloudFormation's own tags) and differences",
+    "not yet triaged; add an entry for one of those only once it is shown to be expected,",
+    "one at a time and each with its reason. An entry that explains nothing in a run is",
+    "reported stale."
   ],
   "entries": [
     {

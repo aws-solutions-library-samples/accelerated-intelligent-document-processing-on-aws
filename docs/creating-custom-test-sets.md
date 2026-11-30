@@ -263,7 +263,7 @@ This establishes your baseline — it should show near-perfect accuracy since th
 
 Create and test alternative configurations to find the best cost/accuracy balance:
 
-1. Create a new configuration profile with a cheaper model. Expect the comparison to show losses: on the v0.6.14 benchmark Amazon Nova Lite and Nova Pro matched the default extraction model only on one-page forms and returned about half the rows of longer lists, with mean recall 0.4980 and 0.5035 ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid))
+1. Create a new configuration profile with a cheaper model. Expect the comparison to show losses: on the v0.6.16 benchmark Amazon Nova Lite and Nova Pro matched the default extraction model only on one-page forms and returned about half the rows of longer lists, with mean recall 0.5089 and 0.4959 ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid), [§5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile))
 2. Run a test execution against the same test set using the new configuration
 3. Use the **comparison view** to analyze the results side-by-side
 

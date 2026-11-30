@@ -1,0 +1,730 @@
+{
+ "buckets": {
+  "cfn_bridge:multidocdis": {
+   "after": {
+    "state/tfup-MULTIDOCDISCOVERYSTACK/DockerBuildRun.json": {
+     "etag": "\"a1b930b8dc37c4d25a561b7635c56023\"",
+     "size": 81
+    }
+   },
+   "before": {
+    "state/tfup-MULTIDOCDISCOVERYSTACK/DockerBuildRun.json": {
+     "etag": "\"6e3b6f823756ae92788540ede2f114da\"",
+     "size": 81
+    }
+   },
+   "role": "cfn_bridge"
+  },
+  "cfn_bridge:patternstac": {
+   "after": {
+    "state/tfup-PATTERNSTACK/DockerBuildRun.json": {
+     "etag": "\"720d11d70b497f4fc38c660ace475ff3\"",
+     "size": 71
+    }
+   },
+   "before": {
+    "state/tfup-PATTERNSTACK/DockerBuildRun.json": {
+     "etag": "\"47fd2a781bec0b537a6e3bde6d79500c\"",
+     "size": 71
+    }
+   },
+   "role": "cfn_bridge"
+  },
+  "cfn_bridge:root": {
+   "after": {
+    "state/tfup/CodeBuildRun.json": {
+     "etag": "\"8e63bf2c3dbcc9e9f190822082de07d2\"",
+     "size": 56
+    },
+    "state/tfup/CopyConfigurationFiles.json": {
+     "etag": "\"444a59597c87a9e48897ff21801166b1\"",
+     "size": 121
+    },
+    "state/tfup/CopySampleFiles.json": {
+     "etag": "\"8eed775bfe806c18af179bbe04fb97eb\"",
+     "size": 121
+    },
+    "state/tfup/UpdateSettingsValues.json": {
+     "etag": "\"5ef43fad85a741b320eaebc02f981e1c\"",
+     "size": 118
+    },
+    "terraform/cfn-resource-directory.json": {
+     "etag": "\"4f056b871c6bc663f62a7ee3670ffb5f\"",
+     "size": 107757
+    },
+    "terraform/label-template-5c0e9c3ec62ec20076c2f5e5b9593bf8.json": {
+     "etag": "\"164fa7d05d19bf46a0ba7cf2e89369bd\"",
+     "size": 80819
+    }
+   },
+   "before": {
+    "state/tfup/CodeBuildRun.json": {
+     "etag": "\"61de8ef9568a7e3e162c63cb6b370e96\"",
+     "size": 56
+    },
+    "state/tfup/CopyConfigurationFiles.json": {
+     "etag": "\"de2b2f832520c33caa54e7aba976ec62\"",
+     "size": 121
+    },
+    "state/tfup/CopySampleFiles.json": {
+     "etag": "\"60f238b4770d676e151a539253ec9b5c\"",
+     "size": 121
+    },
+    "state/tfup/UpdateSettingsValues.json": {
+     "etag": "\"a592c05f3de7b0da484139df0bfa295e\"",
+     "size": 118
+    },
+    "terraform/cfn-resource-directory.json": {
+     "etag": "\"0127e01252b00376e502922246bb5c85\"",
+     "size": 107757
+    },
+    "terraform/label-template-3bae6279dc2713ba04b97025870c67b2.json": {
+     "etag": "\"6e7466b27ce70e9a8a908b853fdaea1d\"",
+     "size": 80809
+    }
+   },
+   "role": "cfn_bridge"
+  },
+  "configuration_bucket": {
+   "after": {
+    "config_library/catalog.json": {
+     "etag": "\"0f56f6d9ae44b17e382a33909fa1aa18\"",
+     "size": 8488
+    },
+    "config_revisions/default/000001.json.gz": {
+     "etag": "\"ea20cf3beea1312aeaa8a613687879e3\"",
+     "size": 27055
+    },
+    "config_revisions/default/000002.json.gz": {
+     "etag": "\"6540ef299633fa2213a4f49cce836473\"",
+     "size": 27055
+    },
+    "config_revisions/default/000003.json.gz": {
+     "etag": "\"2c25e80504a18881b8e33bf5b0e2cf6d\"",
+     "size": 27003
+    },
+    "config_revisions/default/000004.json.gz": {
+     "etag": "\"d7b96153855756ecfd5304e494ec5828\"",
+     "size": 27055
+    },
+    "samples/lending_package-long.pdf": {
+     "etag": "\"6186087b6c538c5f7224a3ebcdb2756b\"",
+     "size": 4580756
+    },
+    "samples/lending_package.pdf": {
+     "etag": "\"0343f1eec939af9998e5398b728c2934\"",
+     "size": 2619166
+    }
+   },
+   "before": {
+    "config_library/catalog.json": {
+     "etag": "\"548410c5152a4c4fd05be662e72420eb\"",
+     "size": 8512
+    },
+    "config_revisions/default/000001.json.gz": {
+     "etag": "\"ea20cf3beea1312aeaa8a613687879e3\"",
+     "size": 27055
+    },
+    "config_revisions/default/000002.json.gz": {
+     "etag": "\"6540ef299633fa2213a4f49cce836473\"",
+     "size": 27055
+    },
+    "config_revisions/default/000003.json.gz": {
+     "etag": "\"2c25e80504a18881b8e33bf5b0e2cf6d\"",
+     "size": 27003
+    },
+    "samples/lending_package-long.pdf": {
+     "etag": "\"95657b20fbafacad87053184b16c5251\"",
+     "size": 4580756
+    },
+    "samples/lending_package.pdf": {
+     "etag": "\"6cf2d50912ae730fd2361067487d9820\"",
+     "size": 2619166
+    }
+   },
+   "role": "configuration_bucket"
+  },
+  "output_bucket": {
+   "after": {
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/image.jpg": {
+     "etag": "\"bc1c595d19313fc4678b1682e075a133\"",
+     "size": 1325842
+    },
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/pageData.json": {
+     "etag": "\"c2fbfe810688ed89c8353f54e2ff94b2\"",
+     "size": 318423
+    },
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/rawText.json": {
+     "etag": "\"a3af3f5180d0ca52142f2ceab0ac2d0a\"",
+     "size": 636984
+    }
+   },
+   "before": {
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/image.jpg": {
+     "etag": "\"bc1c595d19313fc4678b1682e075a133\"",
+     "size": 1325842
+    },
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/pageData.json": {
+     "etag": "\"c2fbfe810688ed89c8353f54e2ff94b2\"",
+     "size": 318423
+    },
+    "seed/W2_XL_input_clean_1000.pdf/pages/1/rawText.json": {
+     "etag": "\"a3af3f5180d0ca52142f2ceab0ac2d0a\"",
+     "size": 636984
+    }
+   },
+   "role": "output_bucket"
+  },
+  "web_ui_bucket": {
+   "after": {
+    "assets/fr-CA-CN17bQUj.js": {
+     "etag": "\"f5138a353438aa20786b398e64cc7492\"",
+     "size": 406247
+    },
+    "assets/fr-CA-CaqRA-T9.js": {
+     "etag": "\"3626955055aa1407974becbcee055be3\"",
+     "size": 406767
+    },
+    "assets/index-Bk7tRchI.js": {
+     "etag": "\"23d0b485c5f8aa3b00c959991db4bd31\"",
+     "size": 4867717
+    },
+    "assets/index-DYzbiiOb.js": {
+     "etag": "\"169788b0efc7a5b92e7b8aa6f940bf13\"",
+     "size": 4865960
+    },
+    "index.html": {
+     "etag": "\"bc7431d23df6408471970cb358e1da6f\"",
+     "size": 2161
+    }
+   },
+   "before": {
+    "assets/fr-CA-CN17bQUj.js": {
+     "etag": "\"f5138a353438aa20786b398e64cc7492\"",
+     "size": 406247
+    },
+    "assets/index-DYzbiiOb.js": {
+     "etag": "\"169788b0efc7a5b92e7b8aa6f940bf13\"",
+     "size": 4865960
+    },
+    "index.html": {
+     "etag": "\"8d8b9d002342adcbaa204608fd776f84\"",
+     "size": 2161
+    }
+   },
+   "role": "web_ui_bucket"
+  }
+ },
+ "configurationTable": {
+  "[{\"S\": \"Config#default\"}]": {
+   "after": {
+    "Configuration": {
+     "S": "Config#default"
+    },
+    "CreatedAt": {
+     "S": "2026-11-28T22:46:03.798494Z"
+    },
+    "Description": {
+     "S": "edited by the Terraform upgrade test"
+    },
+    "IsActive": {
+     "BOOL": true
+    },
+    "LatestRevision": {
+     "N": "4"
+    },
+    "Managed": {
+     "BOOL": false
+    },
+    "PublishedRevision": {
+     "N": "4"
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T23:14:48.581990Z"
+    },
+    "_compressed_config": {
+     "B": {
+      "base64": "c3RhbmQtaW4tafter"
+     }
+    },
+    "_config_storage": {
+     "S": "compressed"
+    }
+   },
+   "before": {
+    "Configuration": {
+     "S": "Config#default"
+    },
+    "CreatedAt": {
+     "S": "2026-11-28T22:46:03.798494Z"
+    },
+    "Description": {
+     "S": "edited by the Terraform upgrade test"
+    },
+    "IsActive": {
+     "BOOL": true
+    },
+    "LatestRevision": {
+     "N": "3"
+    },
+    "Managed": {
+     "BOOL": false
+    },
+    "PublishedRevision": {
+     "N": "3"
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T23:07:18.034989Z"
+    },
+    "_compressed_config": {
+     "B": {
+      "base64": "c3RhbmQtaW4tbefore"
+     }
+    },
+    "_config_storage": {
+     "S": "compressed"
+    }
+   }
+  },
+  "[{\"S\": \"Config#fake-w2\"}]": {
+   "after": {
+    "Configuration": {
+     "S": "Config#fake-w2"
+    },
+    "CreatedAt": {
+     "S": "2026-11-28T22:46:05.798264Z"
+    },
+    "Description": {
+     "S": "Managed config for Fake-W2-Tax-Forms test set"
+    },
+    "IsActive": {
+     "BOOL": false
+    },
+    "LatestRevision": {
+     "N": "1"
+    },
+    "Managed": {
+     "BOOL": true
+    },
+    "PublishedRevision": {
+     "N": "1"
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T23:14:51.343879Z"
+    },
+    "_compressed_config": {
+     "B": {
+      "base64": "c3RhbmQtaW4tafter"
+     }
+    },
+    "_config_storage": {
+     "S": "compressed"
+    }
+   },
+   "before": {
+    "Configuration": {
+     "S": "Config#fake-w2"
+    },
+    "CreatedAt": {
+     "S": "2026-11-28T22:46:05.798264Z"
+    },
+    "Description": {
+     "S": "Managed config for Fake-W2-Tax-Forms test set"
+    },
+    "IsActive": {
+     "BOOL": false
+    },
+    "LatestRevision": {
+     "N": "1"
+    },
+    "Managed": {
+     "BOOL": true
+    },
+    "PublishedRevision": {
+     "N": "1"
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T22:46:05.798264Z"
+    },
+    "_compressed_config": {
+     "B": {
+      "base64": "c3RhbmQtaW4tbefore"
+     }
+    },
+    "_config_storage": {
+     "S": "compressed"
+    }
+   }
+  },
+  "[{\"S\": \"ConfigRevIndex#default\"}]": {
+   "after": {
+    "Configuration": {
+     "S": "ConfigRevIndex#default"
+    },
+    "IndexSeq": {
+     "N": "4"
+    },
+    "Revisions": {
+     "L": [
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T22:46:04.655965Z"
+        },
+        "createdBy": {
+         "S": "stack-deployment"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "S": "Created by stack deployment"
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "1"
+        },
+        "sizeBytes": {
+         "N": "117876"
+        },
+        "storedHash": {
+         "S": "412dbaccc95474464d5c9f0b352793b6"
+        }
+       }
+      },
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T23:04:52.126104Z"
+        },
+        "createdBy": {
+         "S": "system"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "NULL": true
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "2"
+        },
+        "sizeBytes": {
+         "N": "117877"
+        },
+        "storedHash": {
+         "S": "ec07877aa2c9285b5d3bceb27325e0ac"
+        }
+       }
+      },
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T23:07:18.539233Z"
+        },
+        "createdBy": {
+         "S": "tfup-tfup-admin@example.com"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "NULL": true
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "3"
+        },
+        "sizeBytes": {
+         "N": "117757"
+        },
+        "storedHash": {
+         "S": "4c268df5ad3b05865497aafae9308727"
+        }
+       }
+      },
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T23:14:49.761602Z"
+        },
+        "createdBy": {
+         "S": "stack-deployment"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "S": "Updated by stack deployment"
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "4"
+        },
+        "sizeBytes": {
+         "N": "117877"
+        },
+        "storedHash": {
+         "S": "ec07877aa2c9285b5d3bceb27325e0ac"
+        }
+       }
+      }
+     ]
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T23:14:49.764223Z"
+    }
+   },
+   "before": {
+    "Configuration": {
+     "S": "ConfigRevIndex#default"
+    },
+    "IndexSeq": {
+     "N": "3"
+    },
+    "Revisions": {
+     "L": [
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T22:46:04.655965Z"
+        },
+        "createdBy": {
+         "S": "stack-deployment"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "S": "Created by stack deployment"
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "1"
+        },
+        "sizeBytes": {
+         "N": "117876"
+        },
+        "storedHash": {
+         "S": "412dbaccc95474464d5c9f0b352793b6"
+        }
+       }
+      },
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T23:04:52.126104Z"
+        },
+        "createdBy": {
+         "S": "system"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "NULL": true
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "2"
+        },
+        "sizeBytes": {
+         "N": "117877"
+        },
+        "storedHash": {
+         "S": "ec07877aa2c9285b5d3bceb27325e0ac"
+        }
+       }
+      },
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "f44a8e96add8e883"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T23:07:18.539233Z"
+        },
+        "createdBy": {
+         "S": "tfup-tfup-admin@example.com"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "NULL": true
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "3"
+        },
+        "sizeBytes": {
+         "N": "117757"
+        },
+        "storedHash": {
+         "S": "4c268df5ad3b05865497aafae9308727"
+        }
+       }
+      }
+     ]
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T23:07:18.540314Z"
+    }
+   }
+  },
+  "[{\"S\": \"ConfigRevIndex#fake-w2\"}]": {
+   "after": {
+    "Configuration": {
+     "S": "ConfigRevIndex#fake-w2"
+    },
+    "IndexSeq": {
+     "N": "1"
+    },
+    "Revisions": {
+     "L": [
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "b852a69ede67c1fd"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T22:46:06.280773Z"
+        },
+        "createdBy": {
+         "S": "stack-deployment"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "S": "Created by stack deployment"
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "1"
+        },
+        "sizeBytes": {
+         "N": "104463"
+        },
+        "storedHash": {
+         "S": "a7bb2a350149908af2e7683150b40ea4"
+        }
+       }
+      }
+     ]
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T22:46:06.281134Z"
+    }
+   },
+   "before": {
+    "Configuration": {
+     "S": "ConfigRevIndex#fake-w2"
+    },
+    "IndexSeq": {
+     "N": "1"
+    },
+    "Revisions": {
+     "L": [
+      {
+       "M": {
+        "classFingerprint": {
+         "S": "b852a69ede67c1fd"
+        },
+        "confidenceFingerprint": {
+         "S": "b889a69dc2f25046"
+        },
+        "createdAt": {
+         "S": "2026-11-28T22:46:06.280773Z"
+        },
+        "createdBy": {
+         "S": "stack-deployment"
+        },
+        "label": {
+         "NULL": true
+        },
+        "notes": {
+         "S": "Created by stack deployment"
+        },
+        "pinned": {
+         "BOOL": false
+        },
+        "revision": {
+         "N": "1"
+        },
+        "sizeBytes": {
+         "N": "104463"
+        },
+        "storedHash": {
+         "S": "a7bb2a350149908af2e7683150b40ea4"
+        }
+       }
+      }
+     ]
+    },
+    "UpdatedAt": {
+     "S": "2026-11-28T22:46:06.281134Z"
+    }
+   }
+  }
+ }
+}

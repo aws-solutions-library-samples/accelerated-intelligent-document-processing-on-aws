@@ -20,7 +20,8 @@ What it proves, and how:
 4. In ``Strict`` mode, two uploads must not cross the boundary: one outside every
    tenant prefix must be refused, and one under tenant A's prefix whose metadata
    names tenant B's profile must be refused or processed under A's own profile (the
-   default "Mapping wins" mode does the latter), never under B's. In ``Off``
+   default "Mapping wins" mode does the latter), never under B's. A document held
+   for review under A's own profile counts as processed under it. In ``Off``
    mode those rows are SKIP — the stack does not claim to refuse them.
 
 Each row is PASS, FAIL, SKIP or ERROR, and only PASS is a pass. Everything created
@@ -39,6 +40,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from idp_sdk.models.base import (
+    AWAITING_REVIEW_DOCUMENT_STATES,
+    SUCCESS_DOCUMENT_STATES,
+    TERMINAL_DOCUMENT_STATES,
+)
 from idp_sdk.models.tenancy import (
     TenantVerifyCheck,
     TenantVerifyOutcome,
@@ -79,6 +85,43 @@ def _document(status: int, body: Any) -> Optional[Dict[str, Any]]:
     if status == 200 and isinstance(body, dict) and body.get("ObjectKey"):
         return body
     return None
+
+
+#: Review kinds (``normalize_hitl_status``) that mean a review is still owed: the
+#: legacy flow's pending and in-progress spellings, and a review queue's
+#: ``in_review``. Finished, rejected and skipped reviews are not holds.
+_REVIEW_OWED_KINDS = frozenset({"pending", "in_progress", "in_review"})
+
+#: Statuses the SDK declares as awaiting review, successful, or terminal.
+_AWAITING_REVIEW = frozenset(s.value for s in AWAITING_REVIEW_DOCUMENT_STATES)
+_SUCCESS = frozenset(s.value for s in SUCCESS_DOCUMENT_STATES)
+_TERMINAL = frozenset(s.value for s in TERMINAL_DOCUMENT_STATES)
+
+
+def _held_for_review(doc: Mapping[str, Any]) -> bool:
+    """Whether a tracked document stopped at a review point rather than finishing.
+
+    A review queue ends the run with ``ObjectStatus`` ``HITL_IN_PROGRESS`` (the
+    default on new stacks, where Review Routing is on); the legacy flow records
+    the owed review in ``HITLStatus``. Either way the document was admitted and
+    assigned its profile, which is what the ingest rows judge.
+    """
+    from idp_common.review_queues.statuses import normalize_hitl_status
+
+    if doc.get("ObjectStatus") in _AWAITING_REVIEW:
+        return True
+    return normalize_hitl_status(doc.get("HITLStatus")).kind in _REVIEW_OWED_KINDS
+
+
+def _settled(doc: Mapping[str, Any]) -> bool:
+    """Terminal or held for review: nothing further happens unattended."""
+    return doc.get("ObjectStatus") in _TERMINAL or _held_for_review(doc)
+
+
+def _admitted(doc: Mapping[str, Any]) -> bool:
+    """Processed successfully (``COMPLETED``, or ``REDACTED_SUPERSEDED`` where a
+    preprocessing hook continues a redacted copy) or held for review."""
+    return doc.get("ObjectStatus") in _SUCCESS or _held_for_review(doc)
 
 
 def _pick_profile_for(
@@ -369,9 +412,9 @@ def run_verify(
             )
             s3.put_object(Bucket=input_bucket, Key=key, Body=document, **extra)
             uploaded.append(key)
-            doc = wait_for(
-                key, lambda d: d.get("ObjectStatus") in ("FAILED", "COMPLETED")
-            )
+            doc = wait_for(key, _settled)
+            held = doc is not None and _held_for_review(doc)
+            admitted = doc is not None and _admitted(doc)
             if not doc:
                 add(name, _ERROR, f"{key!r} was not tracked within {timeout_seconds}s.")
             elif doc.get("ObjectStatus") == "FAILED" and doc.get(
@@ -380,14 +423,16 @@ def run_verify(
                 add(name, _PASS, str(doc.get("ConfigAssignmentError"))[:200])
             elif (
                 may_stay_in is not None
-                and doc.get("ObjectStatus") == "COMPLETED"
+                and admitted
                 and tenant_for_profile(doc.get("ConfigVersion"), [may_stay_in])
             ):
+                hold_note = " and held for review" if held else ""
                 add(
                     name,
                     _PASS,
                     f"Processed under {doc.get('ConfigVersion')!r}, its own tenant's "
-                    f"profile; the other tenant's profile in its metadata was not used.",
+                    f"profile{hold_note}; the other tenant's profile in its metadata "
+                    f"was not used.",
                 )
             else:
                 add(

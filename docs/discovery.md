@@ -430,7 +430,7 @@ graph LR
 
 1. **Embed** — Each document's first page is rendered to an image and embedded as a vector using Amazon Bedrock (`us.cohere.embed-v4:0` by default; a stack deployed in an EU Region uses `eu.cohere.embed-v4:0` and one in Canada `global.cohere.embed-v4:0`, because the `us.` profile cannot be called from either — see [EU Region Model Support](eu-region-model-support.md))
 2. **Cluster** — Embeddings are clustered using KMeans with automatic K selection via silhouette analysis (scikit-learn). Clusters with fewer than `min_cluster_size` (default: 2) documents are filtered as noise.
-3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition
+3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition. The name is reduced to the class-name character set before it is shown in the job's results, put in the reflection prompt or sent to Quick Start, so `Bank Statement` is reported as `Bank-Statement`; the schema's own `$id` is what the profile saves, normalized as described in [Class name normalization](#class-name-normalization)
 4. **Reflect** — The agent produces a Markdown reflection report reviewing all discovered classes, their relationships, and potential overlaps
 
 #### Supported File Types
@@ -1082,6 +1082,13 @@ Notes:
   that derive resource names from the class id.
 - The Web UI's Schema Builder enforces the same character set when you author or
   edit a class by hand.
+- **Multi-document discovery's type name** for each cluster (the `classification`
+  in the job's results) follows the same character rule, with three differences:
+  URLs and markup are removed first rather than turned into hyphens, it is cut to
+  64 characters, and a name with nothing usable in it is reported as
+  `Cluster_<n>`. It is a label for the results, the reflection report, Quick
+  Start and the per-class schema file names `idp-cli discover-multidoc --output` writes, not
+  the saved class id, whose length is not bounded.
 
 ### Re-discovering a class you have configured
 

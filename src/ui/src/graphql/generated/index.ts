@@ -1482,7 +1482,6 @@ export const getMyReviewQueues = /* GraphQL */ `
             policyFailureCount
           }
         }
-        nextToken
       }
     }
   }

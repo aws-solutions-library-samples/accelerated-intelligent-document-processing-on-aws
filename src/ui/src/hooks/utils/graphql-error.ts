@@ -139,6 +139,21 @@ export function isNetworkError(err: unknown): boolean {
 }
 
 /**
+ * True when the API refused a page token (`nextToken`) as a bad argument.
+ *
+ * Page tokens are sealed and bound to the caller and the listing, and they expire,
+ * so a token issued before an upgrade, an hour ago, or for another listing is
+ * refused with `BAD_CURSOR` rather than restarting the listing silently. The page
+ * can then offer to load the list again from the start.
+ */
+const REFUSED_PAGE_TOKEN = /\bBAD_CURSOR\b/;
+
+export function isRefusedPageToken(err: unknown): boolean {
+  if (err === undefined || err === null) return false;
+  return REFUSED_PAGE_TOKEN.test(extractGraphQLErrorMessage(err));
+}
+
+/**
  * The message to show the user for a failed call, with permission failures given
  * copy they can act on.
  *
@@ -171,8 +186,15 @@ export const FILE_ACCESS_DENIED_MESSAGE = String(fileAccessMessages.denied.defau
 /** The two sentences `describeApiError` words, written once for both of its forms. */
 const apiErrorMessages = defineMessages<{
   permissionDenied: { readonly action: string };
+  pageTokenRefused: { readonly action: string };
   failed: { readonly action: string; readonly error: string };
 }>({
+  pageTokenRefused: {
+    id: 'common.apiError.pageTokenRefused',
+    defaultMessage: 'Could not {action}: your place in this list is no longer valid. Load the list again from the start.',
+    description:
+      'Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as "load jobs".',
+  },
   permissionDenied: {
     id: 'common.apiError.permissionDenied',
     defaultMessage: 'You do not have permission to {action}. If your account is new, ask an administrator to assign it a role.',
@@ -204,6 +226,9 @@ export function describeApiError(
   intl: Pick<IntlShape, 'formatMessage'> = englishIntl,
 ): string {
   const phrase = typeof action === 'string' ? action : intl.formatMessage(action);
+  if (isRefusedPageToken(err)) {
+    return intl.formatMessage(apiErrorMessages.pageTokenRefused, { action: phrase });
+  }
   if (isAuthorizationError(err)) {
     return intl.formatMessage(apiErrorMessages.permissionDenied, { action: phrase });
   }

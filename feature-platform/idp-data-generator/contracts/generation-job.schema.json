@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aws-solutions-library-samples.github.io/idp/idp-data-generator/generation-job.schema.json",
+  "title": "Test Set Generator generation job",
+  "description": "The body of a message on the generator's BootstrapQueue. Host Quick Start sends it to the queue the generator registers as generationQueueArn, and the generator's own feature API sends it for the web UI. The bootstrap processor is the only reader. feature-api/tests/test_generation_job_contract.py holds the reader and the feature API to this file, and lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py holds Quick Start to it. Nothing validates at runtime, and the processor ignores a key it does not read: a host that still sends a key removed from here keeps working, and a key added here takes effect only once the installed extension's processor reads it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["jobId", "prompt"],
+  "properties": {
+    "jobId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The job's id in the generator's tracking table."
+    },
+    "prompt": {
+      "type": "string",
+      "description": "A description of the document class to author a schema from. Empty when the job carries a schema or names an existing class."
+    },
+    "className": {
+      "type": ["string", "null"],
+      "description": "The document class to generate, or the class to author from the prompt."
+    },
+    "fieldHints": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Field names to steer schema authoring."
+    },
+    "configVersion": {
+      "type": ["string", "null"],
+      "description": "The profile to read the class from when fromExistingConfig is true."
+    },
+    "targetVersion": {
+      "type": ["string", "null"],
+      "description": "The profile the job writes its class into. When absent the processor picks a bootstrap-<class> profile."
+    },
+    "docCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many documents to generate. 0 resolves the schema only."
+    },
+    "threshold": {
+      "type": "integer",
+      "description": "The quality score a generated document must reach."
+    },
+    "augment": {
+      "type": "boolean",
+      "description": "Whether to add scan-like noise to generated documents."
+    },
+    "modelId": {
+      "type": "string",
+      "description": "The generation model. When absent the processor uses its GENERATOR_MODEL_ID."
+    },
+    "exampleDocKeys": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "S3 keys of example documents for schema authoring."
+    },
+    "scenario": {
+      "type": "string",
+      "description": "Free text that steers the generated documents' content."
+    },
+    "preauthoredSchema": {
+      "type": "object",
+      "description": "A document class schema to use as is, instead of authoring one."
+    },
+    "fromExistingConfig": {
+      "type": "boolean",
+      "description": "Read className from configVersion rather than authoring or receiving a schema."
+    },
+    "generateDocs": {
+      "type": "boolean",
+      "description": "Whether to generate documents after resolving the schema."
+    },
+    "testSetId": {
+      "type": "string",
+      "description": "The destination test set. When absent the processor uses targetVersion."
+    },
+    "testSetName": {
+      "type": "string",
+      "description": "The destination test set's display name. When absent it is testSetId."
+    },
+    "append": {
+      "type": "boolean",
+      "description": "Add to an existing test set instead of creating one."
+    },
+    "claimed": {
+      "type": "boolean",
+      "description": "The sender already reserved the destination test set's record for this job."
+    }
+  }
+}

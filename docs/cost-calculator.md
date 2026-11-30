@@ -345,18 +345,25 @@ your filter actually returns your spend before you trust a budget built on it.
 
 There is no single recommended amount, because per-document cost across the
 configurations this solution supports spans roughly two orders of magnitude.
-Measured figures from the v0.6.14 benchmark bracket it. The OCR benchmark corpus
-(20 real documents, extracted with Claude Sonnet 4.6) cost **$0.02–0.04 per
-document** in simple mode, as the mean of each configuration (single documents
-reached $0.07). On the synthetic grid
-of seven synthetic bank statements (from a one-page, 5-row form to 17 pages
-and 800 rows), advanced (agentic)
-mode averaged **$0.60 per document** with the shipped default (Claude Sonnet 5),
-**$0.92** with Claude Opus 5.5 and **$1.17** with Claude Opus 5; GPT-6 Astra
-cost at least $2.22, a lower bound because its long-context pricing band is not
-modelled. A 66-page, 3,200-row statement cost $3.76–4.20 in advanced mode with
-the shipped default. See
-[the configuration guidance](benchmarking/config-guidance.md) for the full
+Measured figures from the v0.6.16 benchmark bracket it. The OCR benchmark corpus
+(20 real documents, extracted with Claude Sonnet 4.6) cost **$0.02–0.03 per
+document** in simple mode, as the mean of each configuration
+(`benchmarks/results/v0.6.16/core/summary.json`, rendered with
+`benchmarks/harness/aggregate.py --reference-tables`). With the shipped default
+(Claude Sonnet 5) on synthetic bank statements, a one-page form cost about $0.035
+per document, 100-row statements $0.13–0.21 and 400-row statements $0.47–0.67,
+as means over the nineteen configurations of the grid
+([§5.5](benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
+The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
+17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
+default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5;
+GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
+band is not modelled
+([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A
+66-page, 3,200-row statement cost $1.67–2.15 in advanced mode with the shipped
+default
+([§5.2](benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)).
+See [the configuration guidance](benchmarking/config-guidance.md) for the full
 matrix. Pick from your own arm of that range rather than averaging it.
 
 The method, in order:

@@ -34,7 +34,8 @@ Isolation is built from three things the solution already has, joined together:
    operation that reads or acts on one document (including its versions, its review,
    deletion, abort and copy-to-baseline), file downloads, chat, reprocessing, review
    queues and test runs — see [Scope Enforcement
-   Points](rbac.md#scope-enforcement-points).
+   Points](rbac.md#scope-enforcement-points). The page tokens of those lists reveal
+   nothing about another tenant's documents ([Page tokens](rbac.md#page-tokens)).
 3. **A tenant declaration ties the two together.** A tenant names its Input-bucket
    prefixes and a profile name pattern, for example:
 

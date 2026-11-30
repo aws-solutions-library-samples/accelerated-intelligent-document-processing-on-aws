@@ -687,6 +687,7 @@ def test_queued_documents_become_aborted_in_the_table(stopper):
         "success": True,
         "documents_aborted": 2,
         "documents_failed": 0,
+        "documents_moved_on": 0,
     }
     assert stored_status("in/queued-a.pdf") == Status.ABORTED.value
     assert stored_status("in/queued-b.pdf") == Status.ABORTED.value
@@ -727,26 +728,19 @@ def test_a_row_without_an_object_key_is_counted_as_a_failure(stopper):
         "success": True,
         "documents_aborted": 1,
         "documents_failed": 1,
+        "documents_moved_on": 0,
     }
     assert stored_status("in/queued.pdf") == Status.ABORTED.value
 
 
 @pytest.mark.unit
-def test_a_document_that_cannot_be_fetched_is_counted_as_aborted(stopper):
-    """Defect: the ``else`` arm counts an un-fetchable document as aborted.
+def test_a_document_that_cannot_be_fetched_is_not_counted_as_aborted(stopper):
+    """A document the fetch does not find, or finds no longer waiting, is counted
+    as moved on rather than aborted.
 
-    ``stop_workflows.py:289-297`` fetches the document by ``ObjectKey`` and, when
-    the fetch returns ``None`` or a status other than ``QUEUED``, increments
-    ``aborted_count`` anyway on the assumption that the document "already changed
-    status". A row whose ``ObjectKey`` does not match its own partition key — the
-    shape below, and the shape of any row written with an inconsistent key — is
-    therefore reported as aborted while remaining ``QUEUED`` in the table
-    forever.
-
-    Observable consequence: the command reports every queued document aborted
-    and the UI still shows them queued; nothing in the result distinguishes the
-    two cases. Counting those separately, or re-reading the row, is the fix; this
-    test pins the current arithmetic.
+    A row whose ``ObjectKey`` does not match its own partition key -- the shape
+    below -- is not found by ``get_document``, so it stays ``QUEUED``; reporting it
+    aborted would tell the operator the opposite of what the table says.
     """
     seed_document("in/mismatched.pdf", Status.QUEUED.value, stored_key="other/key.pdf")
 
@@ -754,11 +748,27 @@ def test_a_document_that_cannot_be_fetched_is_counted_as_aborted(stopper):
 
     assert result == {
         "success": True,
-        "documents_aborted": 1,
+        "documents_aborted": 0,
         "documents_failed": 0,
+        "documents_moved_on": 1,
     }
     assert stored_status("other/key.pdf") == Status.QUEUED.value
     assert stored_status("in/mismatched.pdf") is None
+
+
+@pytest.mark.unit
+def test_documents_held_at_the_malware_gate_become_aborted_and_marked(stopper):
+    """Held documents are aborted too, with the marker Reprocess refuses on."""
+    seed_document("in/held.pdf", Status.MALWARE_SCANNING.value)
+
+    result = stopper.abort_queued_documents()
+
+    assert result["documents_aborted"] == 1, result
+    item = tracking_table().get_item(Key={"PK": "doc#in/held.pdf", "SK": "none"})[
+        "Item"
+    ]
+    assert item["ObjectStatus"] == Status.ABORTED.value
+    assert item["MalwareAbortedBeforeVerdict"] is True
 
 
 @pytest.mark.unit
@@ -791,6 +801,7 @@ def test_one_document_that_raises_does_not_stop_the_rest(stopper, monkeypatch):
         "success": True,
         "documents_aborted": 1,
         "documents_failed": 1,
+        "documents_moved_on": 0,
     }
     assert stored_status("in/healthy.pdf") == Status.ABORTED.value
     assert stored_status("in/poison.pdf") == Status.QUEUED.value
@@ -981,6 +992,7 @@ def test_stop_all_end_to_end_changes_all_three_kinds_of_state(stopper, no_sleep)
         "success": True,
         "documents_aborted": 1,
         "documents_failed": 0,
+        "documents_moved_on": 0,
     }
     assert stored_status("in/queued.pdf") == Status.ABORTED.value
 
@@ -1021,3 +1033,63 @@ def test_the_clients_are_built_in_the_requested_region(stopper):
     assert stopper.sfn.meta.region_name == REGION
     assert stopper.region == REGION
     assert stopper.stack_name == STACK_NAME
+
+
+@pytest.mark.unit
+def test_a_document_admitted_between_the_read_and_the_abort_counts_as_moved_on(
+    stopper, monkeypatch
+):
+    """The abort is conditional on the status it read. A document the queue
+    processor starts in that window must keep its new status and be reported as
+    moved on, not aborted: counting it as aborted would claim a stop that did not
+    happen."""
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+
+    seed_document("in/raced.pdf", Status.QUEUED.value)
+    real_get_document = DocumentDynamoDBService.get_document
+
+    def read_then_start(self, object_key: str):
+        doc = real_get_document(self, object_key)
+        tracking_table().update_item(
+            Key={"PK": f"doc#{object_key}", "SK": "none"},
+            UpdateExpression="SET ObjectStatus = :s",
+            ExpressionAttributeValues={":s": Status.OCR.value},
+        )
+        return doc
+
+    monkeypatch.setattr(DocumentDynamoDBService, "get_document", read_then_start)
+
+    result = stopper.abort_queued_documents()
+
+    assert result == {
+        "success": True,
+        "documents_aborted": 0,
+        "documents_failed": 0,
+        "documents_moved_on": 1,
+    }
+    assert stored_status("in/raced.pdf") == Status.OCR.value
+
+
+@pytest.mark.unit
+def test_an_abort_write_that_fails_for_another_reason_is_a_failure(
+    stopper, monkeypatch
+):
+    from idp_common.dynamodb.client import DynamoDBError
+    from idp_common.dynamodb.service import DocumentDynamoDBService
+
+    seed_document("in/throttled.pdf", Status.QUEUED.value)
+
+    def throttled(self, *a, **k):
+        raise DynamoDBError("slow down", error_code="ThrottlingException")
+
+    monkeypatch.setattr(DocumentDynamoDBService, "mark_aborted", throttled)
+
+    result = stopper.abort_queued_documents()
+
+    assert result == {
+        "success": True,
+        "documents_aborted": 0,
+        "documents_failed": 1,
+        "documents_moved_on": 0,
+    }
+    assert stored_status("in/throttled.pdf") == Status.QUEUED.value

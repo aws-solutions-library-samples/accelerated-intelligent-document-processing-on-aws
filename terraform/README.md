@@ -289,6 +289,34 @@ be moved and is reported. The publish path (`idp-cli publish --terraform`, and
 `publish.py`) reads the previous manifest from the module the bucket's
 `idp-terraform-latest.json` pointer names before uploading the new one.
 
+A role's inline policies are labelled by policy name, not by position
+(`aws_iam_role_policy.<role>_<name>`), because IAM identifies an inline policy by
+its role and its name. Labelled by position, a policy inserted ahead of others
+renamed every later address's policy, which replaces it, and the replacement of
+one address was created before the deposed object of another address holding the
+same name was destroyed: the destroy deleted the policy just written. Keyed by
+name, a reordered or renumbered list (SAM names policies `<Role>Policy<n>` by
+position) updates the same-named policies in place, as CloudFormation does. The
+manifest (format 3) records each role's `inlinePolicies` names, and the moves pair
+policies by name. Modules before format 3 used `<role>_<n>` labels and record no
+names, so the translator reads them from the previous module itself
+(`--previous-module <zip or directory>`, which the publish path passes); without
+it, a positional address in the previous manifest fails the translation.
+
+A `moved` block is written in the module that holds both of its ends, as
+`modules/<name>/moved.tf` with module-relative addresses, and only a move
+between modules goes in the root `moved.tf`. A root block naming a resource
+inside a module called with `count` (the knowledge-base and feature-platform
+stacks) must spell the instance key, `module.<name>[0].…`; without it the block
+names an instance that does not exist and Terraform ignores it with no error,
+so the plan destroys and creates instead. A block inside the module applies to
+every instance, and the root ones that remain carry `[0]` for each
+`count`-called module. `tests/test_upgrade_safety.py` checks this against the
+published 0.6.16 module's inline policies
+(`tests/fixtures/0.6.16-inline-policies.json`, written by
+`scripts/inline_policy_fixture.py` from the published zip), and plans a
+`count`-called module's moves with Terraform.
+
 To rename a logical id or a nested stack of a resource that exists in released
 templates, add an entry to `renames.yaml` in the same pull request:
 
@@ -506,8 +534,19 @@ the validation below is:
    the same parameters: `make terraform-parity CFN_STACK=<name> TF_STACK=<name>
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
    nested stacks, the Terraform side through the label stack's resource directory,
-   through Cloud Control (functions also through the Lambda API), and diffs them
-   after replacing the names that necessarily differ. A difference fails it unless
+   through Cloud Control (functions also through the Lambda API, queues' policies
+   through SQS), and diffs them after replacing the names that necessarily differ:
+   stack names, every paired physical id and the name inside a paired ARN or queue
+   URL, each only where it is a whole token of a value. A KMS key ARN is read as its
+   key id, an empty `VpcConfig` as none, and the tags each tool adds itself are
+   dropped. A type whose Cloud Control identifier is compound (`UserPoolId|GroupName`)
+   is read with one built from its schema's primary identifier and the template;
+   one the template does not give enough to build is listed with the types Cloud
+   Control cannot read, and one Cloud Control refuses is listed and fails the
+   comparison. An `AWS::SQS::QueuePolicy` or
+   `AWS::IAM::Policy`, which Terraform writes once per target, is compared through
+   its queues' and roles' policies, and counts as compared only when every target
+   its template names was. A difference fails it unless
    `tools/parity_baseline.json` explains it, one entry per type and property path
    with its reason; so does a resource on one side only and an entry that explained
    nothing. It is a release-validation tier

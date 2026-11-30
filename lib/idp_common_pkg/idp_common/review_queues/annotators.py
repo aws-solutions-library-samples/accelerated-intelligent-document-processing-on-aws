@@ -98,7 +98,8 @@ def persona_for_groups(groups: frozenset[str] | set[str]) -> str:
 def cognito_account(
     user_pool_id: str, email: str, client_factory: Optional[Callable[[], Any]] = None
 ) -> Optional[dict[str, Any]]:
-    """``{username, sub, groups, created_at}`` of the Cognito account for ``email``."""
+    """``{username, sub, email, groups, created_at}`` of the Cognito account for
+    ``email``. ``email`` is the address as Cognito stores it, letter case included."""
     client = _client({}, client_factory)
     safe = email.replace("\\", "").replace('"', "")
     users = client.list_users(
@@ -110,14 +111,17 @@ def cognito_account(
     groups = client.admin_list_groups_for_user(
         UserPoolId=user_pool_id, Username=user["Username"]
     ).get("Groups", [])
-    sub = next(
-        (a.get("Value") for a in user.get("Attributes", []) if a.get("Name") == "sub"),
-        "",
-    )
+    attributes = {
+        a.get("Name"): a.get("Value")
+        for a in user.get("Attributes", [])
+        if a.get("Name")
+    }
+    sub = attributes.get("sub") or ""
     created = user.get("UserCreateDate")
     return {
         "username": user["Username"],
         "sub": sub or "",
+        "email": str(attributes.get("email") or ""),
         "groups": frozenset(g["GroupName"] for g in groups),
         "created_at": created.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
         if hasattr(created, "strftime")

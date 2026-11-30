@@ -69,9 +69,8 @@ _NOT_ABORTABLE_ERROR = "Cannot abort document with status"
 
 # Document statuses that are final. A refusal naming one of these is not a
 # failure to stop the document -- it had already finished. A refusal naming any
-# other status is: the abort workflow does not abort every in-flight status (the
-# rule-validation and malware-scanning steps among them), and such a document is
-# still processing. The test that holds this list against idp_common's Status
+# other status is: should the abort workflow ever refuse an in-flight status,
+# such a document is still processing. The test that holds this list against idp_common's Status
 # enum is in test_abort_test_run_stops_documents.py.
 FINISHED_DOCUMENT_STATUSES = {
     'COMPLETED',

@@ -930,7 +930,7 @@ print(f"Queued: {result.documents_queued}")
 
 ### batch.stop_workflows()
 
-Stop all running Step Functions workflows and purge the SQS queue.
+Stop all running Step Functions workflows and purge the SQS queue. Unless `skip_purge` is set, it also aborts the documents that have not started: `QUEUED` ones, and `MALWARE_SCANNING` ones held at the malware-scanning gate.
 
 **Parameters:**
 - `stack_name` (str, optional): Stack name override
@@ -946,7 +946,11 @@ print(f"Queue purged: {result.queue_purged}")
 if result.executions_stopped:
     print(f"Executions stopped: {result.executions_stopped.total_stopped}")
 if result.documents_aborted:
-    print(f"Documents aborted: {result.documents_aborted.documents_aborted}")
+    aborted = result.documents_aborted
+    print(f"Documents aborted: {aborted.documents_aborted}")
+    # Admitted, started or re-uploaded before the abort's write; left as they were
+    print(f"Already moved on: {aborted.documents_moved_on}")
+    print(f"Could not be updated: {aborted.documents_failed}")
 ```
 
 ---
@@ -2625,7 +2629,9 @@ Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — th
 - `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names`. Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+
+The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")

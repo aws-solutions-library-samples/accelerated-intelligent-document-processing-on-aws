@@ -12,8 +12,9 @@ from idp_sdk.models.chat import ChatResponse
 class ChatOperation:
     """Agent Companion Chat operations.
 
-    Provides programmatic access to the multi-agent orchestrator
-    (Analytics, Error Analyzer, etc.) from Python code.
+    Provides programmatic access to the multi-agent orchestrator with the
+    Analytics and Error Analyzer agents from Python code. The Quick Start,
+    Code Intelligence and External MCP agents are not included.
 
     Example:
         >>> client = IDPClient(stack_name="IDP")
@@ -57,7 +58,8 @@ class ChatOperation:
             stack_name: Optional stack name override
 
         Returns:
-            ChatResponse with response text and session_id
+            ChatResponse with response text, session_id, and agent_names (the
+            agents the session's orchestrator was built with)
         """
         processor = self._get_processor(stack_name)
 

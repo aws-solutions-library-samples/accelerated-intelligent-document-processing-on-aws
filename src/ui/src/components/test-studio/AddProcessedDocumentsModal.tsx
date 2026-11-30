@@ -37,7 +37,9 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
 import { addDocumentsToTestSetByKey, getTestSets, listDocuments } from '../../graphql/generated';
+import { isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import { getErrorMessage } from '../../utils/errorUtils';
+import ListRestartAlert from '../common/ListRestartAlert';
 import { isBaselineAvailable } from '../document-panel/document-export';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
@@ -232,6 +234,10 @@ const AddProcessedDocumentsModal = ({
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  // The server refused the token for the next page (BAD_CURSOR, e.g. one more than
+  // an hour old): the documents already listed stay, and the list can be loaded
+  // again from the start.
+  const [tokenRefused, setTokenRefused] = useState(false);
   const [testSets, setTestSets] = useState<TestSetOption[] | null>(null);
   const [testSetsError, setTestSetsError] = useState('');
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -259,9 +265,15 @@ const AddProcessedDocumentsModal = ({
         return [...current, ...rows.filter((r) => !seen.has(r.objectKey))];
       });
       setNextToken(page?.nextToken ?? null);
+      setTokenRefused(false);
     } catch (err) {
-      logger.error('Could not load processed documents', err);
-      setLoadError(getErrorMessage(err));
+      if (token && isRefusedPageToken(err)) {
+        setTokenRefused(true);
+        setNextToken(null);
+      } else {
+        logger.error('Could not load processed documents', err);
+        setLoadError(getErrorMessage(err));
+      }
     } finally {
       setLoading(false);
     }
@@ -415,6 +427,15 @@ const AddProcessedDocumentsModal = ({
           </Alert>
         ) : null}
         {loadError ? <Alert type="error">Could not load documents: {loadError}</Alert> : null}
+        {tokenRefused ? (
+          <ListRestartAlert
+            restarting={loading}
+            onRestart={() => {
+              setDocuments(initialDocuments);
+              void fetchPage(null);
+            }}
+          />
+        ) : null}
         <Table
           {...collectionProps}
           items={items}

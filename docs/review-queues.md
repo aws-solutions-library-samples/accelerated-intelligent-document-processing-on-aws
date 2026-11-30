@@ -236,7 +236,10 @@ Every item is held to your configuration scope (`allowedConfigVersions`): an ite
 profile is outside it is not listed in any queue or in Tasks, is not counted in a
 queue's item counts, oldest-item age or your claim count, is skipped by **Claim
 next**, and can't be opened, claimed, saved, skipped, finished or rejected — even one
-you already hold, if your scope has been narrowed since.
+you already hold, if your scope has been narrowed since. The token that loads a
+list's next page names nothing outside your scope, and works only for you, for that
+list, for an hour: after that (or after an upgrade) the page says the rest of the list
+can no longer be loaded and offers **Load from the start**.
 
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item

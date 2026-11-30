@@ -8,6 +8,8 @@ import { MALWARE_REFUSED_STATUSES } from './malware-scan';
 
 /** Statuses the abort resolver accepts (abort_workflow_resolver ABORTABLE_STATUSES). */
 export const ABORTABLE_STATUSES: readonly string[] = [
+  // Held at the malware-scanning ingest gate; a later clean verdict does not start it.
+  'MALWARE_SCANNING',
   'QUEUED',
   'RUNNING',
   'PREPROCESSING',

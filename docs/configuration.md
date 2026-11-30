@@ -533,8 +533,9 @@ extraction:
 
 **For sections that can hold more than about 400 list rows**, prefer **Advanced
 (agentic) extraction** — it shards both extraction and confidence assessment, and on
-the v0.6.14 benchmark it returned every row where Simple mode returned part of an
-800-row list on 8 of 13 runs at the shipped default
+the v0.6.16 benchmark it returned every row where Simple mode returned part of an
+800-row list on 7 of 13 runs at the shipped default. On statements whose OCR carries
+tables (Textract `TABLES` or BDA) it was also the cheaper mode from 100 rows upward
 ([config-guidance §5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
 
 ### Classification confidence (`classification.combined.llm.confidence.*`)

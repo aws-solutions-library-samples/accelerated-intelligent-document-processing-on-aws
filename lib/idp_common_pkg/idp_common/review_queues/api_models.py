@@ -17,6 +17,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from pydantic.alias_generators import to_camel
 
+from idp_common import page_tokens
 from idp_common.notifications.api_models import summarize_validation_error
 from idp_common.review_queues.queue_defs import QUEUE_REF_PATTERN
 from idp_common.run_plan.planned import PlannedRun
@@ -325,12 +326,16 @@ class ClaimNextArgs(_Args):
 class ListQueueItemsArgs(ClaimNextArgs):
     claimable: bool = False
     limit: Optional[int] = None
-    next_token: Optional[str] = Field(default=None, max_length=4096)
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 class ListMyWorkArgs(_Args):
     limit: Optional[int] = None
-    next_token: Optional[str] = Field(default=None, max_length=4096)
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 class MyQueuesArgs(_Args):
@@ -440,7 +445,9 @@ class UpdateQueueArgs(_QueueDefinitionArgs):
 
 class ListQueuesArgs(_Args):
     limit: Optional[int] = None
-    next_token: Optional[str] = Field(default=None, max_length=4096)
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 def draft_depth(value: Any, depth: int = 0) -> int:

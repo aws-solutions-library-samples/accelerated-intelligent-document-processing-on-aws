@@ -1027,6 +1027,10 @@
     "defaultMessage": "Failed to {action}: {error}",
     "description": "Error shown when a call to the server failed. {action} is an infinitive verb phrase from another message, such as \"load jobs\"; {error} is the text the server sent, shown as it is."
   },
+  "common.apiError.pageTokenRefused": {
+    "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
+    "description": "Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
+  },
   "common.apiError.permissionDenied": {
     "defaultMessage": "You do not have permission to {action}. If your account is new, ask an administrator to assign it a role.",
     "description": "Error shown when the server refused a call because the user lacks permission. {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "defaultMessage": "Learn more",
     "description": "Heading of the footer of an info (help) panel, above a list of links into the product documentation."
+  },
+  "common.listRestartAlert.body": {
+    "defaultMessage": "The rest of this list can no longer be loaded, because your place in it has expired. The items shown are unchanged. Loading the list from the start replaces them with its first page.",
+    "description": "Warning above a list whose next page was refused (its continuation token was issued before an upgrade, more than an hour ago, or for another list). The items already shown stay."
+  },
+  "common.listRestartAlert.restart": {
+    "defaultMessage": "Load from the start",
+    "description": "Button on that warning: clears the list and loads its first page again."
   },
   "common.loadState.retry": {
     "defaultMessage": "Retry",
@@ -2552,8 +2564,8 @@
     "description": "Introduces the list of selected documents the Abort dialog leaves alone. {count} is the number of documents listed."
   },
   "documents.abortModal.onlyActive": {
-    "defaultMessage": "Documents can only be aborted when they have an active workflow (status: QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING, or EVALUATING).",
-    "description": "Shown in the Abort dialog when no selected document can be aborted; the status codes are stored values and stay as written."
+    "defaultMessage": "Documents can only be aborted while they wait for a malware scan verdict, wait in the queue or have an active workflow (status: {statuses}).",
+    "description": "Shown in the Abort dialog when no selected document can be aborted. {statuses} is the list of stored status codes that can be aborted, joined with \"or\" in the reader's language; the codes stay as written."
   },
   "documents.abortModal.title": {
     "defaultMessage": "{count, plural, =0 {Cannot abort workflows} one {Abort workflow} other {Abort # workflows}}",
@@ -4678,6 +4690,10 @@
   "documents.processingIssue.code.assessmentIncomplete": {
     "defaultMessage": "assessment_incomplete",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when list rows could not be confidence-scored, so those rows have no confidence. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.assessmentOcrConfidenceUnavailable": {
+    "defaultMessage": "assessment_ocr_confidence_unavailable",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when some of a section's pages had no OCR confidence data, so their values were scored without OCR confidence. English is the code itself; translate it as a short readable label."
   },
   "documents.processingIssue.code.assessmentPagesMissing": {
     "defaultMessage": "assessment_pages_missing",
