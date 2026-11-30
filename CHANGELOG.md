@@ -17,9 +17,9 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **Page tokens of review queue, bulk review job, document and fine-tuning listings no longer reveal anything outside what the caller was shown.** Tokens are now sealed with the stack's KMS key and accepted only from the same user, for the same listing, for one hour. Before, a token could name documents outside a restricted user's configuration profiles or tenant. A token issued before the upgrade is refused once, and the list loads again from the start. A CLI `--next-token` must come from a call made within the hour. See [Page tokens](docs/rbac.md#page-tokens).
+- **Page tokens of review queue, bulk review job, document and fine-tuning listings are sealed and bound to the caller and the listing.** Tokens are sealed with the stack's KMS key and accepted only from the same user, for the same listing, for one hour. A token issued before the upgrade is refused once, and the list loads again from the start. A CLI `--next-token` must come from a call made within the hour. See [Page tokens](docs/rbac.md#page-tokens).
 
-- **Review queue and bulk review operations keep a user's configuration-profile scope when their stored email address has capital letters.** Before, such a user could, on some deployments, work on and bulk-skip the reviews of every profile. Bulk Skip All Reviews jobs requested by a non-Admin that were queued or running at the upgrade stop with `resubmit_required`; submit them again.
+- **Review queue and bulk review operations look up a user's configuration-profile scope with their email address as issued**, whatever its letter case. Bulk Skip All Reviews jobs requested by a non-Admin that were queued or running at the upgrade stop with `resubmit_required`; submit them again.
 
 - **Assigning a Test Studio document to an Annotator whose address has capital letters updates their existing user record** rather than creating a second one.
 

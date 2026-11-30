@@ -838,7 +838,6 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         </Container>
         {isAdmin && <QueueAnnotatorsTable rows={annotatorRows} loading={definition == null && health == null && error == null} />}
         {isAdmin && <QueueReferencesContainer state={references} />}
-        {tokenRefused && <ListRestartAlert onRestart={() => void restartList()} restarting={restarting} />}
         <WorkItemsTable
           items={items ?? []}
           columns={ITEM_COLUMNS}
@@ -899,6 +898,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>
+            ) : tokenRefused ? (
+              // Where Load more was, so the explanation appears where the user clicked.
+              <ListRestartAlert onRestart={() => void restartList()} restarting={restarting} />
             ) : undefined
           }
         />

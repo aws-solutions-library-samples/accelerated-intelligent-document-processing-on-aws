@@ -210,13 +210,13 @@ describe('AddProcessedDocumentsModal', () => {
     await waitFor(() => expect(rowTexts()).toHaveLength(2));
 
     fireEvent.click(screen.getByRole('button', { name: 'Load older documents' }));
-    await waitFor(() => expect(screen.getByText('The rest of this list can no longer be loaded.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/The rest of this list can no longer be loaded/)).toBeTruthy());
     expect(rowTexts()).toHaveLength(2);
     expect(screen.queryByText(/BAD_CURSOR/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Load older documents' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Load from the start' }));
-    await waitFor(() => expect(screen.queryByText('The rest of this list can no longer be loaded.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/The rest of this list can no longer be loaded/)).toBeNull());
     expect(rowTexts()).toHaveLength(2);
     const last = graphql.mock.calls.at(-1)?.[0] as { variables?: Record<string, unknown> };
     expect(last.variables?.nextToken).toBeUndefined();

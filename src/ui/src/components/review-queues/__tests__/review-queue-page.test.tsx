@@ -420,7 +420,7 @@ describe('a refused page token', () => {
       fireEvent.click(await findButton('Load more'));
     });
 
-    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded.'));
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
     expect(itemsTable().findRows()).toHaveLength(1);
     expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.objectContaining({ nextToken: 'pt1.token-of-the-first-page' }));
 
@@ -429,7 +429,7 @@ describe('a refused page token', () => {
       fireEvent.click(await findButton('Load from the start'));
     });
 
-    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded.'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded'));
     expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
     expect(itemsTable().findRows()).toHaveLength(1);
   });

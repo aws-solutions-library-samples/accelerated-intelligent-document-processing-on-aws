@@ -614,6 +614,12 @@ listings, the bulk review job list and job results, `listDocuments`,
 - **What it costs.** One KMS `Encrypt` for each page that returns a token and one
   `Decrypt` for each request that carries one, through a client cached per container.
   A CLI or SDK caller passing `--next-token` must use a token from the last hour.
+- **What it depends on.** Paging depends on KMS. While the key is unavailable, the
+  function's role loses `kms:Encrypt` or `kms:Decrypt`, or KMS throttles beyond the
+  client's three attempts, a listing that has to seal or open a token answers 500
+  (`PageTokenUnavailable`, logged as `event=page_token_seal_failed` or
+  `event=page_token_open_failed`); it never falls back to an unsealed token. The
+  first page of a listing that fits in one page needs no KMS call.
 
 ### Scope Enforcement Points
 

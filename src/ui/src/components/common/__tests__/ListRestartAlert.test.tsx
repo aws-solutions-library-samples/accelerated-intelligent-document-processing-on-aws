@@ -25,7 +25,7 @@ describe('ListRestartAlert', () => {
     const onRestart = vi.fn();
     render(<ListRestartAlert onRestart={onRestart} />, { wrapper });
 
-    expect(screen.getByText('The rest of this list can no longer be loaded.')).toBeTruthy();
+    expect(screen.getByText(/The rest of this list can no longer be loaded/)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Load from the start' }));
     expect(onRestart).toHaveBeenCalledTimes(1);
   });

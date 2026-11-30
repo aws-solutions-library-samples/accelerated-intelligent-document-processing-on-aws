@@ -1356,7 +1356,7 @@
     "description": "Heading of the footer of an info (help) panel, above a list of links into the product documentation."
   },
   "common.listRestartAlert.body": {
-    "defaultMessage": "The rest of this list can no longer be loaded.",
+    "defaultMessage": "The rest of this list can no longer be loaded, because your place in it has expired. The items shown are unchanged. Loading the list from the start replaces them with its first page.",
     "description": "Warning above a list whose next page was refused (its continuation token was issued before an upgrade, more than an hour ago, or for another list). The items already shown stay."
   },
   "common.listRestartAlert.restart": {

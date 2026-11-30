@@ -323,7 +323,6 @@ const JobDetailPage = (): React.JSX.Element => {
           <OutcomeCounts counts={job.counts} />
         </SpaceBetween>
       </Container>
-      {tokenRefused && <ListRestartAlert onRestart={() => void restartResults()} restarting={restarting} />}
       <Container>
         <BulkResultsTable
           results={results}
@@ -335,6 +334,9 @@ const JobDetailPage = (): React.JSX.Element => {
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>
+            ) : tokenRefused ? (
+              // Where Load more was, so the explanation appears where the user clicked.
+              <ListRestartAlert onRestart={() => void restartResults()} restarting={restarting} />
             ) : undefined
           }
         />

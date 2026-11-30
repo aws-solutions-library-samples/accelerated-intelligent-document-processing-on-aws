@@ -1356,8 +1356,8 @@
     "sourceHash": "1445799c033a2d17"
   },
   "common.listRestartAlert.body": {
-    "message": "La suite de cette liste ne peut plus être chargée.",
-    "sourceHash": "7c55013eced7743e"
+    "message": "La suite de cette liste ne peut plus être chargée, car votre position dans la liste a expiré. Les éléments affichés restent inchangés. Charger la liste depuis le début les remplace par sa première page.",
+    "sourceHash": "8b34ca101dd9415e"
   },
   "common.listRestartAlert.restart": {
     "message": "Charger depuis le début",

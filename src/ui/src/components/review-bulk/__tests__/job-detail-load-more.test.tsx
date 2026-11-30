@@ -77,7 +77,7 @@ describe('the job results page', () => {
       fireEvent.click(await findButton('Load more'));
     });
 
-    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded.'));
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
     expect(document.body.textContent).toContain('a.pdf');
     expect(getBulkJob).toHaveBeenLastCalledWith(expect.objectContaining({ nextToken: 'pt1.results-token' }));
 
@@ -86,7 +86,7 @@ describe('the job results page', () => {
       fireEvent.click(await findButton('Load from the start'));
     });
 
-    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded.'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded'));
     expect(getBulkJob).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
   });
 });
