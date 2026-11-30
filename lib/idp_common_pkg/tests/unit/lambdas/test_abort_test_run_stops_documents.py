@@ -1471,16 +1471,16 @@ def test_a_failed_status_write_in_the_document_abort_is_reported(
     workflow = stack["workflow"]
     failing = sorted(stack["executions"])[0]
     service = workflow.document_service
-    real_update = service.update_document
+    real_mark = service.mark_aborted
 
-    def update_document(document, *args, **kwargs):
-        if document.input_key == failing:
+    def mark_aborted(object_key, *args, **kwargs):
+        if object_key == failing:
             if dynamodb_error:
                 raise workflow.DynamoDBError("boom", "InternalServerError")
             raise RuntimeError("boom")
-        return real_update(document, *args, **kwargs)
+        return real_mark(object_key, *args, **kwargs)
 
-    monkeypatch.setattr(service, "update_document", update_document)
+    monkeypatch.setattr(service, "mark_aborted", mark_aborted)
 
     result = stack["abort"].lambda_handler(
         {"arguments": {"testRunIds": [stack["run_id"]]}}, None

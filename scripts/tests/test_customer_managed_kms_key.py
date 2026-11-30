@@ -138,6 +138,10 @@ DEFAULT_FORM_BY_PROPERTY = {
     ("AWS::Serverless::Function", "/Policies[]/Statement[]/Resource"): "arn",
     ("AWS::Serverless::Function", "/Policies[]/Statement[]/Resource[]"): "arn",
     ("AWS::Serverless::Function", "/Environment/Variables/KMS_KEY_ID"): "arn",
+    (
+        "AWS::Serverless::Function",
+        "/Environment/Variables/PAGE_TOKEN_KMS_KEY_ARN",
+    ): "arn",
     # A statement present only under another condition.
     ("AWS::Serverless::Function", "/Policies[]/!If[]/Statement[]/Resource"): "arn",
     (

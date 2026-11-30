@@ -189,14 +189,20 @@ HEADER = re.compile(
     r'^(?:resource "([a-z0-9_]+)" "([a-z0-9_]+)"|module "([a-z0-9_]+)") \{', re.M
 )
 #: Version 2 adds statefulAddresses, resources, moves and customOutputEdges;
-#: every version-1 key is unchanged.
-MANIFEST_FORMAT_VERSION = 2
+#: every version-1 key is unchanged. Version 3 adds ``inlinePolicies`` to each
+#: IAM role's resource entry, and labels inline policies by name.
+MANIFEST_FORMAT_VERSION = 3
 
 
 def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[dict]:
     """One manifest entry per CloudFormation resource in the tree: its identity
-    (nested-stack path, logical id, type) and every address it became."""
+    (nested-stack path, logical id, type) and every address it became.
+
+    Two roles of one module whose policies derive the same label are refused:
+    the manifest would keep one of the two names, and the next release would
+    pair the policy by the wrong one."""
     out = []
+    policy_owner: dict[str, str] = {}
     for lid, plan in tr.plans.items():
         text = tr.emitted.get(lid, "")
         addresses = []
@@ -206,15 +212,27 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
             )
         if not addresses and not plan.virtual:
             continue
-        out.append(
-            {
-                "stack": stack,
-                "logicalId": lid,
-                "cfnType": plan.cfn_type,
-                "address": prefix + plan.address,
-                "addresses": sorted(set(addresses)),
-            }
-        )
+        entry: dict[str, Any] = {
+            "stack": stack,
+            "logicalId": lid,
+            "cfnType": plan.cfn_type,
+            "address": prefix + plan.address,
+            "addresses": sorted(set(addresses)),
+        }
+        if plan.cfn_type == "AWS::IAM::Role":
+            # The name each inline policy has, so the next release pairs the
+            # policies by name (moved.plan_moves).
+            policies = moved.inline_policy_names(text, prefix)
+            for address in policies:
+                if address in policy_owner:
+                    raise TranslationError(
+                        f"{policy_owner[address]} and {lid} both have an inline "
+                        f"policy that becomes {address}; rename one"
+                    )
+                policy_owner[address] = lid
+            if policies:
+                entry["inlinePolicies"] = dict(sorted(policies.items()))
+        out.append(entry)
         if plan.kind == "module":
             child_stack = f"{stack}/{lid}" if stack else lid
             out.extend(
@@ -222,6 +240,18 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
                     tr.children[plan.name], child_stack, f"{prefix}module.{plan.name}."
                 )
             )
+    return out
+
+
+def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
+    """The module paths the tree calls with ``count`` (a conditional stack)."""
+    out: set[tuple] = set()
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            child = (*path, plan.name)
+            if plan.condition:
+                out.add(child)
+            out |= counted_modules(tr.children[plan.name], child)
     return out
 
 
@@ -336,6 +366,12 @@ def main(argv: list[str] | None = None) -> int:
         "moved blocks are generated for every resource whose address changed",
     )
     ap.add_argument(
+        "--previous-module",
+        type=Path,
+        help="the previous release's module (its zip or a directory); read for "
+        "its inline policy names when its manifest does not record them",
+    )
+    ap.add_argument(
         "--renames",
         type=Path,
         default=moved.RENAMES_FILE,
@@ -401,7 +437,12 @@ def main(argv: list[str] | None = None) -> int:
         previous = (
             load_manifest(args.previous_manifest) if args.previous_manifest else {}
         )
-        move = moved.plan_moves(previous, resources, renames)
+        previous_policy_names = (
+            moved.module_policy_names(args.previous_module)
+            if args.previous_module
+            else None
+        )
+        move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
         moves, dropped = moved.carry_history(previous, move.moves, live)
         warnings = move.warnings + dropped
@@ -415,14 +456,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if errors:
             raise TranslationError("\n".join(errors))
-        if moves:
-            files["moved.tf"] = moved.moved_tf(moves)
+        placed = moved.place_moves(moves, counted_modules(tr))
+        if placed.get(()):
+            files["moved.tf"] = moved.moved_tf(placed[()])
         if args.label_template:
             if not args.version:
                 ap.error("--label-template needs --version")
             desc = load_template(args.label_template)["Description"]
             files["label.tf"] = label_tf(desc, args.version, tr.label_parameters())
         write_module(tr, args.out, files, rendered=True)
+        for path, block in placed.items():
+            if path:
+                where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
+                (where / "moved.tf").write_text(format_hcl(moved.moved_tf(block)))
         # Read by idp-cli: how CloudFormation parameter names map to variables,
         # which resources a delete keeps (CloudFormation DeletionPolicy), which a
         # plan may not delete or replace, and, for the next release's
@@ -463,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     for w in tr.report.warnings + warnings + stale_declarations:
         print(f"warning: {w}")
     if moves:
-        print(f"{len(moves)} moved block(s) in moved.tf")
+        print(f"{len(moves)} moved block(s)")
     for e in edges:
         print(f"custom-output edge: {e.describe()}")
     return 0
