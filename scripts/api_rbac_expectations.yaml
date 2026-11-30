@@ -748,7 +748,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
     args: { direction: "__nope__" }
     note: >-
-      Every direction but cleanup_orphaned writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
 
   # ==========================================================================
   # Discovery (Admin + Author)

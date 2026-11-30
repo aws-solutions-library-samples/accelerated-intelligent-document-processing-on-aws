@@ -1118,8 +1118,9 @@ them: `default`, a stack-managed profile, and a profile that does not exist yet
 (writing one creates it, and only an Admin creates a profile). The rule is decided
 from the stored profile rather than from the request, so it holds on every route
 that writes a profile's configuration: `updateConfiguration` in every mode,
-`restoreConfigProfileRevision`, `syncBdaIdp` (every direction except
-`cleanup_orphaned`), and discovery (`uploadDiscoveryDocument` when it creates a
+`restoreConfigProfileRevision`, `syncBdaIdp` (every direction, since
+`cleanup_orphaned` records the profile's BDA link too), and discovery
+(`uploadDiscoveryDocument` when it creates a
 job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
 checked before any upload URL is issued and before **Replace** clears anything.
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's

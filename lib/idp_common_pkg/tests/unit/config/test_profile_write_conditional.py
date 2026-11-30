@@ -220,6 +220,23 @@ class TestConditionalProfileWrites:
         assert "stack-managed" in (manager.profile_write_refusal("preset") or "")
         assert "does not exist" in (manager.profile_write_refusal("missing") or "")
 
+    def test_the_admin_only_decision_reads_the_profile_consistently(self, monkeypatch):
+        """A copy older than the write that marked a profile stack-managed must
+        not decide who may write it."""
+        manager = self._manager(monkeypatch)
+        real_get = manager.table.get_item
+        reads = []
+
+        def get_item(**kwargs):
+            reads.append(kwargs)
+            return real_get(**kwargs)
+
+        monkeypatch.setattr(manager.table, "get_item", get_item)
+        manager.profile_write_refusal(PROFILE)
+
+        assert reads, "the decision read nothing"
+        assert all(read.get("ConsistentRead") is True for read in reads)
+
     def _always_conflicting_put(self, monkeypatch, manager):
         """Every head put fails its condition, as under a head that never settles."""
         real_put = manager.table.put_item
@@ -287,7 +304,7 @@ class TestConditionalProfileWrites:
     def test_an_update_that_must_find_the_profile_does_not_create_it(self, monkeypatch):
         manager = self._manager(monkeypatch)
 
-        with pytest.raises(ValueError, match="does not exist"):
+        with pytest.raises(PermissionError, match="does not exist"):
             manager.handle_update_custom_configuration(
                 {"notes": "new"}, version="brand-new", must_exist=True
             )

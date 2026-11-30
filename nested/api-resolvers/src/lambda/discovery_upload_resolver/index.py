@@ -241,8 +241,9 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
 
     A no-op if the version doesn't exist yet or has no config stored.
 
-    The write is conditional on the profile this read, and re-read and retried
-    when a concurrent save wins, so only the one list is cleared and a change
+    The write is conditional on the profile as it was read here, and the profile
+    is read again and the clear retried when a concurrent save wins, so only the
+    one list is cleared and a change
     saved meanwhile (another section's routing rules, say) is kept. The revision
     it cuts is recorded as ``created_by``'s.
     """

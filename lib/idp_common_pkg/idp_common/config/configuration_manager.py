@@ -1851,7 +1851,17 @@ class ConfigurationManager:
                 f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
                 f"Admin only"
             )
-        record = self._read_record(CONFIG_TYPE_CONFIG, profile)
+        # Read consistently: an authorization decision must not be made from a
+        # copy older than a write that just marked the profile stack-managed.
+        item = self.table.get_item(
+            Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"},
+            ConsistentRead=True,
+        ).get("Item")
+        record = (
+            ConfigurationRecord.from_dynamodb_item(self._decompress_item(item))
+            if isinstance(item, dict)
+            else None
+        )
         if record is None:
             return (
                 f"Configuration Profile '{profile}' does not exist, and only an "
@@ -2399,7 +2409,7 @@ class ConfigurationManager:
         operation runs again against the newer configuration, so the change is
         re-applied to it and the write guard judges the configuration actually
         replaced; after `_PROFILE_WRITE_ATTEMPTS` it raises
-        `ConfigurationConflictError`. `must_exist` refuses (``ValueError``) a
+        `ConfigurationConflictError`. `must_exist` refuses (``PermissionError``, a 403 at the API) a
         save to a profile that has no head, so a caller allowed to edit profiles
         but not to create one cannot create one by naming it. The other arguments
         are documented on `_update_custom_configuration_once`.
@@ -2506,7 +2516,10 @@ class ConfigurationManager:
         # than being overwritten by a configuration computed without it.
         token = self.read_profile_token(version or "")
         if must_exist and not token.exists:
-            raise ValueError(f"Configuration Profile '{version}' does not exist")
+            raise PermissionError(
+                f"ROLE: Configuration Profile '{version}' does not exist, and this "
+                "save may not create it"
+            )
 
         # Parse input
         if isinstance(custom_config, str):
