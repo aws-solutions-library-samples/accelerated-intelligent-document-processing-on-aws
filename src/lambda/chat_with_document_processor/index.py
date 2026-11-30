@@ -552,21 +552,66 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, b
 #: set and page text can still change.
 _CACHEABLE_OBJECT_STATUS = "COMPLETED"
 
+#: Tracking-row statuses after which no more processing happens for the current
+#: run. Restated from ``idp_common.dynamodb.service._TERMINAL_WORKFLOW_STATUS``
+#: (this processor is also vendored into a bundle without that module) and held
+#: to it by ``test_the_finished_statuses_are_the_document_services``. Used only to
+#: word the reply to a turn with no page text; caching still requires COMPLETED.
+_FINISHED_OBJECT_STATUSES = frozenset(
+    {
+        "COMPLETED",
+        "REDACTED_SUPERSEDED",
+        "FAILED",
+        "ABORTED",
+        "REJECTED",
+        "QUARANTINED",
+        "MALWARE_SCAN_FAILED",
+    }
+)
+
 #: Error codes S3 returns when a conditional put loses to a concurrent write.
 _CONDITIONAL_WRITE_LOST = frozenset(
     {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}
 )
 
 
-def _read_cached_full_text(bucket: str, key: str) -> tuple[str | None, str | None]:
-    """The cached full text and its ETag, or ``(None, None)`` when there is none."""
+def _read_cached_full_text(
+    bucket: str, key: str
+) -> tuple[str | None, str | None, datetime | None]:
+    """The cached text, its ETag and its LastModified, or ``None`` for each."""
     try:
         resp = _s3.get_object(Bucket=bucket, Key=key)
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
-            return None, None
+            return None, None, None
         raise
-    return resp["Body"].read().decode("utf-8"), resp.get("ETag")
+    return (
+        resp["Body"].read().decode("utf-8"),
+        resp.get("ETag"),
+        resp.get("LastModified"),
+    )
+
+
+def _predates_current_run(last_modified: datetime | None, document: dict) -> bool:
+    """Whether a cached object was written before the document's current run.
+
+    Every run (an upload, a re-upload under the same key, a reprocess) stamps a
+    new ``QueuedTime`` on the tracking row, and every writer of the cache for that
+    run (the summarization step, a chat turn) writes after it. A cache older than
+    it therefore holds a previous run's text, for example the text of an earlier
+    upload under the same key, whose output the re-upload purge does not remove.
+    Unknown either way (no timestamp, an unparseable one) counts as current.
+    """
+    queued = document.get("QueuedTime")
+    if not (isinstance(last_modified, datetime) and isinstance(queued, str)):
+        return False
+    try:
+        queued_at = datetime.fromisoformat(queued)
+    except ValueError:
+        return False
+    if queued_at.tzinfo is None or last_modified.tzinfo is None:
+        return False
+    return last_modified < queued_at
 
 
 def _store_full_text(
@@ -575,8 +620,9 @@ def _store_full_text(
     """Write the full-text cache with a conditional put, without failing the turn.
 
     A chat turn creates the cache only when no object exists (``IfNoneMatch``), or
-    replaces exactly the empty object it read (``IfMatch``), so it cannot overwrite
-    text that the summarization step or another turn wrote in the meantime. A put
+    replaces exactly the empty or previous-run object it read (``IfMatch``), so it
+    cannot overwrite text that the summarization step or another turn wrote in the
+    meantime. A put
     that loses that race, or fails for any other reason, is logged, and the turn
     goes on with the text it assembled.
     """
@@ -608,16 +654,20 @@ def _load_full_text(
 ) -> str:
     """The text a chat turn answers from: the cache, or the pages assembled now.
 
-    A non-empty cached object is used as it is. An absent or empty one is treated
-    as missing, and the text is assembled from the per-page text objects. The
-    result is cached only when the document has finished processing, every page's
-    text was read and the text is not empty, so a turn that arrives while a run is
-    in flight cannot leave an empty or partial cache behind.
+    A non-empty cached object written for the current run is used as it is. An
+    absent or empty one, or one written before the current run, is treated as
+    missing, and the text is assembled from the per-page text objects. The result
+    is cached only when the document has finished processing, every page's text
+    was read and the text is not empty, so a turn that arrives while a run is in
+    flight cannot leave an empty or partial cache behind.
     """
     fulltext_key = object_key + "/summary/fulltext.txt"
-    cached, etag = _read_cached_full_text(bucket, fulltext_key)
-    if cached and cached.strip():
+    cached, etag, last_modified = _read_cached_full_text(bucket, fulltext_key)
+    stale = _predates_current_run(last_modified, document)
+    if cached and cached.strip() and not stale:
         return cached
+    if stale:
+        logger.info("Cached document text predates the current run; rebuilding it")
 
     page_count = len(document.get("Pages") or [])
     _emit(
@@ -1137,7 +1187,7 @@ def handler(event, _context):  # noqa: ANN001
             # not exist yet; on a finished document waiting will not help.
             # Either way, answering would mean asking the model about an empty
             # document.
-            if document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS:
+            if document.get("ObjectStatus") in _FINISHED_OBJECT_STATUSES:
                 message = (
                     "No text could be read for this document, so there is "
                     "nothing to answer from."

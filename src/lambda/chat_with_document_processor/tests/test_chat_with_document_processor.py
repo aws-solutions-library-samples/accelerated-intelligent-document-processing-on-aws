@@ -1249,6 +1249,106 @@ class TestProcessorFullTextCache:
         assert "No text could be read" in publishes[-1]["content"]
 
     @pytest.mark.unit
+    @pytest.mark.parametrize("status", ["QUARANTINED", "FAILED", "ABORTED"])
+    def test_a_terminal_document_with_no_text_is_not_told_to_wait(self, s3, status):
+        result, _, publishes = self._turn(s3, {"ObjectStatus": status, "Pages": []})
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        assert "No text could be read" in publishes[-1]["content"]
+        assert "not available yet" not in publishes[-1]["content"]
+
+    @staticmethod
+    def _queued(offset_hours: int) -> str:
+        from datetime import datetime, timedelta, timezone
+
+        return (datetime.now(timezone.utc) + timedelta(hours=offset_hours)).isoformat()
+
+    @pytest.mark.unit
+    def test_a_cache_from_a_previous_run_is_rebuilt_once_finished(self, s3):
+        # The cache was written, then the key was re-uploaded: the new run's
+        # QueuedTime is later than the cached object.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "OLD UPLOAD" not in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @pytest.mark.unit
+    def test_a_cache_from_a_previous_run_is_ignored_but_kept_while_running(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "RUNNING",
+                "QueuedTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "OLD UPLOAD" not in self._sent_text(bedrock)
+        assert self._cache(s3) == b"OLD UPLOAD"
+
+    @pytest.mark.unit
+    def test_a_cache_written_for_the_current_run_is_used(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT")
+
+        _, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert "SUMMARY TEXT" in self._sent_text(bedrock)
+        assert "PAGE ONE" not in self._sent_text(bedrock)
+
+    @pytest.mark.unit
+    def test_the_finished_statuses_are_the_document_services(self):
+        """``_FINISHED_OBJECT_STATUSES`` against idp_common's own terminal map.
+
+        Read from the source with ``ast`` because this suite stubs ``idp_common``
+        (the processor ships without it), so the module cannot be imported here.
+        """
+        import ast
+
+        import index
+
+        lib = Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common"
+        status_values = {}
+        for node in ast.walk(ast.parse((lib / "models.py").read_text())):
+            if isinstance(node, ast.ClassDef) and node.name == "Status":
+                for stmt in node.body:
+                    if isinstance(stmt, ast.Assign) and isinstance(
+                        stmt.value, ast.Constant
+                    ):
+                        status_values[stmt.targets[0].id] = stmt.value.value
+        terminal = None
+        service = (lib / "dynamodb/service.py").read_text()
+        for node in ast.walk(ast.parse(service)):
+            if (
+                isinstance(node, ast.Assign)
+                and getattr(node.targets[0], "id", None) == "_TERMINAL_WORKFLOW_STATUS"
+            ):
+                terminal = {status_values[key.attr] for key in node.value.keys}
+        assert terminal, "no terminal status found: the authority is broken"
+        assert set(index._FINISHED_OBJECT_STATUSES) == terminal
+
+    @pytest.mark.unit
     def test_a_cache_write_that_fails_client_side_does_not_fail_the_turn(self, s3):
         from botocore.exceptions import EndpointConnectionError
 
