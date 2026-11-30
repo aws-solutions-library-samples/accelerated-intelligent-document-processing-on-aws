@@ -286,7 +286,7 @@ CONFIGURATION PROFILE REVISIONS
   Delete a revision                ✅      ❌       ❌        ❌        ❌
 
 DISCOVERY
-  List/run discovery jobs          ✅      ✅       ❌        ❌        ❌
+  List/run discovery jobs          ✅      ✅†      ❌        ❌        ❌
 
 AGENT CHAT & CODE EXPLORER
   Chat with agent                  ✅      ✅       ❌        ✅        ❌

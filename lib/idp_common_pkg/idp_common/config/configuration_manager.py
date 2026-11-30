@@ -3014,6 +3014,11 @@ class ConfigurationManager:
             item[_FULL_CONFIG_MARKER] = _FULL_CONFIG_VALUE
 
         config_key = item["Configuration"]
+        subject = (
+            f"Configuration profile '{record.version}'"
+            if record.configuration_type == CONFIG_TYPE_CONFIG and record.version
+            else config_key
+        )
         for _attempt in range(_HEAD_WRITE_ATTEMPTS):
             read = self.table.get_item(
                 Key={"Configuration": config_key}, **self._head_guard_projection()
@@ -3023,7 +3028,7 @@ class ConfigurationManager:
                 current = None
             if expected_head is not None and not expected_head.matches(current):
                 raise ConfigurationConflictError(
-                    f"{config_key} changed after it was read; reload it and retry"
+                    f"{subject} changed after it was read; reload it and retry"
                 )
             # Preserve head-item metadata from the existing record (put_item
             # replaces the entire item, so fields set by set_bda_project_arn(), by
@@ -3050,7 +3055,7 @@ class ConfigurationManager:
                     raise
         else:
             raise ConfigurationConflictError(
-                f"{config_key} kept changing while it was written; retry"
+                f"{subject} kept changing while it was written; retry"
             )
 
         # Generate log identifier

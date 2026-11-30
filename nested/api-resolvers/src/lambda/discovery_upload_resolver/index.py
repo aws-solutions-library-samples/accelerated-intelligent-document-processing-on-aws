@@ -48,6 +48,10 @@ sfn_client = boto3.client('stepfunctions')
 _user_scope_cache: dict = {}
 _USER_SCOPE_CACHE_TTL = 60  # seconds
 
+# How many times the Replace clear re-reads a profile that a concurrent save keeps
+# changing before it gives up.
+_CLEAR_ATTEMPTS = 3
+
 
 def _caller_config_scope(event):
     """The caller's ``allowedConfigVersions``, or None when unrestricted.
@@ -253,7 +257,7 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
         )
 
         config_manager = ConfigurationManager()
-        for attempt in (1, 2, 3):
+        for attempt in range(1, _CLEAR_ATTEMPTS + 1):
             token = config_manager.read_profile_token(version)
             existing = config_manager.get_raw_configuration("Config", version=version) or {}
             current = existing.get(key) or []
@@ -273,7 +277,7 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
                 )
                 return
             except ConfigurationConflictError:
-                if attempt == 3:
+                if attempt == _CLEAR_ATTEMPTS:
                     raise
                 logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
     except Exception as e:
