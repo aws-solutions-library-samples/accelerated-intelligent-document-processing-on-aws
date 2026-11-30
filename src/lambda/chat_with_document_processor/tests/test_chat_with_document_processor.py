@@ -1350,6 +1350,49 @@ class TestProcessorFullTextCache:
         assert "PAGE ONE" not in self._sent_text(bedrock)
 
     @pytest.mark.unit
+    def test_a_cache_from_before_a_later_step_rerun_is_rebuilt(self, s3):
+        # A page-text edit reruns from a later step: QueuedTime keeps its old
+        # value, and only WorkflowStartTime moves past the cached object.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"BEFORE EDIT")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-2),
+                "WorkflowStartTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "BEFORE EDIT" not in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @pytest.mark.unit
+    def test_text_read_before_a_later_step_rerun_started_is_not_cached(self, s3):
+        queued = self._queued(-2)
+        result, _, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": queued,
+                "WorkflowStartTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+            row_on_reread={
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": queued,
+                "WorkflowStartTime": self._queued(0),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
     def test_text_read_before_a_new_run_started_is_not_cached(self, s3):
         # The turn reads a COMPLETED row; by the time it is about to write, a
         # reprocess has purged the output and re-queued the document.
@@ -1417,7 +1460,11 @@ class TestProcessorFullTextCache:
                 and getattr(node.targets[0], "id", None) == "_TERMINAL_WORKFLOW_STATUS"
             ):
                 terminal = {status_values[key.attr] for key in node.value.keys}
-        assert terminal, "no terminal status found: the authority is broken"
+        assert terminal, (
+            "found no `_TERMINAL_WORKFLOW_STATUS = {Status.X: ...}` dict literal in "
+            "idp_common/dynamodb/service.py: if its definition changed shape, "
+            "update this parser"
+        )
         assert set(index._FINISHED_OBJECT_STATUSES) == terminal
 
     @pytest.mark.unit

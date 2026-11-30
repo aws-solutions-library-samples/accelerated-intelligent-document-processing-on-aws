@@ -594,29 +594,51 @@ def _read_cached_full_text(
     )
 
 
+#: The tracking-row timestamps that mark the start of a document's current run.
+#: ``QueuedTime`` is stamped by an upload, a re-upload under the same key and a
+#: reprocess from the beginning; ``WorkflowStartTime`` is stamped by the queue
+#: processor when any run's execution starts, including a reprocess that starts at
+#: a later step (such as the one that follows a page-text edit), which keeps the
+#: earlier ``QueuedTime``.
+_RUN_START_ATTRIBUTES = ("QueuedTime", "WorkflowStartTime")
+
+
+def _current_run_started(document: dict) -> datetime | None:
+    """The later of the row's run-start timestamps, or ``None`` if neither parses."""
+    starts = []
+    for attribute in _RUN_START_ATTRIBUTES:
+        value = document.get(attribute)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            continue
+        if parsed.tzinfo is not None:
+            starts.append(parsed)
+    return max(starts) if starts else None
+
+
 def _predates_current_run(last_modified: datetime | None, document: dict) -> bool:
     """Whether a cached object was written before the document's current run.
 
-    Every run (an upload, a re-upload under the same key, a reprocess) stamps a
-    new ``QueuedTime`` on the tracking row, and the summarization step writes the
-    cache for that run after it. A cache older than it therefore holds a previous
-    run's text, for example the text of an earlier upload under the same key,
-    whose output the re-upload purge does not remove. A chat turn could write a
-    previous run's text after the stamp only by assembling it before a new run
-    starts and putting it after; ``_run_unchanged`` narrows that to the interval
-    between its re-read of the tracking row and the put. Unknown either way (no
-    timestamp, an unparseable one) counts as current.
+    The summarization step writes the cache during a run, after its start is
+    stamped (see ``_RUN_START_ATTRIBUTES``), and a chat turn writes it only once
+    the run has completed. A cache older than the current run's start therefore
+    holds an earlier run's text: an earlier upload under the same key, whose
+    output the re-upload purge does not remove, or the page text from before an
+    edit when summarization is disabled. A chat turn could write an earlier run's
+    text after the stamp only by assembling it before a new run starts and putting
+    it after; ``_run_unchanged`` narrows that to the interval between its re-read
+    of the tracking row and the put. Unknown either way (no timestamp, an
+    unparseable one) counts as current.
     """
-    queued = document.get("QueuedTime")
-    if not (isinstance(last_modified, datetime) and isinstance(queued, str)):
+    started = _current_run_started(document)
+    if not isinstance(last_modified, datetime) or started is None:
         return False
-    try:
-        queued_at = datetime.fromisoformat(queued)
-    except ValueError:
+    if last_modified.tzinfo is None:
         return False
-    if queued_at.tzinfo is None or last_modified.tzinfo is None:
-        return False
-    return last_modified < queued_at
+    return last_modified < started
 
 
 def _run_unchanged(object_key: str, document: dict) -> bool:
@@ -624,17 +646,18 @@ def _run_unchanged(object_key: str, document: dict) -> bool:
 
     Re-reads the tracking row just before the cache is written. Page text read for
     one run must not be cached once another run has started (a reprocess purges
-    the output prefix and then stamps a new ``QueuedTime``). A failed re-read
-    skips caching.
+    output and then stamps new run-start timestamps). A failed re-read skips
+    caching.
     """
     try:
         current = _get_document_record(object_key)
     except Exception:  # noqa: BLE001 - skipping the cache write is always safe
         logger.warning("Could not re-read the document before caching", exc_info=True)
         return False
-    return current.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS and current.get(
-        "QueuedTime"
-    ) == document.get("QueuedTime")
+    return current.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS and all(
+        current.get(attribute) == document.get(attribute)
+        for attribute in _RUN_START_ATTRIBUTES
+    )
 
 
 def _store_full_text(
