@@ -111,8 +111,9 @@ _How a document moves through review: processing decides whether it is queued, a
 which profiles' items they can work. An item whose profile is outside it isn't listed
 in any queue or in Tasks, is skipped by **Next item**, and can't be opened, claimed,
 saved, skipped or finished. That holds even for an item the user already holds, if
-their scope has been narrowed since. A user with no restriction works every profile's
-items. See [rbac.md](rbac.md).
+their scope has been narrowed since, and whatever the letter case of the address their
+user record stores. A list's page token names nothing outside the scope either. A user
+with no restriction works every profile's items. See [rbac.md](rbac.md#page-tokens).
 
 **What reviewers see.** A Reviewer or Annotator whose only work is review (no Admin,
 Author or Viewer role) sees **Home** (**Inbox**, **Tasks** and **Queues**) and
@@ -660,6 +661,11 @@ Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
   active job first.
 
 A Reviewer can cancel and delete their own jobs; an Admin can cancel and delete any job.
+
+A job re-checks the requester's scope before each step. A Reviewer's job that was
+queued or running when the stack was upgraded to a release that records the
+requester's address for that re-check stops as **Failed** with `resubmit_required`;
+submit it again. Admins' jobs are not affected.
 
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test

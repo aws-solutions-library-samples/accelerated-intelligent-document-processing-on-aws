@@ -259,6 +259,41 @@ class TestList:
 
         assert {d.id: d.version for d in page}["claims"] == 2
 
+    def test_the_queue_list_token_is_sealed_and_bound_to_the_caller(self, service):
+        self._five(service)
+        _, token = service.list_queues(ADMIN, ListQueuesArgs(limit=2))
+
+        assert token.startswith("pt1.")
+        assert "bravo" not in token
+        other_admin = CallerContext(
+            reviewer_key="other-admin@example.com",
+            email="other-admin@example.com",
+            groups=frozenset({"Admin"}),
+            is_admin=True,
+        )
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queues(other_admin, ListQueuesArgs(limit=2, next_token=token))
+        assert refused.value.code == "BAD_CURSOR"
+
+    def test_the_direct_invoke_caller_pages_the_queue_list(self, service):
+        expected = self._five(service)
+        system = CallerContext(
+            reviewer_key="iam:direct-invoke",
+            email="",
+            groups=frozenset({"Admin"}),
+            is_admin=True,
+        )
+        seen, token = [], None
+        for _ in range(10):
+            page, token = service.list_queues(
+                system, ListQueuesArgs(limit=2, next_token=token)
+            )
+            seen.extend(d.id for d in page)
+            if token is None:
+                break
+
+        assert seen == expected
+
     @pytest.mark.parametrize("token", ["not-a-cursor", "e30", "eyJ2IjoxLCJrIjp7fX0"])
     def test_an_invalid_cursor_is_a_validation_error(self, service, token):
         with pytest.raises(ReviewValidationError) as refused:

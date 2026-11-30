@@ -10,10 +10,21 @@ os.environ.setdefault("AWS_REGION", "us-east-1")
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
 
+import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common import page_tokens
+
 from ._table import REGION, create_review_table
+
+
+def _page_token_key(monkeypatch) -> str:
+    """A moto KMS key that seals page tokens; call inside ``mock_aws()``."""
+    arn = boto3.client("kms", region_name=REGION).create_key()["KeyMetadata"]["Arn"]
+    monkeypatch.setenv(page_tokens.KEY_ARN_ENV, arn)
+    page_tokens.clear_client_cache()
+    return arn
 
 
 @pytest.fixture
@@ -27,4 +38,16 @@ def review_table(monkeypatch):
     monkeypatch.setenv("AWS_REGION", REGION)
     monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
     with mock_aws():
+        _page_token_key(monkeypatch)
         yield create_review_table()
+    page_tokens.clear_client_cache()
+
+
+@pytest.fixture
+def page_token_kms(monkeypatch):
+    """A moto KMS key for tests that seal page tokens outside ``review_table``."""
+    monkeypatch.setenv("AWS_REGION", REGION)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    with mock_aws():
+        yield _page_token_key(monkeypatch)
+    page_tokens.clear_client_cache()

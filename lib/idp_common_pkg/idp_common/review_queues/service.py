@@ -15,10 +15,10 @@ exceptions of :mod:`.exceptions`; the API resolver maps them to exactly
 
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -87,6 +87,7 @@ from .models import (
 from .queue_defs import (
     DEFAULT_QUEUE_ID,
     DEFAULT_TIME_LIMIT_MINUTES,
+    QUEUE_ID_PATTERN,
     QueueDefinition,
     display_name,
 )
@@ -145,6 +146,60 @@ _METRIC_KINDS = {
 #: History event recorded when a skip's finalize message could not be sent (the
 #: sweeper resends it).
 FINALIZE_SEND_FAILED_EVENT = "finalize_send_failed"
+
+#: The operations a sealed review list cursor is bound to.
+OP_LIST_QUEUE_ITEMS = "listReviewQueueItems"
+OP_LIST_MY_WORK = "listMyReviewWork"
+OP_LIST_QUEUES = "listReviewQueues"
+
+_QUEUE_ID_RE = re.compile(QUEUE_ID_PATTERN)
+_HEX16_RE = re.compile(r"^[0-9a-f]{16}$")
+#: ``_resume_after``'s answer for a queue whose items all sort before the frontier.
+_SKIP = object()
+
+
+def _frontier_from(position: Mapping[str, Any]) -> tuple[int, int, str, str]:
+    """The all-queues merge frontier in a cursor position, or ``BAD_CURSOR``."""
+    value = position.get("f")
+    ok = isinstance(value, list) and len(value) == 4
+    if ok:
+        neg_p, ms, part, h = value
+        ok = (
+            type(neg_p) is int
+            and -100 <= neg_p <= 0
+            and type(ms) is int
+            and 0 <= ms < 10**13
+            and isinstance(part, str)
+            and part.startswith("Q#")
+            and len(part) <= 66
+            and isinstance(h, str)
+            and bool(_HEX16_RE.match(h))
+        )
+    if not ok:
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", OP_LIST_QUEUE_ITEMS
+        )
+        raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
+    return (neg_p, ms, part, h)
+
+
+def _resume_after(
+    neg_p: int, part: str, frontier: Optional[tuple[int, int, str, str]]
+) -> Any:
+    """Where one queue resumes for a merge frontier: a ``QueueSK`` bound, ``None``
+    (its start), or ``_SKIP`` (every item of it sorts at or before the frontier)."""
+    if frontier is None:
+        return None
+    fp, fms, fpart, fh = frontier
+    if neg_p < fp:
+        return _SKIP
+    if neg_p > fp:
+        return None
+    if part < fpart:
+        return f"{fms:013d}#~"
+    if part > fpart:
+        return f"{fms:013d}#"
+    return f"{fms:013d}#{fh}"
 
 
 def utc_now() -> datetime:
@@ -605,7 +660,12 @@ class ReviewQueueService:
             queues=summaries,
             my_claim_count=len(owned),
             items=self.list_queue_items(
-                caller, None, claimable=False, limit=item_limit, cursor=None
+                caller,
+                None,
+                claimable=False,
+                limit=item_limit,
+                cursor=None,
+                with_token=False,
             ),
             default_queue_enabled=bool(default is not None and default.enabled),
             bulk_skip_sync_limit=effective_sync_limit(),
@@ -651,98 +711,138 @@ class ReviewQueueService:
         claimable: bool,
         limit: int,
         cursor: Optional[str],
+        with_token: bool = True,
     ) -> ReviewItemPage:
-        """One queue, or a k-way merge of all the caller's queues (FR-9 order)."""
+        """One queue, or a merge of all the caller's queues (FR-9 order).
+
+        The token is sealed and bound to the caller and the listing (the queue, or
+        all queues, and whether only claimable items are listed). Its position is a
+        sort key or a merge frontier, never a document key, so it names nothing the
+        caller was not returned. ``with_token=False`` returns the first page only.
+        """
         refs = self._caller_refs(caller, ref)
+        listing = {
+            "queue": ref.queue if ref is not None else None,
+            "claimable": claimable,
+        }
         if ref is not None:
-            start = keys.decode_cursor(cursor, multi=False) if cursor else None
+            after = None
+            if cursor:
+                position = keys.decode_cursor(
+                    cursor,
+                    operation=OP_LIST_QUEUE_ITEMS,
+                    principal=caller.reviewer_key,
+                    listing=listing,
+                )
+                after = keys.position_value(
+                    position, "a", keys.SORT_KEY_RE, operation=OP_LIST_QUEUE_ITEMS
+                )
             items, lek = self.store.query_queue(
-                ref, open_only=claimable, limit=limit, start_key=start
+                ref, open_only=claimable, limit=limit, after=after
             )
             # A page can be short, or empty with a token: the items outside the
-            # caller's scope are read and left out.
+            # caller's scope are read and left out. The token carries the sort key
+            # of the last item read, sealed, so it reveals neither.
+            token = None
+            if lek and with_token:
+                token = keys.encode_cursor(
+                    {"a": lek["QueueSK"]},
+                    operation=OP_LIST_QUEUE_ITEMS,
+                    principal=caller.reviewer_key,
+                    listing=listing,
+                )
             return ReviewItemPage(
                 items=self._views([i for i in items if self._sees(caller, i)], caller),
-                next_token=keys.encode_single_cursor(lek) if lek else None,
+                next_token=token,
             )
-        positions: dict[str, Optional[dict]] = {}
+        frontier = None
         if cursor:
-            positions = keys.decode_cursor(cursor, multi=True)
-        priority_of = {r.partition: p for r, p in refs}
-        candidates: list[tuple[int, int, str, int, ReviewItemRecord]] = []
-        fetched: dict[str, tuple[list[ReviewItemRecord], Optional[dict]]] = {}
-        for r, _ in refs:
-            if r.partition in positions and positions[r.partition] is None:
-                continue  # exhausted
-            start = positions.get(r.partition)
-            items, lek = self.store.query_queue(
-                r, open_only=claimable, limit=limit, start_key=start
+            position = keys.decode_cursor(
+                cursor,
+                operation=OP_LIST_QUEUE_ITEMS,
+                principal=caller.reviewer_key,
+                listing=listing,
             )
-            fetched[r.partition] = (items, lek)
-            for idx, item in enumerate(items):
+            frontier = _frontier_from(position)
+        # A merge over every queue the caller may list, ordered by
+        # K = (-priority, enqueued ms, partition, h16(document key)). The cursor is
+        # one frontier position F, the K of the last item settled: every item with
+        # a K up to F has been returned or left out. Each queue resumes just after
+        # F (or from its start, or is skipped), so the cursor has one size whatever
+        # the number of queues. A queue whose priority changes during a paging
+        # session may skip or repeat its items within that session.
+        candidates: list[tuple[tuple[int, int, str, str], ReviewItemRecord]] = []
+        cut: Optional[tuple[int, int, str, str]] = None
+        for r, priority in refs:
+            neg_p = -priority
+            part = r.partition
+            after = _resume_after(neg_p, part, frontier)
+            if after is _SKIP:
+                continue
+            items, lek = self.store.query_queue(
+                r, open_only=claimable, limit=limit, after=after
+            )
+            for item in items:
                 candidates.append(
-                    (
-                        -priority_of[r.partition],
-                        item.enqueued_at_ms,
-                        r.partition,
-                        idx,
-                        item,
-                    )
+                    ((neg_p, item.enqueued_at_ms, part, keys.h16(item.doc_key)), item)
                 )
-        # The page is the first `limit` items the caller's scope admits. An item it
-        # leaves out still counts as read, up to the last one taken (all of them on a
-        # page that is not full), so the cursor moves past it and the next page never
-        # reads it again.
-        visible = [c for c in candidates if self._sees(caller, c[4])]
-        taken = heapq.nsmallest(limit, visible, key=lambda c: c[:4])
-        threshold = taken[-1][:4] if taken and len(taken) == limit else None
-        last_taken: dict[str, int] = {}
-        for c in candidates:
-            if threshold is None or c[:4] <= threshold:
-                last_taken[c[2]] = max(last_taken.get(c[2], -1), c[3])
-        new_positions: dict[str, Optional[dict]] = dict(positions)
-        more = False
-        for partition, (items, lek) in fetched.items():
-            taken_idx = last_taken.get(partition)
-            if taken_idx is None:
-                # Nothing taken: keep the previous position.
-                if items:
-                    more = True
-                else:
-                    new_positions[partition] = None
-                continue
-            if taken_idx == len(items) - 1 and not lek:
-                new_positions[partition] = None
-                continue
-            last = items[taken_idx]
-            index_key = {
-                "PK": keys.doc_pk(last.doc_key),
-                "SK": keys.ITEM_SK,
-                ("OpenPK" if claimable else "QueuePK"): partition,
-                "QueueSK": keys.queue_sk(last.enqueued_at_ms, last.doc_key),
-            }
-            new_positions[partition] = index_key
-            more = True
-        # A queue not read from yet stays out of the cursor, so the next page reads it
-        # from its start; only a queue read to its end is marked exhausted.
-        token = keys.encode_multi_cursor(new_positions) if more else None
+            if lek and items:
+                last = items[-1]
+                k_last = (neg_p, last.enqueued_at_ms, part, keys.h16(last.doc_key))
+                cut = k_last if cut is None or k_last < cut else cut
+        # Only candidates up to the cut are settled: beyond it, a queue that stopped
+        # at its read limit may hold items that sort earlier.
+        settled = sorted(
+            (c for c in candidates if cut is None or c[0] <= cut), key=lambda c: c[0]
+        )
+        taken = [c for c in settled if self._sees(caller, c[1])][:limit]
+        next_frontier = None
+        if len(taken) == limit:
+            next_frontier = taken[-1][0]
+            more = cut is not None or any(c[0] > next_frontier for c in candidates)
+            if not more:
+                next_frontier = None
+        elif cut is not None:
+            next_frontier = cut
+        token = None
+        if next_frontier is not None and with_token:
+            token = keys.encode_cursor(
+                {"f": list(next_frontier)},
+                operation=OP_LIST_QUEUE_ITEMS,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
         return ReviewItemPage(
-            items=self._views([c[4] for c in taken], caller), next_token=token
+            items=self._views([c[1] for c in taken], caller), next_token=token
         )
 
     def list_my_work(
         self, caller: CallerContext, *, limit: int, cursor: Optional[str]
     ) -> ReviewItemPage:
-        start = keys.decode_cursor(cursor, multi=False) if cursor else None
+        after = None
+        if cursor:
+            position = keys.decode_cursor(
+                cursor, operation=OP_LIST_MY_WORK, principal=caller.reviewer_key
+            )
+            after = keys.position_value(
+                position, "a", keys.SORT_KEY_RE, operation=OP_LIST_MY_WORK
+            )
         items, lek = self.store.query_owner(
-            caller.reviewer_key, limit=limit, start_key=start
+            caller.reviewer_key, limit=limit, after=after
         )
         if not cursor:
             self.repair_counter(caller.reviewer_key)
+        token = None
+        if lek:
+            token = keys.encode_cursor(
+                {"a": lek["OwnerSK"]},
+                operation=OP_LIST_MY_WORK,
+                principal=caller.reviewer_key,
+            )
         # The caller's own items, within their scope as it is now.
         return ReviewItemPage(
             items=self._views([i for i in items if self._sees(caller, i)], caller),
-            next_token=keys.encode_single_cursor(lek) if lek else None,
+            next_token=token,
         )
 
     def get_item_detail(
@@ -2062,9 +2162,25 @@ class ReviewQueueService:
         comes from it.
         """
         self._require_admin(caller)
-        return self.directory.queue_defs.list_page(
-            clamp_limit(args.limit), args.next_token, fresh=True
+        after = None
+        if args.next_token:
+            position = keys.decode_cursor(
+                args.next_token, operation=OP_LIST_QUEUES, principal=caller.reviewer_key
+            )
+            after = keys.position_value(
+                position, "after", _QUEUE_ID_RE, operation=OP_LIST_QUEUES
+            )
+        page, last_id = self.directory.queue_defs.list_page(
+            clamp_limit(args.limit), after, fresh=True
         )
+        token = None
+        if last_id is not None:
+            token = keys.encode_cursor(
+                {"after": last_id},
+                operation=OP_LIST_QUEUES,
+                principal=caller.reviewer_key,
+            )
+        return page, token
 
     def delete_queue(self, caller: CallerContext, queue_id: str) -> int:
         """Admin: delete a queue, moving its items to Default; return how many.
