@@ -196,6 +196,24 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                     "processedClasses": [],
                     "direction": sync_direction,
                 }
+            # Every direction but cleanup_orphaned writes the profile's classes
+            # or its BDA link, so it follows the rule every profile write does:
+            # `default`, a stack-managed profile and a profile that does not
+            # exist are written by Admins only.
+            if sync_direction != "cleanup_orphaned":
+                refusal = ConfigurationManager().profile_write_refusal(versionName)
+                if refusal:
+                    logger.warning(
+                        "Rejecting syncBdaIdp into versionName=%r: %s",
+                        versionName,
+                        refusal,
+                    )
+                    return {
+                        "success": False,
+                        "error": {"type": "Unauthorized", "message": refusal},
+                        "processedClasses": [],
+                        "direction": sync_direction,
+                    }
 
         logger.info(
             f"Sync direction: {sync_direction}, mode: {sync_mode}, "

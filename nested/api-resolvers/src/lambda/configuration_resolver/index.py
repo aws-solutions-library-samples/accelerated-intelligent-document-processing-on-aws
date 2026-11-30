@@ -11,6 +11,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.config.configuration_manager import (
+    ConfigurationConflictError,
     ConfigurationManager,
     ConfigurationValidationError,
 )
@@ -113,6 +114,20 @@ def _routing_write_guard(is_admin):
             raise PermissionError("ROLE: only Admins can change routing rules")
 
     return guard
+
+
+def _assert_may_write_profile(manager, caller, profile):
+    """Refuse (403) a non-Admin write to a profile only an Admin may write.
+
+    See ``ConfigurationManager.profile_write_refusal`` for which profiles those
+    are. Admins are never looked up.
+    """
+    if caller["is_admin"]:
+        return
+    refusal = manager.profile_write_refusal(profile)
+    if refusal:
+        logger.warning(f"Rejecting a write to profile '{profile}': {refusal}")
+        raise PermissionError(f"ROLE: {refusal}")
 
 
 def _routing_queue_lookup():
@@ -507,6 +522,12 @@ def handler(event, context):
                             "message": f"Access denied: '{operation_name}' is an Admin-only operation",
                         },
                     }
+            # Writing `default`, a stack-managed profile or a profile that does not
+            # exist yet is Admin-only whatever the request's flags say: an
+            # unflagged save reaches the same state Save as Default and Save as
+            # Profile do. `must_exist` keeps the decision true at the write, should
+            # the profile be deleted after this check.
+            _assert_may_write_profile(manager, caller, version)
             # What the saved configuration will not do although the save is
             # accepted; the manager adds to the list and still returns a bool.
             collected: list[str] = []
@@ -518,6 +539,7 @@ def handler(event, context):
                 write_guard=_routing_write_guard(caller["is_admin"]),
                 routing_queue_lookup=_routing_queue_lookup(),
                 warnings=collected,
+                must_exist=not caller["is_admin"],
             )
             return {
                 "success": success,
@@ -602,6 +624,9 @@ def handler(event, context):
             if operation == "getConfigProfileRevision":
                 return handle_get_profile_revision(manager, profile, revision)
             if operation == "restoreConfigProfileRevision":
+                # A restore rewrites the profile's configuration, so it follows
+                # the same rule as a save.
+                _assert_may_write_profile(manager, caller, profile)
                 return handle_restore_profile_revision(
                     manager,
                     profile,
@@ -703,6 +728,15 @@ def handler(event, context):
         return {
             "success": False,
             "error": {"type": "ValidationError", "message": str(e)},
+        }
+    except ConfigurationConflictError as e:
+        # The profile kept changing while this save was re-applied to it, and the
+        # write that would have replaced the newer configuration was refused.
+        # Reloading shows the configuration that won.
+        logger.warning(f"Configuration save refused, concurrent change: {e}")
+        return {
+            "success": False,
+            "error": {"type": "Conflict", "message": str(e)},
         }
     except RevisionNotRecordedError as e:
         # A deliberate refusal (#1778): the profile has revision history and this
@@ -1656,6 +1690,11 @@ def handle_restore_profile_revision(
         }
     except PermissionError:
         raise
+    except ConfigurationConflictError as e:
+        return {
+            "success": False,
+            "error": {"type": "Conflict", "message": str(e)},
+        }
     except RevisionNotRecordedError as e:
         # Same refusal, same type as the save path (#1778).
         return {

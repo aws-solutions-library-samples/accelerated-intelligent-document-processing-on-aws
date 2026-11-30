@@ -168,7 +168,8 @@ From the panel you can:
   word-level inline diff that makes prompt edits easy to read. (The profiles table's
   *Compare profiles* button is the other axis: across profiles rather than within
   one.)
-- **Restore an earlier revision** — Admin or Author. Restoring is **forward-only**:
+- **Restore an earlier revision** — Admin, or an Author on a profile an Author may
+  save (not `default` or a stack-managed profile). Restoring is **forward-only**:
   the restored configuration is saved as a *new* revision, so the configuration it
   replaced remains in the history and can itself be restored. History is never
   rewritten.
@@ -177,7 +178,10 @@ From the panel you can:
   but the label does not stop its body expiring `DataRetentionInDays` after it was
   cut (see [Retention](#retention)).
 - **Delete a revision** (Admin only) — permanently removes that revision's stored
-  configuration. The current revision cannot be deleted.
+  configuration. The current revision cannot be deleted, and neither can a revision
+  a [prefix mapping](#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  pins: repoint or delete the mapping first, so documents arriving under its prefix
+  are never routed to a configuration that no longer exists.
 
 ### What a revision records
 

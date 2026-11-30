@@ -536,7 +536,8 @@ operations:
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
     args: { versionName: "__nope__", customConfig: "{}" }
-    note: saveAsVersion/saveAsDefault flags are additionally Admin-only in-code
+    note: >-
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -588,6 +589,8 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     args: { profileName: "__nope__", revision: 1 }
+    note: >-
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -744,6 +747,8 @@ operations:
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
     args: { direction: "__nope__" }
+    note: >-
+      Every direction but cleanup_orphaned writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
 
   # ==========================================================================
   # Discovery (Admin + Author)

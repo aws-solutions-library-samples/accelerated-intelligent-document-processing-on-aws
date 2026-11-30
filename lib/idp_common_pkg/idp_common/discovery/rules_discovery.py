@@ -16,6 +16,7 @@ read. (The LLM emits `x-aws-idp-rule-type`; `to_policy_class` converts it. The
 """
 
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -28,7 +29,10 @@ from typing import Any, Dict, Iterator, List, Optional, cast
 from idp_common import bedrock, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
-from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.configuration_manager import (
+    ConfigurationConflictError,
+    ConfigurationManager,
+)
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
     X_AWS_IDP_POLICY_GROUP,
@@ -39,6 +43,10 @@ from idp_common.utils import extract_json_from_text
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
+
+# How many times discovered rules are saved into a profile that a concurrent save
+# keeps changing before the save gives up.
+_SAVE_ATTEMPTS = 3
 
 # Conditional import for agentic rule discovery (requires Python 3.10+ dependencies).
 # If unavailable, the traditional (non-agentic) discovery path still works; the
@@ -1424,9 +1432,31 @@ class RulesDiscovery:
         }
 
         with self._policy_save_lease(version):
-            return self._save_rules_to_config_locked(
-                rules, version, group, mode, superseded, upload
-            )
+            # The lease serializes discovery jobs; a person saving the profile
+            # does not take it. The save is therefore also conditional on the
+            # profile this job read, and redone against the newer configuration
+            # when a concurrent save wins. Each attempt works on a copy of the
+            # rules, which the merge writes into, and the copy that was saved is
+            # reflected back onto the caller's list.
+            for attempt in range(1, _SAVE_ATTEMPTS + 1):
+                candidate = copy.deepcopy(rules)
+                try:
+                    assigned = self._save_rules_to_config_locked(
+                        candidate, version, group, mode, superseded, upload
+                    )
+                except ConfigurationConflictError:
+                    if attempt == _SAVE_ATTEMPTS:
+                        raise
+                    logger.info(
+                        f"Profile '{version}' changed while saving discovered rules "
+                        f"(attempt {attempt}); saving into the newer configuration"
+                    )
+                    continue
+                for rule, saved in zip(rules, candidate):
+                    rule.clear()
+                    rule.update(saved)
+                return assigned
+            raise AssertionError("unreachable")
 
     def _save_rules_to_config_locked(
         self,
@@ -1439,6 +1469,8 @@ class RulesDiscovery:
     ) -> List[str]:
         """The read-modify-write of ``_save_rules_to_config``, under its lease."""
         upload = dict(upload or {"mode": mode})
+        # Read before the configuration: the save below is conditional on it.
+        token = self.config_manager.read_profile_token(version)
         existing_item_raw = self.config_manager.get_configuration(
             "Config", version=version
         )
@@ -1514,7 +1546,9 @@ class RulesDiscovery:
             existing_item = IDPConfig()
 
         existing_item.policy_classes = existing_policy_classes
-        self.config_manager.save_configuration("Config", existing_item, version=version)
+        self.config_manager.save_configuration(
+            "Config", existing_item, version=version, expected_head=token
+        )
 
         # Reflect the final assigned types back onto the caller's rules list
         # so downstream consumers (e.g. the discovery Lambda) can surface the
