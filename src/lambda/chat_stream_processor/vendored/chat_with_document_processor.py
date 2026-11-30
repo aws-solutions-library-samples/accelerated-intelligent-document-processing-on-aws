@@ -14,11 +14,12 @@ budget:
   3. Loads the ``chat`` section from the document's config version via
      ``idp_common.config.get_config``.
   4. Fetches the full document text from S3 (cached per-document under
-     ``<objectKey>/summary/fulltext.txt``). An empty cached object counts as
-     missing. A turn writes the cache only for a finished document whose every
-     page's text it read, with a conditional put that cannot overwrite a copy
-     written in the meantime, and a turn with no readable page text says so
-     instead of querying the model.
+     ``<objectKey>/summary/fulltext.txt``). An empty cached object, or one
+     written before the document's current run, counts as missing. A turn
+     writes the cache only for a ``COMPLETED`` document whose every page's text
+     it read, with a conditional put that cannot overwrite a copy written in the
+     meantime, and a turn with no readable page text says so instead of
+     querying the model.
   5. Invokes Bedrock via the Converse Stream API and publishes incremental
      token deltas (``assistant_stream``) to the AppSync subscription with
      light throttling (~200 ms / 200-char batches) so the UI can render the
@@ -546,17 +547,17 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, b
     return "\n".join(parts), complete
 
 
-#: The tracking-row status of a document whose processing has finished. A chat
-#: turn writes the full-text cache only for such a document: while a run is in
-#: flight (queued, or reprocessing after its output prefix was cleared) its page
-#: set and page text can still change.
+#: The only tracking-row status for which a chat turn writes the full-text cache.
+#: While a run is in flight (queued, or reprocessing after its output prefix was
+#: cleared) or held for review, its page set and page text can still change.
 _CACHEABLE_OBJECT_STATUS = "COMPLETED"
 
 #: Tracking-row statuses after which no more processing happens for the current
 #: run. Restated from ``idp_common.dynamodb.service._TERMINAL_WORKFLOW_STATUS``
-#: (this processor is also vendored into a bundle without that module) and held
-#: to it by ``test_the_finished_statuses_are_the_document_services``. Used only to
-#: word the reply to a turn with no page text; caching still requires COMPLETED.
+#: because this module's unit suite stubs ``idp_common`` (``tests/conftest.py``)
+#: and so cannot import the authority; held to it by
+#: ``test_the_finished_statuses_are_the_document_services``. Used only to word the
+#: reply to a turn with no page text; caching requires ``COMPLETED``.
 _FINISHED_OBJECT_STATUSES = frozenset(
     {
         "COMPLETED",
@@ -569,9 +570,10 @@ _FINISHED_OBJECT_STATUSES = frozenset(
     }
 )
 
-#: Error codes S3 returns when a conditional put loses to a concurrent write.
+#: Error codes S3 returns when a conditional put loses to a concurrent write, or
+#: when the object an ``IfMatch`` put names was deleted in the meantime.
 _CONDITIONAL_WRITE_LOST = frozenset(
-    {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}
+    {"PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey", "412", "409"}
 )
 
 
@@ -596,11 +598,14 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     """Whether a cached object was written before the document's current run.
 
     Every run (an upload, a re-upload under the same key, a reprocess) stamps a
-    new ``QueuedTime`` on the tracking row, and every writer of the cache for that
-    run (the summarization step, a chat turn) writes after it. A cache older than
-    it therefore holds a previous run's text, for example the text of an earlier
-    upload under the same key, whose output the re-upload purge does not remove.
-    Unknown either way (no timestamp, an unparseable one) counts as current.
+    new ``QueuedTime`` on the tracking row, and the summarization step writes the
+    cache for that run after it. A cache older than it therefore holds a previous
+    run's text, for example the text of an earlier upload under the same key,
+    whose output the re-upload purge does not remove. A chat turn could write a
+    previous run's text after the stamp only by assembling it before a new run
+    starts and putting it after; ``_run_unchanged`` narrows that to the interval
+    between its re-read of the tracking row and the put. Unknown either way (no
+    timestamp, an unparseable one) counts as current.
     """
     queued = document.get("QueuedTime")
     if not (isinstance(last_modified, datetime) and isinstance(queued, str)):
@@ -614,6 +619,24 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     return last_modified < queued_at
 
 
+def _run_unchanged(object_key: str, document: dict) -> bool:
+    """Whether the document is still ``COMPLETED`` in the run this turn read.
+
+    Re-reads the tracking row just before the cache is written. Page text read for
+    one run must not be cached once another run has started (a reprocess purges
+    the output prefix and then stamps a new ``QueuedTime``). A failed re-read
+    skips caching.
+    """
+    try:
+        current = _get_document_record(object_key)
+    except Exception:  # noqa: BLE001 - skipping the cache write is always safe
+        logger.warning("Could not re-read the document before caching", exc_info=True)
+        return False
+    return current.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS and current.get(
+        "QueuedTime"
+    ) == document.get("QueuedTime")
+
+
 def _store_full_text(
     bucket: str, key: str, text: str, replace_etag: str | None
 ) -> None:
@@ -622,9 +645,8 @@ def _store_full_text(
     A chat turn creates the cache only when no object exists (``IfNoneMatch``), or
     replaces exactly the empty or previous-run object it read (``IfMatch``), so it
     cannot overwrite text that the summarization step or another turn wrote in the
-    meantime. A put
-    that loses that race, or fails for any other reason, is logged, and the turn
-    goes on with the text it assembled.
+    meantime. A put that loses that race, or fails for any other reason, is
+    logged, and the turn goes on with the text it assembled.
     """
     condition = {"IfMatch": replace_etag} if replace_etag else {"IfNoneMatch": "*"}
     try:
@@ -657,7 +679,8 @@ def _load_full_text(
     A non-empty cached object written for the current run is used as it is. An
     absent or empty one, or one written before the current run, is treated as
     missing, and the text is assembled from the per-page text objects. The result
-    is cached only when the document has finished processing, every page's text
+    is cached only when the document's status is ``COMPLETED`` (when the turn
+    starts and again just before the write, in the same run), every page's text
     was read and the text is not empty, so a turn that arrives while a run is in
     flight cannot leave an empty or partial cache behind.
     """
@@ -677,16 +700,21 @@ def _load_full_text(
         content=f"Loading document text ({page_count} pages)…",
     )
     content_str, complete = _get_full_text(bucket, object_key, document)
-    finished = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
-    if complete and finished and content_str.strip():
+    cacheable = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
+    if (
+        complete
+        and cacheable
+        and content_str.strip()
+        and _run_unchanged(object_key, document)
+    ):
         _store_full_text(
             bucket, fulltext_key, content_str, etag if cached is not None else None
         )
     else:
         logger.info(
-            "Not caching document text: complete=%s finished=%s pages=%d",
+            "Not caching document text: complete=%s cacheable=%s pages=%d",
             complete,
-            finished,
+            cacheable,
             page_count,
         )
     return content_str

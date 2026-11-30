@@ -212,10 +212,9 @@ class TestProcessorHappyPath:
         }
         dyn_resource = _dynamodb_resource(tracking_table)
 
-        # Pretend the cached fulltext already exists so we don't need to
-        # exercise the page-assembly branch.
+        # get_object answers the cache read with non-empty text, so the turn
+        # uses the cached fulltext and does not exercise the page-assembly branch.
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
             "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
         }
@@ -297,7 +296,6 @@ class TestProcessorOpenAIResponses:
         dyn_resource = _dynamodb_resource(tracking_table)
 
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
             "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
         }
@@ -403,7 +401,6 @@ def _run_scope_turn(
     # Everything downstream of the scope gate is stubbed so a turn that gets past
     # it completes, and "did Bedrock get called" is a clean signal either way.
     s3 = MagicMock()
-    s3.head_object.return_value = {}
     s3.get_object.return_value = {
         "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
     }
@@ -1133,25 +1130,57 @@ class TestProcessorFullTextCache:
             "TextUri": f"s3://output-bucket/{_DOC_KEY}/pages/{page_id}/result.txt",
         }
 
-    def _turn(self, s3, document: dict, before_put=None):
+    def _turn(
+        self,
+        s3,
+        document: dict,
+        before_put=None,
+        row_on_reread: dict | None = None,
+        messages_table=None,
+    ):
         """Run one turn against ``document`` and return ``(result, bedrock, publishes)``.
 
         ``before_put`` runs just before the processor's first ``put_object``, to
         model a write that lands between the turn's read of the cache and its own.
+        ``row_on_reread`` replaces the tracking row from its second read on, to model
+        a new run starting while the turn assembles the text. ``messages_table``
+        runs the turn as the REST (poll) path does: no emission sink, and the reply
+        persisted to that ChatMessages table double.
         """
         import index
 
+        def _row(fields: dict) -> dict:
+            return {
+                "Item": {
+                    "PK": f"doc#{_DOC_KEY}",
+                    "SK": "none",
+                    "ConfigVersion": "default",
+                }
+                | fields
+            }
+
         tracking_table = MagicMock()
-        tracking_table.get_item.return_value = {
-            "Item": {"PK": f"doc#{_DOC_KEY}", "SK": "none", "ConfigVersion": "default"}
-            | document
-        }
+        rows = [_row(document)]
+        if row_on_reread is not None:
+            rows.append(_row(row_on_reread))
+        tracking_table.get_item.side_effect = lambda Key: (
+            rows.pop(0) if len(rows) > 1 else rows[0]
+        )
         bedrock = MagicMock()
         bedrock.converse_stream.return_value = {
             "stream": iter(_make_stream_events(["answer"]))
         }
         publishes: list[dict] = []
-        _install_capture_sink(index, publishes)
+        if messages_table is None:
+            _install_capture_sink(index, publishes)
+        else:
+            index.set_sink(None)
+        dyn_resource = _dynamodb_resource(tracking_table, users_items=[])
+        if messages_table is not None:
+            by_name = dyn_resource.Table.side_effect
+            dyn_resource.Table.side_effect = lambda name: (
+                messages_table if name == "chat-messages" else by_name(name)
+            )
 
         real_put = s3.put_object
         pending = [before_put] if before_put is not None else []
@@ -1164,8 +1193,11 @@ class TestProcessorFullTextCache:
         with (
             patch.object(s3, "put_object", side_effect=_put),
             patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
             patch.object(
-                index, "_dynamodb", _dynamodb_resource(tracking_table, users_items=[])
+                index,
+                "_CHAT_MESSAGES_TABLE",
+                "chat-messages" if messages_table is not None else "",
             ),
             patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
             patch.object(
@@ -1318,11 +1350,51 @@ class TestProcessorFullTextCache:
         assert "PAGE ONE" not in self._sent_text(bedrock)
 
     @pytest.mark.unit
+    def test_text_read_before_a_new_run_started_is_not_cached(self, s3):
+        # The turn reads a COMPLETED row; by the time it is about to write, a
+        # reprocess has purged the output and re-queued the document.
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+            row_on_reread={
+                "ObjectStatus": "QUEUED",
+                "QueuedTime": self._queued(0),
+                "Pages": [],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_the_rest_path_persists_the_no_text_reply(self, s3):
+        """The REST route installs no sink, so the stored row is the whole reply."""
+        messages = MagicMock()
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "Pages": []}, messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert publishes == []
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert stored[0]["PK"] == stored[1]["PK"] == "s-1"
+        assert "not available yet" in stored[1]["content"]
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
     def test_the_finished_statuses_are_the_document_services(self):
         """``_FINISHED_OBJECT_STATUSES`` against idp_common's own terminal map.
 
         Read from the source with ``ast`` because this suite stubs ``idp_common``
-        (the processor ships without it), so the module cannot be imported here.
+        (``tests/conftest.py``), so the authority cannot be imported here.
         """
         import ast
 
@@ -1513,7 +1585,6 @@ class TestProcessorModelIdSuffixes:
         dyn_resource = _dynamodb_resource(tracking_table)
 
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
             "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
         }
