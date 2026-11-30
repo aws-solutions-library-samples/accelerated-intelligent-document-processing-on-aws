@@ -198,6 +198,30 @@ describe('AddProcessedDocumentsModal', () => {
     expect(screen.queryByRole('button', { name: 'Load older documents' })).toBeNull();
   });
 
+  it('keeps the documents and offers to load from the start when the next page is refused', async () => {
+    answer({ nextToken: 'page-expired' });
+    const base = graphql.getMockImplementation()!;
+    graphql.mockImplementation(async (request: { query: string; variables?: Record<string, unknown> }) => {
+      if (request.query === 'listDocuments' && request.variables?.nextToken === 'page-expired')
+        throw { errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] };
+      return base(request);
+    });
+    renderModal();
+    await waitFor(() => expect(rowTexts()).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older documents' }));
+    await waitFor(() => expect(screen.getByText(/The rest of this list can no longer be loaded/)).toBeTruthy());
+    expect(rowTexts()).toHaveLength(2);
+    expect(screen.queryByText(/BAD_CURSOR/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load older documents' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load from the start' }));
+    await waitFor(() => expect(screen.queryByText(/The rest of this list can no longer be loaded/)).toBeNull());
+    expect(rowTexts()).toHaveLength(2);
+    const last = graphql.mock.calls.at(-1)?.[0] as { variables?: Record<string, unknown> };
+    expect(last.variables?.nextToken).toBeUndefined();
+  });
+
   it('keeps a failed add in the dialog', async () => {
     answer({
       add: () => {

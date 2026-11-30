@@ -597,6 +597,226 @@ class TestInProcessShardedScopeNote:
         assert "YOUR SCOPE" not in ci
 
 
+CLASS_PROMPT_TEXT_ONLY = "CLASS-ONLY PROMPT, text only:\n{DOCUMENT_TEXT}\nEnd."
+CLASS_PROMPT_WITH_IMAGE = "CLASS-ONLY PROMPT:\n{DOCUMENT_TEXT}\n{DOCUMENT_IMAGE}\nEnd."
+
+
+def _with_class_prompt(svc: ExtractionService, prompt: str) -> ExtractionService:
+    svc._class_schema = {
+        **svc._class_schema,
+        "x-aws-idp-extraction-task-prompt": prompt,
+    }
+    return svc
+
+
+def _section_6p() -> SectionInfo:
+    return SectionInfo(
+        class_label="Doc",
+        sorted_page_ids=[str(p + 1) for p in range(6)],
+        page_indices=list(range(6)),
+        output_bucket="b",
+        output_key="k",
+        output_uri="s3://b/k",
+        start_page=1,
+        end_page=6,
+    )
+
+
+def _image_blocks(payload) -> int:
+    return sum(1 for c in payload["content"] if "image" in c)
+
+
+class TestClassTaskPromptOnAgenticPaths:
+    """A class's ``x-aws-idp-extraction-task-prompt`` must reach every agentic
+    request, not only the single-pass content (#2301).
+
+    Both sharded routes built each shard from the CONFIGURED prompt, so on the
+    large sections that shard the class prompt was ignored entirely — including
+    a prompt that leaves out ``{DOCUMENT_IMAGE}`` to keep a class text-only, whose
+    shards still carried page images because the configured prompt asked for
+    them. The single-pass branch had the smaller half of the same split: its
+    content came from the class prompt, but the ``view_image`` page pool was
+    decided from the configured one.
+
+    ``lazy_images`` is off throughout so that an image-free shard can only be the
+    class prompt's doing, not the pre-flight table parse's
+    (``TestShardPlanLazyImages`` covers that knob).
+    """
+
+    def test_step_functions_shards_use_the_class_prompt(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        payloads, _ = _shard_plan(svc)
+        assert all("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) == 0 for p in payloads)
+
+    def test_step_functions_shards_without_override_keep_configured_prompt(self):
+        # Control: the same fixture with no override attaches images, so the
+        # assertion above is about the override and not about the fixture.
+        payloads, _ = _shard_plan(_table_doc_service(lazy_images=False))
+        assert not any("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) > 0 for p in payloads)
+
+    def test_in_process_shards_use_the_class_prompt(self):
+        from unittest.mock import patch
+
+        from pydantic import BaseModel
+
+        class M(BaseModel):
+            x: str | None = None
+
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        content = svc._build_prompt_content(CLASS_PROMPT_TEXT_ONLY, svc._page_images)
+        captured: dict = {}
+
+        def fake_concurrent(**kwargs):
+            captured.update(kwargs)
+            return M(x="a"), {"metering": {}}
+
+        with patch(
+            "idp_common.extraction.service.concurrent_structured_output_async",
+            side_effect=fake_concurrent,
+        ):
+            svc._invoke_extraction_model(content, "system", _section_6p())
+        payloads = captured.get("shard_payloads")
+        assert payloads, "the sharded in-process branch was never reached"
+        assert all("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) == 0 for p in payloads)
+
+    @staticmethod
+    def _single_pass_pool(svc: ExtractionService, prompt: str) -> list:
+        from unittest.mock import patch
+
+        from pydantic import BaseModel
+
+        class M(BaseModel):
+            x: str | None = None
+
+        svc.config.extraction.agentic.max_concurrent_batches = 1
+        content = svc._build_prompt_content(prompt, svc._page_images)
+        captured: dict = {}
+
+        def fake_single(**kwargs):
+            captured.update(kwargs)
+            return M(x="a"), {"metering": {}}
+
+        with patch(
+            "idp_common.extraction.service.structured_output",
+            side_effect=fake_single,
+        ):
+            svc._invoke_extraction_model(content, "system", _section_6p())
+        assert captured, "the single-agent branch was never reached"
+        return captured["page_images"]
+
+    def test_single_pass_text_only_class_gets_no_view_image_pool(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        assert self._single_pass_pool(svc, CLASS_PROMPT_TEXT_ONLY) == []
+
+    def test_single_pass_image_class_gets_a_pool_under_a_text_only_config(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_WITH_IMAGE
+        )
+        svc.config.extraction.task_prompt = PROMPT  # configured prompt: no image
+        assert self._single_pass_pool(svc, CLASS_PROMPT_WITH_IMAGE)
+
+
+class TestClassPromptUnderIntegratedConfidence:
+    """Under ``confidence.mode: integrated`` a class prompt replaces the
+    confidence-bearing prompt, so one with no confidence instruction asks the
+    agent for none, and the standalone Assessment step scores the class instead.
+    That is logged as a warning naming the class, and only then: a class prompt
+    that carries the instruction, or a class under ``separate`` mode, is silent.
+    Without a class prompt, integrated mode keeps its confidence-bearing prompt.
+    """
+
+    WARNING = "carries no confidence-reporting instruction"
+
+    @staticmethod
+    def _svc(prompt: str, mode: str = "integrated") -> ExtractionService:
+        svc = _with_class_prompt(_table_doc_service(lazy_images=False), prompt)
+        svc.config.extraction.confidence.mode = mode
+        return svc
+
+    def test_warns_when_the_class_prompt_has_no_confidence_instruction(self, caplog):
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(CLASS_PROMPT_TEXT_ONLY))
+        hits = [r for r in caplog.records if self.WARNING in r.getMessage()]
+        assert hits and "'Doc'" in hits[0].getMessage()
+
+    def test_silent_when_the_class_prompt_asks_for_confidence(self, caplog):
+        prompt = (
+            CLASS_PROMPT_TEXT_ONLY
+            + "\n<confidence-assessment>...</confidence-assessment>"
+        )
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(prompt))
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+    def test_no_class_prompt_keeps_the_integrated_prompt(self):
+        svc = _table_doc_service(lazy_images=False)
+        svc.config.extraction.confidence.mode = "integrated"
+        svc.config.extraction.task_prompt_extraction_with_confidence = (
+            "INTEGRATED PROMPT\n{DOCUMENT_TEXT}\n{DOCUMENT_IMAGE}"
+        )
+        assert svc._agentic_task_prompt().startswith("INTEGRATED PROMPT")
+
+    def test_silent_under_a_strategy_whose_tool_carries_confidence(self, caplog):
+        # single_shot / topk put the confidence fields in the primary tool's own
+        # schema, so the class is scored inline whatever its prompt says.
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        svc.config.extraction.agentic.integrated_confidence_strategy = "single_shot"
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(svc)
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+    @staticmethod
+    def _confidence_stage(svc: ExtractionService) -> str:
+        flow = svc._build_processing_flow({}, "agentic", False)
+        return next(s["detail"] for s in flow["stages"] if s["key"] == "confidence")
+
+    def test_no_inline_assessment_is_reported_as_a_separate_pass(self):
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        _shard_plan(svc)
+        svc._record_class_prompt_confidence_fallback(None)
+        assert "separate pass (downgraded: class prompt)" in self._confidence_stage(svc)
+        md: dict = {}
+        svc._build_extraction_issues(
+            extracted_fields={"x": "a"}, metadata=md, section_id="s1"
+        )
+        assert md["confidence_mode_effective"] == "separate"
+        assert "'Doc'" in md["confidence_mode_downgraded_reason"]
+
+    def test_an_inline_assessment_keeps_the_integrated_report(self):
+        # The agent can still call the offered tool unprompted; then confidence
+        # WAS inline and the flow must say so.
+        svc = self._svc(CLASS_PROMPT_TEXT_ONLY)
+        _shard_plan(svc)
+        svc._record_class_prompt_confidence_fallback({"x": {"confidence": 0.9}})
+        assert self._confidence_stage(svc) == "integrated (inline with extraction)"
+
+    def test_save_results_records_the_fallback(self):
+        # A source assertion, because driving _save_results needs a full document
+        # and S3 fixture: the recorder above is only reached through this call,
+        # and the merged assessment it is given is the one explainability_info
+        # is written from.
+        import inspect
+
+        src = inspect.getsource(ExtractionService._save_results)
+        assert "self._record_class_prompt_confidence_fallback(merged_assessment)" in (
+            src
+        )
+
+    def test_silent_under_separate_confidence(self, caplog):
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(self._svc(CLASS_PROMPT_TEXT_ONLY, mode="separate"))
+        assert not any(self.WARNING in r.getMessage() for r in caplog.records)
+
+
 class TestAnalyzeSchemaMinItems:
     """minItems can arrive as a string after a config round-trip; the schema
     analysis must coerce it instead of raising TypeError on `min_items > 50`."""

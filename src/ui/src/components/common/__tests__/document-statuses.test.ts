@@ -53,6 +53,10 @@ describe('the statuses a document can be aborted in', () => {
     },
   );
 
+  it('include MALWARE_SCANNING, a document held at the malware gate for its verdict', () => {
+    expect(ABORTABLE_STATUSES).toContain('MALWARE_SCANNING');
+  });
+
   it('are never ones after which a document no longer changes', () => {
     expect(ABORTABLE_STATUSES.filter((status) => TERMINAL_STATUSES.includes(status))).toEqual([]);
     expect(SLOW_POLL_STATUSES.every((status) => ABORTABLE_STATUSES.includes(status))).toBe(true);
