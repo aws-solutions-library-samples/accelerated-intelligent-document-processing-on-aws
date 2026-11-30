@@ -127,7 +127,8 @@ the Annotator role.
     Annotator may claim.
   - Within those queues, an Annotator with `allowedConfigVersions` sees and works only
     the Production items whose own profile is in that scope, in every listing as well
-    as when an item is opened or claimed.
+    as when an item is opened or claimed. A listing's page token names nothing outside
+    that scope either (see [Page tokens](#page-tokens)).
   - Their work: `listMyReviewWork`, `getReviewItem`, `saveReviewDraft`,
     `completeReviewItem`, `rejectReviewItem`, `sendBackReviewItem` and
     `getReviewCompletionPlan`. `getReviewItem`
@@ -433,6 +434,16 @@ key spaces on the same table**:
   case-sensitive while mail systems are not. Each of those reads as "no row", which
   means unrestricted — so keying on the `sub` is what keeps the restriction applied.
   See [External IdP integration](./external-idp.md).
+- **Every consumer passes the claims as issued.** The email and `sub` reach the lookup
+  exactly as `caller_email_from_claims` and `caller_sub_from_claims` return them
+  (stripped, never case-changed), including when they are recorded for a later
+  re-check, as a bulk review job records `RequesterIssuedEmail`. User management stores
+  the address as typed and `EmailIndex` matches it exactly, so a lowercased address
+  would miss a row whose address has capitals and read as unrestricted. Where an
+  address is compared case-insensitively (queue membership, owners, history) or shown,
+  the lowercased form is a separate value that never reaches the lookup. Rule **SCOPE7**
+  in `scripts/tests/test_scope_lookup_fail_closed.py` fails on a case-changed identity
+  reaching a lookup.
 - **A lookup that cannot answer denies.** No UsersTable wired, neither key present, or
   a DynamoDB read that fails on *either* key space (a missing IAM grant, a throttle)
   all refuse the request. "Cannot evaluate" is not "unrestricted": reading it as such
@@ -453,8 +464,8 @@ consumer's IAM policy already grants alongside `dynamodb:Query`.
 ⚠️ A pointer item deliberately carries **no** `email` attribute, and must not gain one.
 A DynamoDB GSI indexes only items that have its hash key, so a pointer is absent from
 `EmailIndex` entirely — which is what keeps it out of an email query's result page. A
-pointer that appeared there could be returned by a `Limit=1` email query *instead of*
-the row, and it holds no `allowedConfigVersions`, so the scope would silently lift.
+pointer that appeared there could be returned by an email query *in place of* the
+row, and it holds no `allowedConfigVersions`, so the scope would silently lift.
 
 ⚠️ A pointer exists **only for a row that carries `allowedConfigVersions`**, and that
 is a property readers depend on rather than a saving. A row with no restriction resolves
@@ -465,9 +476,9 @@ pointer can only ever *tighten*. **Every** reader enforces the same invariant fr
 side — a pointer that resolves an unscoped row is treated as stale, logged, and the email
 join is tried instead — and *every* is load-bearing: the claim is about the deployment,
 not about one module, so a single reader that believed such a pointer would make it
-untrue. That is **seven** implementations across five spellings:
-`resolve_allowed_config_versions` and the two vendored `config_scope` copies that
-inherit it byte-for-byte; the Chat-with-Document processor and its vendored twin; the
+untrue. The implementations, across five spellings, are
+`resolve_allowed_config_versions` and the vendored `config_scope` copies that inherit
+it byte-for-byte; the Chat-with-Document processor and its vendored twin; the
 PII-anonymizer feature API; and `getMyProfile`. Rule **SCOPE6** in
 `scripts/tests/test_scope_lookup_fail_closed.py` holds it as a class — any module that
 reads the pointer key space and does not normalise the row it finds fails the gate —
@@ -517,8 +528,8 @@ Two limits on what that gate asserts, because a green run is easy to over-read:
 
 - It checks **key provenance, key-space confusion and failure handling only**. There is
   no rule about the *matcher* or about the empty-page rule, so a divergent
-  `scope_allows` would not be caught — only the two byte-identical vendored copies are
-  held to the letter, by a separate file-comparison test.
+  `scope_allows` would not be caught — only the byte-identical vendored copies are
+  held to the letter, by separate file-comparison tests.
 - Its rules are **syntactic**. They establish that no code *spells* a fail-open shape;
   they cannot establish that the value which reached a matcher came from the table. The
   per-site unit suites are what assert the behaviour, and
@@ -526,19 +537,20 @@ Two limits on what that gate asserts, because a green run is easy to over-read:
   matrix — a row with a pointer, a row without one, and a caller whose email and `sub`
   disagree.
 
-Most consumers reach the shared function by import. Six files across four artifacts
-carry the rule in their own code instead:
+Most consumers reach the shared function by import. These artifacts carry the rule in
+their own code instead:
 
 | Artifact | Files | Why it is not an import |
 |---|---|---|
-| Both document-list resolvers | 2 | No `idp_common` layer — they sit on the hottest UI query and are kept dependency-free, so they vendor `config_scope.py` byte-for-byte (a unit test fails if the copies differ) |
-| `src/lambda/user_management` | 1 | No `idp_common` layer; it vendors `log_sanitizer` for the same reason. States both key rules for its own-profile lookup, and is the **writer** for the `sub` pointer |
+| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` layer — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
+| `src/lambda/user_management` | 1 | Has the layer and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
 | `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, so it cannot depend on the host's layer. States both key rules, the scope normaliser and the glob matcher |
 | The Chat-with-Document processor | 2 | Imports the matcher but implements its own lookup, and is vendored into the chat-streaming bundle |
 
-The two vendored `config_scope.py` copies are byte-identical by construction. The
-**restatements** are not, and are not claimed to be: the PII-anonymizer copy omits
-the canonical lookup's `Limit=1` and its per-container cache, both of which are
+The vendored `config_scope.py` copies (in `list_documents_gsi_resolver`,
+`list_documents_range_resolver` and `get_file_contents_resolver`) are byte-identical by
+construction. The **restatements** are not, and are not claimed to be: the
+PII-anonymizer copy omits the canonical lookup's per-container cache, which is
 performance rather than policy. Its matcher is behaviourally identical to
 `scope_allows` today — both delegate to `fnmatchcase` under the same
 normalise-and-deny-unnamed rules — and nothing mechanical holds it there.
@@ -564,11 +576,56 @@ large date range cannot time out. When the bound is hit the response carries
 drops the extra field and nothing alarms on the log line, so the header shows a low
 number with no indication. Narrow the date range if a scoped count looks wrong.
 
+### Page tokens
+
+A listing that pages returns a `nextToken`, and a scoped caller's page is filtered
+after the read, so the last item read is not always the last one returned. Every
+listing that can leave items out therefore seals its token
+(`idp_common.page_tokens`): the store position is encrypted with KMS under the stack's
+key, bound by encryption context to the operation, the verified caller and the
+arguments that select the listing, and accepted for one hour. The review queue
+listings, the bulk review job list and job results, `listDocuments`,
+`listDocumentsByDateRange` and `listFinetuningJobs` work this way, and
+`getMyReviewQueues` returns no token for its items.
+
+- **A token names nothing outside the caller's scope.** It is unreadable to the caller,
+  and the review listings' positions are sort keys or a merge frontier rather than
+  document keys. The date-range listing's offset, which counts entries the scope left
+  out, is sealed too.
+- **A token is refused anywhere else.** One issued to another caller, for another
+  operation or listing, altered, expired, or issued before the upgrade, is refused as
+  a bad argument (`BAD_CURSOR`, HTTP 400), logged at WARNING with a reason and never
+  the token, and never used to restart the listing. A start key a caller made up for
+  `listFinetuningJobs` is refused the same way. On a review queue's page and a bulk
+  job's results, where **Load more** keeps a token across user time, the web UI says the
+  rest of the list can no longer be loaded and offers to load it from the start; Test
+  Studio's **Add processed documents** dialog does the same for **Load older
+  documents**. The Document List, Home › Jobs, Custom Models and the queue lists read
+  every page of a listing within one load, so they never hold a token long enough for
+  it to expire. A
+  screen that adds a **Load more** that keeps a token across user time needs the same
+  alert (`ListRestartAlert`).
+- **The caller a token is bound to.** A signed-in caller's `sub` (else their username,
+  else their email). A call with no verified claims at all, which only an IAM direct
+  invoke of the function makes (the SDK and CLI path), is bound to one shared
+  `iam:direct-invoke` principal, so tokens are not separated between direct invokers.
+  That path already needs `lambda:InvokeFunction` on the resolver and is unscoped, so
+  this is not a boundary between users.
+- **What it costs.** One KMS `Encrypt` for each page that returns a token and one
+  `Decrypt` for each request that carries one, through a client cached per container.
+  A CLI or SDK caller passing `--next-token` must use a token from the last hour.
+- **What it depends on.** Paging depends on KMS. While the key is unavailable, the
+  function's role loses `kms:Encrypt` or `kms:Decrypt`, or KMS throttles beyond the
+  client's three attempts, a listing that has to seal or open a token answers 500
+  (`PageTokenUnavailable`, logged as `event=page_token_seal_failed` or
+  `event=page_token_open_failed`); it never falls back to an unsealed token. The
+  first page of a listing that fits in one page needs no KMS call.
+
 ### Scope Enforcement Points
 
 | Layer | Enforcement |
 |-------|-------------|
-| **Document List** (server-side) | Both `listDocuments` resolvers filter by the `ConfigVersion` field using `allowedConfigVersions` from UsersTable (fails closed on an unstamped document) |
+| **Document List** (server-side) | Both `listDocuments` resolvers filter by the `ConfigVersion` field using `allowedConfigVersions` from UsersTable (fails closed on an unstamped document), and their page tokens reveal nothing outside the caller's scope ([Page tokens](#page-tokens)) |
 | **Document Count** (server-side) | `getDocumentCount` — the header figure beside that list — applies the same two filters, from the same helpers, so it cannot report documents the list does not show |
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
 | **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
@@ -606,7 +663,10 @@ reach (its dispatch branch or dispatch-table entry, and that code's call closure
 
 Both are structural checks, not dataflow: they cannot show that the filtered
 collection is the one returned, or that the scope value came from the UsersTable.
-The per-site unit suites and the live scope suite in `make api-test` cover those.
+The per-site unit suites and the live scope suites in `make api-test` cover those,
+including a scoped Reviewer whose stored address has capitals and whose row has no
+`sub` pointer, paged through the review listings with every token checked
+(`SEC-2.1-SCOPE-PAGE-TOKENS`).
 
 **Which operations have to declare a scope** is check **S10**. S4 can only check
 the operations that opt in, so S10 starts from the other end: any operation whose

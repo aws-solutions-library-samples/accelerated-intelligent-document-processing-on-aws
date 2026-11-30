@@ -175,6 +175,7 @@ S3 object versions into a manifest):
 delete_current_output_objects(
     s3_client, output_bucket: str, input_key: str,
     subprefixes: Sequence[str] | None = None,
+    *, input_bucket: str | None = None,
 ) -> int   # number of objects deleted
 ```
 
@@ -184,10 +185,20 @@ inherit the previous document's results: OCR's retry-safe recovery reads
 `pages/`, and without the purge it would reinstate stale output (issue #719).
 
 ⚠️ **`subprefixes` is a safety scope, and it defaults to `None` — meaning
-unscoped.** Both shipped callers pass `("pages/",)` deliberately: scoping to the
-one subprefix OCR recovery actually reads makes it impossible for an upload of
-`foo` to remove a nested document at `foo/bar.pdf/*`. A new caller that omits it
-gets the broad delete, so pass it explicitly.
+unscoped.** The queue sender passes `("pages/",)`: scoping to the one subprefix
+OCR recovery actually reads makes it impossible for an upload of `foo` to remove
+a nested document at `foo/bar.pdf/*`. The reprocess path uses the broad delete
+and passes `input_bucket`, which lists the documents stored beneath the key
+(`document_versions.nested_document_keys`) and skips their outputs.
+`run_plan.clearing` passes `("rule_validation/",)` to clear a policy rule
+validation result, which a nested document cannot sit under either. A caller that
+passes neither gets a delete of everything under `<key>/` except `runs/`.
+
+The same ownership rule (`document_versions.is_own_output`) bounds the other
+operations that act on a document's output prefix: `list_current_output_versions`
+and `snapshot_output_versions` (with `input_bucket`), `delete_run_artifacts`
+(always to `<key>/`, and with `input_bucket` excluding nested documents),
+`delete_documents.delete_single_document`, and the copy-to-baseline resolver.
 
 Failures are swallowed so ingest still proceeds, and emit the
 `StaleOutputPurgeFailed` metric — alarmed, because the alternative is silent stale

@@ -1055,6 +1055,8 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref StackName
           METRIC_NAMESPACE: !Ref StackName
@@ -1285,6 +1287,8 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref StackName
           METRIC_NAMESPACE: !Ref StackName
@@ -1654,14 +1658,15 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # Listed to find documents stored beneath a key, whose outputs a copy
+          # leaves out.
+          INPUT_BUCKET: !Ref InputBucketName
           EVALUATION_BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
-          # create_document_service().update_document() reads TRACKING_TABLE;
-          # without it the post-copy status update fails. (RBAC denial fires
-          # before this, so the leak test didn't surface it, but the happy
-          # path for Admin/Author needs it.)
+          # The document's tracking row: read to confirm it exists and is in a
+          # copyable status, and its EvaluationStatus written.
           TRACKING_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref CopyToBaselineResolverFunctionLogGroup
@@ -1679,15 +1684,20 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         - S3CrudPolicy:
             BucketName: !Ref OutputBucketName
+        # List only: the input keys beneath a document's key name the other
+        # documents whose outputs share its output prefix.
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         - S3CrudPolicy:
             BucketName: !If
               - ShouldCreateEvaluationBaselineBucket
               - !Ref EvaluationBaselineBucketName
               - !Ref EvaluationBaselineBucketName
-        # update_document_copy_status() writes EvaluationStatus (BASELINE_COPYING
-        # -> BASELINE_AVAILABLE/BASELINE_ERROR) to the tracking record. Without
-        # this the status write fails with AccessDeniedException (swallowed by
-        # the handler), so the UI never leaves NO_BASELINE/COMPLETED.
+        # Reads the document's row (and a test run's metadata row), and writes
+        # EvaluationStatus (BASELINE_COPYING -> BASELINE_AVAILABLE/BASELINE_ERROR)
+        # to it.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - Statement:
@@ -3242,6 +3252,9 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # Listed to find documents stored beneath a key, whose object versions a
+          # version delete leaves alone.
+          INPUT_BUCKET: !Ref InputBucketName
           TRACKING_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
@@ -3277,6 +3290,11 @@ Resources:
                 - s3:DeleteObject
                 - s3:DeleteObjectVersion
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            # List only: the input keys beneath a document's key name the other
+            # documents whose outputs share its output prefix.
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         - Statement:
             - Effect: Allow
               Action:
@@ -4065,6 +4083,8 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -4122,6 +4142,8 @@ Resources:
         LogGroup: !Ref ListDocumentsGSIResolverFunctionLogGroup
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -4149,6 +4171,15 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Seals listDocuments page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
   CircuitBreakerResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: CircuitBreakerEnabledCondition

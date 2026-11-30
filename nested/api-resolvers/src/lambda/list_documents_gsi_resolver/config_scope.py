@@ -103,8 +103,8 @@ USERS_TABLE_SCOPE_KEY = "email"
 # ⚠️ A pointer item must NOT carry an ``email`` attribute. A DynamoDB GSI indexes
 # only items that have its hash key, so an item without ``email`` is absent from
 # :data:`USERS_TABLE_SCOPE_INDEX` entirely — which is what keeps pointers out of
-# the email query's result page. Give a pointer an ``email`` and a ``Limit=1``
-# email query could return the pointer instead of the row; the pointer carries no
+# the email query's result page. Give a pointer an ``email`` and an email query
+# could return the pointer in place of the row; the pointer carries no
 # ``allowedConfigVersions``, so the scope would silently lift. This is asserted
 # against a real index in the ``user_management`` writer suite.
 USERS_TABLE_SUB_POINTER_PREFIX = "SUB#"
@@ -222,6 +222,13 @@ def caller_email_from_claims(claims: Optional[Mapping[str, Any]]) -> str:
     This is the same rule the Chat-with-Document processor states at its own
     ``_caller_email``; the two are deliberately identical because they are the
     same decision.
+
+    Pass the value on unchanged, and never change its letter case: the
+    :data:`USERS_TABLE_SCOPE_INDEX` query matches the stored address exactly, and
+    user management stores it as typed, so a lowercased address misses the row of
+    a user whose address has capitals and reads as unrestricted. Keep a lowercased
+    form, where display or membership needs one, in a separate value (rule SCOPE7
+    in ``scripts/tests/test_scope_lookup_fail_closed.py``).
     """
     if not isinstance(claims, Mapping):
         return ""

@@ -25,6 +25,7 @@ from idp_common.review_queues import (
     ReviewItemNotFound,
     ReviewValidationError,
 )
+from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.api_models import MyReviewQueues
 from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS, QueueDefinition
 
@@ -205,7 +206,7 @@ class TestGroupGate:
 class TestCaller:
     def test_admin_is_unscoped_and_never_looks_up_scope(self, module):
         module._SERVICE.overview.return_value = _model({"queues": []})
-        with patch.object(module, "resolve_allowed_config_versions") as scope:
+        with patch.object(_caller_scope, "resolve_allowed_config_versions") as scope:
             assert module.handler(_event("getReviewQueuesOverview"), None) == {
                 "queues": []
             }
@@ -217,7 +218,7 @@ class TestCaller:
     def test_annotator_carries_their_scope(self, module):
         module._SERVICE.list_my_work.return_value = _model({"items": []})
         with patch.object(
-            module, "resolve_allowed_config_versions", return_value=["lending"]
+            _caller_scope, "resolve_allowed_config_versions", return_value=["lending"]
         ):
             module.handler(
                 _event("listMyReviewWork", groups=("Annotator",), email="a@x.com"),
@@ -230,7 +231,7 @@ class TestCaller:
     def test_a_failed_scope_lookup_refuses(self, module):
         with (
             patch.object(
-                module,
+                _caller_scope,
                 "resolve_allowed_config_versions",
                 side_effect=RuntimeError("table down"),
             ),
@@ -241,6 +242,30 @@ class TestCaller:
                 None,
             )
         module._SERVICE.list_my_work.assert_not_called()
+
+    @pytest.mark.parametrize("group", ["Reviewer", "Annotator"])
+    def test_the_scope_lookup_receives_the_claim_as_issued(self, module, group):
+        """EmailIndex matches the stored address exactly, so a lowercased lookup
+        misses a mixed-case row and reads as unrestricted. The lookup gets the claim
+        as issued; the caller's ``email`` stays lowercased."""
+        module._SERVICE.list_my_work.return_value = _model({"items": []})
+        recorded = []
+
+        def lookup(email, **kwargs):
+            recorded.append((email, kwargs.get("caller_sub")))
+            return ["lending"]
+
+        with patch.object(_caller_scope, "resolve_allowed_config_versions", lookup):
+            module.handler(
+                _event(
+                    "listMyReviewWork", groups=(group,), email="Mixed.Case@Example.com"
+                ),
+                None,
+            )
+        assert recorded == [("Mixed.Case@Example.com", "sub-1")]
+        caller = module._SERVICE.list_my_work.call_args.args[0]
+        assert caller.email == "mixed.case@example.com"
+        assert caller.allowed_versions == ["lending"]
 
     def test_no_caller_identity_refuses(self, module):
         event = _event("getReviewQueuesOverview")

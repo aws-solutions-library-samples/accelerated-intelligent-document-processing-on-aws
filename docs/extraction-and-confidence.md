@@ -692,6 +692,43 @@ classes:
 > configured, the per-class prompts are resolved first and passed to the Lambda
 > as defaults; any prompts the Lambda returns still take final precedence.
 
+**Extracting one class from text only.** Page images are attached to an extraction
+request only when its task prompt contains `{DOCUMENT_IMAGE}`. A class whose
+`x-aws-idp-extraction-task-prompt` leaves the placeholder out is therefore extracted
+from the OCR text alone, while classes using a prompt that includes it keep their
+images. This holds in Simple mode and in Advanced mode, including every shard of a
+sharded section, and an Advanced agent for such a class is not given the
+`view_image` tool's page pool either. It is a way to keep long, dense sections
+(disclosures, terms and conditions) small while form pages keep the images their
+checkboxes, signatures and handwriting need.
+
+The confidence pass (`extraction.confidence.mode: separate`) is a request of its own,
+and the extraction prompt does not decide what it carries. It attaches page images
+whenever `extraction.confidence.task_prompt` contains `{DOCUMENT_IMAGE}`, which the
+shipped prompt does. The images' size depends on the mode: in Simple mode the
+standalone Assessment step sizes them from `extraction.confidence.image`, and in
+Advanced mode the in-shard pass reuses the extraction images, sized by
+`extraction.image`.
+
+Under `extraction.confidence.mode: integrated`, the instruction that asks the model
+to report confidence is part of `extraction.task_prompt_extraction_with_confidence`,
+and a class task prompt replaces that prompt in full. With LLM-box geometry
+(`extraction.geometry.mode: llm` or `llm_grounded`) the replaced prompt also carries
+`extraction.geometry.task_prompt_bbox`, so a class prompt that reports confidence
+inline must carry the bounding-box instruction too, or that class gets no model boxes:
+inline confidence means the Assessment step, whose prompt would have carried it, does
+not run. The rest of this paragraph describes Advanced extraction; in Simple mode a
+class prompt likewise replaces the 1S-TopK prompt, with no warning. Under the default
+`two_step` strategy, a class prompt used with integrated confidence that leaves those
+instructions out is not asked for confidence inline, so unless the agent reports it
+anyway, the standalone Assessment step scores that class instead, which costs the
+second inference integrated mode exists to avoid. To keep the single inference, copy
+the `<confidence-assessment>` block of the shipped prompt into the class prompt.
+Advanced extraction logs a warning naming the class when its prompt has none, and a
+section that then produced no inline confidence is reported as
+`confidence_mode_effective: separate` in its metadata and as "separate pass
+(downgraded: class prompt)" in the Processing Flow.
+
 ### Model and prompt configuration
 
 ```yaml
