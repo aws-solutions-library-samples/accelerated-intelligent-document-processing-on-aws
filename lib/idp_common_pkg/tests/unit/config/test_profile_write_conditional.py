@@ -13,6 +13,7 @@ cut reused the number. These tests drive the real manager on moto.
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_common.config.configuration_manager import (
@@ -218,3 +219,156 @@ class TestConditionalProfileWrites:
         assert "Admin only" in (manager.profile_write_refusal(DEFAULT_VERSION) or "")
         assert "stack-managed" in (manager.profile_write_refusal("preset") or "")
         assert "does not exist" in (manager.profile_write_refusal("missing") or "")
+
+    def _always_conflicting_put(self, monkeypatch, manager):
+        """Every head put fails its condition, as under a head that never settles."""
+        real_put = manager.table.put_item
+
+        def put(**kwargs):
+            key = kwargs.get("Item", {}).get("Configuration", "")
+            if key.startswith(f"{CONFIG_TYPE_CONFIG}#"):
+                raise ClientError(
+                    {"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem"
+                )
+            return real_put(**kwargs)
+
+        monkeypatch.setattr(manager.table, "put_item", put)
+
+    def _failing_put(self, monkeypatch, manager):
+        def put(**kwargs):
+            raise ClientError(
+                {"Error": {"Code": "ProvisionedThroughputExceededException"}},
+                "PutItem",
+            )
+
+        monkeypatch.setattr(manager.table, "put_item", put)
+
+    def test_a_put_failing_for_another_reason_is_not_retried(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        self._failing_put(monkeypatch, manager)
+
+        with pytest.raises(ClientError, match="ProvisionedThroughput"):
+            manager.save_configuration(
+                CONFIG_TYPE_CONFIG, IDPConfig(notes="second"), version=PROFILE
+            )
+
+    def test_an_undo_whose_put_fails_reports_it_was_not_undone(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{PROFILE}"}
+        previous = manager.table.get_item(Key=key)["Item"]
+        self._failing_put(monkeypatch, manager)
+
+        assert not manager._restore_head(PROFILE, previous, str(previous["UpdatedAt"]))
+
+    def test_a_head_that_never_settles_is_refused_not_written(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        self._always_conflicting_put(monkeypatch, manager)
+
+        with pytest.raises(ConfigurationConflictError, match="kept changing"):
+            manager.save_configuration(
+                CONFIG_TYPE_CONFIG, IDPConfig(notes="second"), version=PROFILE
+            )
+
+    def test_an_update_gives_up_after_its_attempts_and_drops_their_warnings(
+        self, monkeypatch
+    ):
+        manager = self._manager(monkeypatch)
+        self._always_conflicting_put(monkeypatch, manager)
+        warnings = ["from an earlier step"]
+
+        with pytest.raises(ConfigurationConflictError):
+            manager.handle_update_custom_configuration(
+                {"notes": "mine"}, version=PROFILE, warnings=warnings
+            )
+
+        assert warnings == ["from an earlier step"]
+        assert self._notes(manager) == "first"
+
+    def test_an_update_that_must_find_the_profile_does_not_create_it(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+
+        with pytest.raises(ValueError, match="does not exist"):
+            manager.handle_update_custom_configuration(
+                {"notes": "new"}, version="brand-new", must_exist=True
+            )
+
+        assert manager.get_configuration(CONFIG_TYPE_CONFIG, "brand-new") is None
+
+    def test_a_restore_overlapping_another_save_is_redone_against_it(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        first = manager.resolve_published_revision(PROFILE)
+        assert first is not None
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="second"), version=PROFILE
+        )
+        other = ConfigurationManager()
+        original = ConfigurationManager._get_full_config_for_version
+        state = {"interleaved": False}
+
+        def read_then_let_another_save_land(self, version):
+            config = original(self, version)
+            if self is manager and not state["interleaved"]:
+                state["interleaved"] = True
+                other.save_configuration(
+                    CONFIG_TYPE_CONFIG, IDPConfig(notes="third"), version=PROFILE
+                )
+            return config
+
+        monkeypatch.setattr(
+            ConfigurationManager,
+            "_get_full_config_for_version",
+            read_then_let_another_save_land,
+        )
+        befores = []
+
+        def guard(before, after, profile):
+            befores.append(before.notes)
+
+        cut = manager.restore_revision(PROFILE, first, write_guard=guard)
+
+        # The second attempt judged the configuration the restore replaced.
+        assert befores == ["second", "third"]
+        assert self._notes(manager) == "first"
+        assert cut == manager.resolve_published_revision(PROFILE)
+
+    def test_a_restore_that_keeps_conflicting_gives_up(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        first = manager.resolve_published_revision(PROFILE)
+        assert first is not None
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="second"), version=PROFILE
+        )
+        self._always_conflicting_put(monkeypatch, manager)
+
+        with pytest.raises(ConfigurationConflictError):
+            manager.restore_revision(PROFILE, first)
+
+    def test_restoring_what_the_profile_already_runs_returns_its_revision(
+        self, monkeypatch
+    ):
+        manager = self._manager(monkeypatch)
+        published = manager.resolve_published_revision(PROFILE)
+        assert published is not None
+
+        assert manager.restore_revision(PROFILE, published) == published
+
+    def test_a_failed_save_is_not_undone_over_a_later_write(self, monkeypatch):
+        """The undo puts back the old head only while the head is still the one
+        the failed save wrote."""
+        manager = self._manager(monkeypatch)
+        key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{PROFILE}"}
+        previous = manager.table.get_item(Key=key)["Item"]
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="later"), version=PROFILE
+        )
+
+        assert not manager._restore_head(PROFILE, previous, "not-what-is-stored")
+        assert self._notes(manager) == "later"
+
+    def test_an_undo_whose_head_never_settles_gives_up(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+        key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{PROFILE}"}
+        previous = manager.table.get_item(Key=key)["Item"]
+        self._always_conflicting_put(monkeypatch, manager)
+
+        assert not manager._restore_head(PROFILE, previous, str(previous["UpdatedAt"]))

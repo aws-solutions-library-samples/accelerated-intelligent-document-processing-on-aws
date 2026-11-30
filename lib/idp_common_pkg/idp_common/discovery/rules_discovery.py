@@ -1438,7 +1438,9 @@ class RulesDiscovery:
             # when a concurrent save wins. Each attempt works on a copy of the
             # rules, which the merge writes into, and the copy that was saved is
             # reflected back onto the caller's list.
-            for attempt in range(1, _SAVE_ATTEMPTS + 1):
+            attempt = 0
+            while True:
+                attempt += 1
                 candidate = copy.deepcopy(rules)
                 try:
                     assigned = self._save_rules_to_config_locked(
@@ -1456,7 +1458,6 @@ class RulesDiscovery:
                     rule.clear()
                     rule.update(saved)
                 return assigned
-            raise AssertionError("unreachable")
 
     def _save_rules_to_config_locked(
         self,

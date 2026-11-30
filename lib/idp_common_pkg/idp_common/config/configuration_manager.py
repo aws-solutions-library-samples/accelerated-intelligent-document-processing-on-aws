@@ -1726,7 +1726,9 @@ class ConfigurationManager:
         Raises:
             ValueError: If the revision is not retained or is unreadable
         """
-        for attempt in range(1, _PROFILE_WRITE_ATTEMPTS + 1):
+        attempt = 0
+        while True:
+            attempt += 1
             # Read before the configuration the guard compares against, and write
             # conditionally on it, so the guard judges the configuration this
             # restore actually replaces.
@@ -1765,7 +1767,6 @@ class ConfigurationManager:
             # The restored configuration is what the profile already runs, so no
             # revision was cut: the published one is the answer.
             return self.resolve_published_revision(profile) or revision
-        raise AssertionError("unreachable")
 
     def label_revision(
         self,
@@ -2406,7 +2407,9 @@ class ConfigurationManager:
         from copy import deepcopy
 
         collected_before = len(warnings) if warnings is not None else 0
-        for attempt in range(1, _PROFILE_WRITE_ATTEMPTS + 1):
+        attempt = 0
+        while True:
+            attempt += 1
             try:
                 return self._update_custom_configuration_once(
                     deepcopy(custom_config)
@@ -2430,7 +2433,6 @@ class ConfigurationManager:
                 )
                 if warnings is not None:
                     del warnings[collected_before:]
-        raise AssertionError("unreachable")
 
     def _update_custom_configuration_once(
         self,
