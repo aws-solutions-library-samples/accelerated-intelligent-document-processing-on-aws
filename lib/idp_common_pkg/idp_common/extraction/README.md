@@ -248,6 +248,14 @@ rule in `idp_common/document_image_placeholder.py`) for the whole template, befo
 the few-shot split, and `_build_extraction_content` lets it out instead of falling
 back to the default prompt as it does for other formatting errors.
 
+Which prompt is "the task prompt" is decided per class: a class's
+`x-aws-idp-extraction-task-prompt` replaces the configured one. On the Advanced paths
+that resolution lives in one place, `ExtractionService._agentic_task_prompt`, and every
+agentic consumer reads it there — both sharded plans (in-process and Step Functions),
+which build each shard's content from it, and the single-agent branch, which decides
+from it whether `view_image` gets a page pool. A class prompt without
+`{DOCUMENT_IMAGE}` therefore extracts that class from text only on every path (#2301).
+
 Example fields are read under either the `x-aws-idp-*` names or the legacy
 camelCase names (`x-aws-idp-class-prompt` / `x-aws-idp-attributes-prompt` / `x-aws-idp-image-path`). Unreadable
 example images log a warning and the example is sent as text-only rather than

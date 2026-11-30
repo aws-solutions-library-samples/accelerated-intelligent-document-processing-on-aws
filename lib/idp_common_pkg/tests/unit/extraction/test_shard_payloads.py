@@ -597,6 +597,134 @@ class TestInProcessShardedScopeNote:
         assert "YOUR SCOPE" not in ci
 
 
+CLASS_PROMPT_TEXT_ONLY = "CLASS-ONLY PROMPT, text only:\n{DOCUMENT_TEXT}\nEnd."
+CLASS_PROMPT_WITH_IMAGE = "CLASS-ONLY PROMPT:\n{DOCUMENT_TEXT}\n{DOCUMENT_IMAGE}\nEnd."
+
+
+def _with_class_prompt(svc: ExtractionService, prompt: str) -> ExtractionService:
+    svc._class_schema = {
+        **svc._class_schema,
+        "x-aws-idp-extraction-task-prompt": prompt,
+    }
+    return svc
+
+
+def _section_6p() -> SectionInfo:
+    return SectionInfo(
+        class_label="Doc",
+        sorted_page_ids=[str(p + 1) for p in range(6)],
+        page_indices=list(range(6)),
+        output_bucket="b",
+        output_key="k",
+        output_uri="s3://b/k",
+        start_page=1,
+        end_page=6,
+    )
+
+
+def _image_blocks(payload) -> int:
+    return sum(1 for c in payload["content"] if "image" in c)
+
+
+class TestClassTaskPromptOnAgenticPaths:
+    """A class's ``x-aws-idp-extraction-task-prompt`` must reach every agentic
+    request, not only the single-pass content (#2301).
+
+    Both sharded routes built each shard from the CONFIGURED prompt, so on the
+    large sections that shard the class prompt was ignored entirely — including
+    a prompt that leaves out ``{DOCUMENT_IMAGE}`` to keep a class text-only, whose
+    shards still carried page images because the configured prompt asked for
+    them. The single-pass branch had the smaller half of the same split: its
+    content came from the class prompt, but the ``view_image`` page pool was
+    decided from the configured one.
+
+    ``lazy_images`` is off throughout so that an image-free shard can only be the
+    class prompt's doing, not the pre-flight table parse's
+    (``TestShardPlanLazyImages`` covers that knob).
+    """
+
+    def test_step_functions_shards_use_the_class_prompt(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        payloads, _ = _shard_plan(svc)
+        assert all("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) == 0 for p in payloads)
+
+    def test_step_functions_shards_without_override_keep_configured_prompt(self):
+        # Control: the same fixture with no override attaches images, so the
+        # assertion above is about the override and not about the fixture.
+        payloads, _ = _shard_plan(_table_doc_service(lazy_images=False))
+        assert not any("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) > 0 for p in payloads)
+
+    def test_in_process_shards_use_the_class_prompt(self):
+        from unittest.mock import patch
+
+        from pydantic import BaseModel
+
+        class M(BaseModel):
+            x: str | None = None
+
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        content = svc._build_prompt_content(CLASS_PROMPT_TEXT_ONLY, svc._page_images)
+        captured: dict = {}
+
+        def fake_concurrent(**kwargs):
+            captured.update(kwargs)
+            return M(x="a"), {"metering": {}}
+
+        with patch(
+            "idp_common.extraction.service.concurrent_structured_output_async",
+            side_effect=fake_concurrent,
+        ):
+            svc._invoke_extraction_model(content, "system", _section_6p())
+        payloads = captured.get("shard_payloads")
+        assert payloads, "the sharded in-process branch was never reached"
+        assert all("CLASS-ONLY PROMPT" in _shard_text(p) for p in payloads)
+        assert all(_image_blocks(p) == 0 for p in payloads)
+
+    @staticmethod
+    def _single_pass_pool(svc: ExtractionService, prompt: str) -> list:
+        from unittest.mock import patch
+
+        from pydantic import BaseModel
+
+        class M(BaseModel):
+            x: str | None = None
+
+        svc.config.extraction.agentic.max_concurrent_batches = 1
+        content = svc._build_prompt_content(prompt, svc._page_images)
+        captured: dict = {}
+
+        def fake_single(**kwargs):
+            captured.update(kwargs)
+            return M(x="a"), {"metering": {}}
+
+        with patch(
+            "idp_common.extraction.service.structured_output",
+            side_effect=fake_single,
+        ):
+            svc._invoke_extraction_model(content, "system", _section_6p())
+        assert captured, "the single-agent branch was never reached"
+        return captured["page_images"]
+
+    def test_single_pass_text_only_class_gets_no_view_image_pool(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_TEXT_ONLY
+        )
+        assert self._single_pass_pool(svc, CLASS_PROMPT_TEXT_ONLY) == []
+
+    def test_single_pass_image_class_gets_a_pool_under_a_text_only_config(self):
+        svc = _with_class_prompt(
+            _table_doc_service(lazy_images=False), CLASS_PROMPT_WITH_IMAGE
+        )
+        svc.config.extraction.task_prompt = PROMPT  # configured prompt: no image
+        assert self._single_pass_pool(svc, CLASS_PROMPT_WITH_IMAGE)
+
+
 class TestAnalyzeSchemaMinItems:
     """minItems can arrive as a string after a config round-trip; the schema
     analysis must coerce it instead of raising TypeError on `min_items > 50`."""

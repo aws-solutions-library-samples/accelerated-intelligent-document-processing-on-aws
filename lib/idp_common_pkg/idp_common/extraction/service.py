@@ -6771,16 +6771,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # If the task prompt does not reference {DOCUMENT_IMAGE}, sending
             # page images is wasteful and can cause context-window overflow
             # on large documents.
-            from idp_common.extraction.prompt_assembly import (
-                select_extraction_task_prompt,
-            )
-
-            # No `integrated_ok=` here: this is the agentic branch and the Simple +
-            # integrated downgrade never applies to it (cfg.agentic.enabled
-            # short-circuits _simple_integrated_list_downgrade).
-            prompt_template = (
-                select_extraction_task_prompt(self.config.extraction) or ""
-            )
+            # The class's own task prompt wins, as it does for the request
+            # content itself (_build_extraction_content); see
+            # _agentic_task_prompt.
+            prompt_template = self._agentic_task_prompt()
             prompt_wants_images = "{DOCUMENT_IMAGE}" in prompt_template
             num_pages = len(self._page_images) or len(section_info.sorted_page_ids)
             # Local+live A/B: identical completeness/accuracy (recall 1.0) with
@@ -9116,6 +9110,40 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "Single-agent in-shard assessment failed (keeping extraction): %s", e
             )
 
+    def _agentic_task_prompt(self) -> str:
+        """The extraction task prompt for this section on the agentic paths.
+
+        A class's own ``x-aws-idp-extraction-task-prompt`` replaces the configured
+        prompt, exactly as it does on the Simple path and for the single-pass
+        agentic request content (``_build_extraction_content``). Otherwise the
+        prompt is the one ``select_extraction_task_prompt`` chooses, so the
+        integrated-confidence variants (which differ in ``{DOCUMENT_IMAGE}`` slot
+        presence) are honoured, falling back to ``extraction.task_prompt``.
+
+        Every agentic consumer reads the prompt from here: the sharded plans
+        (in-process and Step Functions), which build each shard's content from
+        it, and the single-pass branch, which decides from it whether page
+        images are wanted and whether ``view_image`` gets a page pool. The
+        sharded plans used to read the configured prompt directly, so a class
+        override was ignored on exactly the large sections that shard (#2301) —
+        including a prompt that omits ``{DOCUMENT_IMAGE}`` to keep a class
+        text-only, whose shards still carried page images.
+
+        No ``integrated_ok=``: the Simple + integrated downgrade never applies on
+        the agentic branch (``cfg.agentic.enabled`` short-circuits
+        ``_simple_integrated_list_downgrade``).
+        """
+        from idp_common.extraction.prompt_assembly import (
+            select_extraction_task_prompt,
+        )
+
+        return (
+            (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+            or select_extraction_task_prompt(self.config.extraction)
+            or self.config.extraction.task_prompt
+            or ""
+        )
+
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo
     ) -> tuple[str, type, list[dict[str, Any]], str | None]:
@@ -9173,24 +9201,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             scope_note=self._SHARD_SCOPE_NOTE,
         )
 
-        # Same prompt-selection as the single-pass agentic path — use
-        # ``select_extraction_task_prompt`` so integrated-confidence variants
-        # (which have different ``{DOCUMENT_IMAGE}`` slot presence) are
-        # honoured here too. Reading ``self.config.extraction.task_prompt``
-        # directly missed those variants, so a stack running with
-        # ``confidence.mode == 'integrated'`` would see the sharded path's
-        # send-images decision disagree with the single-pass path's for the
-        # same document. Falling back to ``self.config.extraction.task_prompt``
-        # matches the historical default when no selector rule fires.
-        from idp_common.extraction.prompt_assembly import (
-            select_extraction_task_prompt,
-        )
-
-        prompt_template = (
-            select_extraction_task_prompt(self.config.extraction)
-            or self.config.extraction.task_prompt
-            or ""
-        )
+        # Same prompt as the single-pass agentic path, class override included;
+        # see _agentic_task_prompt.
+        prompt_template = self._agentic_task_prompt()
         # Same lazy_images decision as the single-pass agentic path. This path is
         # the DEFAULT for multi-page table documents, and it used to skip the
         # check entirely: every shard carried its page images on every agent

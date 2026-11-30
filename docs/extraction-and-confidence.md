@@ -692,6 +692,19 @@ classes:
 > configured, the per-class prompts are resolved first and passed to the Lambda
 > as defaults; any prompts the Lambda returns still take final precedence.
 
+**Extracting one class from text only.** Page images are attached to an extraction
+request only when its task prompt contains `{DOCUMENT_IMAGE}`. A class whose
+`x-aws-idp-extraction-task-prompt` leaves the placeholder out is therefore extracted
+from the OCR text alone, while classes using a prompt that includes it keep their
+images. This holds in Simple mode and in Advanced mode, including every shard of a
+sharded section, and an Advanced agent for such a class is not given the
+`view_image` tool's page pool either. It is a way to keep long, dense sections
+(disclosures, terms and conditions) small while form pages keep the images their
+checkboxes, signatures and handwriting need. The separate confidence pass
+(`extraction.confidence.mode: separate`) attaches page images regardless of the
+extraction prompt and sizes them from `extraction.confidence.image`, so set that
+too when the goal is a smaller request.
+
 ### Model and prompt configuration
 
 ```yaml
