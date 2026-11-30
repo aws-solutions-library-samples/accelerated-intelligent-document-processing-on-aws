@@ -728,7 +728,8 @@ class TestClassTaskPromptOnAgenticPaths:
 class TestClassPromptUnderIntegratedConfidence:
     """Under ``confidence.mode: integrated`` a class prompt replaces the
     confidence-bearing prompt, so one with no confidence instruction asks the
-    agent for none, and the standalone Assessment step scores the class instead.
+    agent for none, and unless the agent reports confidence anyway, the
+    standalone Assessment step scores the class instead.
     That is logged as a warning naming the class, and only then: a class prompt
     that carries the instruction, or a class under ``separate`` mode, is silent.
     Without a class prompt, integrated mode keeps its confidence-bearing prompt.
@@ -811,7 +812,8 @@ class TestClassPromptUnderIntegratedConfidence:
         assert call in src
         # The recorder's write flips _integrated_assessment_enabled() to False
         # for the rest of the section (the downgrade check memoizes), so it must
-        # come after the method's last read of it.
+        # come after the method's last read of it. This pins the direct read in
+        # _save_results only, not reads reached through the methods it calls.
         last_read = src.rfind("self._integrated_assessment_enabled()")
         assert last_read != -1, "the read this ordering is about has moved"
         assert src.index(call) > last_read

@@ -8845,6 +8845,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             f"'{self._class_label}' declares list field(s) {list_fields}, so "
             "confidence for this section is scored in a separate pass instead."
         )
+        # Already the reset value; written beside the reason so every writer of
+        # _integrated_downgrade_reason states its own Processing Flow label.
         self._integrated_downgrade_label = "list fields"
         logger.warning(
             "Downgrading integrated confidence to a separate pass for section "

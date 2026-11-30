@@ -718,10 +718,11 @@ and a class task prompt replaces that prompt in full. With LLM-box geometry
 inline must carry the bounding-box instruction too, or that class gets no model boxes:
 inline confidence means the Assessment step, whose prompt would have carried it, does
 not run. The rest of this paragraph describes Advanced extraction; in Simple mode a
-class prompt likewise replaces the 1S-TopK prompt, with no warning. A class prompt used with
-integrated confidence that leaves those instructions out is not asked for confidence
-inline, so unless the agent reports it anyway, the standalone Assessment step scores
-that class instead, which costs the second inference integrated mode exists to avoid. To keep the single inference, copy
+class prompt likewise replaces the 1S-TopK prompt, with no warning. Under the default
+`two_step` strategy, a class prompt used with integrated confidence that leaves those
+instructions out is not asked for confidence inline, so unless the agent reports it
+anyway, the standalone Assessment step scores that class instead, which costs the
+second inference integrated mode exists to avoid. To keep the single inference, copy
 the `<confidence-assessment>` block of the shipped prompt into the class prompt.
 Advanced extraction logs a warning naming the class when its prompt has none, and a
 section that then produced no inline confidence is reported as
