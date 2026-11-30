@@ -23,6 +23,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_PAGE_CONTENT_REGEX,
     X_AWS_IDP_PAGE_TYPES,
 )
+from idp_common.utils.ocr_markup import without_ocr_markup
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,9 @@ def resolve_page_types(
     for page_id, text in page_id_to_text.items():
         if not text:
             continue
+        # Match what is printed on the page: not the ocr.mark_handwriting
+        # markers or the notes the OCR step appends.
+        text = without_ocr_markup(text)
         for name, pattern in patterns:
             if pattern.search(text):
                 page_id_to_page_type[page_id] = name

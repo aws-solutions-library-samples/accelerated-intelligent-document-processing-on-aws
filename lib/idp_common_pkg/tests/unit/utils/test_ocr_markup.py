@@ -48,3 +48,17 @@ def test_policy_page_regex_ignores_markup():
     classifier.policy_classes = [policy]
     text = "Name: Smlth (HANDWRITING)\n\n" + HANDWRITING_LEGEND
     assert classifier._check_page_content_regex(text, "1", []) == ["p1"]
+
+
+def test_page_type_regex_ignores_markup():
+    from idp_common.extraction.page_type_resolver import resolve_page_types
+
+    schema = {
+        "x-aws-idp-page-types": [
+            {"name": "signed", "x-aws-idp-document-page-content-regex": r"Smlth$"},
+            {"name": "legend", "x-aws-idp-document-page-content-regex": "handwriting"},
+        ]
+    }
+    text = "Name: Smlth (HANDWRITING)\n\n" + HANDWRITING_LEGEND
+    presence = resolve_page_types(schema, {"1": text})
+    assert presence.page_id_to_page_type == {"1": "signed"}

@@ -1981,9 +1981,11 @@ never sends page images to a model.
   page asks it not to.
 - **Page content regexes ignore the markers.** A
   `x-aws-idp-document-page-content-regex` is matched against the page text with
-  the `(HANDWRITING)` markers and the appended note removed, in
-  [page-level classification](classification.md#page-content-regex-page-granularity)
-  and for a [policy class](rule-validation.md#policy-classes) in rule validation.
+  the `(HANDWRITING)` markers and the appended note removed, in all three places
+  that read it: [page-level classification](classification.md#page-content-regex-page-granularity),
+  a [policy class](rule-validation.md#policy-classes) in rule validation, and a
+  page type under `x-aws-idp-page-types` in
+  [missing-page handling](missing-page-handling.md).
   A pattern matches the same whether the setting is on or off, so write it for the
   page as printed, with no allowance for the marker.
 - **The OCR Lines pane shows no marker.** The page viewer's OCR Lines pane reads
