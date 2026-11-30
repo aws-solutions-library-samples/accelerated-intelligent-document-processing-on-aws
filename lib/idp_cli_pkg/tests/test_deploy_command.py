@@ -1818,7 +1818,7 @@ class TestPreBuiltVariantTemplates:
         bucket = f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
         return f"https://s3.{REGION}.amazonaws.com/{bucket}/idp-cli/idp-{variant}.yaml"
 
-    def _run(self, flag, variant, *, transform_succeeds=True):
+    def _run(self, flag, variant, *, transform_succeeds=True, upload_error=None):
         transformed_body = json.dumps({"Resources": {"T": {"Type": "AWS::SNS::Topic"}}})
 
         def _transform(*, source_template, output_path, **kwargs):
@@ -1838,7 +1838,7 @@ class TestPreBuiltVariantTemplates:
         client.publish.transform_template_govcloud.side_effect = _transform
         client.publish.transform_template_headless.side_effect = _transform
         client.publish.upload_variant_template.side_effect = (
-            real_publish.upload_variant_template
+            upload_error or real_publish.upload_variant_template
         )
         try:
             with mock_aws():
@@ -1856,15 +1856,15 @@ class TestPreBuiltVariantTemplates:
                         REGION,
                         flag,
                     )
-                self.bucket_versioning = (
-                    boto3.client("s3", region_name=REGION)
-                    .get_bucket_versioning(
+                if result.exit_code == 0 and upload_error is None:
+                    # The bucket did not exist beforehand; a deploy that got
+                    # this far created it the way publish does.
+                    versioning = boto3.client(
+                        "s3", region_name=REGION
+                    ).get_bucket_versioning(
                         Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
                     )
-                    .get("Status")
-                    if result.exit_code == 0
-                    else None
-                )
+                    assert versioning.get("Status") == "Enabled"
             return result, client, http_get
         finally:
             patcher.stop()
@@ -1885,8 +1885,6 @@ class TestPreBuiltVariantTemplates:
         # TemporaryDirectory that is gone by the time the deploy runs.
         assert client.stack.deploy.call_args.kwargs["template_path"] is None
         assert self._expected_url(variant) in result.output
-        # The bucket did not exist; the deploy created it the way publish does.
-        assert self.bucket_versioning == "Enabled"
         client.publish.upload_variant_template.assert_called_once()
         assert client.publish.upload_variant_template.call_args.args[1] == variant
 
@@ -1925,6 +1923,21 @@ class TestPreBuiltVariantTemplates:
         assert result.exit_code == 1, result.output
         assert expected in result.output
         assert "unsupported resource" in result.output
+        client.stack.deploy.assert_not_called()
+
+    @pytest.mark.parametrize("flag", ["--govcloud", "--headless"])
+    def test_a_refused_artifacts_bucket_exits_1_without_deploying(self, flag):
+        """The SDK refuses a bucket it cannot use (for example one owned by
+        another account); the deploy reports it and stops."""
+        from idp_sdk.exceptions import IDPStackError
+
+        result, client, _http_get = self._run(
+            flag,
+            flag.lstrip("-"),
+            upload_error=IDPStackError("Cannot use or create the artifacts bucket"),
+        )
+        assert result.exit_code == 1, result.output
+        assert "Cannot use or create the artifacts bucket" in result.output
         client.stack.deploy.assert_not_called()
 
 

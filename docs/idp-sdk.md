@@ -1767,7 +1767,8 @@ result = client.publish.transform_template_headless(
     source_template="./idp-main.yaml",
     output_path="./idp-headless.yaml",
 )
-url = client.publish.upload_variant_template("./idp-headless.yaml", "headless")
+if result.success:
+    url = client.publish.upload_variant_template(result.output_path, "headless")
 ```
 
 ### publish.print_deployment_urls()
