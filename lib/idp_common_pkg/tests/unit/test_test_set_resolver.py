@@ -10187,7 +10187,7 @@ class TestDeletingATestSet:
         _table, _sqs, _queue_url, s3 = create_env
         keys = _put_set_files(s3, "stray")
 
-        with pytest.raises(ValueError, match="'stray' not found"):
+        with pytest.raises(test_set_index.ResourceNotFound, match="'stray' not found"):
             self._delete("stray")
 
         assert _set_files(s3, "stray") == sorted(keys)

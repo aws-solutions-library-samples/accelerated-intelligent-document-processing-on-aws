@@ -430,7 +430,9 @@ class TestUseAsBaseline:
             assert item["PK"] == "doc#doc.pdf"
             assert item["SK"] == "none"
 
-    def test_an_untracked_document_gets_no_tracking_record(self, aws_credentials):
+    def test_an_untracked_document_gets_no_tracking_record(
+        self, aws_credentials, caplog
+    ):
         """The status write updates an existing record and never creates one."""
         with mock_aws():
             _create_stack()
@@ -440,6 +442,7 @@ class TestUseAsBaseline:
             _processor().use_as_baseline("doc.pdf")
 
             assert _tracking_item("doc.pdf") == {}
+            assert "doc.pdf has no tracking record" in caplog.text
 
     def test_a_document_stored_beneath_the_key_is_not_copied(self, aws_credentials):
         """``batch/a`` must not promote the outputs of ``batch/a/b.pdf``."""

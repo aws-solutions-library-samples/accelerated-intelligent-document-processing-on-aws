@@ -212,6 +212,13 @@ class EvaluationProcessor:
                 ExpressionAttributeValues={":es": status},
             )
         except Exception as e:
+            code = getattr(e, "response", {}).get("Error", {}).get("Code")
+            if code == "ConditionalCheckFailedException":
+                logger.warning(
+                    f"{document_id} has no tracking record, so EvaluationStatus="
+                    f"{status} was not recorded for it"
+                )
+                return
             logger.warning(
                 f"Failed to set EvaluationStatus={status} for {document_id}: {e}"
             )

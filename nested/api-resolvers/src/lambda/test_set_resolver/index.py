@@ -5728,6 +5728,7 @@ def delete_test_sets(args):
     test_set_ids = args["testSetIds"]
     test_set_bucket = os.environ["TEST_SET_BUCKET"]
     refused = []
+    missing = []
     failed = []
 
     for test_set_id in test_set_ids:
@@ -5751,6 +5752,7 @@ def delete_test_sets(args):
                 "Rejecting deleteTestSets entry %r: no such test set", test_set_id
             )
             refused.append(f"Test set '{test_set_id}' not found")
+            missing.append(test_set_id)
             continue
 
         try:
@@ -5800,6 +5802,9 @@ def delete_test_sets(args):
     logger.info(f"Deleted {deleted} of {len(test_set_ids)} test sets")
     if failed:
         raise ReportedServerError(" ".join(failed + refused))
+    if refused and len(refused) == len(missing):
+        # Every refusal is a set that does not exist: a 404, as for a document.
+        raise ResourceNotFound(" ".join(refused))
     if refused:
         raise ValueError(" ".join(refused))
     return True
