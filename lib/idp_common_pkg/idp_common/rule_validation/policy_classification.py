@@ -24,6 +24,7 @@ from idp_common.config.schema_constants import (
 )
 from idp_common.models import Document
 from idp_common.rule_validation.models import PolicyClass, PolicyClassificationResult
+from idp_common.utils.ocr_markup import without_ocr_markup
 from idp_common.utils.transient_errors import reraise_if_transient
 
 logger = logging.getLogger(__name__)
@@ -139,6 +140,10 @@ class PolicyClassificationService:
         matched = []
         if not page_text:
             return matched
+
+        # Match what is printed on the page: not the ocr.mark_handwriting
+        # markers or the notes the OCR step appends.
+        page_text = without_ocr_markup(page_text)
 
         for policy_class in self.policy_classes:
             if policy_class.policy_type in already_matched:

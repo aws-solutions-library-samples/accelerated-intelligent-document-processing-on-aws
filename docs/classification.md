@@ -2935,7 +2935,7 @@ classes:
 - First matching pattern wins and classifies the page instantly
 - Pages with no matches use standard LLM classification
 - A matched page is recorded with a `continue` boundary, so under `sectionSplitting: llm_determined` it joins the preceding section whenever that section has the same class: consecutive pages of one class form a single section, whether each was matched by the regex or classified by the model
-- The pattern is matched against the page text the OCR step wrote. With `ocr.mark_handwriting: true`, handwritten words in that text are followed by `(HANDWRITING)`, so a pattern that must match them needs to allow the marker; see [Marking handwriting in the page text](configuration.md#marking-handwriting-in-the-page-text). The same applies to the `x-aws-idp-document-page-content-regex` of a [policy class](rule-validation.md#policy-classes) in rule validation
+- The pattern is matched against the page text the OCR step wrote, with the `(HANDWRITING)` markers and notes that `ocr.mark_handwriting` adds removed, so it matches the same whether that setting is on or off. The same applies to the `x-aws-idp-document-page-content-regex` of a [policy class](rule-validation.md#policy-classes) in rule validation
 
 ### Regex Pattern Best Practices
 

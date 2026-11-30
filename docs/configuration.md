@@ -1979,16 +1979,13 @@ never sends page images to a model.
   copy. Evaluation compares extracted values, not page text, so baselines are
   unaffected unless a model copies the marker into a value; the note on the
   page asks it not to.
-- **Page content regexes** read the same page text. A
-  `x-aws-idp-document-page-content-regex` that must match handwritten words sees
-  them followed by `(HANDWRITING)`, so write it to allow the marker (for example
-  `Jane\s+Smlth(\s*\(HANDWRITING\))?`) or match on printed text. This applies
-  in two places: a class in
-  [page-level classification](classification.md#page-content-regex-page-granularity),
-  where a pattern that stops matching falls back to the model, and a
-  [policy class](rule-validation.md#policy-classes) in rule validation, where a
-  policy type whose pattern stops matching goes unmatched and none of its rules
-  are validated, so the document still completes.
+- **Page content regexes ignore the markers.** A
+  `x-aws-idp-document-page-content-regex` is matched against the page text with
+  the `(HANDWRITING)` markers and the appended note removed, in
+  [page-level classification](classification.md#page-content-regex-page-granularity)
+  and for a [policy class](rule-validation.md#policy-classes) in rule validation.
+  A pattern matches the same whether the setting is on or off, so write it for the
+  page as printed, with no allowance for the marker.
 - **The OCR Lines pane shows no marker.** The page viewer's OCR Lines pane reads
   `pageData.json`, which is built from the unmarked blocks. Its per-line
   `textType` is read from the LINE block, which Textract does not generally
