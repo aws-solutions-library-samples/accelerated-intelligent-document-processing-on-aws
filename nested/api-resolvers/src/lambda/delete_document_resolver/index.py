@@ -262,13 +262,15 @@ def handler(event, context):
         # `ReportedServerError`, so the dispatcher passes this message through: it
         # is written for the caller, with ARNs redacted, and an unexpected
         # exception's text is replaced by a generic message.
-        if not_found:
-            failures.extend(f"{key}: no such document" for key in not_found)
-        if failures and len(failures) == len(not_found):
+        # Every problem a missing key: a 404. Any delete that failed as well: the
+        # server error below, which names the missing keys alongside it.
+        missing = [f"{key}: no such document" for key in not_found]
+        if missing and not failures:
             raise ResourceNotFound(
                 f"{len(not_found)} of {len(object_keys)} document(s) not found "
-                f"({deleted_count} deleted) — " + " | ".join(failures)
+                f"({deleted_count} deleted) — " + " | ".join(missing)
             )
+        failures.extend(missing)
         if failures:
             raise ReportedServerError(
                 f"{len(failures)} of {len(object_keys)} document(s) could not be "

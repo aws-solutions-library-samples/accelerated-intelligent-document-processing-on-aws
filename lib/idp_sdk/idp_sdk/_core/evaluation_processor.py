@@ -140,11 +140,11 @@ class EvaluationProcessor:
         # under the same prefix; they are listed from the input bucket and left out.
         prefix = f"{document_id}/"
         input_bucket = self.resources.get("InputBucket")
-        nested = (
-            nested_document_keys(self.s3, input_bucket, document_id)
-            if input_bucket
-            else frozenset()
-        )
+        if not input_bucket:
+            # Without it the copy cannot tell this document's outputs from those
+            # of a document stored beneath its key.
+            raise ValueError("InputBucket not found in stack resources")
+        nested = nested_document_keys(self.s3, input_bucket, document_id)
         paginator = self.s3.get_paginator("list_objects_v2")
         keys = [
             obj["Key"]
