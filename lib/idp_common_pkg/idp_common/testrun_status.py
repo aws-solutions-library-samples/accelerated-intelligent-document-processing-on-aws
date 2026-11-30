@@ -60,7 +60,11 @@ METRICS_ELIGIBLE_STATUSES = frozenset({"COMPLETE", "PARTIAL_COMPLETE"})
 # document to an evaluation baseline writes ``BASELINE_COPYING`` /
 # ``BASELINE_AVAILABLE`` / ``BASELINE_ERROR`` over whatever evaluation left
 # there (``copy_to_baseline_resolver``, and ``idp_sdk``'s evaluation processor
-# for the programmatic route).
+# for the programmatic route). The resolver refuses a Test Studio run's
+# document, recognised by its ``TestSetId`` or ``SubmissionSource`` or by its
+# key's first segment naming a ``testrun#`` record, so for a run's documents the
+# SDK route, which refuses nothing, is the one that remains; a run document
+# carrying none of those markers would still pass the resolver.
 #
 # Terminal and not a failure: the document is as finished as it will ever be.
 # ``NO_BASELINE`` and ``DISABLED`` produce no metrics by construction (no ground
