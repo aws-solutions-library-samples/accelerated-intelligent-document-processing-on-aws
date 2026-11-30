@@ -1460,9 +1460,11 @@ class ExtractionService:
         self._prompt_overhead_cache = None
         self._document = None
         self._agent_table_tool_note = None
-        # Reason a Simple + integrated section was downgraded to a separate
-        # confidence pass (list-bearing class), or None. Set lazily per section by
-        # _simple_integrated_list_downgrade; surfaced in metadata and the flow.
+        # Reason an integrated-confidence section ran a separate confidence pass,
+        # or None: set lazily by _simple_integrated_list_downgrade (Simple, a
+        # list-bearing class) or by _record_class_prompt_confidence_fallback
+        # (Advanced, a class prompt with no confidence instruction); surfaced in
+        # metadata and the flow.
         self._integrated_downgrade_reason = None
         self._integrated_downgrade_checked = False
         self._integrated_downgrade_label = "list fields"
@@ -9224,6 +9226,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         ``_integrated_downgrade_reason`` the Simple list downgrade uses: that is
         what makes ``metadata.confidence_mode_effective`` and the Processing Flow
         report a separate pass rather than "integrated (inline with extraction)".
+
+        ⚠️ Call it only after the section's last ``_integrated_assessment_enabled()``
+        read. ``_simple_integrated_list_downgrade`` memoizes, and returns the reason
+        written here, so from this point on ``_integrated_assessment_enabled()``
+        answers False for the rest of the section.
         """
         if (
             self._class_prompt_confidence_fallback

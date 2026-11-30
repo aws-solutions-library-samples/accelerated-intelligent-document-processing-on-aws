@@ -712,7 +712,13 @@ Advanced mode the in-shard pass reuses the extraction images, sized by
 
 Under `extraction.confidence.mode: integrated`, the instruction that asks the model
 to report confidence is part of `extraction.task_prompt_extraction_with_confidence`,
-and a class task prompt replaces that prompt in full. A class prompt used with
+and a class task prompt replaces that prompt in full. With LLM-box geometry
+(`extraction.geometry.mode: llm` or `llm_grounded`) the replaced prompt also carries
+`extraction.geometry.task_prompt_bbox`, so a class prompt that reports confidence
+inline must carry the bounding-box instruction too, or that class gets no model boxes:
+inline confidence means the Assessment step, whose prompt would have carried it, does
+not run. The rest of this paragraph describes Advanced extraction; in Simple mode a
+class prompt likewise replaces the 1S-TopK prompt, with no warning. A class prompt used with
 integrated confidence that leaves those instructions out is not asked for confidence
 inline, so the standalone Assessment step scores that class instead, which costs the
 second inference integrated mode exists to avoid. To keep the single inference, copy
