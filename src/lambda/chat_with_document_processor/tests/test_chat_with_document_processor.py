@@ -1365,9 +1365,21 @@ class TestProcessorFullTextCache:
         cached = self._cache(s3)
         assert cached is not None and b"PAGE ONE" in cached
 
+    @staticmethod
+    def _summarization_copy(*page_texts: str) -> bytes:
+        """A cache body in the shape ``SummarizationService._get_all_text`` writes."""
+        return "".join(
+            f"<page-number>{n}</page-number>\n{text}\n\n"
+            for n, text in enumerate(page_texts, start=1)
+        ).encode()
+
     @pytest.mark.unit
     def test_a_cache_written_for_the_current_run_is_used(self, s3):
-        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT")
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE", "SUMMARY TWO"),
+        )
 
         _, bedrock, _ = self._turn(
             s3,
@@ -1378,8 +1390,30 @@ class TestProcessorFullTextCache:
             },
         )
 
-        assert "SUMMARY TEXT" in self._sent_text(bedrock)
+        assert "SUMMARY TWO" in self._sent_text(bedrock)
         assert "PAGE ONE" not in self._sent_text(bedrock)
+
+    @pytest.mark.unit
+    def test_a_cache_missing_a_page_is_rebuilt(self, s3):
+        # A page read failed when this copy was written: it holds one of two pages.
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE"),
+        )
+
+        _, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert "PAGE TWO" in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE TWO" in cached
 
     @pytest.mark.unit
     def test_a_cache_from_before_a_later_step_rerun_is_rebuilt(self, s3):

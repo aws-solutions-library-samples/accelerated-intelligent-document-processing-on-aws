@@ -245,7 +245,7 @@ roles:
       - {kind: write, bucket: OutputBucket, key: /*/summary/fulltext.txt,
          uses: "Chat with Document caches the assembled text at
            <document key>/summary/fulltext.txt (vendored/chat_with_document_processor.py,
-           _store_full_text), only for a COMPLETED document whose every page's text
+           _load_full_text and _store_full_text), only for a COMPLETED document whose every page's text
            was read, with a conditional put that cannot overwrite a non-empty copy
            written for the current run"}
   ChatWithDocumentProcessorFunction:

@@ -517,6 +517,12 @@ def _caller_groups(identity: dict) -> list[str]:
     return [str(g) for g in groups]
 
 
+#: Opens each page's text in the cached full text. The summarization step writes
+#: the same marker (``SummarizationService._get_all_text``), so the count of
+#: markers in a cached copy is the number of pages it holds, whichever wrote it.
+_PAGE_MARKER = "<page-number>"
+
+
 def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, bool]:
     """Assemble the document's text from its per-page text objects.
 
@@ -537,7 +543,7 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, b
         try:
             resp = _s3.get_object(Bucket=bucket, Key=text_key)
             parts.append(
-                f"<page-number>{page.get('Id')}</page-number>\n"
+                f"{_PAGE_MARKER}{page.get('Id')}</page-number>\n"
                 + resp["Body"].read().decode("utf-8")
                 + "\n"
             )
@@ -709,23 +715,29 @@ def _load_full_text(
 ) -> str:
     """The text a chat turn answers from: the cache, or the pages assembled now.
 
-    A non-empty cached object written for the current run is used as it is. An
-    absent or empty one, or one written before the current run, is treated as
-    missing, and the text is assembled from the per-page text objects. The result
-    is cached only when the document's status is ``COMPLETED`` (when the turn
-    starts and again just before the write, in the same run), every page's text
-    was read and the text is not empty, so a turn that arrives while a run is in
-    flight cannot leave an empty or partial cache behind.
+    A cached object written for the current run is used as it is when it holds
+    every page. One that is absent, empty, written before the current run, or
+    short of pages is treated as missing, and the text is assembled from the
+    per-page text objects. Both writers start each page with a ``<page-number>``
+    marker, so a copy with fewer markers than the document has pages is one a
+    page read failed for. The result is cached only when the document's status
+    is ``COMPLETED`` (when the turn starts and again just before the write, in
+    the same run), every page's text was read and the text is not empty, so a
+    turn that arrives while a run is in flight cannot leave an empty or partial
+    cache behind.
     """
     fulltext_key = object_key + "/summary/fulltext.txt"
     cached, etag, last_modified = _read_cached_full_text(bucket, fulltext_key)
+    page_count = len(document.get("Pages") or [])
     stale = _predates_current_run(last_modified, document)
-    if cached and cached.strip() and not stale:
+    short = cached is not None and cached.count(_PAGE_MARKER) < page_count
+    if cached and cached.strip() and not stale and not short:
         return cached
     if stale:
         logger.info("Cached document text predates the current run; rebuilding it")
+    elif short and cached and cached.strip():
+        logger.info("Cached document text is missing pages; rebuilding it")
 
-    page_count = len(document.get("Pages") or [])
     _emit(
         session_id=session_id,
         method="assistant_status",
@@ -734,21 +746,20 @@ def _load_full_text(
     )
     content_str, complete = _get_full_text(bucket, object_key, document)
     cacheable = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
-    if (
-        complete
-        and cacheable
-        and content_str.strip()
-        and _run_unchanged(object_key, document)
-    ):
-        _store_full_text(
-            bucket, fulltext_key, content_str, etag if cached is not None else None
-        )
-    else:
+    has_text = bool(content_str.strip())
+    if not (complete and cacheable and has_text):
         logger.info(
-            "Not caching document text: complete=%s cacheable=%s pages=%d",
+            "Not caching document text: complete=%s cacheable=%s has_text=%s pages=%d",
             complete,
             cacheable,
+            has_text,
             page_count,
+        )
+    elif not _run_unchanged(object_key, document):
+        logger.info("Not caching document text: a new run started during the turn")
+    else:
+        _store_full_text(
+            bucket, fulltext_key, content_str, etag if cached is not None else None
         )
     return content_str
 
