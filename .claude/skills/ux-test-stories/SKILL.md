@@ -160,6 +160,7 @@ python3 scripts/ux_test_session.py setup <stack> --group Author --long-lived --r
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived \
     --key Annotator-scoped --profiles <profile> --region <region>
+python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived --region <region>
 python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived \
     --key Reviewer-scoped --profiles <profile> --region <region>
 ```
@@ -168,6 +169,7 @@ python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived \
 py scripts\ux_test_session.py setup <stack> --group Author --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --key Annotator-scoped --profiles <profile> --region <region>
+py scripts\ux_test_session.py setup <stack> --group Reviewer --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Reviewer --long-lived --key Reviewer-scoped --profiles <profile> --region <region>
 ```
 
@@ -744,8 +746,8 @@ not redacted. Its operator, not a story run, does these once:
 | `assigned-review-item` | the same with `--batch-id ux-fixture-hitl-assigned`, then **Assign to…** the Annotator persona from the Default queue's page | `why-is-it-in-review`, `finish-a-review`, `hand-back-a-review`, `open-an-assignment`, `who-is-reviewing`, `take-over-a-held-review` |
 | `out-of-scope-review-item` | a second HITL profile, `ux-fixture-hitl-other`, uploaded the same way, and the same sample with `--batch-id ux-fixture-hitl-other --config-profile ux-fixture-hitl-other`: a queued document outside `Annotator-scoped`'s limit. No verdict can fail on it: a limited Annotator shown it reaches the same verdict, and the leak surfaces only as a **Docs vs screen** note, because the docs say such an item is not listed | the profile-limited Annotator's flows |
 | `test-set-review-queue` | a labelled test set, such as the one created from `ux-fixture-labeled` above, with at least one document nobody is assigned; list the Annotator persona in that set's queue's **Settings** › **Eligible Annotators**, in **Review Management**'s Test Studio queues | `check-test-labels` |
-| `recent-review-items` | the `review-queue-item` sample processed again under `ux-fixture-hitl` and under `ux-fixture-hitl-other`, each with a new `--batch-id` such as `ux-fixture-hitl-week-<date>`, and assigned to nobody. A by-profile skip counts only documents submitted in its date range, which starts at the past seven days, so seed it again each week | `skip-a-week-of-reviews` |
-| `reviewer-bulk-job` | a third HITL profile, `ux-fixture-hitl-jobs`, uploaded the same way, and the sample processed under it twice, `--batch-id ux-fixture-jobs-skip` and `--batch-id ux-fixture-jobs-held`; **Assign to…** the Annotator persona the `ux-fixture-jobs-held` item, from the Default queue's page; then, signed in as the Reviewer persona, run **Skip All Reviews by profile…** from the Default queue's **More actions** for `ux-fixture-hitl-jobs` and the past seven days, with a reason. The run is listed in that persona's **Home › Jobs** with one document skipped and one held by another reviewer, and is kept for 30 days, so seed it again within that. Only a background run, over more than `hitl.bulk_skip_sync_limit` documents, can be cancelled, so the story reaches its stop only while one is going | `follow-a-review-clean-up` |
+| `recent-review-items` | the `review-queue-item` sample processed again under `ux-fixture-hitl` and under `ux-fixture-hitl-other`, each with a new `--batch-id` such as `ux-fixture-hitl-week-<date>`, and assigned to nobody. A by-profile skip counts only documents submitted in its date range, which starts at the past seven days, so seed it again each week; a stale fixture makes the story `not_run (precondition)`, skipped rather than failed | `skip-a-week-of-reviews` |
+| `reviewer-bulk-job` | a third HITL profile, `ux-fixture-hitl-jobs`, uploaded the same way, and the sample processed under it twice, `--batch-id ux-fixture-jobs-skip` and `--batch-id ux-fixture-jobs-held`; **Assign to…** the Annotator persona the `ux-fixture-jobs-held` item, from the Default queue's page; then, signed in as the Reviewer persona, run **Skip All Reviews by profile…** from the Default queue's **More actions** for `ux-fixture-hitl-jobs` and the past seven days, with a reason. The run is listed in that persona's **Home › Jobs** with one document skipped and one held by another reviewer, and is kept for 30 days, so seed it again within that; once it has gone the story is `not_run (precondition)`, skipped rather than failed. A run this small finishes at once, so there is nothing left to cancel, which is why its story only reads the results | `follow-a-review-clean-up` |
 
 The HITL stories stop before they claim, assign, skip or finish anything, so these
 documents stay in review between runs.

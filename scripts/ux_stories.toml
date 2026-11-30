@@ -715,9 +715,9 @@ ui_paths = [
 
 [[stories]]
 id = "follow-a-review-clean-up"
-title = "Check on a review clean-up you started, and stop it"
-intent = "Earlier you set off a clean-up that finishes waiting reviews without anyone checking them, and now you think you chose the wrong documents for it. Find out how far it has got, which documents it left alone and why, and stop it if it is still going."
-kind = "commit_point"
+title = "Check on a review clean-up you started"
+intent = "Earlier you set off a clean-up that finishes waiting reviews without anyone checking them, and now you think you chose the wrong documents for it. Find out how far it got, and which documents it left alone and why."
+kind = "read"
 documented_steps = 3
 as = { reviewer = "allowed", queue-annotator = "not_offered" }
 needs = ["reviewer-bulk-job"]
