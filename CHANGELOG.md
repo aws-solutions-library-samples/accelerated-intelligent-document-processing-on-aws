@@ -3,6 +3,16 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Mark handwriting in the page text.** New setting `ocr.mark_handwriting` (Textract only, off by default) follows each run of handwritten words on a line with `(HANDWRITING)` in the page text that classification, extraction and summarization read, and adds a short note explaining the marker. A field description or prompt can then ask for the printed value over a handwritten one without sending page images to a model. The setting is also in the OCR section of the configuration UI; the stored OCR output and confidence data are unchanged, and page-order detection still reads a hand-written page number. See [Marking handwriting in the page text](docs/configuration.md#marking-handwriting-in-the-page-text). (#2243)
+
+### Fixed
+
+- **A page number printed in a multi-line footer is read on a page with a signature.** With `pageOrder: printed_page_numbers`, the signature-detection note the OCR step adds after a page's text (the `SIGNATURES` feature, on by default) took the place of the page's last lines, so a number printed among several footer lines was not read and the document kept its scan order. The note is now skipped when the number is read. See [Page Order](docs/classification.md#page-order). (#2243)
+
 ## [0.6.16]
 
 ### Added
@@ -46,8 +56,6 @@ SPDX-License-Identifier: MIT-0
 - **`ManageApiGatewayAccountSettings` for several deployments in one Region.** Every deployment logging at `INFO` or `DEBUG` pointed the Region's single API Gateway logging role setting at its own role, so deployments overwrote each other. Leave it at `true` (the default) on one deployment per Region and set it to `false` on the others. See [Monitoring](docs/monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
 
 - **IDP in Action, an illustrated tour of the accelerator.** One page walks through the main features with screenshots, an eight-minute narrated overview and feature walkthroughs. See [IDP in Action](docs/idp-in-action.md).
-
-- **Mark handwriting in the page text.** New setting `ocr.mark_handwriting` (Textract only, off by default) follows each run of handwritten words on a line with `(HANDWRITING)` in the page text that classification, extraction and summarization read, and adds a short note explaining the marker. A field description or prompt can then ask for the printed value over a handwritten one without sending page images to a model. The setting is also in the OCR section of the configuration UI; the stored OCR output and confidence data are unchanged, and page-order detection still reads a hand-written page number. See [Marking handwriting in the page text](docs/configuration.md#marking-handwriting-in-the-page-text). (#2243)
 
 ### Changed
 
