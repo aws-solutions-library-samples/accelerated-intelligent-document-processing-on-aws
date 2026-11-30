@@ -1753,9 +1753,12 @@ idp-cli download-results \
 
 Promote a processed document's output to the evaluation baseline — the
 scriptable equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies every output object for the document into the evaluation baseline bucket
-and sets the document's `EvaluationStatus` to `BASELINE_AVAILABLE`. Runs
-synchronously (returns once the copy is complete).
+Copies the document's own output objects into the evaluation baseline bucket,
+leaving out the outputs of any document stored beneath its key, and sets the
+existing tracking record's `EvaluationStatus` to `BASELINE_AVAILABLE` (it never
+creates a record). Runs synchronously (returns once the copy is complete). Unlike
+the web UI action, it does not refuse a document that is still processing or one
+belonging to a Test Studio run, so check those yourself.
 
 Use this to capture a manually validated result as the "ground truth" that
 future re-runs of the same document are evaluated against.

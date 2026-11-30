@@ -223,7 +223,9 @@ class TestCopyToBaseline:
 
 @pytest.mark.unit
 def test_copyable_statuses_match_the_ui_gate(env):
-    """The resolver refuses exactly the statuses the document page disables."""
+    """The resolver gates on the same status list the document page does (the page
+    also disables the action for a past version, a queued review and a copy in
+    flight, which the resolver does not check)."""
     import re
 
     from tests.unit.lambdas._lambda_loader import REPO_ROOT

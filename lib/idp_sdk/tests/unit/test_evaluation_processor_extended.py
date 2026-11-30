@@ -112,11 +112,26 @@ def _create_stack(outputs: dict | None = None) -> None:
     )
 
 
+INPUT_BUCKET = "idp-input-bucket"
+
+
 def _create_buckets(*names: str) -> "boto3.client":  # pyright: ignore[reportInvalidTypeForm]
+    """The named buckets, plus the input bucket every stack has.
+
+    ``use_as_baseline`` lists the input bucket for documents stored beneath the
+    promoted key, so a stack without one is not a shape these tests describe.
+    """
     s3 = boto3.client("s3", region_name=REGION)
-    for name in names:
+    for name in dict.fromkeys((INPUT_BUCKET,) + names):
         s3.create_bucket(Bucket=name)
     return s3
+
+
+def _track(document_id: str) -> None:
+    """Write the document's tracking record, as processing would have."""
+    boto3.resource("dynamodb", region_name=REGION).Table(TRACKING_TABLE).put_item(
+        Item={"PK": f"doc#{document_id}", "SK": "none", "ObjectStatus": "COMPLETED"}
+    )
 
 
 def _processor():
@@ -405,13 +420,41 @@ class TestUseAsBaseline:
             _create_stack()
             s3 = _create_buckets(OUTPUT_BUCKET, BASELINE_BUCKET)
             self._seed_output(s3, "doc.pdf")
+            _track("doc.pdf")
 
             _processor().use_as_baseline("doc.pdf")
 
             item = _tracking_item("doc.pdf")
             assert item["EvaluationStatus"] == "BASELINE_AVAILABLE"
+            assert item["ObjectStatus"] == "COMPLETED"
             assert item["PK"] == "doc#doc.pdf"
             assert item["SK"] == "none"
+
+    def test_an_untracked_document_gets_no_tracking_record(self, aws_credentials):
+        """The status write updates an existing record and never creates one."""
+        with mock_aws():
+            _create_stack()
+            s3 = _create_buckets(OUTPUT_BUCKET, BASELINE_BUCKET)
+            self._seed_output(s3, "doc.pdf")
+
+            _processor().use_as_baseline("doc.pdf")
+
+            assert _tracking_item("doc.pdf") == {}
+
+    def test_a_document_stored_beneath_the_key_is_not_copied(self, aws_credentials):
+        """``batch/a`` must not promote the outputs of ``batch/a/b.pdf``."""
+        with mock_aws():
+            _create_stack()
+            s3 = _create_buckets(OUTPUT_BUCKET, BASELINE_BUCKET)
+            s3.put_object(Bucket=INPUT_BUCKET, Key="batch/a", Body=b"doc")
+            s3.put_object(Bucket=INPUT_BUCKET, Key="batch/a/b.pdf", Body=b"doc")
+            own = self._seed_output(s3, "batch/a")
+            self._seed_output(s3, "batch/a/b.pdf")
+
+            result = _processor().use_as_baseline("batch/a")
+
+            assert _keys(s3, BASELINE_BUCKET) == own
+            assert result["files_copied"] == len(own)
 
     def test_a_copy_failure_leaves_the_error_status_behind(self, aws_credentials):
         """The recorded state must not say ``AVAILABLE`` for a failed copy.
@@ -424,6 +467,7 @@ class TestUseAsBaseline:
             _create_stack()
             s3 = _create_buckets(OUTPUT_BUCKET)
             self._seed_output(s3, "doc.pdf")
+            _track("doc.pdf")
 
             with pytest.raises(ClientError):
                 _processor().use_as_baseline("doc.pdf")

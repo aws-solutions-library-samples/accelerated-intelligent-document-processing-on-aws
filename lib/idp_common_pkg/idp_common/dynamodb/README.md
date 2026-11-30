@@ -189,7 +189,9 @@ unscoped.** The queue sender passes `("pages/",)`: scoping to the one subprefix
 OCR recovery actually reads makes it impossible for an upload of `foo` to remove
 a nested document at `foo/bar.pdf/*`. The reprocess path uses the broad delete
 and passes `input_bucket`, which lists the documents stored beneath the key
-(`document_versions.nested_document_keys`) and skips their outputs. A caller that
+(`document_versions.nested_document_keys`) and skips their outputs.
+`run_plan.clearing` passes `("rule_validation/",)` to clear a policy rule
+validation result, which a nested document cannot sit under either. A caller that
 passes neither gets a delete of everything under `<key>/` except `runs/`.
 
 The same ownership rule (`document_versions.is_own_output`) bounds the other

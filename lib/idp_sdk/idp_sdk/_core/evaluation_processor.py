@@ -100,11 +100,17 @@ class EvaluationProcessor:
     def use_as_baseline(self, document_id: str) -> Dict:
         """Promote a processed document's output to the evaluation baseline.
 
-        This is the programmatic equivalent of the UI "Use as Evaluation
-        Baseline" button: it copies every object under ``{document_id}/`` from
-        the output bucket into the evaluation baseline bucket, then records the
-        outcome on the document's tracking record via ``EvaluationStatus``
-        (``BASELINE_AVAILABLE`` on success, ``BASELINE_ERROR`` on failure).
+        The programmatic counterpart of the UI "Use as Evaluation Baseline"
+        button: it copies the document's own objects under ``{document_id}/`` from
+        the output bucket into the evaluation baseline bucket (leaving out the
+        outputs of any document stored beneath its key), then records the outcome
+        on the document's existing tracking record via ``EvaluationStatus``
+        (``BASELINE_AVAILABLE`` on success, ``BASELINE_ERROR`` on failure). It
+        never creates a tracking record.
+
+        Unlike the UI operation, it does not refuse a document that is still
+        processing or one belonging to a Test Studio run: it runs with the
+        caller's own AWS credentials and leaves that judgement to them.
 
         Unlike the UI mutation (which returns immediately and copies in a
         background Lambda), this runs synchronously and only returns once the
@@ -125,15 +131,26 @@ class EvaluationProcessor:
         if not baseline_bucket:
             raise ValueError("EvaluationBaselineBucket not found in stack resources")
 
+        from idp_common.document_versions import is_own_output, nested_document_keys
+
         # Collect all objects under the document prefix. The prefix is the
         # document id followed by "/" so we don't accidentally match sibling
-        # documents whose id shares a prefix (e.g. "doc1" vs "doc10").
+        # documents whose id shares a prefix (e.g. "doc1" vs "doc10"). Documents
+        # stored beneath this one (``doc1/a.pdf`` under ``doc1``) keep their outputs
+        # under the same prefix; they are listed from the input bucket and left out.
         prefix = f"{document_id}/"
+        input_bucket = self.resources.get("InputBucket")
+        nested = (
+            nested_document_keys(self.s3, input_bucket, document_id)
+            if input_bucket
+            else frozenset()
+        )
         paginator = self.s3.get_paginator("list_objects_v2")
         keys = [
             obj["Key"]
             for page in paginator.paginate(Bucket=output_bucket, Prefix=prefix)
             for obj in page.get("Contents", [])
+            if is_own_output(obj["Key"], document_id, nested)
         ]
 
         if not keys:
@@ -189,6 +206,8 @@ class EvaluationProcessor:
             table.update_item(
                 Key={"PK": f"doc#{document_id}", "SK": "none"},
                 UpdateExpression="SET #es = :es",
+                # Only an existing document's record: never create one.
+                ConditionExpression="attribute_exists(PK)",
                 ExpressionAttributeNames={"#es": "EvaluationStatus"},
                 ExpressionAttributeValues={":es": status},
             )
