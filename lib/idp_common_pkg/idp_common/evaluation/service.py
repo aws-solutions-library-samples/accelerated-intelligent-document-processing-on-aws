@@ -29,6 +29,7 @@ from idp_common.evaluation.contract import (
 )
 from idp_common.evaluation.empty_values import (
     EMPTY_PREDICTION_CONFIDENCES_KEY,
+    describe_unusable,
     empty_prediction_confidences,
     usable_confidence,
 )
@@ -812,7 +813,7 @@ class EvaluationService:
             logger.warning(
                 f"{len(unusable)} confidence value(s) are not a finite number in "
                 f"[0, 1] and were treated as missing; those fields are still "
-                f"evaluated, without a confidence: {', '.join(unusable)}"
+                f"evaluated, without a confidence: {describe_unusable(unusable)}"
             )
         return rich
 

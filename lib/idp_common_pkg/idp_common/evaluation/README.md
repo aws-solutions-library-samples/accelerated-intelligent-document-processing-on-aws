@@ -160,12 +160,14 @@ else, and it does so inside `compare_with`, after the tolerant model build, so o
 value used to fail the evaluation of its whole section as `schema_configuration_error`
 (#2295). `empty_values.usable_confidence` is that rule, applied before Stickler sees a
 value: the rich-value conversion in `EvaluationService`, the empty-prediction record
-below, and both readers in the aggregation Lambda (which skip such a value in results
+below, and every reader in the aggregation Lambda (which skip such a value in results
 written earlier). The field is still evaluated, without a confidence, and a warning
 names it. The value is never clamped: a model answering on a percentage scale writes
-`100`, and 1.0 in its place would hide that (#1395). The assessment step reports the
-value as an `assessment_confidence_out_of_range` processing issue, and the attribute's
-`confidence` in the report still shows what assessment stored.
+`100`, and 1.0 in its place would hide that (#1395). The assessment step reports a
+numeric out-of-range value as an `assessment_confidence_out_of_range` processing issue;
+a non-numeric one is visible only in the evaluation log. The warning names at most
+`MAX_UNUSABLE_NAMED` fields and counts the rest. The attribute's `confidence` in the
+report still shows what assessment stored.
 
 **Empty predictions are reported separately.** `_remove_none_values` drops every `None`
 before the Stickler models are built, so Stickler's `prediction_confidences` has no entry

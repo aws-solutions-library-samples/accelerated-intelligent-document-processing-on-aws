@@ -1751,7 +1751,16 @@ class _IndexCollapsingConfidenceAccumulator:
         # afterwards so all indices at ``LineItems[N].Rate`` land under a
         # single ``LineItems.Rate`` pattern for AUROC/ECE/Brier computation
         # over the full sample.
-        confidences = comparison_result.get("prediction_confidences") or {}
+        from idp_common.evaluation.empty_values import usable_confidence
+
+        # Every confidence handed to Stickler passes the same rule (#2295).
+        confidences = {
+            path: usable
+            for path, value in (
+                comparison_result.get("prediction_confidences") or {}
+            ).items()
+            if (usable := usable_confidence(value)) is not None
+        }
         extraction = self._calculator.extract_from_dicts(field_comparisons, confidences)
 
         if confidences:

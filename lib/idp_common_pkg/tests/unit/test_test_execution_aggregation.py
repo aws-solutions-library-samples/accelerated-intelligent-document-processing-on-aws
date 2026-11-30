@@ -3444,3 +3444,19 @@ class TestEmptyValueCalibration:
         }
         empty = index._empty_value_confidence_metrics([stored])
         assert (empty["count"], empty["wrong"], empty["with_confidence"]) == (3, 3, 1)
+
+    def test_accumulator_skips_an_unscoreable_stored_confidence(self, mock_env):
+        """The main calibration feed applies the same rule as the empty-value one."""
+        index = import_test_module()
+        acc = index._IndexCollapsingConfidenceAccumulator()
+        acc.accumulate(
+            {
+                "field_comparisons": [
+                    self._row("F0", "v", "v", True),
+                    self._row("F1", "v", "x", False),
+                ],
+                "prediction_confidences": {"F0": 100.0, "F1": 0.4},
+            },
+            None,
+        )
+        assert set(acc.compute()["fields"]) == {"F1"}

@@ -598,7 +598,7 @@ The evaluation framework automatically extracts confidence scores from the `expl
 
 - **Confidence**: Confidence score for extraction results being evaluated
 
-A confidence that is not a number between 0 and 1 (for example `2.0`, `100` or `NaN`) is left out of the confidence calibration metrics, and the field is still evaluated normally. The assessment step reports such a value as an `assessment_confidence_out_of_range` processing issue. See the [evaluation module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/evaluation/README.md#confidence-calibration-metrics) for details.
+A confidence that is not a number between 0 and 1 (for example `2.0`, `100` or `NaN`) is left out of the confidence calibration metrics, and the field is still evaluated normally. The assessment step reports a numeric value outside that range as an `assessment_confidence_out_of_range` processing issue; a value that is not a number at all is visible only in the evaluation log. See the [evaluation module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/evaluation/README.md#confidence-calibration-metrics) for details.
 
 ### Enhanced Evaluation Reports
 

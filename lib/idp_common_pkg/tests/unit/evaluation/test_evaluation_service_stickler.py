@@ -2690,3 +2690,22 @@ def test_usable_confidence_matches_what_stickler_accepts():
             accepted.append(value)
             assert usable_confidence(value) == pytest.approx(float(value)), value
     assert accepted and rejected
+
+
+@pytest.mark.unit
+def test_unusable_confidence_warning_names_a_bounded_number_of_fields(caplog):
+    """A percentage-scale model makes every field unusable; the log line is capped."""
+    from idp_common.evaluation.empty_values import MAX_UNUSABLE_NAMED
+    from idp_common.evaluation.service import EvaluationService
+
+    service = EvaluationService(region="us-west-2", config={"classes": []})
+    count = MAX_UNUSABLE_NAMED + 5
+    values = {f"f{i}": "v" for i in range(count)}
+    confidences = {f"f{i}": {"confidence": 100} for i in range(count)}
+    with caplog.at_level("WARNING", logger="idp_common.evaluation.service"):
+        rich = service._convert_to_rich_values(values, confidences)
+    assert rich == values
+    (record,) = [r for r in caplog.records if "treated as missing" in r.message]
+    assert f"{count} confidence value(s)" in record.message
+    assert record.message.count("=100") == MAX_UNUSABLE_NAMED
+    assert record.message.endswith("(5 more)")

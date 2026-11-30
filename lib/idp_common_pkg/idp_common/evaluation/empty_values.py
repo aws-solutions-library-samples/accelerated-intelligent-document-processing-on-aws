@@ -40,6 +40,19 @@ from idp_common.evaluation.contract import _is_empty_value, _is_match_true
 
 logger = logging.getLogger(__name__)
 
+# How many unusable confidences one warning names. A model answering on a
+# percentage scale makes every field unusable, so an uncapped list would put a
+# whole table's paths into one log line.
+MAX_UNUSABLE_NAMED = 20
+
+
+def describe_unusable(entries: List[str]) -> str:
+    """``entries`` joined for a warning, the first ``MAX_UNUSABLE_NAMED`` named."""
+    named = ", ".join(entries[:MAX_UNUSABLE_NAMED])
+    rest = len(entries) - MAX_UNUSABLE_NAMED
+    return f"{named}, ... ({rest} more)" if rest > 0 else named
+
+
 # Key in a section's ``stickler_comparison_result`` holding ``{field path: confidence}``
 # for empty predictions whose confidence Stickler did not record. Absent on results
 # written before #2052, which the reader reports as "not measured" rather than zero.
@@ -57,7 +70,8 @@ def usable_confidence(value: Any) -> Optional[float]:
     An unusable value is treated as **missing**, never clamped. A model answering on a
     percentage scale writes ``100``, and clamping that to 1.0 produces a plausible
     figure that hides the defect for good (#1395). The assessment step already reports
-    the value as an ``assessment_confidence_out_of_range`` processing issue.
+    a numeric out-of-range value as an ``assessment_confidence_out_of_range``
+    processing issue; a non-numeric one is visible only in the evaluation log.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -106,6 +120,7 @@ def empty_prediction_confidences(
     """
     recorded = prediction_confidences or {}
     found: Dict[str, float] = {}
+    unusable: List[str] = []
     for fc in _empty_prediction_rows(field_comparisons):
         path = fc["actual_key"]
         if path in recorded or path in found:
@@ -114,14 +129,15 @@ def empty_prediction_confidences(
         confidence = usable_confidence(raw)
         if confidence is None:
             if raw is not None:
-                logger.warning(
-                    "Empty prediction %r has a confidence Stickler cannot score "
-                    "(%r); it is left out of the calibration metrics.",
-                    path,
-                    raw,
-                )
+                unusable.append(f"{path}={raw!r}")
             continue
         found[path] = confidence
+    if unusable:
+        logger.warning(
+            f"{len(unusable)} empty prediction(s) have a confidence Stickler cannot "
+            f"score and are left out of the calibration metrics: "
+            f"{describe_unusable(unusable)}"
+        )
     return found
 
 
