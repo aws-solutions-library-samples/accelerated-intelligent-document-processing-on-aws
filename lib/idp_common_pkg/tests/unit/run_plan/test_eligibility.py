@@ -175,6 +175,53 @@ class TestMalwareGate:
         assert answer.code == "MALWARE_GATE"
         assert "still being scanned" in answer.message
 
+    def test_a_document_aborted_before_its_verdict_is_refused(self):
+        """Aborted at the gate: nothing has scanned the file, so it is not run."""
+        answer = _check(
+            _document(status=Status.ABORTED, malware_scan_version_id="v:vid")
+        )
+
+        assert (answer.ok, answer.code) == (False, "MALWARE_GATE")
+        assert "aborted while it waited" in answer.message
+
+    def test_a_document_aborted_at_the_gate_stays_refused_after_a_verdict(self):
+        """A verdict recorded after the abort vouches for the version it scanned,
+        and a run reads whatever the key holds now, so the marker decides."""
+        answer = _check(
+            _document(
+                status=Status.ABORTED,
+                malware_scan_version_id="v:vid",
+                malware_scan_time="2026-10-11T00:00:00Z",
+                malware_aborted_before_verdict=True,
+            )
+        )
+
+        assert (answer.ok, answer.code) == (False, "MALWARE_GATE")
+        assert "Upload the file again" in answer.message
+
+    def test_the_marker_refuses_a_row_held_without_a_version(self):
+        """Fails closed: the gate holds some rows with no version discriminator."""
+        answer = _check(
+            _document(status=Status.ABORTED, malware_aborted_before_verdict=True)
+        )
+
+        assert (answer.ok, answer.code) == (False, "MALWARE_GATE")
+
+    def test_a_document_aborted_after_admission_can_run(self):
+        answer = _check(
+            _document(
+                status=Status.ABORTED,
+                malware_scan_version_id="v:vid",
+                malware_scan_time="2026-10-11T00:00:00Z",
+            )
+        )
+
+        assert answer.ok, answer
+
+    def test_an_aborted_document_that_was_never_held_can_run(self):
+        """Uploaded with scanning off: no gate, nothing to wait for."""
+        assert _check(_document(status=Status.ABORTED)).ok
+
     def test_a_quarantined_document_is_told_it_cannot_be_reprocessed(self):
         answer = _check(_document(status=Status.QUARANTINED))
 

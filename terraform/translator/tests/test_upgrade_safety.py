@@ -7,8 +7,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -952,3 +954,503 @@ def test_the_customer_managed_key_is_kept_like_the_buckets_it_encrypts(standard)
     }
     assert encrypted & kept, "no retained bucket is encrypted with the key"
     assert not any("kms_alias" in a for a in retained)
+
+
+# ------------------------------------------------- C2: inline policies of a role
+# An inline policy is identified by its role and its name. Labelled by position,
+# a policy inserted ahead of others renamed every later address's policy; the
+# replacement of one address was created before the deposed object of another
+# address holding the same name was destroyed, which deleted the policy just
+# written (a 0.6.15 -> 0.6.16 upgrade lost the state machine's pipeline-hooks
+# invoke grant that way).
+def _policy(name: str, action: str) -> dict:
+    return {
+        "PolicyName": name,
+        "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Allow", "Action": action, "Resource": "*"}],
+        },
+    }
+
+
+def _role_template(policies: list[dict]) -> dict:
+    return {
+        "Resources": {
+            "SmRole": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "Policies": policies,
+                },
+            }
+        }
+    }
+
+
+#: SAM names a resource's policies <Role>Policy<n> by position, so inserting one
+#: renumbers every later policy: what was SmRolePolicy1 is now SmRolePolicy2.
+SAM_BEFORE = [
+    _policy("SmRolePolicy0", "a:A"),
+    _policy("SmRolePolicy1", "b:B"),
+    _policy("DeadLetterQueuePolicy", "sqs:SendMessage"),
+    _policy("SmRolePolicy2", "c:C"),
+]
+SAM_AFTER = [
+    _policy("SmRolePolicy0", "new:Front"),
+    _policy("SmRolePolicy1", "a:A"),
+    _policy("SmRolePolicy2", "b:B"),
+    _policy("DeadLetterQueuePolicy", "sqs:SendMessage"),
+    _policy("SmRolePolicy3", "new:Middle"),
+    _policy("SmRolePolicy4", "c:C"),
+]
+
+
+def _tree_policies(tr: Translator) -> dict[str, tuple[str, str]]:
+    """``{address: (role, name expression)}`` of every inline policy."""
+    out = {}
+    for text in tr.emitted.values():
+        for label, body in re.findall(
+            r'^resource "aws_iam_role_policy" "([\w-]+)" \{\n(.*?)^\}',
+            text,
+            re.M | re.S,
+        ):
+            role = re.search(r"^  role\s*=\s*(.+?)\s*$", body, re.M).group(1)
+            name = re.search(r"^  name\s*=\s*(.+?)\s*$", body, re.M).group(1)
+            out[f"aws_iam_role_policy.{label}"] = (role, name)
+    return out
+
+
+def _simulated_plan(
+    before: dict[str, tuple[str, str]],
+    after: dict[str, tuple[str, str]],
+    moves: list[tuple[str, str]],
+) -> tuple[set, set, set]:
+    """What Terraform plans for the inline policies: the (role, name) pairs it
+    destroys (an address that is gone, or the deposed object of a replaced
+    one), the pairs it creates, and the addresses it replaces. A name change
+    forces replacement of an ``aws_iam_role_policy``."""
+    targets = dict(moves)
+
+    def resolve(address: str) -> str:
+        seen = set()
+        while address in targets and address not in seen:
+            seen.add(address)
+            address = targets[address]
+        return address
+
+    destroyed, created, replaced, kept = set(), set(), set(), set()
+    for address, obj in before.items():
+        now = resolve(address)
+        if now not in after:
+            destroyed.add(obj)
+            continue
+        kept.add(now)
+        if after[now] != obj:
+            replaced.add(now)
+            destroyed.add(obj)
+            created.add(after[now])
+    created |= {obj for a, obj in after.items() if a not in kept}
+    return destroyed, created, replaced
+
+
+def test_inline_policies_are_labelled_by_name(schema):
+    out = translated(_role_template(SAM_BEFORE), schema).render()["main.tf"]
+    for label, name in [
+        ("sm_role_policy0", "SmRolePolicy0"),
+        ("sm_role_dead_letter_queue_policy", "DeadLetterQueuePolicy"),
+    ]:
+        block = out[out.index(f'resource "aws_iam_role_policy" "{label}" {{') :]
+        assert block.splitlines()[1] == f'  name = "{name}"'
+    assert not re.search(r'"aws_iam_role_policy" "sm_role_[0-9]+"', out)
+    sleep = out[out.index('resource "time_sleep" "sm_role_iam"') :]
+    sleep = sleep[: sleep.index("\n}")]
+    assert "aws_iam_role_policy.sm_role_policy2" in sleep
+
+
+def test_an_inserted_policy_never_destroys_a_name_the_upgrade_creates(schema):
+    """Front and middle insertions renumber SAM's names; every address keeps its
+    name, so the upgrade updates policies in place and replaces none."""
+    before = _tree_policies(translated(_role_template(SAM_BEFORE), schema))
+    after = _tree_policies(translated(_role_template(SAM_AFTER), schema))
+    destroyed, created, replaced = _simulated_plan(before, after, [])
+    assert replaced == set()
+    assert destroyed & created == set()
+    assert destroyed == set()
+    assert {n for _, n in created} == {'"SmRolePolicy3"', '"SmRolePolicy4"'}
+
+
+def test_the_positional_labels_are_moved_by_name_on_upgrade(schema, tmp_path):
+    """A deployment of a module before format 3 holds ``<role>_<n>`` addresses.
+    Each moves to the address now holding the same name, whatever position the
+    policy has now, so the upgrade replaces and deletes nothing."""
+    previous_module = tmp_path / "prev"
+    blocks = []
+    for i, p in enumerate(SAM_BEFORE):
+        blocks.append(
+            f'resource "aws_iam_role_policy" "sm_role_{i}" {{\n'
+            f'  name   = "{p["PolicyName"]}"\n'
+            "  role   = aws_iam_role.sm_role.name\n"
+            "  policy = jsonencode({})\n"
+            "}\n"
+        )
+    previous_module.mkdir()
+    (previous_module / "main.tf").write_text("\n".join(blocks))
+    old_addresses = [f"aws_iam_role_policy.sm_role_{i}" for i in range(len(SAM_BEFORE))]
+    previous = {
+        "resources": [
+            entry(
+                "",
+                "SmRole",
+                "AWS::IAM::Role",
+                ["aws_iam_role.sm_role", *old_addresses],
+            )
+        ]
+    }
+    tr = translated(_role_template(SAM_AFTER), schema)
+    current = tree_resources(tr)
+    names = moved.module_policy_names(previous_module)
+    # Publishing passes the previous module as its zip; both read the same.
+    zipped = tmp_path / "prev.zip"
+    with zipfile.ZipFile(zipped, "w") as zf:
+        zf.write(previous_module / "main.tf", "main.tf")
+    assert moved.module_policy_names(zipped) == names
+    result = moved.plan_moves(previous, current, {}, names)
+    assert result.errors == []
+    assert set(result.moves) == {
+        ("aws_iam_role_policy.sm_role_0", "aws_iam_role_policy.sm_role_policy0"),
+        ("aws_iam_role_policy.sm_role_1", "aws_iam_role_policy.sm_role_policy1"),
+        (
+            "aws_iam_role_policy.sm_role_2",
+            "aws_iam_role_policy.sm_role_dead_letter_queue_policy",
+        ),
+        ("aws_iam_role_policy.sm_role_3", "aws_iam_role_policy.sm_role_policy2"),
+    }
+    before = {
+        a: ("aws_iam_role.sm_role.name", f'"{p["PolicyName"]}"')
+        for a, p in zip(old_addresses, SAM_BEFORE)
+    }
+    destroyed, created, replaced = _simulated_plan(
+        before, _tree_policies(tr), result.moves
+    )
+    assert replaced == set() and destroyed == set()
+    assert destroyed & created == set()
+    # Without the previous module's names a positional address cannot be paired,
+    # and the translation fails rather than letting the upgrade destroy it.
+    result = moved.plan_moves(previous, current, {})
+    assert len(result.errors) == len(old_addresses)
+    assert "--previous-module" in result.errors[0]
+
+
+def test_a_dropped_policy_is_destroyed_and_nothing_else_moves_onto_it(schema):
+    """The format-3 manifest records each policy's name, so the next release
+    pairs by name with no module to read."""
+    tr = translated(_role_template(SAM_BEFORE), schema)
+    previous = {"resources": tree_resources(tr)}
+    role = next(e for e in previous["resources"] if e["logicalId"] == "SmRole")
+    assert role["inlinePolicies"]["aws_iam_role_policy.sm_role_policy1"] == (
+        '"SmRolePolicy1"'
+    )
+    trimmed = [p for p in SAM_BEFORE if p["PolicyName"] != "SmRolePolicy1"]
+    now = translated(_role_template(trimmed), schema)
+    result = moved.plan_moves(previous, tree_resources(now), {})
+    assert result.moves == [] and result.errors == []
+    destroyed, created, replaced = _simulated_plan(
+        _tree_policies(tr), _tree_policies(now), result.moves
+    )
+    assert destroyed == {("aws_iam_role.sm_role.name", '"SmRolePolicy1"')}
+    assert created == set() and replaced == set()
+
+
+def test_two_policy_names_with_one_label_are_refused(schema):
+    t = _role_template([_policy("bedrock-read", "a:A"), _policy("bedrock_read", "b:B")])
+    with pytest.raises(translate.TranslationError, match="both become"):
+        translated(t, schema)
+
+
+def test_one_label_from_two_roles_is_refused(schema):
+    t = {
+        "Resources": {
+            "Foo": _role_template([_policy("FooBarPolicy", "a:A")])["Resources"][
+                "SmRole"
+            ],
+            "FooBar": _role_template([_policy("FooBarPolicy", "b:B")])["Resources"][
+                "SmRole"
+            ],
+        }
+    }
+    with pytest.raises(translate.TranslationError, match="foo_bar_policy"):
+        tree_resources(translated(t, schema))
+
+
+def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
+    """The previous release's module and manifest rewritten to the positional
+    labels, with every role's list rotated by one so no policy keeps its index;
+    the moves pair each address by name, and ``terraform validate`` accepts the
+    result."""
+    meta = json.loads((standard / "idp-terraform.json").read_text())
+    prev_module = tmp_path / "prev"
+    shutil.copytree(standard, prev_module, ignore=shutil.ignore_patterns("zips"))
+    relabel: dict[str, str] = {}
+    previous = {"resources": [], "moves": []}
+    for e in meta["resources"]:
+        e = json.loads(json.dumps(e))
+        policies = e.pop("inlinePolicies", None)
+        if policies:
+            role_label = e["address"].rsplit(".", 1)[1]
+            prefix = e["address"].rsplit("aws_iam_role.", 1)[0]
+            ordered = sorted(policies)
+            ordered = ordered[1:] + ordered[:1]
+            for i, address in enumerate(ordered):
+                relabel[address] = f"{prefix}aws_iam_role_policy.{role_label}_{i}"
+            e["addresses"] = sorted(relabel.get(a, a) for a in e["addresses"])
+        previous["resources"].append(e)
+    assert relabel, "the standard template has roles with inline policies"
+    for f in prev_module.rglob("*.tf"):
+        rel = f.relative_to(prev_module).as_posix().split("/")[:-1]
+        prefix = "".join(f"module.{n}." for n in rel[1::2])
+        text = f.read_text()
+        for old, new in relabel.items():
+            if old.startswith(prefix + "aws_iam_role_policy."):
+                text = text.replace(
+                    f'resource "aws_iam_role_policy" "{old.rsplit(".", 1)[1]}" {{',
+                    f'resource "aws_iam_role_policy" "{new.rsplit(".", 1)[1]}" {{',
+                )
+        f.write_text(text)
+    prev_path = tmp_path / "previous.json"
+    prev_path.write_text(json.dumps(previous))
+    # As publishing passes it: the module's zip, nested modules included.
+    prev_zip = tmp_path / "prev.zip"
+    with zipfile.ZipFile(prev_zip, "w") as zf:
+        for f in sorted(prev_module.rglob("*.tf")):
+            zf.write(f, f.relative_to(prev_module).as_posix())
+    assert moved.module_policy_names(prev_zip) == moved.module_policy_names(prev_module)
+    out = tmp_path / "m"
+    args = [
+        str(REPO / "template.yaml"),
+        "--offline",
+        "--out",
+        str(out),
+        "--label-template",
+        str(REPO / "template.yaml"),
+        "--version",
+        "0.0.1",
+        "--previous-manifest",
+        str(prev_path),
+        "--previous-module",
+        str(prev_zip),
+    ]
+    assert main(args) == 0
+    # Each move is in the module holding both ends (moved.place_moves).
+    moves = {}
+    for f in out.rglob("moved.tf"):
+        prefix = "".join(
+            f"module.{n}." for n in _module_path(f.relative_to(out).as_posix()) or ()
+        )
+        for src, dst in _MOVED.findall(f.read_text()):
+            moves[prefix + src] = prefix + dst
+    assert moves == {new: old for old, new in relabel.items()}
+    report = _validate(out)
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert report["valid"] and not errors, errors[:5]
+
+
+# --------------------------- C3: moves Terraform applies, in every module
+FIXTURE_0616 = Path(__file__).parent / "fixtures" / "0.6.16-inline-policies.json"
+_MODULE_CALL = re.compile(r'^module "(\w+)" \{\n(.*?)^\}', re.M | re.S)
+_MOVED = re.compile(r"from = (\S+)\n\s*to\s*= (\S+)")
+
+
+def _module_path(rel: str) -> tuple[str, ...] | None:
+    parts = rel.split("/")[:-1]
+    if len(parts) % 2 or any(p != "modules" for p in parts[::2]):
+        return None
+    return tuple(parts[1::2])
+
+
+def _counted_calls(root: Path) -> set[tuple[str, ...]]:
+    """The module paths a generated tree calls with ``count``."""
+    out = set()
+    for f in root.rglob("*.tf"):
+        path = _module_path(f.relative_to(root).as_posix())
+        if path is None:
+            continue
+        for name, body in _MODULE_CALL.findall(f.read_text()):
+            if re.search(r"^  count\s*=", body, re.M):
+                out.add((*path, name))
+    return out
+
+
+def _applied_target(
+    address: str,
+    root: Path,
+    old_counted: set[tuple[str, ...]],
+    new_counted: set[tuple[str, ...]],
+) -> str:
+    """Where Terraform puts the state object at ``address`` (manifest form, no
+    instance keys) after reading every ``moved.tf`` in ``root``.
+
+    A block in a module's own ``moved.tf`` applies to every instance of that
+    module; a block in the root applies only to the address it spells, instance
+    keys included, which is the distinction a plan check cannot make for you."""
+    path, local = moved._container(address)
+    own = root.joinpath(*[p for n in path for p in ("modules", n)]) / "moved.tf"
+    if own.is_file():
+        blocks = dict(_MOVED.findall(own.read_text()))
+        seen = set()
+        while local in blocks and local not in seen:
+            seen.add(local)
+            local = blocks[local]
+        if seen:
+            return "".join(f"module.{p}." for p in path) + local
+    root_moved = root / "moved.tf"
+    if root_moved.is_file():
+        blocks = dict(_MOVED.findall(root_moved.read_text()))
+        state = moved._keyed(address, old_counted)
+        if state in blocks:
+            return re.sub(r"\[0\]", "", blocks[state])
+    return address
+
+
+def test_no_upgrade_from_0616_destroys_a_policy_name_it_declares(tmp_path):
+    """The published 0.6.16 module's inline policies (every module, including
+    the ``count``-called knowledge-base and feature-platform stacks), upgraded
+    to the current template. Every previous policy whose role still declares
+    its name must reach, through the ``moved`` blocks as Terraform applies
+    them, the address declaring that name; otherwise the upgrade destroys the
+    name the new module creates. A live upgrade lost 11 policies in the two
+    ``count``-called modules this way, because their moves were written in the
+    root without an instance key and Terraform ignored them."""
+    fx = json.loads(FIXTURE_0616.read_text())
+    prev_module = tmp_path / "prev"
+    texts: dict[tuple[str, ...], list[str]] = {}
+    for address, p in fx["inlinePolicies"].items():
+        path, local = moved._container(address)
+        texts.setdefault(path, []).append(
+            f'resource "aws_iam_role_policy" "{local.split(".", 1)[1]}" {{\n'
+            f"  name = {p['name']}\n  role = {p['role']}\n}}\n"
+        )
+    for path, blocks in texts.items():
+        where = prev_module.joinpath(*[x for n in path for x in ("modules", n)])
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "main.tf").write_text("\n".join(blocks))
+    prev_manifest = tmp_path / "previous.json"
+    prev_manifest.write_text(json.dumps({"resources": fx["resources"]}))
+    out = tmp_path / "m"
+    args = [
+        str(REPO / "template.yaml"),
+        "--offline",
+        "--out",
+        str(out),
+        "--label-template",
+        str(REPO / "template.yaml"),
+        "--version",
+        "0.0.1",
+        "--previous-manifest",
+        str(prev_manifest),
+        "--previous-module",
+        str(prev_module),
+    ]
+    assert main(args) == 0
+    old_counted = {tuple(p) for p in fx["countedModules"]}
+    new_counted = _counted_calls(out)
+    assert old_counted and old_counted <= new_counted
+    current = moved.module_policy_names(out)
+    roles: dict[str, str] = {}
+    for f in out.rglob("*.tf"):
+        path = _module_path(f.relative_to(out).as_posix())
+        if path is None:
+            continue
+        prefix = "".join(f"module.{n}." for n in path)
+        for label, body in re.findall(
+            r'^resource "aws_iam_role_policy" "([\w-]+)" \{\n(.*?)^\}',
+            f.read_text(),
+            re.M | re.S,
+        ):
+            role = re.search(r"^  role\s*=\s*(.+?)\s*$", body, re.M)
+            if role:
+                roles[f"{prefix}aws_iam_role_policy.{label}"] = role.group(1)
+
+    def key(address: str, name: str, role: str) -> tuple:
+        return (moved._container(address)[0], role.replace("[0]", ""), name)
+
+    declared = {key(a, n, roles.get(a, "")) for a, n in current.items()}
+    lost, kept = [], 0
+    for address, p in fx["inlinePolicies"].items():
+        target = _applied_target(address, out, old_counted, new_counted)
+        if current.get(target) == p["name"]:
+            kept += 1
+        elif key(address, p["name"], p["role"]) in declared:
+            lost.append(f"{moved._keyed(address, old_counted)} {p['name']} -> {target}")
+    assert not lost, lost
+    assert kept, "nothing was paired, so the check above compared nothing"
+    # No root block names a resource inside a count-called module without its
+    # instance key: Terraform would ignore it without an error.
+    root_moved = out / "moved.tf"
+    if root_moved.is_file():
+        for src, dst in _MOVED.findall(root_moved.read_text()):
+            for end in (src, dst):
+                assert moved._keyed(re.sub(r"\[0\]", "", end), new_counted) == end
+
+
+def test_moves_are_applied_inside_a_count_called_module(tmp_path):
+    """``place_moves`` output, planned by Terraform: a move inside a module
+    called with ``count`` and a move from that module to the root both apply,
+    so the plan after them is empty."""
+    cached = _cached_terraform()
+    if cached is None:
+        pytest.skip(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    (tmp_path / "child").mkdir()
+    (tmp_path / "main.tf").write_text(
+        'module "child" {\n  source = "./child"\n  count  = 1\n}\n'
+    )
+    (tmp_path / "child" / "main.tf").write_text(
+        'resource "terraform_data" "p_0" {\n  input = "a"\n}\n'
+        'resource "terraform_data" "q" {\n  input = "b"\n}\n'
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    assert tf("apply", "-auto-approve").returncode == 0
+    (tmp_path / "child" / "main.tf").write_text(
+        'resource "terraform_data" "p_alpha" {\n  input = "a"\n}\n'
+    )
+    (tmp_path / "root.tf").write_text(
+        'resource "terraform_data" "q" {\n  input = "b"\n}\n'
+    )
+    placed = moved.place_moves(
+        [
+            (
+                "module.child.terraform_data.p_0",
+                "module.child.terraform_data.p_alpha",
+            ),
+            ("module.child.terraform_data.q", "terraform_data.q"),
+        ],
+        {("child",)},
+    )
+    assert set(placed) == {(), ("child",)}
+    (tmp_path / "moved.tf").write_text(moved.moved_tf(placed[()]))
+    (tmp_path / "child" / "moved.tf").write_text(moved.moved_tf(placed[("child",)]))
+    plan = tf("plan")
+    assert plan.returncode == 0, plan.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in plan.stdout, plan.stdout
+    assert (
+        "module.child[0].terraform_data.p_0 has moved to "
+        "module.child[0].terraform_data.p_alpha" in plan.stdout
+    )
+    assert "module.child[0].terraform_data.q has moved to terraform_data.q" in (
+        plan.stdout
+    )
