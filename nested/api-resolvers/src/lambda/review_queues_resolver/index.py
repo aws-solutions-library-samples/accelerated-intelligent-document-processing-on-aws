@@ -29,12 +29,6 @@ from idp_common.config.configuration_manager import (
 )
 from idp_common.config.routing_models import RoutingConfig
 from idp_common.config.routing_validation import refuse_single_outcome_shape
-from idp_common.config_scope import (
-    caller_email_from_claims,
-    caller_sub_from_claims,
-    resolve_allowed_config_versions,
-)
-from idp_common.notifications import recipient_key_from_claims
 from idp_common.review_queues import (
     ReviewAccessDenied,
     ReviewConflict,
@@ -66,6 +60,7 @@ from idp_common.review_queues.api_models import (
     clamp_limit,
     summarize_validation_error,
 )
+from idp_common.review_queues.caller_scope import review_identity_from_claims
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -160,37 +155,19 @@ def _caller_context(event: dict) -> CallerContext:
     """The caller, from verified claims only, with their config-version scope.
 
     The scope (``allowed_config_versions``) fails closed: a lookup that can't be
-    evaluated refuses the request.
+    evaluated refuses the request. The lookup receives the email claim as issued
+    (``review_identity_from_claims``); ``email`` on the context is lowercased.
     """
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = frozenset(_groups(event))
-    try:
-        reviewer_key = recipient_key_from_claims(claims)
-    except Exception:
-        logger.warning("Rejecting review-queue request code=ROLE: no caller identity")
-        raise PermissionError("ROLE: no caller identity") from None
-    email = caller_email_from_claims(claims).lower()
-    is_admin = "Admin" in groups
-    allowed_config_versions = None
-    if not is_admin:
-        try:
-            allowed_config_versions = resolve_allowed_config_versions(
-                email,
-                users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
-                dynamodb=_DYNAMODB,
-                caller_sub=caller_sub_from_claims(claims),
-                cache=_SCOPE_CACHE,
-            )
-        except Exception:
-            logger.warning(
-                "Rejecting review-queue request code=OUT_OF_SCOPE: scope lookup failed"
-            )
-            raise PermissionError("OUT_OF_SCOPE: scope lookup failed") from None
+    identity = review_identity_from_claims(
+        claims, surface="review-queue", dynamodb=_DYNAMODB, cache=_SCOPE_CACHE
+    )
+    allowed_config_versions = identity.allowed_versions
     return CallerContext(
-        reviewer_key=reviewer_key,
-        email=email,
-        groups=groups,
-        is_admin=is_admin,
+        reviewer_key=identity.reviewer_key,
+        email=identity.email,
+        groups=identity.groups,
+        is_admin=identity.is_admin,
         allowed_versions=allowed_config_versions,
     )
 

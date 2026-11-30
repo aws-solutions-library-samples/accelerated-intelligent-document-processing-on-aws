@@ -35,8 +35,6 @@ from .exceptions import ReviewConflict, ReviewValidationError
 logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_ID = "default"
-#: The key of a ``list_page`` cursor: the last queue id of the page before.
-_CURSOR_AFTER = "after"
 DEFAULT_TIME_LIMIT_MINUTES = 60
 #: An assignment holds the item until it is completed or an Admin unassigns it;
 #: the claim machinery's lease is set this far out so nothing expires.
@@ -423,31 +421,21 @@ class QueueDefStore:
         return QueuesView(self.list()).queue(queue_id)
 
     def list_page(
-        self, limit: int, cursor: Optional[str], *, fresh: bool = False
+        self, limit: int, after: Optional[str], *, fresh: bool = False
     ) -> tuple[list[QueueDefinition], Optional[str]]:
-        """One page of the definitions, ordered by id, and the next page's cursor.
+        """One page of the definitions, ordered by id, and the last id when more follow.
 
         Pages are cut from the full list (``list``), which is small and cached;
-        ``fresh`` reads past the cache, as ``list`` does. The cursor names the
-        last id of the page before, so a queue created or deleted between two
-        pages moves nothing that was already returned.
-
-        Raises ``ReviewValidationError`` (``BAD_CURSOR``) for a cursor this did
-        not issue.
+        ``fresh`` reads past the cache, as ``list`` does. ``after`` is the last id
+        of the page before (the service seals it into the caller's token), so a
+        queue created or deleted between two pages moves nothing that was already
+        returned.
         """
-        after = ""
-        if cursor:
-            after = keys.decode_cursor(cursor, multi=False).get(_CURSOR_AFTER, "")
-            if not after:
-                raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
         ordered = sorted(self.list(fresh=fresh), key=lambda d: d.id)
-        remaining = [d for d in ordered if d.id > after]
+        remaining = [d for d in ordered if d.id > (after or "")]
         page = remaining[: max(1, limit)]
         more = len(remaining) > len(page)
-        token = (
-            keys.encode_single_cursor({_CURSOR_AFTER: page[-1].id}) if more else None
-        )
-        return page, token
+        return page, (page[-1].id if more else None)
 
     def seed_defaults(self) -> list[QueueDefinition]:
         """Write the Default queue if absent; return the definitions as stored.
