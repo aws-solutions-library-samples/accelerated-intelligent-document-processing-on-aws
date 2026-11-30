@@ -443,6 +443,7 @@ class TestThePageToken:
         [
             "not json",
             " " * 9000 + "{}",
+            "[" * 8000,
             '["PK"]',
             '{"PK": "doc#d1.pdf", "SK": "none"}',
             '{"PK": "doc#d1.pdf", "SK": "none", "ItemType": "document", '

@@ -69,6 +69,7 @@ def test_the_token_a_page_returns_is_accepted_for_the_next():
         encode_page_token({"userId": USER}),
         "!!!",
         "A" * (index._MAX_PAGE_TOKEN_LENGTH + 1),
+        base64.urlsafe_b64encode(b"[" * 6000).decode("ascii"),
     ],
 )
 def test_a_token_it_did_not_issue_for_this_caller_is_refused(token):

@@ -66,7 +66,7 @@ def _b64decode(token: Any) -> Dict[str, Any]:
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-    except (binascii.Error, ValueError, UnicodeError):
+    except (binascii.Error, ValueError, UnicodeError, RecursionError):
         raise ValueError(PAGE_CURSOR_REFUSAL) from None
     if not isinstance(payload, dict) or payload.get("v") != _TOKEN_VERSION:
         raise ValueError(PAGE_CURSOR_REFUSAL)

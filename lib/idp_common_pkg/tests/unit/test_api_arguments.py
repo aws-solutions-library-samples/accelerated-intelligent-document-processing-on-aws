@@ -3,6 +3,7 @@
 
 """idp_common.api_arguments: page tokens and enumerated arguments."""
 
+import base64
 from decimal import Decimal
 
 import pytest
@@ -67,6 +68,14 @@ class TestPageTokens:
                 attributes=("PK", "SK"),
                 pinned={"PK": "agent#u@example.com"},
             )
+
+    def test_a_deeply_nested_token_is_refused_not_a_recursion_error(self):
+        """Under the length cap, nesting alone exhausts the JSON parser's stack."""
+        token = base64.urlsafe_b64encode(b"[" * 6000).decode("ascii")
+        assert len(token) <= aa.MAX_PAGE_TOKEN_LENGTH
+
+        with pytest.raises(ValueError, match="nextToken is not valid"):
+            aa.decode_page_token(token, attributes=("PK",))
 
     def test_the_refusal_is_a_plain_valueerror(self):
         """The dispatcher maps a resolver's error to 400 by the class NAME."""

@@ -59,7 +59,7 @@ def _decode_page_token(token, user_id):
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-    except (binascii.Error, ValueError, UnicodeError, TypeError):
+    except (binascii.Error, ValueError, UnicodeError, TypeError, RecursionError):
         raise ValueError(_PAGE_CURSOR_REFUSAL) from None
     key = payload.get("k") if isinstance(payload, dict) and payload.get("v") == 1 else None
     if (

@@ -361,6 +361,8 @@ class TestThePageToken:
             '{"si": true, "io": 0}',
             '{"si": 0, "io": 0, "x": 1}',
             "[0, 0]",
+            "[" * 200,
+            "[" * 5000,
         ],
     )
     def test_a_token_it_did_not_issue_is_a_client_error(self, instrumented, token):

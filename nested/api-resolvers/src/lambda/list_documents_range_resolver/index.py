@@ -354,9 +354,13 @@ def _deserialize_next_token(token: str):
     """
     if not token:
         return 0, 0
+    # This operation's tokens are a few dozen characters; a deeply nested one
+    # exhausts the parser's recursion limit, which is not a ValueError.
+    if not isinstance(token, str) or len(token) > 256:
+        raise ValueError("nextToken is not valid for this listing")
     try:
         data = json.loads(token)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict) or set(data) - {"si", "io"}:
         raise ValueError("nextToken is not valid for this listing")

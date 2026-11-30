@@ -489,7 +489,7 @@ def _start_key_from_token(token, item_type):
         raise ValueError("nextToken is not valid for this listing")
     try:
         key = json.loads(token)
-    except ValueError:
+    except (ValueError, RecursionError):
         key = None
     if (
         not isinstance(key, dict)
