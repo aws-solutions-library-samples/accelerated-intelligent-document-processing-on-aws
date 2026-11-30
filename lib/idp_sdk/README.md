@@ -203,7 +203,7 @@ objects:
 
 | Bucket | Created by | Purpose |
 |---|---|---|
-| `<basename>-<region>` (default `idp-accelerator-artifacts-<account>-<region>`) | `idp-cli publish` | Build artifacts, templates, Lambda zips |
+| `<basename>-<region>` (default `idp-accelerator-artifacts-<account>-<region>`) | `idp-cli publish`, and `idp-cli deploy --headless` / `--govcloud` without `--from-code` (`client.publish.upload_variant_template`) | Build artifacts, templates, Lambda zips; the transformed variant template a pre-built deploy uploads |
 | `idp-cli-config-<account>-<region>-<suffix>` | `idp-cli deploy` | Staging a `--custom-config` upload (30-day lifecycle) |
 
 The policy is merged additively — your own statements survive, and a stale
@@ -211,7 +211,9 @@ The policy is merged additively — your own statements survive, and a stale
 idempotent. It is applied to **pre-existing** buckets too (unlike Block Public
 Access, which is never modified on a bucket the CLI didn't create, so a manual
 remediation can't be reverted); there it's best-effort, warning and continuing
-if the account restricts `s3:PutBucketPolicy`. ARNs use the region's real
+if the account restricts `s3:PutBucketPolicy`. The artifacts bucket gets no
+explicit Block Public Access call when it is created; it relies on S3's default,
+which turns Block Public Access on for every new bucket. ARNs use the region's real
 partition, so GovCloud gets `arn:aws-us-gov:`.
 
 To supply your own pre-hardened bucket (KMS CMK, access logging, tags), pass

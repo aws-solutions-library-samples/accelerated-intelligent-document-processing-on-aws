@@ -179,6 +179,7 @@ Headless deployment is available through [`idp-cli`](./idp-cli.md) and the [`idp
 ### Prerequisites
 
 - AWS CLI with credentials for the target account/region
+- For a pre-built deploy on an account where `idp-cli publish` has never run: permission to create the artifacts bucket and set its versioning and bucket policy (`s3:CreateBucket`, `s3:PutBucketVersioning`, `s3:PutBucketPolicy`)
 - Python 3.12+ with the IDP CLI installed (`make setup-venv && source .venv/bin/activate`)
 - For `--from-code` builds only: AWS SAM CLI, Docker, Node.js >= 26, npm >= 10
 

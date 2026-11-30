@@ -1349,7 +1349,8 @@ def deploy(
 
         # Handle headless mode for pre-built templates (no --from-code)
         elif headless and not template_url:
-            # Download default template, transform to headless, upload to temp bucket
+            # Download default template, transform to headless, upload to the
+            # per-account artifacts bucket
             console.print("[bold cyan]Generating headless template...[/bold cyan]")
             if region in TEMPLATE_URLS:
                 source_url = TEMPLATE_URLS[region]
