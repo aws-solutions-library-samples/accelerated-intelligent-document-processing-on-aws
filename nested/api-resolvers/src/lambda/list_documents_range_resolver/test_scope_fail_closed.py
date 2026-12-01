@@ -298,7 +298,7 @@ class TestReviewerOwnerMatching:
         }
 
         included = index._should_include_document(
-            doc, self._reviewer(""), True, None
+            doc, self._reviewer(""), True, None, test_runs=None
         )
 
         assert included is False
@@ -312,7 +312,10 @@ class TestReviewerOwnerMatching:
         }
 
         assert (
-            index._should_include_document(doc, self._reviewer(""), True, None) is True
+            index._should_include_document(
+                doc, self._reviewer(""), True, None, test_runs=None
+            )
+            is True
         )
 
     def test_a_review_owned_by_my_email_is_mine(self):
@@ -325,7 +328,7 @@ class TestReviewerOwnerMatching:
 
         assert (
             index._should_include_document(
-                doc, self._reviewer("r@example.com"), True, None
+                doc, self._reviewer("r@example.com"), True, None, test_runs=None
             )
             is True
         )

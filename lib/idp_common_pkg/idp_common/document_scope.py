@@ -305,16 +305,26 @@ def assert_not_hidden_test_run_document(
     """
     if testrun_documents.may_read_test_run_documents(caller_groups(claims)):
         return
-    table = tracking_table if hasattr(tracking_table, "get_item") else tracking_table()
+
+    def table():
+        # Built on first use, so a row in hand whose markers decide reads nothing.
+        if hasattr(tracking_table, "get_item"):
+            return tracking_table
+        return tracking_table()
+
     if item is ABSENT:
         names = {
             f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
         }
-        item = table.get_item(
-            Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
-            ProjectionExpression="PK, " + ", ".join(names),
-            ExpressionAttributeNames=names,
-        ).get("Item")
+        item = (
+            table()
+            .get_item(
+                Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
+                ProjectionExpression="PK, " + ", ".join(names),
+                ExpressionAttributeNames=names,
+            )
+            .get("Item")
+        )
     if testrun_documents.is_test_run_document(
         object_key, item, testrun_documents.RunRecordLookup(table)
     ):

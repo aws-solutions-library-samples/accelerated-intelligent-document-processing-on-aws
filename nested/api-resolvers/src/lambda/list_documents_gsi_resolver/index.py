@@ -498,15 +498,19 @@ def list_documents(event):
     documents = []
     test_runs = _test_run_filter(caller, table)
     for item in items:
-        if not _item_in_config_scope(item, allowed_versions) or _hidden_test_run_row(
-            item, test_runs
-        ):
+        if not _item_in_config_scope(item, allowed_versions):
             logger.info(
-                f"Row filter rejected PK={item.get('PK')}: ConfigVersion="
-                f"{item.get('ConfigVersion') or item.get('ConfigurationVersion')!r}, "
-                f"scope {allowed_versions}"
+                f"Scope filter rejected PK={item.get('PK')}: ConfigVersion="
+                f"{item.get('ConfigVersion') or item.get('ConfigurationVersion')!r} "
+                f"not in {allowed_versions}"
             )
-            continue  # Outside the caller's scope, or a test-run document
+            continue  # Skip documents outside user's scope
+        if _hidden_test_run_row(item, test_runs):
+            logger.info(
+                f"Test Studio filter rejected PK={item.get('PK')}: a test run's "
+                "document, and the caller has no Test Studio role"
+            )
+            continue
         doc = _gsi_item_to_document(item)
         documents.append(doc)
 
@@ -752,7 +756,10 @@ def get_document_count(event, context=None):
         response = table.query(**query_kwargs)
         pages += 1
         if tally:
-            # Same row decisions as listDocuments, so the count equals the rows.
+            # The same configuration-scope decision as listDocuments. The Test
+            # Studio key rule is not applied here (see above), so for a Viewer
+            # or Reviewer a run's row the backfill has not moved is counted
+            # although the list leaves it out.
             total_count += sum(
                 1
                 for item in response.get("Items") or []

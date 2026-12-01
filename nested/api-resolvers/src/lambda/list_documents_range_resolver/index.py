@@ -497,7 +497,7 @@ def _caller_scope_or_deny(caller):
 
 
 def _should_include_document(
-    doc, caller, reviewer_only, allowed_versions, test_runs=None
+    doc, caller, reviewer_only, allowed_versions, *, test_runs
 ):
     """Apply RBAC filtering to a single document.
 
@@ -747,7 +747,7 @@ def handler(event, context):
             doc = documents_map[obj_key]
             # RBAC filter
             if not _should_include_document(
-                doc, caller, reviewer_only, allowed_versions, test_runs
+                doc, caller, reviewer_only, allowed_versions, test_runs=test_runs
             ):
                 continue
             # Add list entry PK/SK for potential deletion/reprocessing
