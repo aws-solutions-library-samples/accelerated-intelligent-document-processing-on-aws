@@ -744,6 +744,12 @@ def handle_start_multi_doc_discovery(event, context):
 
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
 
+    # The zip's key is rebuilt from zipFileName below, so the name gets the same
+    # plain-file-name rule the upload applied. Checked before the replace-mode
+    # clear, so a refused name changes nothing.
+    if zip_file_name:
+        s3_targets.assert_object_name(zip_file_name, what="zipFileName")
+
     # Replace mode: clear the version's classes before the Step Functions
     # pipeline runs, so the Save step (which merges each discovered class via
     # ClassesDiscovery._merge_and_save_class) rebuilds the list from scratch.
@@ -767,10 +773,7 @@ def handle_start_multi_doc_discovery(event, context):
         # The zip's key is derived from its name, never taken from the caller: the
         # Prepare step deletes the zip once it is extracted, so a caller-chosen key
         # would name another upload for deletion. A caller passing back the
-        # objectKey uploadMultiDocDiscoveryZip returned passes the same key. The
-        # name gets the same plain-file-name rule the upload applied before
-        # building that key, so the two halves agree on which names map to a key.
-        s3_targets.assert_object_name(zip_file_name, what="zipFileName")
+        # objectKey uploadMultiDocDiscoveryZip returned passes the same key.
         expected = multi_doc_zip_key(zip_file_name)
         if prefix and prefix != expected:
             raise ValueError(

@@ -154,16 +154,23 @@ class TestTheUploadTargetIsConstrained:
 
         assert minted == []
 
+    @pytest.mark.parametrize("save_mode", ["augment", "replace"])
     @pytest.mark.parametrize("zip_file_name", ["a/b.zip", "../x.zip", "a\\b.zip"])
     def test_starting_a_multi_document_run_takes_the_same_file_name_rule(
-        self, index, monkeypatch, zip_file_name
+        self, index, monkeypatch, zip_file_name, save_mode
     ):
         """startMultiDocDiscovery rebuilds the upload's key from `zipFileName`, so
         it refuses the names uploadMultiDocDiscoveryZip refuses before any job is
-        recorded or started."""
+        recorded or started, and before replace mode clears the profile's schema."""
         monkeypatch.setattr(index, "_assert_profile_in_scope", lambda *a, **kw: None)
         monkeypatch.setattr(index, "_assert_source_in_scope", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_replace_allowed", lambda *a, **kw: None)
         started = []
+        monkeypatch.setattr(
+            index,
+            "_clear_version_schema",
+            lambda *a, **kw: started.append(("cleared", a)),
+        )
         monkeypatch.setattr(
             index.sfn_client,
             "start_execution",
@@ -177,6 +184,7 @@ class TestTheUploadTargetIsConstrained:
                     "arguments": {
                         "configVersion": "my-profile",
                         "zipFileName": zip_file_name,
+                        "saveMode": save_mode,
                     }
                 },
                 None,
