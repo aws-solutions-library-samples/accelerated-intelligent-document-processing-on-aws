@@ -36,7 +36,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from idp_common import document_scope
+from idp_common import document_scope, testrun_documents
 from idp_common.api_adapter import ResourceNotFound
 from idp_common.document_versions import is_own_output, nested_document_keys
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -65,11 +65,6 @@ COPYABLE_STATUSES = (
     "REDACTED_SUPERSEDED",
     "HITL_IN_PROGRESS",
 )
-
-#: ``SubmissionSource`` on a document the Test Studio copier submitted
-#: (``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_TEST_STUDIO``, not imported
-#: because this function's layer does not carry the configuration package).
-SUBMISSION_SOURCE_TEST_STUDIO = "test-studio"
 
 _DOCUMENT_ATTRIBUTES = (
     "PK",
@@ -114,28 +109,15 @@ def _tracked_document(object_key):
 def _is_test_run_document(object_key, item):
     """Was this document submitted by a Test Studio run?
 
-    The row's own markers decide it when present. A document stored before they
-    were recorded is recognised by its key's first segment naming a test run that
-    has a ``testrun#<id>`` record, which only the test runner writes.
-
-    The GSI backfill answers the same question in ``_looks_like_test_run_document``
-    (``backfill_gsi_attributes``), which also requires the run id's timestamp shape
-    and counts any ``SubmissionSource``. This one is broader on the key (the run
-    record decides) and narrower on the source; here a false positive only refuses
-    a copy.
+    The shared rule in ``idp_common.testrun_documents``, which the document reads
+    and listings apply too. The GSI backfill answers a similar question in
+    ``_looks_like_test_run_document`` (``backfill_gsi_attributes``), which also
+    requires the run id's timestamp shape and counts any ``SubmissionSource``; here
+    a false positive only refuses a copy.
     """
-    if item.get("TestSetId"):
-        return True
-    if item.get("SubmissionSource") == SUBMISSION_SOURCE_TEST_STUDIO:
-        return True
-    run_id, separator, _ = object_key.partition("/")
-    if not separator or not run_id:
-        return False
-    run = _tracking_table().get_item(
-        Key={"PK": f"testrun#{run_id}", "SK": "metadata"},
-        ProjectionExpression="PK",
+    return testrun_documents.is_test_run_document(
+        object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
     )
-    return "Item" in run
 
 
 def _set_evaluation_status(object_key, evaluation_status, *, require_copyable=False):

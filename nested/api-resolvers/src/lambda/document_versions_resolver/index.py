@@ -386,6 +386,13 @@ def handler(event, context):
         tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
         cache=_user_scope_cache,
     )
+    # A document a Test Studio run submitted is not shown to a caller without Test
+    # Studio (a Viewer or Reviewer), so its run history is refused to them too.
+    document_scope.assert_not_hidden_test_run_document(
+        document_scope.caller_claims(event),
+        object_key,
+        tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
+    )
 
     if field == "listDocumentVersions":
         return list_document_versions(object_key)

@@ -28,6 +28,10 @@ Every refusal is a ``PermissionError`` with an ``Unauthorized`` prefix, which th
 dispatcher maps to HTTP 403, logged at WARNING with a "Denied" verb and no stack
 trace, per the API authorization rules.
 
+:func:`assert_not_hidden_test_run_document` is the second, independent rule: a
+caller holding no group that has Test Studio (``testrun_documents``) is refused a
+document a Test Studio run submitted, with the same refusal.
+
 This module reads one item per document (``GetItem`` on ``PK = doc#<key>``,
 ``SK = none``), projected to the profile attributes. It deliberately does not walk
 key prefixes the way the object-read path's ``document_scope`` does: every caller
@@ -39,6 +43,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional
 
+from idp_common import testrun_documents
 from idp_common.config_scope import (
     SCOPE_CACHE_TTL_SECONDS,
     ScopeLookupError,
@@ -276,3 +281,45 @@ def require_document_scope(
             config_version_of=config_version_of,
         )
     return scope
+
+
+def assert_not_hidden_test_run_document(
+    claims: Mapping[str, Any],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+) -> None:
+    """Refuse a document a Test Studio run submitted to a caller without Test Studio.
+
+    A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
+    a Reviewer) is not shown test-run documents, so every read of one is refused
+    with :data:`REFUSAL`, the message an out-of-scope document gets. A caller who
+    holds one of those groups returns at once, with no read.
+
+    ``item`` is the document's tracking row when the caller has already read it
+    (``None`` for no row); otherwise the row is read here, projected to the Test
+    Studio markers. ``tracking_table`` may be a table or a zero-argument callable
+    returning one. An absent row is judged on the key alone, so a missing key
+    under a test run's folder is refused like a present one.
+    """
+    if testrun_documents.may_read_test_run_documents(caller_groups(claims)):
+        return
+    table = tracking_table if hasattr(tracking_table, "get_item") else tracking_table()
+    if item is ABSENT:
+        names = {
+            f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
+        }
+        item = table.get_item(
+            Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
+            ProjectionExpression="PK, " + ", ".join(names),
+            ExpressionAttributeNames=names,
+        ).get("Item")
+    if testrun_documents.is_test_run_document(
+        object_key, item, testrun_documents.RunRecordLookup(table)
+    ):
+        logger.warning(
+            "Denied a document operation: the document was submitted by a Test "
+            "Studio run, and the caller has no Test Studio role."
+        )
+        raise PermissionError(REFUSAL)

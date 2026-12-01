@@ -114,7 +114,7 @@ def users_table(monkeypatch):
         else:
             table.query.return_value = {"Items": items or []}
             _store = dict(store or {})
-            table.get_item.side_effect = lambda Key: (
+            table.get_item.side_effect = lambda Key, **_kwargs: (
                 {"Item": _store[Key["PK"]]} if Key["PK"] in _store else {}
             )
         resource = MagicMock()
@@ -214,6 +214,42 @@ class TestScopeFailsClosed:
 
         assert len(result["Documents"]) == 1
         table.query.assert_not_called()
+
+
+@pytest.mark.unit
+class TestTestRunDocuments:
+    """A Viewer or Reviewer is not shown the documents Test Studio runs submitted."""
+
+    @staticmethod
+    def _docs():
+        return [
+            _doc("invoices/a.pdf", "default"),
+            {**_doc("x/b.pdf", "default"), "TestSetId": "set-1"},
+            {**_doc("y/c.pdf", "default"), "SubmissionSource": "test-studio"},
+            # No markers: the key's first folder names a test run with a record.
+            _doc("run-1/d.pdf", "default"),
+        ]
+
+    def test_a_viewer_is_shown_only_the_upload(self, users_table, documents):
+        documents(self._docs())
+        users_table(items=[], store={"testrun#run-1": {"PK": "testrun#run-1"}})
+
+        result = index.handler(_event(_viewer_claims()), None)
+
+        assert [d["ObjectKey"] for d in result["Documents"]] == ["invoices/a.pdf"]
+
+    @pytest.mark.parametrize("group", ["Admin", "Author", "Annotator"])
+    def test_a_role_with_test_studio_is_shown_them_all(
+        self, users_table, documents, group
+    ):
+        documents(self._docs())
+        users_table(items=[], store={"testrun#run-1": {"PK": "testrun#run-1"}})
+
+        result = index.handler(
+            _event({"cognito:groups": [group], "email": "u@example.com"}), None
+        )
+
+        assert len(result["Documents"]) == 4
 
 
 @pytest.mark.unit

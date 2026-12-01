@@ -64,6 +64,11 @@ from idp_common.config_scope import (
     unscoped_is_denied,
 )
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
+from idp_common.testrun_documents import (
+    RunRecordLookup,
+    is_test_run_document,
+    may_read_test_run_documents,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -1267,6 +1272,37 @@ def handler(event, _context):  # noqa: ANN001
                 "Scope denied: allowed=%s doc_version=%s",
                 allowed_versions,
                 config_version,
+            )
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=(
+                    "You do not have access to this document's configuration version."
+                ),
+                is_processing=False,
+            )
+            return {"ok": False, "reason": "scope_denied"}
+        # A document a Test Studio run submitted is not shown to a caller without
+        # Test Studio (a Viewer or Reviewer holding none of Admin, Author and
+        # Annotator), so it is refused here with the out-of-scope answer. An
+        # explicit null identity is the direct-invoke case the scope check above
+        # already serves unrestricted.
+        identity = event.get("identity")
+        if (
+            isinstance(identity, dict)
+            and not may_read_test_run_documents(_caller_groups(identity))
+            and is_test_run_document(
+                object_key,
+                document,
+                RunRecordLookup(
+                    lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
+                ),
+            )
+        ):
+            logger.warning(
+                "Denied chat turn: the document was submitted by a Test Studio "
+                "run, and the caller has no Test Studio role."
             )
             _emit(
                 session_id=session_id,

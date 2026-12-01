@@ -33,6 +33,11 @@ from boto3.dynamodb.conditions import Key
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import page_tokens  # noqa: E402
+
+# Vendored verbatim from idp_common/testrun_documents.py, for the same reason as
+# config_scope; lib/idp_common_pkg/tests/unit/test_testrun_documents.py fails if
+# the copy drifts.
+import testrun_documents  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -432,6 +437,9 @@ def _get_caller_identity(event):
         "is_author": "Author" in groups,
         "is_reviewer": "Reviewer" in groups,
         "is_viewer": "Viewer" in groups,
+        # A Viewer or Reviewer holding none of the groups that have Test Studio is
+        # not shown the documents Test Studio runs submitted.
+        "may_read_test_runs": testrun_documents.may_read_test_run_documents(groups),
     }
 
 
@@ -485,11 +493,19 @@ def _caller_scope_or_deny(caller):
         ) from e
 
 
-def _should_include_document(doc, caller, reviewer_only, allowed_versions):
+def _should_include_document(
+    doc, caller, reviewer_only, allowed_versions, test_runs=None
+):
     """Apply RBAC filtering to a single document.
 
-    Returns True if the document should be included in results.
+    Returns True if the document should be included in results. ``test_runs`` is
+    the run-record lookup for a caller without Test Studio (``None`` for one who
+    has it); a document a test run submitted is left out for that caller.
     """
+    if test_runs is not None and testrun_documents.is_test_run_document(
+        doc.get("ObjectKey"), doc, test_runs
+    ):
+        return False
     # Config-version scope filter (applies to non-admin users)
     if allowed_versions:
         # Fails CLOSED — see the same filter in list_documents_gsi_resolver: an
@@ -717,13 +733,18 @@ def handler(event, context):
     # Build response, preserving list entry PK/SK for compatibility
     # Apply RBAC filtering (reviewer-only + config-version scope)
     documents = []
+    test_runs = (
+        None
+        if caller["may_read_test_runs"]
+        else testrun_documents.RunRecordLookup(table)
+    )
     for entry in collected_entries:
         obj_key = entry.get("ObjectKey")
         if obj_key and obj_key in documents_map:
             doc = documents_map[obj_key]
             # RBAC filter
             if not _should_include_document(
-                doc, caller, reviewer_only, allowed_versions
+                doc, caller, reviewer_only, allowed_versions, test_runs
             ):
                 continue
             # Add list entry PK/SK for potential deletion/reprocessing

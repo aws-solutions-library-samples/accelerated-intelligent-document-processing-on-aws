@@ -2575,6 +2575,10 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # The execution's document's tracking row and its test run's record, so
+          # a caller without Test Studio is refused a Test Studio run document's
+          # execution, as getDocument refuses the document.
+          TRACKING_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref GetStepFunctionExecutionResolverFunctionLogGroup
       Policies:
@@ -2599,6 +2603,12 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+            # Item reads by key on the tracking table: the document's Test Studio
+            # markers and its test run's record. No Query or Scan.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
         - KMSDecryptPolicy:
             KeyId: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
@@ -4159,6 +4169,14 @@ Resources:
                 # listDocuments reads V2 and falls back to TypeDateIndex while V2
                 # backfills; getDocumentCount reads TypeDateIndex.
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}/index/TypeDateIndexV2"
+            # Item reads by key on the table itself: the testrun#<id> record a row's
+            # first folder may name, so a caller without Test Studio is not shown a
+            # Test Studio run's documents. No Query or Scan on the table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
             - Effect: Allow
               Action:
                 - dynamodb:Query

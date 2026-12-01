@@ -947,7 +947,11 @@ def test_a_batch_over_one_document_costs_a_handful_of_round_trips(resolver):
         f"only {candidates} candidates were resolved for 269 page keys, which is too "
         "few for a strictly-ordered walk — the ordering may have been shortcut again"
     )
-    assert batches <= 1 + candidates // 100, (
+    # A caller without Test Studio (this one is a Viewer) also reads the record of
+    # the test run the key's first folder could name: one round trip per run id.
+    run_lookups = scope._resolver.run_lookups
+    assert run_lookups == 1
+    assert batches <= 1 + candidates // 100 + run_lookups, (
         f"{batches} round trips for {candidates} candidates; priming is not batching "
         "them"
     )
@@ -1225,7 +1229,12 @@ def test_the_read_is_strongly_consistent_and_projects_what_the_check_reads():
     table = captured[0]["tracking"]
     assert table["ConsistentRead"] is True
     projected = {part.strip() for part in table["ProjectionExpression"].split(",")}
-    assert projected == {"PK", *document_scope._CONFIG_VERSION_ATTRIBUTES}, projected
+    # The Test Studio markers too, which assert_not_test_run_document reads.
+    assert projected == {
+        "PK",
+        *document_scope._CONFIG_VERSION_ATTRIBUTES,
+        *document_scope.testrun_documents.MARKER_ATTRIBUTES,
+    }, projected
 
 
 @pytest.mark.unit
@@ -1394,3 +1403,115 @@ def test_baseline_keys_are_walked_like_output_keys():
         "run-1/inbox",
         "run-1",
     ]
+
+
+# --------------------------------------------------------------------------- #
+# Test Studio run documents: refused to a caller without Test Studio
+# --------------------------------------------------------------------------- #
+RUN_ID = "lending-20260101-120000"
+RUN_DOC = f"{RUN_ID}/inbox/a.pdf"
+MARKED_DOC = "other/b.pdf"
+
+
+@pytest.fixture
+def run_documents(resolver):
+    """A run's document (no markers, under a run with a record), a document marked
+    by its row, and their page, evaluation report and ground-truth objects."""
+    index, s3, tracking, users = resolver
+    tracking.put_item(Item={"PK": f"testrun#{RUN_ID}", "SK": "metadata"})
+    tracking.put_item(Item={"PK": f"doc#{RUN_DOC}", "SK": "none", "ObjectKey": RUN_DOC})
+    tracking.put_item(
+        Item={
+            "PK": f"doc#{MARKED_DOC}",
+            "SK": "none",
+            "ObjectKey": MARKED_DOC,
+            "SubmissionSource": "test-studio",
+        }
+    )
+    for key in (RUN_DOC, MARKED_DOC):
+        s3.put_object(Bucket=INPUT_BUCKET, Key=key, Body=b"%PDF-1.4")
+        s3.put_object(Bucket=OUTPUT_BUCKET, Key=_page_key(key), Body=b"\xff\xd8\xff")
+        s3.put_object(
+            Bucket=OUTPUT_BUCKET, Key=f"{key}/evaluation/report.md", Body=b"# report"
+        )
+        s3.put_object(Bucket=BASELINE_BUCKET, Key=_section_key(key), Body=b"{}")
+    # Ground truth staged under a run whose document row is gone.
+    s3.put_object(
+        Bucket=BASELINE_BUCKET,
+        Key=f"{RUN_ID}/gone.pdf/sections/1/result.json",
+        Body=b"{}",
+    )
+    return index
+
+
+def _run_object_uris():
+    uris = []
+    for key in (RUN_DOC, MARKED_DOC):
+        uris += [
+            f"s3://{INPUT_BUCKET}/{key}",
+            f"s3://{OUTPUT_BUCKET}/{_page_key(key)}",
+            f"s3://{OUTPUT_BUCKET}/{key}/evaluation/report.md",
+            f"s3://{BASELINE_BUCKET}/{_section_key(key)}",
+        ]
+    uris.append(f"s3://{BASELINE_BUCKET}/{RUN_ID}/gone.pdf/sections/1/result.json")
+    return uris
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("uri", _run_object_uris())
+@pytest.mark.parametrize("groups", [("Viewer",), ("Reviewer",)])
+@pytest.mark.parametrize("field", ["getFileContents", "getFilePresignedUrl"])
+def test_a_test_run_documents_objects_are_refused_to_a_role_without_test_studio(
+    run_documents, uri, groups, field
+):
+    index = run_documents
+    with pytest.raises(index.s3_targets.ResourceAccessDenied) as refused:
+        index.handler(_event(field, uri, email=UNSCOPED_EMAIL, groups=groups), None)
+    assert str(refused.value) == index.document_scope.REFUSAL
+
+
+@pytest.mark.unit
+def test_one_test_run_object_refuses_the_whole_batch(run_documents):
+    index = run_documents
+    with pytest.raises(index.s3_targets.ResourceAccessDenied):
+        index.handler(
+            _event(
+                "getFilePresignedUrls",
+                [f"s3://{OUTPUT_BUCKET}/{_page_key(MINE)}"]
+                + [f"s3://{OUTPUT_BUCKET}/{_page_key(RUN_DOC)}"],
+                email=UNSCOPED_EMAIL,
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [("Admin",), ("Author",), ("Annotator",)])
+def test_a_role_with_test_studio_reads_a_test_run_documents_objects(
+    run_documents, groups
+):
+    index = run_documents
+    result = index.handler(
+        _event(
+            "getFilePresignedUrls",
+            _run_object_uris(),
+            email=UNSCOPED_EMAIL,
+            groups=groups,
+        ),
+        None,
+    )
+    assert len(result["results"]) == len(_run_object_uris())
+
+
+@pytest.mark.unit
+def test_a_viewer_still_reads_an_upload_in_a_folder(run_documents):
+    index = run_documents
+    result = index.handler(
+        _event(
+            "getFilePresignedUrl",
+            f"s3://{OUTPUT_BUCKET}/{_page_key(MINE)}",
+            email=UNSCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert result["presignedUrl"].startswith("https://")

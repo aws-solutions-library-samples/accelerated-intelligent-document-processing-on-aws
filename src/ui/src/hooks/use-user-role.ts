@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { fetchSharedAuthSession } from '../api/auth-session';
 import { generateClient } from '../api/client-shim';
 import { getMyProfile } from '../graphql/generated';
+import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
 
 /**
  * RBAC Role Definitions:
@@ -126,6 +127,13 @@ interface UserRoleReturn {
   canAnnotate: boolean;
   /** Admin or Annotator: can claim and work Test Studio (test-set) queues. A Reviewer cannot. */
   canWorkTestSetQueues: boolean;
+  /**
+   * Admin, Author or Annotator: the groups that have Test Studio. A Viewer or Reviewer
+   * holding none of them does not open Test Studio, and the API leaves Test Studio run
+   * documents out of their listings and refuses them on a read
+   * (`idp_common/testrun_documents.py`, `TEST_STUDIO_GROUPS`).
+   */
+  hasTestStudio: boolean;
   /** Admin, Annotator or Reviewer: can open a production review-queue item. */
   canWorkReviewQueues: boolean;
   /**
@@ -336,6 +344,8 @@ const useUserRole = (): UserRoleReturn => {
   const canAnnotate = isAdmin || isAuthor || isAnnotator;
   // Who claims and works test-set queues (the server's claim/list groups plus Admin).
   const canWorkTestSetQueues = isAdmin || isAnnotator;
+  // The server's TEST_STUDIO_GROUPS: who opens Test Studio and sees its run documents.
+  const hasTestStudio = TEST_STUDIO_GROUPS.some((g) => groups.includes(g));
   // Who can open a production review-queue item (the routes' RequireRole set).
   const isQueueWorker = isAnnotator || isReviewer;
   const canWorkReviewQueues = isAdmin || isQueueWorker;
@@ -370,6 +380,7 @@ const useUserRole = (): UserRoleReturn => {
     canReview,
     canAnnotate,
     canWorkTestSetQueues,
+    hasTestStudio,
     canWorkReviewQueues,
     isQueueWorker,
     allowedConfigVersions,

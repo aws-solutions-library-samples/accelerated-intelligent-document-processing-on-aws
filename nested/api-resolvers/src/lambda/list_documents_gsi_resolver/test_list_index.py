@@ -293,6 +293,87 @@ class TestListIndex:
         assert count == len(_list(module)["Documents"]) == 5
 
 
+class TestTestRunDocuments:
+    """A Viewer or Reviewer is not shown the documents Test Studio runs submitted."""
+
+    @staticmethod
+    def _call(module, field, groups, **arguments):
+        return module.handler(
+            {
+                "info": {"fieldName": field},
+                "arguments": arguments,
+                "identity": {
+                    "claims": {"cognito:groups": list(groups), "cognito:username": "u"}
+                },
+            },
+            None,
+        )
+
+    @pytest.fixture
+    def seeded(self, env, tracking_table_properties):
+        dynamodb, table = _create_table(
+            tracking_table_properties, [OLD_INDEX, NEW_INDEX]
+        )
+        # Production view: an upload in a folder, and a row under a test run's
+        # folder the backfill has not moved (no markers, so only the key says so).
+        table.put_item(
+            Item={
+                "PK": "doc#invoices/a.pdf",
+                "SK": "none",
+                "ObjectKey": "invoices/a.pdf",
+                "ItemType": "document",
+                "InitialEventTime": "2026-10-01T00:00:01Z",
+            }
+        )
+        table.put_item(
+            Item={
+                "PK": "doc#run-1/b.pdf",
+                "SK": "none",
+                "ObjectKey": "run-1/b.pdf",
+                "ItemType": "document",
+                "InitialEventTime": "2026-10-01T00:00:02Z",
+            }
+        )
+        table.put_item(Item={"PK": "testrun#run-1", "SK": "metadata"})
+        # Test Studio view.
+        table.put_item(
+            Item={
+                "PK": "doc#run-2/c.pdf",
+                "SK": "none",
+                "ObjectKey": "run-2/c.pdf",
+                "ItemType": "test-document",
+                "InitialEventTime": "2026-10-01T00:00:03Z",
+            }
+        )
+        module = _resolver(dynamodb)
+        # An unscoped caller, so only the Test Studio rule decides.
+        module._get_user_allowed_config_versions = lambda *a, **k: None
+        return module
+
+    @pytest.mark.parametrize(
+        "groups", [["Viewer"], ["Reviewer"], ["Viewer", "Reviewer"]]
+    )
+    def test_a_role_without_test_studio_is_not_shown_them(self, seeded, groups):
+        # The reviewer-only filter would hide these rows on its own; this asserts
+        # the Test Studio rule, so a Reviewer joins Viewer here only for the view.
+        if groups == ["Viewer"]:
+            rows = self._call(seeded, "listDocuments", groups)["Documents"]
+            assert [r["ObjectKey"] for r in rows] == ["invoices/a.pdf"]
+        test_view = self._call(seeded, "listDocuments", groups, view="TEST")
+        assert test_view == {"Documents": [], "nextToken": None}
+        assert self._call(seeded, "getDocumentCount", groups, view="TEST") == {
+            "count": 0
+        }
+
+    @pytest.mark.parametrize("groups", [["Admin"], ["Author"], ["Annotator"]])
+    def test_a_role_with_test_studio_is_shown_them(self, seeded, groups):
+        rows = self._call(seeded, "listDocuments", groups)["Documents"]
+        assert {r["ObjectKey"] for r in rows} == {"invoices/a.pdf", "run-1/b.pdf"}
+        assert self._call(seeded, "getDocumentCount", groups)["count"] == 2
+        test_rows = self._call(seeded, "listDocuments", groups, view="TEST")
+        assert [r["ObjectKey"] for r in test_rows["Documents"]] == ["run-2/c.pdf"]
+
+
 class TestFallback:
     @pytest.mark.parametrize(
         "message",

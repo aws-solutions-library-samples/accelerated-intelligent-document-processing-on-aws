@@ -196,6 +196,10 @@ class _DocumentScope:
         self._resolved = False
         self._allowed = None
         self._resolver = None
+        # A caller without Test Studio (a Viewer or Reviewer holding none of Admin,
+        # Author and Annotator) is refused the objects of a test-run document, so
+        # for them the owning document is looked up even when they are unscoped.
+        self._hides_test_runs = not document_scope.may_read_test_run_documents(event)
 
     def _resolve(self):
         if not self._resolved:
@@ -259,7 +263,7 @@ class _DocumentScope:
                 lists.append(candidates)
         if not lists:
             return
-        if self._resolve() is None:
+        if self._resolve() is None and not self._hides_test_runs:
             # Unrestricted caller: no document is looked up at all, so there is
             # nothing to prime. Decided here as well as in `assert_allowed` so that
             # priming cannot become the thing that makes an unscoped request read the
@@ -296,6 +300,15 @@ class _DocumentScope:
                 output_bucket=OUTPUT_BUCKET,
                 baseline_bucket=EVALUATION_BASELINE_BUCKET,
             )
+            if self._hides_test_runs:
+                document_scope.assert_not_test_run_document(
+                    bucket,
+                    key,
+                    self._document_resolver(),
+                    input_bucket=INPUT_BUCKET,
+                    output_bucket=OUTPUT_BUCKET,
+                    baseline_bucket=EVALUATION_BASELINE_BUCKET,
+                )
 
 
 def _validate_bucket(bucket: str) -> None:

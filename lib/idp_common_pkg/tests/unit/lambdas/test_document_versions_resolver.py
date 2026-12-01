@@ -461,6 +461,41 @@ class TestConfigurationScope:
                 == []
             )
 
+    @pytest.mark.parametrize(
+        "field,args",
+        [
+            ("listDocumentVersions", {}),
+            ("getDocumentVersion", {"runId": "r1"}),
+            ("compareDocumentVersions", {"runIdA": "r1", "runIdB": "r2"}),
+        ],
+    )
+    def test_a_test_run_document_is_refused_to_a_role_without_test_studio(
+        self, scoped, field, args
+    ):
+        key = "run-7/inv.pdf"
+        scoped._dynamodb.Table(st.TRACKING).put_item(
+            Item={"PK": f"doc#{key}", "SK": "none", "TestSetId": "set-1"}
+        )
+        for group in ("Viewer", "Reviewer"):
+            with pytest.raises(PermissionError, match="^Unauthorized"):
+                scoped.handler(self._ev(field, key, st.OPEN_EMAIL, group, **args), None)
+        scoped.document_service.get_document_run.assert_not_called()
+        scoped.document_service.list_document_runs.assert_not_called()
+        # An Author reaches it, and a Viewer still reaches an upload.
+        assert (
+            scoped.handler(
+                self._ev("listDocumentVersions", key, st.OPEN_EMAIL, "Author"), None
+            )
+            == []
+        )
+        assert (
+            scoped.handler(
+                self._ev("listDocumentVersions", "up/inv.pdf", st.OPEN_EMAIL, "Viewer"),
+                None,
+            )
+            == []
+        )
+
     def test_strict_mode_refuses_an_unscoped_non_admin(self, scoped, monkeypatch):
         monkeypatch.setenv("TENANT_ISOLATION_MODE", "Strict")
         with pytest.raises(PermissionError):

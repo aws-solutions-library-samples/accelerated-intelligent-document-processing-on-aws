@@ -275,17 +275,22 @@ def test_group_restricted_ops_enforce_groups(ddb_env):
     mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Viewer",)))
     with pytest.raises(PermissionError, match="requires an assigned group"):
         mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=()))
-    # listDocumentsDateHour is ANY_GROUP too: the index rows it returns carry
-    # ObjectKey with no filtering, which is where a caller gets the keys the rest of
-    # the chain in issue #1033 needs.
-    mod.dispatch(
-        "listDocumentsDateHour",
-        _ev({"date": "2024-01-01", "hour": 0}, groups=("Viewer",)),
-    )
-    with pytest.raises(PermissionError, match="requires an assigned group"):
+    # The date-partition lists return index rows carrying ObjectKey with no
+    # filtering, Test Studio runs' documents included, so they are for the groups
+    # that have Test Studio: a Viewer or Reviewer is refused, as is a caller in no
+    # group.
+    for groups in (("Admin",), ("Author",), ("Annotator",)):
         mod.dispatch(
-            "listDocumentsDateHour", _ev({"date": "2024-01-01", "hour": 0}, groups=())
+            "listDocumentsDateHour",
+            _ev({"date": "2024-01-01", "hour": 0}, groups=groups),
         )
+    for groups in (("Viewer",), ("Reviewer",), ("Viewer", "Reviewer"), ()):
+        for field, args in (
+            ("listDocumentsDateHour", {"date": "2024-01-01", "hour": 0}),
+            ("listDocumentsDateShard", {"date": "2024-01-01", "shard": 0}),
+        ):
+            with pytest.raises(PermissionError, match="^Unauthorized"):
+                mod.dispatch(field, _ev(args, groups=groups))
 
 
 # ----------------------------- agent jobs ---------------------------------- #
@@ -472,15 +477,18 @@ def test_the_raw_date_partition_reads_refuse_a_scoped_caller(
     ddb_env, monkeypatch, field, args
 ):
     mod, _ = ddb_env
+    # An Author, since these lists are for the groups that have Test Studio.
     with pytest.raises(PermissionError, match="configuration scope"):
-        mod.dispatch(field, _scoped(args))
+        mod.dispatch(
+            field, _ev(args, username="scoped@example.com", groups=("Author",))
+        )
     # Unscoped and Admin callers are served as before ...
-    assert "Documents" in mod.dispatch(field, _ev(args, groups=("Viewer",)))
+    assert "Documents" in mod.dispatch(field, _ev(args, groups=("Author",)))
     assert "Documents" in mod.dispatch(field, _ev(args))
     # ... and under strict isolation only the Admin is.
     monkeypatch.setenv("TENANT_ISOLATION_MODE", "Strict")
     with pytest.raises(PermissionError):
-        mod.dispatch(field, _ev(args, groups=("Viewer",)))
+        mod.dispatch(field, _ev(args, groups=("Author",)))
     assert "Documents" in mod.dispatch(field, _ev(args))
 
 
@@ -540,3 +548,66 @@ def test_list_agent_jobs_refuses_another_users_position(ddb_env):
 
     with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         mod.dispatch("listAgentJobs", _ev({"nextToken": foreign}, username="pat@x.com"))
+
+
+# --------------------------- Test Studio run documents ---------------------- #
+def _put_run(ddb, run_id):
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": f"testrun#{run_id}", "SK": "metadata", "Status": "COMPLETE"}
+    )
+
+
+@pytest.mark.parametrize(
+    "key,attrs,run",
+    [
+        ("run-a/inv.pdf", {"TestSetId": "set-1"}, None),
+        ("run-b/inv.pdf", {"SubmissionSource": "test-studio"}, None),
+        # A document stored before the markers were recorded: its key's first
+        # folder names a test run that has a record.
+        ("lending-20260101-120000/inv.pdf", {}, "lending-20260101-120000"),
+    ],
+)
+def test_get_document_refuses_a_test_run_document_to_a_role_without_test_studio(
+    ddb_env, key, attrs, run
+):
+    mod, ddb = ddb_env
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": f"doc#{key}", "SK": "none", "ObjectKey": key, **attrs}
+    )
+    if run:
+        _put_run(ddb, run)
+    for groups in (("Viewer",), ("Reviewer",), ("Viewer", "Reviewer")):
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            mod.dispatch("getDocument", _ev({"ObjectKey": key}, groups=groups))
+    for groups in (("Admin",), ("Author",), ("Annotator",), ("Viewer", "Author")):
+        out = mod.dispatch("getDocument", _ev({"ObjectKey": key}, groups=groups))
+        assert out["ObjectKey"] == key
+        assert out["IsTestRunDocument"] is True
+
+
+def test_get_document_serves_an_upload_to_every_role_and_marks_it(ddb_env):
+    mod, ddb = ddb_env
+    # A folder that is not a test run's name: no run record, so not a test run.
+    _put_doc(ddb, "invoices/inv.pdf")
+    for groups in (("Viewer",), ("Reviewer",), ("Admin",)):
+        out = mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "invoices/inv.pdf"}, groups=groups)
+        )
+        assert out["IsTestRunDocument"] is False
+
+
+def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
+    """An absent key under a run's folder gets the refusal a present one gets, so
+    the answer does not say which test-run documents exist."""
+    mod, ddb = ddb_env
+    _put_run(ddb, "run-c")
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "run-c/x.pdf"}, groups=("Viewer",))
+        )
+    assert (
+        mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "run-c/x.pdf"}, groups=("Author",))
+        )
+        is None
+    )

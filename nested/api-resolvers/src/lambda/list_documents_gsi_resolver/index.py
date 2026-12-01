@@ -14,6 +14,10 @@ Uses two GSIs on TrackingTable that share one key schema (ItemType, InitialEvent
 
 RBAC (Role-Based Access Control):
 - Admin/Author/Viewer: See all documents (scoped by allowedConfigVersions if set)
+- A caller holding none of Admin, Author and Annotator (a Viewer or a Reviewer)
+  is not shown documents Test Studio runs submitted: the Test Studio view is empty
+  for them, and the production view leaves out a row under a run's folder (see
+  `_row_visible`)
 - Reviewer: See only documents a review is owed on that are unclaimed (pending, or
   released back to the queue) or claimed by them, plus finished reviews they own on
   rows carrying the legacy HITLTriggered flag — see `_reviewer_filter_expression`
@@ -40,12 +44,15 @@ from botocore.exceptions import ClientError
 # and idp_common/config_scope.py: this function has no idp_common layer (it is on
 # the hottest UI query and is kept dependency-free). page_tokens seals this
 # listing's nextToken. test_page_tokens_vendored.py and
-# test_config_scope_vendored.py fail if the copies drift.
+# test_config_scope_vendored.py fail if the copies drift. testrun_documents is
+# vendored from idp_common/testrun_documents.py the same way, and
+# lib/idp_common_pkg/tests/unit/test_testrun_documents.py fails if it drifts.
 # The sys.path insert makes the sibling import work both in Lambda (where the
 # handler directory is already on the path) and when another suite loads this
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import page_tokens  # noqa: E402
+import testrun_documents  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -174,6 +181,9 @@ def _get_caller_identity(event):
         "is_author": "Author" in groups,
         "is_reviewer": "Reviewer" in groups,
         "is_viewer": "Viewer" in groups,
+        # A Viewer or Reviewer holding none of the groups that have Test Studio is
+        # not shown the documents Test Studio runs submitted.
+        "may_read_test_runs": testrun_documents.may_read_test_run_documents(groups),
     }
 
 
@@ -317,6 +327,44 @@ def _item_in_config_scope(item, allowed_versions):
     return scope_allows(allowed_versions, doc_version)
 
 
+def _test_run_filter(caller, table):
+    """The run-record lookup that hides test-run rows from ``caller``, or ``None``.
+
+    ``None`` for a caller who may see them (an Admin, Author or Annotator), so their
+    listing reads nothing extra.
+    """
+    if caller.get("may_read_test_runs"):
+        return None
+    return testrun_documents.RunRecordLookup(table)
+
+
+def _row_visible(item, allowed_versions, test_runs):
+    """Whether a listing shows this index row to the caller.
+
+    The config-version scope (``_item_in_config_scope``), then, for a caller
+    without Test Studio, whether a test run submitted the document. The index rows
+    carry neither TestSetId nor SubmissionSource (a document that has either is
+    written to the ``test-document`` partition instead), so in the production view
+    it is the key that decides: a row under a test run's folder that the GSI
+    backfill has not yet moved. Shared by listDocuments and the scoped
+    getDocumentCount tally; an unscoped count is a COUNT and does not apply the
+    key rule (see get_document_count).
+    """
+    if not _item_in_config_scope(item, allowed_versions):
+        return False
+    if test_runs is None:
+        return True
+    object_key = item.get("ObjectKey") or str(item.get("PK", "")).removeprefix("doc#")
+    return not testrun_documents.is_test_run_document(object_key, item, test_runs)
+
+
+def _view_hidden_from(caller, item_type):
+    """Whether the whole view is hidden: the Test Studio view, for a caller without
+    Test Studio. Answered with an empty page rather than a refusal, as the other
+    rows the caller may not see are left out rather than refused."""
+    return item_type == ITEM_TYPE_TEST_DOCUMENT and not caller.get("may_read_test_runs")
+
+
 def handler(event, context):
     """
     AppSync Lambda resolver handler.
@@ -400,6 +448,9 @@ def list_documents(event):
 
     # Key condition: the ItemType selects the view (production vs test-submitted).
     item_type = _item_type_for_view(args.get("view"))
+    if _view_hidden_from(caller, item_type):
+        logger.info("Test Studio view requested by a caller without Test Studio")
+        return {"Documents": [], "nextToken": None}
     if start_dt and end_dt:
         query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
             "InitialEventTime"
@@ -448,14 +499,15 @@ def list_documents(event):
     # Transform GSI projection items to match the Document GraphQL type
     # Apply config-version scope filtering (post-query filter since ConfigVersion is in GSI projection)
     documents = []
+    test_runs = _test_run_filter(caller, table)
     for item in items:
-        if not _item_in_config_scope(item, allowed_versions):
+        if not _row_visible(item, allowed_versions, test_runs):
             logger.info(
-                f"Scope filter rejected PK={item.get('PK')}: ConfigVersion="
-                f"{item.get('ConfigVersion') or item.get('ConfigurationVersion')!r} "
-                f"not in {allowed_versions}"
+                f"Row filter rejected PK={item.get('PK')}: ConfigVersion="
+                f"{item.get('ConfigVersion') or item.get('ConfigurationVersion')!r}, "
+                f"scope {allowed_versions}"
             )
-            continue  # Skip documents outside user's scope
+            continue  # Outside the caller's scope, or a test-run document
         doc = _gsi_item_to_document(item)
         documents.append(doc)
 
@@ -652,11 +704,20 @@ def get_document_count(event, context=None):
     # Build GSI count query. Must use the same view as listDocuments, or the
     # header count would not match the rows on screen.
     item_type = _item_type_for_view(args.get("view"))
+    if _view_hidden_from(caller, item_type):
+        return {"count": 0}
+    # A scoped caller needs the projected ConfigVersion of each row to decide
+    # whether it counts, so only an unscoped caller can use COUNT. The Test Studio
+    # rule is applied to the rows a scoped caller's tally reads; an unscoped
+    # Viewer's or Reviewer's COUNT is not switched to a tally for it, because in the
+    # production view it would change only a row under a test run's folder that the
+    # GSI backfill has not yet moved to the test-document partition, and a tally
+    # makes every such caller's header figure a bounded, possibly approximate one.
+    tally = bool(allowed_versions)
+    test_runs = _test_run_filter(caller, table) if tally else None
     query_kwargs = {
         "IndexName": TYPE_DATE_INDEX,
-        # A scoped caller needs the projected ConfigVersion of each row to decide
-        # whether it counts, so only an unscoped caller can use COUNT.
-        "Select": "ALL_PROJECTED_ATTRIBUTES" if allowed_versions else "COUNT",
+        "Select": "ALL_PROJECTED_ATTRIBUTES" if tally else "COUNT",
     }
 
     if start_dt and end_dt:
@@ -690,12 +751,12 @@ def get_document_count(event, context=None):
     while True:
         response = table.query(**query_kwargs)
         pages += 1
-        if allowed_versions:
+        if tally:
             # Same row decisions as listDocuments, so the count equals the rows.
             total_count += sum(
                 1
                 for item in response.get("Items") or []
-                if _item_in_config_scope(item, allowed_versions)
+                if _row_visible(item, allowed_versions, test_runs)
             )
         else:
             total_count += response.get("Count", 0)
@@ -705,7 +766,7 @@ def get_document_count(event, context=None):
             break
         # Only the scoped path carries the per-page item payload that can run this
         # invocation out of time; the COUNT path paginates to completion as before.
-        if allowed_versions:
+        if tally:
             bounded_by = _count_budget_exhausted(pages, context)
             if bounded_by:
                 break
