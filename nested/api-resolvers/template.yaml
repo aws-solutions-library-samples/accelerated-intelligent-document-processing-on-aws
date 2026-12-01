@@ -2647,6 +2647,10 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
+          # Seals and opens listChatSessions page tokens (the vendored copy of
+          # idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           CHAT_SESSIONS_TABLE: !Ref ChatSessionsTableName
       LoggingConfig:
@@ -3238,7 +3242,7 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: ./src/lambda/document_versions_resolver
-      Description: Lambda function serving document version-history API fields
+      Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
@@ -3260,9 +3264,26 @@ Resources:
           # version delete leaves alone.
           INPUT_BUCKET: !Ref InputBucketName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Attribute lookups (#1851): the stack's indexed attribute keys are one
+          # item in the Configuration table (grant below, that item only).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          # Seals and opens the attribute lookup's page tokens
+          # (idp_common.page_tokens), under the key granted below.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
       Policies:
+        # Attribute lookups read ONE Configuration-table item, the indexed
+        # attribute keys (idp_common.attribute_lookup.SETTINGS_CONFIGURATION_KEY),
+        # and nothing else in that table: no profile, mapping or tenant record.
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - "AttributeIndex#__settings"
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.
@@ -3754,6 +3775,10 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens getTestSetDocuments page tokens
+          # (idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE: !Ref TrackingTableName
           INPUT_BUCKET: !Ref InputBucketName
@@ -4364,6 +4389,9 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # Seals and opens listAgentJobs page tokens (idp_common.page_tokens),
+          # an operation this function serves itself (ddb_direct.py).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           # field -> resolver function ARN. Fields absent here are served by
           # ddb_direct.py (discovery/agent jobs, getDocument, date queries).
           # field -> resolver function ARN map is large (~60 ARNs > 4KB env
@@ -4415,13 +4443,23 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         # The TrackingTable/DiscoveryTable/AgentTable are KMS-encrypted; the
         # DDB-direct operations (getDocument, date queries, discovery/agent jobs)
-        # need kms:Decrypt/GenerateDataKey on the customer-managed key.
+        # need kms:Decrypt/GenerateDataKey on the customer-managed key. Decrypt
+        # also opens listAgentJobs page tokens.
         - Statement:
             - Effect: Allow
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Seals listAgentJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and

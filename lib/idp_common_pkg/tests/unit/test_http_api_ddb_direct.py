@@ -17,6 +17,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common import page_tokens
+from idp_common.api_arguments import encode_page_token
+
 pytestmark = pytest.mark.unit
 
 
@@ -50,13 +53,21 @@ def _load_ddb_direct():
 
 
 @pytest.fixture
-def ddb_env():
+def ddb_env(monkeypatch):
     os.environ["TRACKING_TABLE_NAME"] = "TrackingTable"
     os.environ["DISCOVERY_TABLE_NAME"] = "DiscoveryTable"
     os.environ["AGENT_TABLE_NAME"] = "AgentTable"
     os.environ["USERS_TABLE_NAME"] = "UsersTable"
     os.environ.pop("TENANT_ISOLATION_MODE", None)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
+        # The key listAgentJobs seals its page tokens with (idp_common.page_tokens).
+        key_arn = boto3.client("kms", region_name="us-east-1").create_key()[
+            "KeyMetadata"
+        ]["Arn"]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, key_arn)
+        page_tokens.clear_client_cache()
         ddb = boto3.resource("dynamodb", region_name="us-east-1")
         users = ddb.create_table(
             TableName="UsersTable",
@@ -119,6 +130,7 @@ def ddb_env():
         # ddb_direct binds boto3.resource at import; import inside the mock.
         mod = _load_ddb_direct()
         yield mod, ddb
+    page_tokens.clear_client_cache()
 
 
 def _ev(args, username="user@example.com", groups=("Admin",)):
@@ -493,6 +505,19 @@ def _seed_agent_jobs(ddb, user, count):
         )
 
 
+def _all_agent_job_pages(mod, username, limit=2):
+    seen, tokens, token = [], [], None
+    for _ in range(10):
+        args = {"limit": limit, **({"nextToken": token} if token else {})}
+        page = mod.dispatch("listAgentJobs", _ev(args, username=username))
+        seen += [j["jobId"] for j in page["items"]]
+        token = page["nextToken"]
+        if not token:
+            break
+        tokens.append(token)
+    return seen, tokens
+
+
 def test_list_agent_jobs_accepts_the_token_it_issued(ddb_env):
     """Paging through the caller's own history reads every job exactly once.
 
@@ -502,18 +527,24 @@ def test_list_agent_jobs_accepts_the_token_it_issued(ddb_env):
     mod, ddb = ddb_env
     _seed_agent_jobs(ddb, "pat@x.com", 5)
 
-    seen, token, pages = [], None, 0
-    while True:
-        args = {"limit": 2, **({"nextToken": token} if token else {})}
-        page = mod.dispatch("listAgentJobs", _ev(args, username="pat@x.com"))
-        seen += [j["jobId"] for j in page["items"]]
-        token = page["nextToken"]
-        pages += 1
-        if not token or pages > 10:
-            break
+    seen, tokens = _all_agent_job_pages(mod, "pat@x.com")
 
-    assert pages >= 3
+    assert len(tokens) >= 2
     assert sorted(seen) == [f"job{i:02d}" for i in range(5)]
+
+
+def test_list_agent_jobs_seals_its_token(ddb_env):
+    """The token is sealed: it starts with the sealed prefix and names no key."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 3)
+
+    _, tokens = _all_agent_job_pages(mod, "pat@x.com")
+
+    assert tokens
+    for token in tokens:
+        assert token.startswith(page_tokens.SEALED_PREFIX)
+        for revealing in ("agent#", "pat@x.com", "job0"):
+            assert revealing not in token
 
 
 @pytest.mark.parametrize(
@@ -522,6 +553,8 @@ def test_list_agent_jobs_accepts_the_token_it_issued(ddb_env):
         "{'PK': 'agent#pat@x.com', 'SK': 'job03'}",
         '{"PK": "agent#pat@x.com", "SK": "job03"}',
         "not base64 at all!",
+        # The encoded format this listing issued before its tokens were sealed.
+        encode_page_token({"PK": "agent#pat@x.com", "SK": "job00"}),
     ],
 )
 def test_list_agent_jobs_refuses_a_token_it_did_not_issue(ddb_env, token):
@@ -532,11 +565,44 @@ def test_list_agent_jobs_refuses_a_token_it_did_not_issue(ddb_env, token):
         mod.dispatch("listAgentJobs", _ev({"nextToken": token}, username="pat@x.com"))
 
 
-def test_list_agent_jobs_refuses_another_users_position(ddb_env):
-    """A well-formed token naming another partition is refused before the query."""
+def test_list_agent_jobs_refuses_another_callers_token(ddb_env):
+    """A token issued to one caller is refused for another, before the query."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "someone@x.com", 3)
+    _, tokens = _all_agent_job_pages(mod, "someone@x.com")
+    assert tokens
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch(
+            "listAgentJobs", _ev({"nextToken": tokens[0]}, username="pat@x.com")
+        )
+
+
+def test_list_agent_jobs_refuses_a_sealed_position_in_another_partition(ddb_env):
+    """A position outside the caller's partition is refused even when sealed right."""
     mod, ddb = ddb_env
     _seed_agent_jobs(ddb, "pat@x.com", 1)
-    foreign = mod.encode_page_token({"PK": "agent#someone@x.com", "SK": "job00"})
+    event = _ev({}, username="pat@x.com")
+    foreign = page_tokens.seal(
+        {"k": {"PK": "agent#someone@x.com", "SK": "job00"}},
+        operation="listAgentJobs",
+        principal=mod._token_principal(event),
+        listing={"userId": "pat@x.com"},
+    )
 
     with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         mod.dispatch("listAgentJobs", _ev({"nextToken": foreign}, username="pat@x.com"))
+
+
+def test_list_agent_jobs_refuses_an_expired_token(ddb_env, monkeypatch):
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 3)
+    _, tokens = _all_agent_job_pages(mod, "pat@x.com")
+    assert tokens
+    later = page_tokens.time.time() + page_tokens.TOKEN_TTL_SECONDS + 3600
+    monkeypatch.setattr(page_tokens.time, "time", lambda: later)
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch(
+            "listAgentJobs", _ev({"nextToken": tokens[0]}, username="pat@x.com")
+        )

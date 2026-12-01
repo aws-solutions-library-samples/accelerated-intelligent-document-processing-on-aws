@@ -489,6 +489,13 @@
       "Reviewer",
       "Viewer"
     ],
+    "listIndexedAttributeKeys": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
     "listInstalledFeatures": "ANY",
     "listMcpCredentials": [
       "Admin"
@@ -525,6 +532,11 @@
     ],
     "listUsers": [
       "Admin"
+    ],
+    "lookupDocumentsByAttribute": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "markAllInboxMessagesRead": [
       "Admin",

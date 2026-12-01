@@ -595,7 +595,7 @@ idp-cli publish [OPTIONS]
 **Options:**
 - `--source-dir` (default: `.`): Path to the IDP project root directory
 - `--region` (required): AWS region where artifacts will be uploaded and deployed
-- `--bucket-basename`: S3 bucket basename for artifacts (region is appended automatically; auto-generated if not provided)
+- `--bucket-basename`: S3 bucket basename for artifacts (region is appended automatically; auto-generated if not provided). Without it, publish uses `idp-accelerator-artifacts-<account>-<region>`, and an existing bucket of that name is used only if your account owns it: every request publish makes to it, and the `sam package` and `aws s3 sync` runs that upload to it, are preceded by a check that it does. If a bucket of that name belongs to another account, publish stops with an error naming the bucket and uploads nothing. A bucket whose name is not this account's default artifacts bucket is used as given
 - `--prefix`: S3 key prefix for artifacts (default: `idp-cli`)
 - `--headless`: Also generate a **headless (no-UI) template variant**. For commercial regions this produces `idp-main.yaml` **and** `idp-headless.yaml`; for GovCloud (`us-gov-*`) the headless template is additionally updated with GovCloud configuration defaults (ARN partition, GovCloud Bedrock models, `lending-package-sample-govcloud` preset).
 - `--govcloud`: Also generate the **GovCloud template variant** — the full Web UI with every `AWS::CloudFront::*` resource removed and API Gateway UI hosting forced. Writes `.aws-sam/idp-govcloud.yaml` beside `idp-main.yaml` and uploads it as `idp-govcloud.yaml`. The transform is linted against a GovCloud region, so an unsupported resource type that survived it fails the publish with the `cfn-lint` finding rather than at deploy time. Deploy the result with `idp-cli deploy --template-file .aws-sam/idp-govcloud.yaml`, or build and deploy in one step with `idp-cli deploy --from-code . --govcloud`.
@@ -2136,6 +2136,24 @@ idp-cli validate-manifest --manifest documents.json
 ```
 
 ---
+
+### `attributes`
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute).
+Every subcommand takes `--stack-name` and `--region`, and `--json` prints the
+result to stdout.
+
+| Command | What it does |
+|---|---|
+| `attributes indexed-keys [--set KEY ...] [--clear]` | Show the indexed keys, or replace them. Nothing is indexed by default |
+| `attributes lookup --key KEY --value VALUE [--type string\|number\|boolean] [--limit N] [--next-token T]` | One page of the documents whose attribute holds the value. The type defaults to `string`; `42` as a number and `"42"` as a string are different values |
+| `attributes backfill-index [--dry-run]` | Index documents ingested before a key was added, and drop entries for keys no longer indexed. Scans the whole tracking table |
+
+```bash
+idp-cli attributes indexed-keys --stack-name my-stack --set account_id
+idp-cli attributes backfill-index --stack-name my-stack
+idp-cli attributes lookup --stack-name my-stack --key account_id --value ACME-0042
+```
 
 ### `list-batches`
 

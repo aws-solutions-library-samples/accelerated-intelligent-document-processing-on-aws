@@ -39,7 +39,14 @@ from rich.progress import (
 )
 
 from .cfn_yaml import load_cfn_template, make_cfn_loader
-from .s3_security import apply_enforce_ssl_only
+from .s3_security import (
+    BucketNotOwnedError,
+    apply_enforce_ssl_only,
+    bind_expected_bucket_owner,
+    confirm_bucket_owner,
+    default_bucket_owner,
+    is_forbidden,
+)
 
 LIB_DEPENDENCY = "./lib/idp_common_pkg/idp_common"
 LIB_PKG_PATH = "./lib/idp_common_pkg"
@@ -134,6 +141,12 @@ class IDPPublisher:
         self.headless = False  # Set by operations layer when --headless is requested
         self.govcloud = False  # Set by operations layer when --govcloud is requested
         self.account_id = None
+        # The account that must own self.bucket, or None when no ownership rule
+        # applies (see s3_security.default_bucket_owner). Set by run().
+        self.expected_bucket_owner = None
+        # Why the run stopped, when it is a reason an SDK caller should see
+        # rather than only the console (a bucket-owner refusal).
+        self.fatal_error = None
         self._layer_arns = {}  # Store built layer ARNs for template injection
 
     def clean_checksums(self):
@@ -647,11 +660,13 @@ STDERR:
         ``expected_owner`` is an account id. When given, an existing bucket of
         that name counts only if that account owns it: S3 answers 403 for a
         bucket owned by any other account, which ends the run below rather than
-        uploading into it.
+        uploading into it. Every later request this publisher's S3 client makes
+        to the bucket then carries ``ExpectedBucketOwner`` as well.
         """
         head_args = {"Bucket": self.bucket}
         if expected_owner:
             head_args["ExpectedBucketOwner"] = expected_owner
+            bind_expected_bucket_owner(self.s3_client, self.bucket, expected_owner)
         try:
             self.s3_client.head_bucket(**head_args)
             self.console.print(f"[green]Using existing bucket: {self.bucket}[/green]")
@@ -704,10 +719,39 @@ STDERR:
                         f"[red]Failed to create bucket: {create_error}[/red]"
                     )
                     sys.exit(1)
+            elif expected_owner and is_forbidden(e):
+                # Never fall back to another bucket name: the run stops here.
+                self.fatal_error = str(BucketNotOwnedError(self.bucket, expected_owner))
+                self.console.print(self.fatal_error, style="red", markup=False)
+                sys.exit(1)
             else:
                 self.console.print("[red]Error accessing bucket:[/red]")
                 self.console.print(str(e), style="red", markup=False)
                 sys.exit(1)
+
+    def confirm_bucket_owner_before_external_upload(self, tool):
+        """Confirm the bucket's owner before ``tool`` uploads to it.
+
+        ``sam package`` and ``aws s3 sync`` upload with their own S3 clients and
+        take no ``ExpectedBucketOwner``, so an owner-checked ``HeadBucket`` is
+        made immediately before each invocation instead. A no-op when no
+        ownership rule applies to the bucket.
+
+        Raises:
+            BucketNotOwnedError: The bucket is not owned by the expected account.
+        """
+        if not self.expected_bucket_owner:
+            return
+        try:
+            confirm_bucket_owner(
+                self.s3_client, self.bucket, self.expected_bucket_owner
+            )
+        except BucketNotOwnedError as e:
+            refusal = BucketNotOwnedError(
+                e.bucket, e.account_id, f"checked before running {tool}"
+            )
+            self.fatal_error = str(refusal)
+            raise refusal from e
 
     def get_file_checksum(self, file_path):
         """Get SHA256 checksum of a file"""
@@ -860,6 +904,10 @@ STDERR:
             packaged_template_path = os.path.join(
                 directory, ".aws-sam", "packaged.yaml"
             )
+
+            # sam package uploads with its own client and cannot take
+            # ExpectedBucketOwner, so the owner is confirmed first.
+            self.confirm_bucket_owner_before_external_upload("sam package")
 
             cmd = [
                 "sam",
@@ -1086,6 +1134,14 @@ STDERR:
         s3_dest = f"s3://{self.bucket}/{self.prefix_and_version}/config_library"
 
         self.log_task(f"Syncing {file_count} config files to S3...")
+
+        # aws s3 sync uploads with its own client and takes no
+        # ExpectedBucketOwner, so the owner is confirmed first.
+        try:
+            self.confirm_bucket_owner_before_external_upload("aws s3 sync")
+        except BucketNotOwnedError as e:
+            self.log_error(str(e))
+            sys.exit(1)
 
         # Use aws s3 sync with progress spinner and timing
         cmd = [
@@ -2898,6 +2954,7 @@ STDERR:
                     f.write(template_content)
 
                 # Package the template from the build directory with progress indicator
+                self.confirm_bucket_owner_before_external_upload("sam package")
                 original_cwd = os.getcwd()
                 os.chdir(".aws-sam/build")
                 cmd = [
@@ -4336,16 +4393,22 @@ STDERR:
                 raise Exception("Python linting validation failed")
             timing_breakdown["Python linting"] = time.time() - step_start
 
-            # Set up S3 bucket
-            step_start = time.time()
-            self.setup_artifacts_bucket()
-            timing_breakdown["S3 bucket setup"] = time.time() - step_start
-
-            # Get AWS account ID (needed for ECR placeholder)
+            # Get AWS account ID (needed for the ECR placeholder, and to confirm
+            # the owner of this account's default artifacts bucket)
             if not self.account_id:
                 if not self.sts_client:
                     self.sts_client = boto3.client("sts", region_name=self.region)
                 self.account_id = self.sts_client.get_caller_identity()["Account"]
+
+            # Set up S3 bucket. The account's default artifacts bucket is used
+            # only if this account owns it; an explicit --bucket-basename is
+            # used as before.
+            step_start = time.time()
+            self.expected_bucket_owner = default_bucket_owner(
+                self.bucket, self.region, account_id=self.account_id
+            )
+            self.setup_artifacts_bucket(expected_owner=self.expected_bucket_owner)
+            timing_breakdown["S3 bucket setup"] = time.time() - step_start
 
             # Perform smart rebuild detection and cache management
             step_start = time.time()

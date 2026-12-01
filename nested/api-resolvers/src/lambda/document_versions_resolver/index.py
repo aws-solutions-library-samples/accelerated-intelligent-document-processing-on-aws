@@ -13,6 +13,14 @@ Serves the document version-history API fields:
 - ``deleteDocumentVersion(objectKey, runId)`` — Admin-only; removes the run
   record, its manifest, and its pinned S3 object versions
 
+and the document-attribute lookup fields (#1851), which read the same tracking
+table and apply the same configuration scope:
+
+- ``lookupDocumentsByAttribute(key, value, limit, nextToken)`` — the documents
+  whose indexed attribute ``key`` holds ``value``, limited to the caller's scope
+  (``idp_common.attribute_lookup.lookup_documents``)
+- ``listIndexedAttributeKeys`` — the attribute keys the stack indexes
+
 A "version" is an immutable record of one successful processing run: the
 workflow tracker snapshots the S3 VersionId of every output object into a
 per-run manifest (``<key>/runs/<run_id>/manifest.json``) and writes a run item
@@ -28,7 +36,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
-from idp_common import document_scope
+from idp_common import attribute_lookup, document_scope, page_tokens
 from idp_common.docs_service import create_document_service
 from idp_common.document_versions import (
     delete_run_artifacts,
@@ -360,16 +368,110 @@ def delete_document_version(object_key: str, run_id: str) -> bool:
     return True
 
 
+#: Groups that may look documents up by attribute: the groups whose document
+#: list is the scope-filtered listing. A Reviewer or Annotator sees documents
+#: through their review work rather than the list, so a lookup is not theirs.
+_LOOKUP_GROUPS = frozenset({"Admin", "Author", "Viewer"})
+_LOOKUP_PAGING_OPERATION = "lookupDocumentsByAttribute"
+
+
+def _indexed_attribute_keys() -> List[str]:
+    return attribute_lookup.load_indexed_keys(
+        os.environ.get("CONFIGURATION_TABLE_NAME")
+    )
+
+
+def _list_indexed_attribute_keys(event) -> Dict[str, Any]:
+    if not _caller_groups(event):
+        logger.warning("Denied listIndexedAttributeKeys: caller has no group")
+        raise PermissionError("Unauthorized: an assigned group is required")
+    return {"keys": _indexed_attribute_keys()}
+
+
+def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any]:
+    groups = set(_caller_groups(event))
+    if not groups & _LOOKUP_GROUPS:
+        logger.warning(
+            "Denied lookupDocumentsByAttribute: caller's groups %s", sorted(groups)
+        )
+        raise PermissionError(
+            "Unauthorized: lookupDocumentsByAttribute requires the Admin, Author or "
+            "Viewer group"
+        )
+    # The caller's configuration scope, failing closed (None for an Admin).
+    scope = document_scope.resolve_caller_scope(
+        document_scope.caller_claims(event),
+        users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+        dynamodb=_dynamodb,
+        cache=_user_scope_cache,
+    )
+    key = args.get("key")
+    raw_value = args.get("value")
+    if not isinstance(key, str) or raw_value is None:
+        raise ValueError("key and value are required")
+    # AWSJSON: the value arrives JSON-encoded, so 1, "1" and true stay distinct.
+    if isinstance(raw_value, str):
+        try:
+            value = json.loads(raw_value)
+        except ValueError as e:
+            raise ValueError("value must be a JSON string, number or boolean") from e
+    else:
+        value = raw_value
+    # The token is sealed and bound to the caller and to this key and value: its
+    # position is the last lookup item READ, which can be a document the scope
+    # left out, so a readable token would name it.
+    claims = document_scope.caller_claims(event)
+    principal = page_tokens.principal_from_claims(claims)
+    try:
+        listing = {"key": key, "value": attribute_lookup.normalise_value(value)}
+        start = None
+        if args.get("nextToken"):
+            try:
+                start = page_tokens.unseal(
+                    args["nextToken"],
+                    operation=_LOOKUP_PAGING_OPERATION,
+                    principal=principal,
+                    listing=listing,
+                ).get("k")
+            except page_tokens.PageTokenRefused:
+                raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+        page = attribute_lookup.lookup_documents(
+            _dynamodb.Table(os.environ["TRACKING_TABLE"]),
+            key,
+            value,
+            indexed_keys=_indexed_attribute_keys(),
+            allowed_config_versions=scope,
+            limit=int(args.get("limit") or 50),
+            exclusive_start_key=start,
+        )
+    except attribute_lookup.LookupValueError as e:
+        # The message names the key or the problem, never the value.
+        raise ValueError(str(e)) from e
+    next_token = None
+    if page.last_key:
+        next_token = page_tokens.seal(
+            {"k": page.last_key},
+            operation=_LOOKUP_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return {"documents": page.documents, "nextToken": next_token}
+
+
 def handler(event, context):
     logger.info(
         "Document versions resolver invoked: %s",
-        json.dumps(sanitize_event_for_logging(event)),
+        json.dumps(sanitize_event_for_logging(event, extra_deny_keys=("value",))),
     )
-    if not output_bucket:
-        raise Exception("OUTPUT_BUCKET environment variable is not set")
-
     field = event.get("info", {}).get("fieldName", "")
     args = event.get("arguments", {}) or {}
+    if field == "listIndexedAttributeKeys":
+        return _list_indexed_attribute_keys(event)
+    if field == "lookupDocumentsByAttribute":
+        return _lookup_documents_by_attribute(event, args)
+
+    if not output_bucket:
+        raise Exception("OUTPUT_BUCKET environment variable is not set")
     object_key = args.get("objectKey")
     if not object_key:
         raise ValueError("objectKey is required")
