@@ -161,6 +161,18 @@ DEPLOYERS = [
         f"{_SELLER_TESTS}::test_every_override_names_a_parameter_the_template_declares",
         id="seller_service→seller-template",
     ),
+    pytest.param(
+        "scripts/sdlc/continuum_pentest.py",
+        "scripts/sdlc/cfn/continuum-proxy.yml",
+        # Overrides are `f"Name={value}"` argv strings for `aws cloudformation deploy`,
+        # and the same module creates the root stack with ParameterKey= strings. The
+        # substitute test drives both call sites against a scripted CLI and diffs the
+        # names they send with the templates' declared parameters.
+        False,
+        "scripts/sdlc/tests/test_continuum_pentest_run.py"
+        "::test_every_parameter_sent_is_declared_by_its_template",
+        id="continuum_pentest→proxy-template",
+    ),
 ]
 
 # Sites whose only check is the by-name one, with the reason. Asserted to be exactly

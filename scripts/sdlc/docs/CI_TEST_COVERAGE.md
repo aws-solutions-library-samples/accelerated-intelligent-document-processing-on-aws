@@ -28,6 +28,7 @@ its `make` target and the skill that documents how to run it.
 | Decision-model window: the callers' largest requests against a deployed decider (on demand only) | `make stacktest-decision-window STACK_NAME=…` (`DRY_RUN=1` touches nothing) | `.claude/skills/run-stack-tests/SKILL.md` |
 | List deploy-variant stack-tests | `make stacktest-list` | `.claude/skills/run-stack-tests/SKILL.md` |
 | Release-vs-release benchmark | `make benchmark-release …` (alias `make stacktest-benchmark`) | `.claude/skills/run-benchmarks/SKILL.md` |
+| AWS Continuum penetration test of a throwaway stack: manual, once per release, **no CI schedule runs it** (a run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS`) | `make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=… ADMIN_EMAIL=…` (`DRY_RUN=1` touches nothing; `CONFIRM=1` starts the job; `ACTION=teardown RUN_ID=…` cleans up) | `.claude/skills/run-stack-tests/SKILL.md` |
 | In-place upgrade (X→Y) test | `make stacktest-upgrade` (pointer) | `.claude/skills/test-upgrade/SKILL.md` |
 | Full offline test battery (no AWS) | `make test` | `.claude/skills/full-test-battery/SKILL.md` |
 | Package/Lambda offline suites (idp_cli, idp_sdk, idp_feature_sdk, feature-platform, seller-entitlement-service) | `make coverage-all-cicd` for every suite a coverage tree measures; `make test-packages-cicd` for the rest | — *(runs per commit in the GitHub `developer-tests` workflow)* |
