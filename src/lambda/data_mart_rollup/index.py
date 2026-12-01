@@ -3356,6 +3356,22 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
     top-level stacks with this prefix, so nothing here widens what the role can
     reach; it widens only what it looks for.
 
+    ⚠️ **The name is the only signal available, and it is a default rather than
+    a rule.** ``idp-feature-cli`` computes the stack name as ``stack_name or
+    f"{host}-feature-{feature_id}"``, so ``--stack-name`` installs a feature
+    under any name and its Lambdas are then not priced — the same silence this
+    function exists to remove, for a differently-named install. Nothing better
+    exists to match on today: a feature stack carries **no tags of its own**
+    (verified on a live install: ``Tags: []``), and its Lambdas carry only the
+    CloudFormation-injected ``aws:cloudformation:*`` tags plus
+    ``lambda:createdBy``, none of which says "feature of this host". The
+    authoritative signal is the ``MainStackName`` parameter every feature
+    template takes, but reading it needs ``cloudformation:ListStacks`` plus
+    ``DescribeStacks`` over stacks this role is not granted, which is a larger
+    change than this one. The durable fix is for the feature platform to tag the
+    stacks it creates; until then a non-default stack name is a known gap rather
+    than a handled case.
+
     Returns the extra stack names, which may be empty — no feature installed, a
     deployment with the feature platform switched off, or a tag API the role
     cannot reach. Never raises: a rollup that fails because an optional feature

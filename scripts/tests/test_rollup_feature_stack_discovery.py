@@ -157,6 +157,33 @@ class TestFeatureStackNames:
         with patch.object(rollup, "tagging_client", client):
             assert rollup._feature_stack_names("idp-dev-qs1") == []
 
+    def test_a_feature_installed_under_a_custom_stack_name_is_not_found(
+        self, rollup: Any
+    ) -> None:
+        """⚠️ Records the known gap, so it is a measured bound and not a surprise.
+
+        ``idp-feature-cli`` derives the stack name as ``stack_name or
+        f"{host}-feature-{feature_id}"``, so ``--stack-name`` puts a feature
+        outside this pattern and its Lambdas go unpriced — the same silence this
+        function removes for a default install.
+
+        The name is the only signal available: a feature stack carries no tags
+        of its own, and its Lambdas carry only the CloudFormation-injected ones.
+        Closing this needs either a tag the feature platform does not yet write
+        or ``cloudformation:ListStacks``, which this role is not granted.
+
+        If this test starts failing because such a stack IS found, the gap has
+        been closed and this test should be replaced by one asserting the new
+        signal rather than deleted.
+        """
+        client = MagicMock()
+        client.get_resources.return_value = _tag_page(
+            "idp-dev-qs1",
+            "my-optimizer-stack",  # installed with --stack-name
+        )
+        with patch.object(rollup, "tagging_client", client):
+            assert rollup._feature_stack_names("idp-dev-qs1") == []
+
 
 class TestStackTreeIncludesFeatures:
     def test_the_cached_tree_appends_feature_stacks(self, rollup: Any) -> None:
