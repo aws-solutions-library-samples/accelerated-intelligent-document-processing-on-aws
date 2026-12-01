@@ -7,6 +7,8 @@ Unit tests for the Stickler-based evaluation service.
 These tests focus on the public API and Stickler integration functionality.
 """
 
+import dataclasses
+import json
 import warnings
 from typing import Dict
 from unittest.mock import MagicMock, patch
@@ -1600,6 +1602,73 @@ class TestSticklerEvaluationService:
         }
         # The warning names the field so the bad value can be traced.
         assert "items[1].qty" in caplog.text
+
+    @pytest.mark.parametrize(
+        "bad_confidence", [2.0, -0.1, float("nan"), float("inf")], ids=str
+    )
+    def test_out_of_range_confidence_on_an_empty_prediction_is_not_recorded(
+        self, service, bad_confidence
+    ):
+        """The empty-prediction path reads confidences outside the rich values.
+
+        Aggregation hands ``empty_prediction_confidences`` to Stickler's
+        ``ConfidencePair``, so a value outside [0, 1] there would fail the
+        run's empty-value calibration. An in-range one beside it is kept,
+        which shows the path is live.
+        """
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        expected = {
+            "invoice_number": "A-1",
+            "invoice_date": "2024-01-01",
+            "total_amount": 100.0,
+        }
+        actual = {"invoice_number": None, "invoice_date": None, "total_amount": 100.0}
+        confidence = {
+            "invoice_number": {"confidence": 0.4},
+            "invoice_date": {"confidence": bad_confidence},
+            "total_amount": {"confidence": 0.9},
+        }
+
+        result = service.evaluate_section(
+            section=section,
+            expected_results=expected,
+            actual_results=actual,
+            confidence_scores=confidence,
+        )
+
+        recorded = (result.stickler_comparison_result or {})[
+            "empty_prediction_confidences"
+        ]
+        assert recorded == {"invoice_number": 0.4}
+
+    @pytest.mark.parametrize(
+        "bad_confidence", [2.0, float("nan"), float("inf")], ids=str
+    )
+    def test_out_of_range_confidence_is_not_reported_on_the_attribute(
+        self, service, bad_confidence
+    ):
+        """The per-field result carries no confidence, and stays valid JSON."""
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        values = {"invoice_number": "A-1", "total_amount": 100.0}
+        confidence = {
+            "invoice_number": {"confidence": 0.95, "confidence_threshold": 0.8},
+            "total_amount": {"confidence": bad_confidence, "confidence_threshold": 0.8},
+        }
+
+        result = service.evaluate_section(
+            section=section,
+            expected_results=values,
+            actual_results=dict(values),
+            confidence_scores=confidence,
+        )
+
+        attributes = result.get_attribute_results()
+        assert attributes["invoice_number"].confidence == 0.95
+        assert attributes["total_amount"].confidence is None
+        # The threshold is configuration, not model output, so it is kept.
+        assert attributes["total_amount"].confidence_threshold == 0.8
+        # NaN or inf here would make results.json unreadable by a strict parser.
+        json.dumps([dataclasses.asdict(a) for a in result.attributes], allow_nan=False)
 
     def test_evaluate_section_blast_radius_limited_to_bad_field(self):
         """A single unparseable field must not zero out the whole section.

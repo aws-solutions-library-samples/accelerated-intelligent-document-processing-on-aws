@@ -152,8 +152,6 @@ The `SticklerConfigMapper` translates IDP's evaluation extensions (`x-aws-idp-ev
 
 The evaluation service stores confidence scores from extraction results alongside comparison data for downstream calibration analysis:
 
-A confidence must be a finite number from 0 to 1. A value outside that range, such as `2.0` or `NaN` from an assessment model, is ignored with a warning that names the field, and the field is evaluated without a confidence. The other fields of the section keep theirs.
-
 **How Confidence Scores Are Stored:**
 
 1. **Flattening**: Confidence scores are flattened from nested extraction results, unwrapping structural wrapper keys (e.g., `Item_N`, `Record_N`) using pattern-agnostic detection (≥2 confidence fields indicates a wrapper)
@@ -199,6 +197,8 @@ A confidence must be a finite number from 0 to 1. A value outside that range, su
 - Field comparisons patching: Ensures `field_path` is populated for Stickler's ConfidenceCalculator
 
 **Purpose**: Enables downstream confidence calibration analysis (AUROC, ECE, Brier score) by providing both confidence values and correctness labels (matched/unmatched) as inputs to Stickler's `BulkStructuredModelEvaluator` in the aggregation Lambda.
+
+**A confidence must be a finite number from 0 to 1.** A value outside that range, such as `2.0` or `NaN` from an assessment model, is ignored with a warning that names the field. The field is evaluated without a confidence, is left out of the calibration metrics, including those for empty predictions, and shows no confidence in the per-field results. The other fields of the section keep theirs.
 
 ## How It Works
 

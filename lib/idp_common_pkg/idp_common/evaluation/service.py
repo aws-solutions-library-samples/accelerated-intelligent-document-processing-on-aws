@@ -889,8 +889,22 @@ class EvaluationService:
 
             if isinstance(confidence_value, dict) and "confidence" in confidence_value:
                 conf_threshold = confidence_value.get("confidence_threshold")
+                confidence = confidence_value["confidence"]
+                # The same rule ``_convert_to_rich_values`` applies: a value
+                # outside [0, 1] is left out here too, so it reaches neither the
+                # empty-prediction confidences that aggregation hands to
+                # Stickler nor the per-field results, where NaN or inf would
+                # also make results.json invalid JSON.
+                if self._is_out_of_range_confidence(confidence):
+                    logger.debug(
+                        f"Ignoring confidence {confidence!r} for field "
+                        f"'{field_name}': it is not a number in [0, 1]"
+                    )
+                    confidence = None
                 return {
-                    "confidence": float(confidence_value["confidence"]),
+                    "confidence": (
+                        float(confidence) if confidence is not None else None
+                    ),
                     "confidence_threshold": (
                         float(conf_threshold) if conf_threshold is not None else None
                     ),
