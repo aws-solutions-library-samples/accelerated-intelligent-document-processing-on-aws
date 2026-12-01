@@ -779,6 +779,7 @@
         "idp_feature_sdk/pack.py": 92.2,
         "idp_feature_sdk/parameters.py": 100.0,
         "idp_feature_sdk/publisher.py": 94.79,
+        "idp_feature_sdk/s3_owner.py": 95.74,
         "idp_feature_sdk/scaffold.py": 100.0,
         "idp_feature_sdk/seller_service.py": 100.0
       }

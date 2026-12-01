@@ -141,7 +141,7 @@ class TestEnsureArtifactsBucket:
         assert BUCKET in str(exc.value)
         assert f"not owned by this account ({ACCOUNT})" in str(exc.value)
 
-    def test_the_cli_stops_with_the_refusal(self, aws_credentials, monkeypatch, capsys):
+    def test_the_cli_stops_with_the_refusal(self, aws_credentials, monkeypatch):
         def refuse(**_kwargs):
             raise BucketNotOwnedError(BUCKET, ACCOUNT)
 
@@ -305,3 +305,34 @@ class TestPublishEndpointPointer:
             stubber.assert_no_pending_responses()
         assert result.exit_code != 0
         assert BUCKET in result.output and "not owned by this account" in result.output
+
+
+class TestHelpers:
+    def test_any_other_error_is_raised_unchanged(self, aws_credentials):
+        from botocore.exceptions import ClientError
+
+        from idp_feature_sdk.s3_owner import confirm_bucket_owner
+
+        client = boto3.client("s3", region_name=REGION)
+        stubber = Stubber(client)
+        stubber.add_client_error(
+            "head_bucket",
+            service_error_code="404",
+            http_status_code=404,
+            expected_params={"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
+        with stubber, pytest.raises(ClientError) as exc:
+            confirm_bucket_owner(client, BUCKET, ACCOUNT)
+        assert not isinstance(exc.value, BucketNotOwnedError)
+
+    def test_a_client_without_an_event_system_is_left_alone(self):
+        from idp_feature_sdk.s3_owner import bind_expected_bucket_owner
+
+        bind_expected_bucket_owner(object(), BUCKET, ACCOUNT)
+
+    def test_another_accounts_default_name_has_no_rule(self):
+        from idp_feature_sdk.s3_owner import default_bucket_owner
+
+        other = f"idp-accelerator-artifacts-210987654321-{REGION}"
+        assert default_bucket_owner(other, REGION, account_id=ACCOUNT) is None
+        assert default_bucket_owner("my-bucket", REGION) is None

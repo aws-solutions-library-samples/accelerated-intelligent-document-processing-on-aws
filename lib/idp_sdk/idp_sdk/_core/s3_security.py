@@ -213,9 +213,11 @@ def default_bucket_owner(
 
     The rule covers the caller's own default artifacts bucket: when ``bucket`` is
     ``idp-accelerator-artifacts-<caller account>-<region>``, the caller's account
-    must own it. A bucket named with ``--bucket-basename`` is the operator's
-    choice and may be shared across accounts, so it returns None and is used as
-    before. STS is called only when the name has the default prefix.
+    must own it. A bucket with any other name, however it was chosen, is the
+    operator's choice and may be shared across accounts, so it returns None and
+    is used as before. The rule is keyed on the name: ``--bucket-basename`` that
+    produces this account's default name gets the check. STS is called only when
+    the name has the default prefix.
     """
     if not bucket or not bucket.startswith(DEFAULT_ARTIFACTS_BUCKET_PREFIX):
         return None
@@ -234,8 +236,12 @@ def bind_expected_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> 
     (``CreateBucket`` is the one used here that does not) and whose ``Bucket`` is
     ``bucket``, including the requests a managed transfer (``upload_file``,
     ``download_file``) and a paginator issue. A value the caller set explicitly is
-    kept. Binding the same bucket twice registers one handler.
+    kept. Binding the same bucket twice registers one handler. A client with no
+    botocore event system (a test stub) is left as it is.
     """
+    events = getattr(getattr(s3_client, "meta", None), "events", None)
+    if events is None:
+        return
 
     def _add_expected_owner(params, model, **_kwargs):
         if params.get("Bucket") != bucket:
@@ -244,7 +250,7 @@ def bind_expected_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> 
             return
         params.setdefault(_EXPECTED_OWNER_PARAM, account_id)
 
-    s3_client.meta.events.register(
+    events.register(
         "provide-client-params.s3.*",
         _add_expected_owner,
         unique_id=f"idp-expected-bucket-owner-{bucket}",
@@ -259,19 +265,17 @@ def confirm_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> None:
 
     Raises:
         BucketNotOwnedError: S3 answered 403.
-        botocore.exceptions.ClientError: Any other S3 error, unchanged.
+        Exception: Any other S3 error, unchanged.
     """
-    from botocore.exceptions import ClientError
-
     try:
         s3_client.head_bucket(Bucket=bucket, ExpectedBucketOwner=account_id)
-    except ClientError as exc:
+    except Exception as exc:
         if is_forbidden(exc):
             raise BucketNotOwnedError(bucket, account_id) from exc
         raise
 
 
-def is_forbidden(exc: Exception) -> bool:
+def is_forbidden(exc: BaseException) -> bool:
     """True when ``exc`` is an S3 403 (how a bucket-owner mismatch is answered)."""
     response = getattr(exc, "response", None) or {}
     code = str(response.get("Error", {}).get("Code", ""))

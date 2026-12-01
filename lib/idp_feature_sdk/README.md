@@ -179,8 +179,8 @@ which uploads with its own client, an owner-checked `HeadBucket` confirms it. If
 bucket of that name belongs to another account, the command stops with an error
 naming the bucket (`BucketNotOwnedError` from the Python API) and uploads nothing;
 it does not switch to another bucket name. S3 gives the same answer when the
-identity lacks `s3:ListBucket` on a bucket the account does own. A bucket named
-with `--bucket-basename` is used as given.
+identity lacks `s3:ListBucket` on a bucket the account does own. A bucket whose
+name is not this account's default artifacts bucket is used as given.
 
 ## Build & package commands in `feature.yaml`
 

@@ -178,6 +178,24 @@ class TestConfirmBucketOwner:
             confirm_bucket_owner(client, BUCKET, ACCOUNT)
         stubber.assert_no_pending_responses()
 
+    def test_any_other_error_is_raised_unchanged(self, aws_credentials):
+        from botocore.exceptions import ClientError
+
+        client = boto3.client("s3", region_name=REGION)
+        stubber = Stubber(client)
+        stubber.add_client_error(
+            "head_bucket",
+            service_error_code="404",
+            http_status_code=404,
+            expected_params={"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
+        with stubber, pytest.raises(ClientError) as exc:
+            confirm_bucket_owner(client, BUCKET, ACCOUNT)
+        assert not isinstance(exc.value, BucketNotOwnedError)
+
+    def test_a_client_without_an_event_system_is_left_alone(self):
+        bind_expected_bucket_owner(object(), BUCKET, ACCOUNT)
+
 
 class TestDefaultBucketOwner:
     class _Sts:

@@ -223,9 +223,9 @@ translator (which upload or read with their own clients) an owner-checked
 `HeadBucket` confirms it. If a bucket of that name belongs to another account, the
 run stops with an error naming the bucket, and nothing is uploaded; it does not
 switch to another bucket name. The same answer comes back when the identity lacks
-`s3:ListBucket` on a bucket the account does own. A bucket named with
-`--bucket-basename` is used as given, so a bucket shared from another account
-keeps working.
+`s3:ListBucket` on a bucket the account does own. A bucket whose name is not
+this account's default artifacts bucket is used as given, so a bucket shared from
+another account keeps working.
 
 To supply your own pre-hardened bucket (KMS CMK, access logging, tags), pass
 `--bucket-basename` with `publish` or `deploy --from-code`; a pre-built
