@@ -623,6 +623,38 @@ class TestBurndownIsBounded:
         listed = estimate_for_target(curve, 98.0, docs, repeated)
         assert weighted.to_dict() == listed.to_dict()
 
+    @staticmethod
+    def _expanded(runs):
+        return [value for value, count in runs for _ in range(count)]
+
+    def test_without_confidences_documents_spread_across_the_bins(self):
+        runs = cc._worst_first_runs(None, None, 23)
+        assert self._expanded(runs) == sorted(
+            cc.bin_midpoint(i % cc.BIN_COUNT) for i in range(23)
+        )
+        estimate = estimate_for_target(_calibrated_curve(), 99.0, 2_000, None)
+        assert len(estimate.burndown) == self.CAP
+        assert estimate.burndown[-1]["docsReviewed"] == 2_000
+
+    def test_a_short_sample_is_filled_quantile_preserving(self):
+        """Fewer confidences than documents and no counts: the measured values are
+        repeated over the remainder, the unscored ones are not."""
+        sample = [0.9, None, 0.3, 0.6, 0.3, 0.75, 0.1]
+        total = 31
+        ordered = sorted(-1.0 if c is None else c for c in sample)
+        measured = [c for c in ordered if c >= 0]
+        missing = total - len(ordered)
+        reference = sorted(
+            ordered
+            + [measured[int(i * len(measured) / missing)] for i in range(missing)]
+        )
+        assert self._expanded(cc._worst_first_runs(sample, None, total)) == reference
+
+    def test_a_sample_longer_than_the_set_keeps_its_worst_documents(self):
+        sample = [0.9, None, 0.3, 0.6, 0.3]
+        runs = cc._worst_first_runs(sample, None, 3)
+        assert self._expanded(runs) == [-1.0, 0.3, 0.3]
+
     def test_doc_counts_must_match_the_confidences(self):
         with pytest.raises(ValueError):
             estimate_for_target(
