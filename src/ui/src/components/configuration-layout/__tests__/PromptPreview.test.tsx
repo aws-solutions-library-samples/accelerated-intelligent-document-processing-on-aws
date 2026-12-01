@@ -26,10 +26,12 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { IntlProvider } from 'react-intl';
 
 import PromptPreview, {
   appendClassConfidenceBlock,
   applyModalityToPrompt,
+  classExtractionPromptsFor,
   EXTRACTION_TOOL_NAME,
   expectedSchemaBlockFor,
   extractionModeOf,
@@ -916,5 +918,111 @@ describe('PromptPreview placeholder scoping by step', () => {
     expect(body).not.toContain('document-type-hints');
     expect(body).not.toContain('{BOUNDARY_HINTS}');
     expect(body).toContain(A_DESCRIPTION);
+  });
+});
+
+/**
+ * A class's own extraction prompts (#2307). The backend takes
+ * `x-aws-idp-extraction-task-prompt` ahead of `select_extraction_task_prompt` on
+ * every path (`_build_extraction_content`, `_agentic_task_prompt`), so it replaces
+ * the configured prompt wholesale — the integrated-confidence variants included —
+ * and gets no bounding-box block. `x-aws-idp-extraction-system-prompt` replaces
+ * `extraction.system_prompt` in Simple mode only; the agentic path sends its own.
+ * The preview used to show the configured prompt for every class.
+ */
+describe('PromptPreview class extraction prompts', () => {
+  const CLASS_TASK = 'CLASS TASK for {DOCUMENT_CLASS}: {DOCUMENT_TEXT}';
+  const CLASS_SYSTEM = 'CLASS SYSTEM prompt';
+
+  const classWith = (extra: Record<string, unknown>) => ({
+    $id: 'Invoice',
+    type: 'object',
+    description: 'A commercial invoice',
+    properties: { total: { type: 'number', description: 'Amount due' } },
+    ...extra,
+  });
+
+  const configWith = (cls: Record<string, unknown>, extraction: Record<string, unknown> = {}) => ({
+    classes: [cls],
+    extraction: {
+      model: 'us.anthropic.claude-sonnet-5',
+      system_prompt: 'CONFIGURED SYSTEM prompt',
+      task_prompt: 'CONFIGURED TASK {DOCUMENT_CLASS} {DOCUMENT_TEXT}',
+      task_prompt_extraction_with_confidence_topk: 'CONFIGURED TOPK {DOCUMENT_TEXT}',
+      task_prompt_extraction_with_confidence: 'CONFIGURED TOOL-CONFIDENCE {DOCUMENT_TEXT}',
+      geometry: { mode: 'llm', task_prompt_bbox: '<spatial-localization>CONFIGURED BBOX</spatial-localization>' },
+      ...extraction,
+    },
+  });
+
+  const English = ({ children }: { children: React.ReactNode }) => (
+    <IntlProvider locale="en" defaultLocale="en">
+      {children}
+    </IntlProvider>
+  );
+
+  const renderExtraction = async (formValues: Record<string, unknown>): Promise<void> => {
+    render(<PromptPreview formValues={formValues} />, { wrapper: English });
+    await showStep('Extraction');
+  };
+
+  describe('classExtractionPromptsFor', () => {
+    it('takes the task prompt in both modes and the system prompt in Simple only', () => {
+      const cls = classWith({ 'x-aws-idp-extraction-task-prompt': 'T', 'x-aws-idp-extraction-system-prompt': 'S' });
+      expect(classExtractionPromptsFor({ extraction: { mode: 'simple' } }, cls)).toEqual({ task: 'T', system: 'S', systemUnused: false });
+      expect(classExtractionPromptsFor({ extraction: { mode: 'advanced' } }, cls)).toEqual({ task: 'T', system: '', systemUnused: true });
+    });
+
+    it('falls back on an empty or absent key, as Python `or` does', () => {
+      const empty = classWith({ 'x-aws-idp-extraction-task-prompt': '', 'x-aws-idp-extraction-system-prompt': '' });
+      expect(classExtractionPromptsFor({ extraction: { mode: 'advanced' } }, empty)).toEqual({ task: '', system: '', systemUnused: false });
+      expect(classExtractionPromptsFor({}, null)).toEqual({ task: '', system: '', systemUnused: false });
+    });
+  });
+
+  it.each([
+    ['Simple, confidence separate', { mode: 'simple' }],
+    ['Simple, integrated (1S-TopK)', { mode: 'simple', confidence: { mode: 'integrated' } }],
+    ['Advanced, confidence separate', { mode: 'advanced' }],
+    ['Advanced, integrated (tool-based)', { mode: 'advanced', confidence: { mode: 'integrated' } }],
+  ])('%s: the Task Prompt tab is the class prompt, with no configured variant and no bbox block', async (_label, extraction) => {
+    await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK }), extraction));
+    const body = await promptBody(/^Task Prompt \(~/);
+    expect(body).toContain('CLASS TASK for Invoice');
+    expect(body).not.toContain('CONFIGURED');
+    // The note names it as the class's own prompt.
+    expect(screen.getByText(/This class sets its own extraction task prompt/)).toBeTruthy();
+    // The Raw tab is the class template as typed.
+    expect(await promptBody(/^Raw Task Template$/)).toBe(CLASS_TASK);
+  });
+
+  it('a class without its own prompt still gets the configured, settings-selected template', async () => {
+    await renderExtraction(configWith(classWith({}), { mode: 'simple', confidence: { mode: 'integrated' } }));
+    const body = await promptBody(/^Task Prompt \(~/);
+    expect(body).toContain('CONFIGURED TOPK');
+    expect(body).toContain('CONFIGURED BBOX');
+    expect(screen.queryByText(/This class sets its own extraction/)).toBeNull();
+  });
+
+  it('a class prompt holding only a {# comment #} is empty when sent, so the configured prompt is used', async () => {
+    await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-task-prompt': '{# draft #}' }), { mode: 'simple' }));
+    expect(await promptBody(/^Task Prompt \(~/)).toContain('CONFIGURED TASK Invoice');
+    expect(screen.queryByText(/This class sets its own extraction task prompt/)).toBeNull();
+  });
+
+  it('Simple: the System Prompt tab is the class system prompt', async () => {
+    await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-system-prompt': CLASS_SYSTEM }), { mode: 'simple' }));
+    const body = await promptBody(/^System Prompt \(~/);
+    expect(body).toContain(CLASS_SYSTEM);
+    expect(body).not.toContain('CONFIGURED SYSTEM');
+    expect(screen.getByText(/This class sets its own extraction system prompt/)).toBeTruthy();
+    // The task prompt is still the configured one: the two keys are independent.
+    expect(await promptBody(/^Task Prompt \(~/)).toContain('CONFIGURED TASK Invoice');
+  });
+
+  it('Advanced: the class system prompt is not sent, and the note says so', async () => {
+    await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-system-prompt': CLASS_SYSTEM }), { mode: 'advanced' }));
+    expect(await promptBody(/^System Prompt \(~/)).not.toContain(CLASS_SYSTEM);
+    expect(screen.getByText(/which only Simple extraction mode sends/)).toBeTruthy();
   });
 });

@@ -1955,6 +1955,22 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.promptPreview.classSystemPrompt": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. Advanced mode does not use it.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key. Simple and Advanced are the two extraction modes."
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "defaultMessage": "This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt and appends no bounding-box block to it.",
+    "description": "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "defaultMessage": "Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.",
+    "description": "Second line of the same note, shown when confidence scoring is set to integrated (one inference returns each value with its confidence)."
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."
