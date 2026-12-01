@@ -363,7 +363,12 @@ def _requester(event, args):
     """
     if not is_direct_invoke(event):
         caller = _get_caller_info(event)
-        return caller["email"] or caller["username"] or "", "api"
+        # A name for the history, never a scope lookup key: the scope was resolved
+        # from the email claim alone, in `_allowed_versions`. A caller with no email
+        # claim is recorded by username rather than as nobody.
+        if caller["email"]:
+            return caller["email"], "api"
+        return caller["username"], "api"
     acting = event.get("actingCaller")
     if isinstance(acting, dict):
         caller = Caller.from_payload(acting)
@@ -381,8 +386,10 @@ def _origin(event, args):
     for a send-back it has authorised. On the REST route the argument is
     ignored, so a caller cannot record a reprocess as someone's send-back.
 
-    Every origin names who asked and how the request arrived (``_requester``);
-    a send-back keeps the reviewer it names as the actor.
+    Every other request names who asked and how it arrived (``_requester``). A
+    named origin keeps the actor it names, and no route: the review queues
+    resolver invokes this function for a reviewer who used the web UI, so
+    ``direct_invoke`` would misdescribe it.
     """
     actor, via = _requester(event, args)
     raw = args.get("origin")
@@ -394,7 +401,6 @@ def _origin(event, args):
         return ReprocessOrigin(
             kind=raw.get("kind"),
             actor=raw.get("actor") or actor,
-            requested_via=via,
             cycle_id=raw.get("cycleId") or "",
             note=raw.get("note") or "",
         )

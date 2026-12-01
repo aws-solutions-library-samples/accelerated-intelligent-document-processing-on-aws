@@ -166,6 +166,19 @@ class TestTheRestRoute:
         origin = _passed(service)["origin"]
         assert (origin.actor, origin.requested_via) == ("someone@example.com", "api")
 
+    def test_a_caller_with_no_email_claim_is_recorded_by_username(self, service, scope):
+        """An Admin is not scoped, so no email claim is needed to be allowed; the
+        history then names the username rather than nobody."""
+        event = rest_event(["Admin"])
+        event["identity"]["claims"] = {
+            "cognito:groups": ["Admin"],
+            "cognito:username": "admin-user",
+        }
+
+        index.handler(event, None)
+
+        assert _passed(service)["origin"].actor == "admin-user"
+
 
 class TestADirectInvoke:
     def test_it_is_allowed_without_a_scope(self, service, scope):
@@ -225,6 +238,8 @@ class TestADirectInvoke:
             "0123456789abcdef01234",
             "wrong class",
         )
+        # Named for a reviewer who used the web UI: no route is claimed for it.
+        assert origin.requested_via == ""
         # The resolver names no step of its own for a send-back.
         assert _passed(service)["start"] == "beginning"
 

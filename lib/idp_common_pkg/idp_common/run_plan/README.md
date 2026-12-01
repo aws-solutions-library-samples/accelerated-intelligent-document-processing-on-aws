@@ -534,7 +534,7 @@ lists:
 | `timestamp` | When the run was queued, ISO 8601 UTC |
 | `user` | Who asked (`ReprocessOrigin.actor`); left out when not known |
 | `requestedVia` | How the request arrived (`ReprocessOrigin.requested_via`): `api` (the REST API the web UI calls), `mcp` or `direct_invoke` (the SDK and the CLI) |
-| `runKind` | The origin's kind: `reprocess` or `restart_failed` |
+| `runKind` | The origin's kind (`ReprocessOrigin.kind`). In practice `reprocess` or `restart_failed`: a send-back acts on a review that is still live, which is not a finished one |
 | `startStep` | The step the run starts at |
 | `supersededStatus` | The review's `HITLStatus` |
 | `supersededReviewBy`, `supersededCycleId`, `supersededQueue` | Who finished it and, for a queue review, its cycle and queue, when the row has them |

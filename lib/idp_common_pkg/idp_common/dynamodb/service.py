@@ -49,7 +49,6 @@ REVIEW_RECORD_ATTRIBUTES = (
     "HITLReviewedByEmail",
     "ReviewCycleId",
     "ReviewQueue",
-    "ReviewDisposedAt",
 )
 
 # TypeDateIndex hash-key values. A document submitted by a non-production caller

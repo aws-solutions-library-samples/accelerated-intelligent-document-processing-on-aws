@@ -794,23 +794,26 @@ describe('the actions', () => {
     expect(modal.findContent().getElement().textContent).toContain('Claimed');
   });
 
-  it("list the document's own review records in History before the cycle's: a reprocess that replaced a finished review", () => {
+  it.each([
+    ['before the cycle', '2026-10-19T09:00:00+00:00', ['Claimed', 'Finished review superseded by reprocessing']],
+    ['after the cycle', '2026-10-21T09:00:00+00:00', ['Finished review superseded by reprocessing', 'Claimed']],
+  ])("list the document's own review records in History in time order with the cycle's: one %s", (_when, at, newestFirst) => {
     server.detail = {
       ...mine(),
       history: [{ at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, details: null }],
     } as ReviewItemDetail;
     server.documentReviewHistory = [
-      { action: 'superseded_by_reprocess', timestamp: '2026-10-19T09:00:00+00:00', user: 'author@example.com', startStep: 'beginning' },
+      { action: 'superseded_by_reprocess', timestamp: at, user: 'author@example.com', startStep: 'beginning' },
     ];
     try {
       renderScreen();
       chooseMenuItem('Reports', 'History');
       createWrapper(document.body).findTabs()!.findTabLinkByIndex(2)!.click();
       const content = createWrapper(document.body).findModal()!.findContent().getElement().textContent ?? '';
-      expect(content).toContain('Finished review superseded by reprocessing');
       expect(content).toContain('author@example.com');
-      // The table lists newest first: the cycle's claim, then the earlier reprocess.
-      expect(content.indexOf('Claimed')).toBeLessThan(content.indexOf('Finished review superseded by reprocessing'));
+      // The table lists the newest first.
+      expect(content.indexOf(newestFirst[0])).toBeGreaterThan(-1);
+      expect(content.indexOf(newestFirst[0])).toBeLessThan(content.indexOf(newestFirst[1]));
     } finally {
       server.documentReviewHistory = undefined;
     }

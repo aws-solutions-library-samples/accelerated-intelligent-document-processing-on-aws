@@ -258,6 +258,22 @@ const supersededNotes = (e: Record<string, unknown>, intl: IntlShape): (string |
  * read as well, for records in that shape. A reprocess that replaced a finished review
  * (`superseded_by_reprocess`) is such a record, with the step it started at.
  */
+/**
+ * Two review histories as one, oldest first, the order History's Review Activity reads
+ * (it lists the newest first). A review queue item's cycle and the document's own records
+ * (HITLReviewHistory) are each in order, but neither comes wholly before the other: a
+ * reprocess that replaced a finished queue review is recorded after that cycle's events.
+ * Times are compared as instants, since the two writers format them differently; an entry
+ * whose time does not parse sorts as the oldest, and entries at the same instant keep their order.
+ */
+export const mergeReviewActivity = <T extends { at: string }>(...histories: readonly (readonly T[])[]): T[] => {
+  const instant = (entry: T): number => {
+    const ms = Date.parse(entry.at);
+    return Number.isNaN(ms) ? 0 : ms;
+  };
+  return histories.flat().sort((a, b) => instant(a) - instant(b));
+};
+
 export const documentReviewHistory = (
   events: DirectEditDocument['hitlReviewHistory'],
   intl: IntlShape,
@@ -507,7 +523,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
       },
       // A finished queue review's activity, then the document's own review events.
       history: {
-        reviewActivity: [...(seed?.reviewActivity ?? []), ...documentReviewHistory(doc.hitlReviewHistory, intl)],
+        reviewActivity: mergeReviewActivity(seed?.reviewActivity ?? [], documentReviewHistory(doc.hitlReviewHistory, intl)),
         baseline: evaluation.baseline,
       },
       process: {
