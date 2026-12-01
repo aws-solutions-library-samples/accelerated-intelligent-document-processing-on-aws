@@ -621,7 +621,7 @@ deployment_validation:
   # IAM sanity check, on the same trigger as the deploy it validates: the
   # nightly schedule, or a manual click. There is no point validating a role for
   # a deploy that is not about to happen. It starts alongside the deploy rather
-  # than gating it (see the `needs` note below): a red check here is reported,
+  # than gating it (see the `needs` note above): a red check here is reported,
   # and the deploy's own failure is the more specific evidence.
   #
   # ⚠️ This job going nightly does NOT take the check off merge requests. The same
@@ -2410,10 +2410,10 @@ nightly_notification:
           return (
               "❌ OTHER CHECKS FAILED" + status_suffix(names),
               "The deploy and its integration tests ran, and their result is "
-              "posted separately. The pipeline is also red because of these "
-              "jobs, which are independent of the deploy; a failure here can be "
-              "a newly published advisory or a dated expiry alarm with no code "
-              "change at all:\n\n" + causes,
+              "posted separately. These jobs also failed on this run, and the "
+              "pipeline is red because of them; a failure here can be a newly "
+              "published advisory or a dated expiry alarm with no code change "
+              "at all:\n\n" + causes,
           )
 
 

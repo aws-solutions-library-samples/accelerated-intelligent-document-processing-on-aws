@@ -2012,10 +2012,11 @@ Notes:
   16, the Quick Start bootstrap, join Steps 3–11 there
 - **Every step runs**: a failing step does not cancel the others, and the
   sequential steps (12 and 17) run whatever the pool's verdict was. Every step
-  finishes before cleanup starts, so none can race it. The pool's one bound is a
-  75-minute deadline (`SUITE_POOL_DEADLINE_SECONDS`): a step still running then
-  is reported as failed, the suite's abort kills its commands (`exit code -9`),
-  and the sequential steps do not run
+  finishes before cleanup starts, except at the pool's deadline: 75 minutes
+  (`SUITE_POOL_DEADLINE_SECONDS`), or less on a Terraform run so the destroy keeps
+  its reserve (`suite_pool_deadline_seconds`). A step still running then is
+  reported as failed, the suite's abort kills its commands (`exit code -9`) and a
+  thread blocked in an SDK call is abandoned, and the sequential steps do not run
 - **Expected runtime**: ~25-35 minutes (vs 60+ minutes sequential)
 
 ### On failure: evidence is copied out, and the stack is kept

@@ -416,3 +416,46 @@ def test_a_deadline_with_every_step_done_still_fails_the_run(cbd, monkeypatch):
     assert result["success"] is False
     assert "passed its deadline" in result["error"]
     assert result["step_results"]["Step 11: test-compare"]["status"] == "cancelled"
+
+
+class _Timeout:
+    """A CodeBuild client answering batch_get_builds with one timeout."""
+
+    def __init__(self, minutes):
+        self.minutes = minutes
+
+    def batch_get_builds(self, ids):
+        return {"builds": [{"timeoutInMinutes": self.minutes}]}
+
+
+def test_the_pool_deadline_keeps_the_terraform_destroy_reserve(cbd, monkeypatch):
+    """A pool running to its full deadline must not spend the destroy's reserve."""
+    monkeypatch.setenv("CODEBUILD_BUILD_ID", "b:1")
+    reserve = cbd.TERRAFORM_TEARDOWN_RESERVE_SECONDS
+    sequential = cbd.SEQUENTIAL_STEPS_ALLOWANCE_SECONDS
+    # 180-minute build, 80 minutes used: 100 left, the least a run is admitted with.
+    deadline = cbd.suite_pool_deadline_seconds(
+        object(), 0.0, codebuild=_Timeout(180), now=80 * 60
+    )
+    assert deadline == 100 * 60 - reserve - sequential
+    assert deadline + sequential + reserve <= 100 * 60
+    # With plenty left, the full deadline applies.
+    assert (
+        cbd.suite_pool_deadline_seconds(object(), 0.0, codebuild=_Timeout(600), now=0)
+        == cbd.SUITE_POOL_DEADLINE_SECONDS
+    )
+
+
+def test_the_pool_deadline_is_the_full_one_off_terraform_or_when_unreadable(
+    cbd, monkeypatch
+):
+    monkeypatch.setenv("CODEBUILD_BUILD_ID", "b:1")
+    assert (
+        cbd.suite_pool_deadline_seconds(None, 0.0, codebuild=_Timeout(1), now=10**6)
+        == cbd.SUITE_POOL_DEADLINE_SECONDS
+    )
+    monkeypatch.delenv("CODEBUILD_BUILD_ID")
+    assert (
+        cbd.suite_pool_deadline_seconds(object(), 0.0, now=10**6)
+        == cbd.SUITE_POOL_DEADLINE_SECONDS
+    )

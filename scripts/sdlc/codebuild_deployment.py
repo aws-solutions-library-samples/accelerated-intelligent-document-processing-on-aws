@@ -143,7 +143,7 @@ KEEP_FAILED_STACK = os.environ.get(
 )
 
 #: How long the parallel steps may run before the suite gives up on the ones
-#: still running. A passing pool takes about half an hour, and a failing step
+#: still running (shorter on a Terraform run; see suite_pool_deadline_seconds). A passing pool takes about half an hour, and a failing step
 #: runs to its own verdict rather than stopping the others, so this bounds only a
 #: wedged step: one whose commands are each inside DEFAULT_COMMAND_TIMEOUT but
 #: which never returns.
@@ -6325,6 +6325,35 @@ def terraform_parity_join_seconds(started, codebuild=None, now=None):
     return max(0.0, minutes * 60 - elapsed - TERRAFORM_TEARDOWN_RESERVE_SECONDS)
 
 
+#: What the sequential steps after the pool are given on a Terraform run when
+#: the pool's deadline is sized: Step 12's RBAC matrix plus Step 17's wait of up
+#: to 15 minutes for a GuardDuty verdict. An estimate, not a measurement.
+SEQUENTIAL_STEPS_ALLOWANCE_SECONDS = 25 * 60
+
+
+def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
+    """The parallel pool's deadline for this run.
+
+    SUITE_POOL_DEADLINE_SECONDS, except on a Terraform run, where it is also cut
+    to what the build has left once the destroy's reserve and the sequential
+    steps' allowance are kept back. Without that cut a pool running to its full
+    deadline would spend the reserve, and a Terraform deployment killed
+    mid-destroy by the project timeout leaves its resources standing.
+    terraform_suite_time_shortfall refuses a run with less than the suite
+    allowance left, so the cut pool still has more than a passing pool needs.
+    An unreadable build timeout keeps the full deadline.
+    """
+    if terraform is None:
+        return SUITE_POOL_DEADLINE_SECONDS
+    left = terraform_parity_join_seconds(started, codebuild=codebuild, now=now)
+    if left is None:
+        return SUITE_POOL_DEADLINE_SECONDS
+    return max(
+        60.0,
+        min(SUITE_POOL_DEADLINE_SECONDS, left - SEQUENTIAL_STEPS_ALLOWANCE_SECONDS),
+    )
+
+
 def start_terraform_parity_twin(parity, terraform, stack_name, admin_email, url):
     """The started twin of a parity run, or None on any other run."""
     if not parity or terraform is None:
@@ -7186,11 +7215,13 @@ def deploy_and_test_stack(
         # SIGKILLed and reported as not run, and the sequential steps never
         # started. What makes it safe to let them finish is that every step is
         # joined before this function returns, so none is still mutating the
-        # stack when the caller cleans up. The pool's one bound is its deadline
-        # (SUITE_POOL_DEADLINE_SECONDS): a step still running then is reported as
-        # failed and the suite aborts (ABORT_TESTS), so a wedged step costs its
-        # own verdict rather than holding the build to its timeout with no
-        # summary and the stack standing.
+        # stack when the caller cleans up. The one exception is the pool's
+        # deadline (suite_pool_deadline_seconds): a step still running then is
+        # reported as failed and the suite aborts (ABORT_TESTS), which kills its
+        # commands and refuses new ones, but a thread blocked inside an SDK call
+        # is abandoned rather than joined. That is the price of a wedged step
+        # costing its own verdict instead of holding the build to its timeout
+        # with no summary and the stack standing.
         print(f"\n{'=' * 80}")
         print("Running the parallel steps (every step runs to its own verdict)...")
         print(f"{'=' * 80}\n")
@@ -7211,6 +7242,9 @@ def deploy_and_test_stack(
 
         # (step name, error), in the order the failures were seen.
         failures = []
+        pool_deadline = suite_pool_deadline_seconds(
+            terraform, time.monotonic() if run_started is None else run_started
+        )
 
         def _record(test_name, result=None, exc=None):
             if exc is None and result.get("success"):
@@ -7234,7 +7268,7 @@ def deploy_and_test_stack(
         }
         timed_out = False
         try:
-            for future in as_completed(futures, timeout=SUITE_POOL_DEADLINE_SECONDS):
+            for future in as_completed(futures, timeout=pool_deadline):
                 test_name = futures[future]
                 try:
                     _record(test_name, future.result())
@@ -7242,7 +7276,7 @@ def deploy_and_test_stack(
                     _record(test_name, exc=e)
         except FuturesTimeoutError:
             timed_out = True
-            minutes = SUITE_POOL_DEADLINE_SECONDS // 60
+            minutes = int(pool_deadline // 60)
             for future, test_name in futures.items():
                 if not future.done():
                     _record(
@@ -7268,7 +7302,8 @@ def deploy_and_test_stack(
         # sequential because of what they do to the stack while they run, not
         # because they depend on the pool passing. After a deadline abort they
         # do not run: the pool's abandoned threads may still be on the stack.
-        for func, step, name, _ in [] if timed_out else SEQUENTIAL_TEST_STEPS:
+        sequential_steps = [] if timed_out else SEQUENTIAL_TEST_STEPS
+        for func, step, name, _ in sequential_steps:
             print(f"\n{'=' * 80}")
             print(f"Running {step} ({name}) sequentially...")
             print(f"{'=' * 80}\n")

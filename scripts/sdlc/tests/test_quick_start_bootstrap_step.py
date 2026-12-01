@@ -193,7 +193,7 @@ class TestStepOutcome:
             "config-download",
         ]
 
-    def test_a_suite_that_already_failed_fast_is_not_retried(self, cbd, monkeypatch):
+    def test_a_suite_past_its_deadline_is_not_retried(self, cbd, monkeypatch):
         calls = []
 
         def aborted(cmd, check=True, timeout=None):
