@@ -76,6 +76,8 @@ def bda_service(monkeypatch):
     ``ConfigurationManager`` and touches no DynamoDB.
     """
     monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    # PROJECT_ARN's Region: an explicit ARN must be in this deployment's Region.
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
 
     def _configure(*, statuses, orphans, sync_raises=None):
         service = MagicMock()
@@ -200,7 +202,7 @@ def test_a_sync_that_raised_still_reports_what_it_orphaned(bda_service):
         result = index.handler(_event(), None)
 
     assert result["success"] is False
-    assert "boom" in result["error"]["message"]
+    assert result["error"]["message"].startswith("Sync operation failed.")
     assert "cleanup_orphaned" in result["error"]["message"]
     assert "1 blueprint(s)" in result["error"]["message"]
 
@@ -211,7 +213,11 @@ def test_a_sync_that_raised_with_nothing_orphaned_says_nothing_extra(bda_service
     with bda_service(statuses=[], orphans=[], sync_raises=RuntimeError("boom")):
         result = index.handler(_event(), None)
 
-    assert result["error"]["message"] == "Sync operation failed: boom."
+    message = result["error"]["message"]
+    assert message.startswith("Sync operation failed. ")
+    assert "WARNING" not in message
+    # The exception text is logged, not returned: see test_sync_errors_and_arn.py.
+    assert "boom" not in message
 
 
 @pytest.mark.unit

@@ -270,8 +270,8 @@ operations:
       (`<test_set_id>/`) — so `key_scope` applies the caller's
       allowedConfigVersions / allowedTestSets to the key, fail-closed, before any
       S3 call. A bucket-only check was the negation of both axes for exactly the
-      callers they restrict. Per-DOCUMENT scope on the Input and Output buckets
-      is the third control, in `document_scope`: the owning document is found on
+      callers they restrict. Per-DOCUMENT scope on the Input, Output and
+      Evaluation Baseline buckets is the third control, in `document_scope`: the owning document is found on
       the tracking table from the key and its `ConfigVersion` matched against the
       caller's allowedConfigVersions, fail-closed on an unidentifiable document
       and on an unstamped one. It narrows a SCOPED caller only — a caller whose
@@ -493,7 +493,10 @@ operations:
       that is in a review queue is refused with QUEUE_MANAGED (400), as
       processChanges and saveSectionReviewEdits refuse it: the queue item's
       finalize run owns those results, so a direct write would be lost or would
-      overwrite the review's input. The groups are unchanged.
+      overwrite the review's input. The destination is one of the Input, Output
+      and Evaluation Baseline buckets only, never the Configuration or Test Set
+      bucket; an Output- or Evaluation-Baseline-bucket key must sit under a tracked
+      document inside the caller's scope. The groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation
@@ -541,8 +544,9 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
-    args: { versionName: "__nope__", customConfig: "{}" }
-    note: saveAsVersion/saveAsDefault flags are additionally Admin-only in-code
+    args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
+    note: >-
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -593,7 +597,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
+    note: >-
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -749,7 +755,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
-    args: { direction: "__nope__" }
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -805,7 +813,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
-    args: { fileName: "x.zip", fileSize: 1, configVersion: "__nope__" }
+    args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
+    note: >-
+      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -932,7 +942,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1" }
     note: >-
-      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); the label is stamped reviewed-human with the token's identity.
+      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); an Author is refused a document with a review copy, whose completion excludes Authors; the label is stamped reviewed-human with the token's identity, and any _editHistory in the request is discarded.
   saveTestSetDocumentSectionDraft:
     groups: [Admin, Author, Annotator]
     kind: mutation
@@ -1015,8 +1025,10 @@ operations:
     # Annotator corrects a wrong packet split in their own set — the same kind of
     # annotation work as reextractTestSetDocument, and the correction most
     # often needed in practice. The resolver additionally enforces allowedTestSets per set,
-    # and writes only the grouping and class: field values, labelSource and edit
-    # history are preserved.
+    # refuses an Author a document with a review copy (as for every ground-truth write,
+    # GROUND_TRUTH_WRITE_FIELDS), and writes only the grouping and class: field values,
+    # labelSource and edit history are preserved, and a changed section's trail gains
+    # an entry naming the caller.
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
@@ -1025,7 +1037,8 @@ operations:
 
   reextractTestSetDocument:
     # Annotator corrects a misclassified document in their own set; the resolver
-    # additionally enforces allowedTestSets per set.
+    # additionally enforces allowedTestSets per set and refuses an Author a document
+    # with a review copy, since the re-extract replaces its reviewed field values.
     groups: [Admin, Author, Annotator]
     kind: mutation
     scope_checked: true
@@ -1178,7 +1191,9 @@ operations:
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
-    # requires the document's test set to be in their allowedTestSets.
+    # requires the document's test set to be in their allowedTestSets. On a
+    # production document it refuses a finished review (REVIEW_FINISHED) and, for a
+    # caller who is not an Admin, a review the caller does not own.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
     scope_checked: true

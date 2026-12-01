@@ -9,6 +9,10 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.api_adapter import (
+    caller_safe_error_message,
+    caller_safe_error_summary,
+)
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED, DynamoDBError
 
@@ -193,13 +197,17 @@ def handler(event, context):
         # RBAC denial must reach the dispatcher as 403; do not swallow into 200.
         raise
     except Exception as e:
-        logger.error(f"Error in abort workflow handler: {str(e)}", exc_info=True)
+        # The result is returned with HTTP 200, so the exception text would reach
+        # the caller unfiltered; it is logged under the request id instead.
+        message = caller_safe_error_message(
+            e, operation="abortWorkflow", context=context, event=event
+        )
         return {
             "success": False,
-            "message": f"Error: {str(e)}",
+            "message": f"Error: {message}",
             "abortedCount": 0,
             "failedCount": len(object_keys) if object_keys else 0,
-            "errors": [str(e)]
+            "errors": [message]
         }
 
 
@@ -333,10 +341,16 @@ def abort_document(object_key):
                     "error": "Document changed while being aborted; retry the abort",
                 }
             logger.error(f"Failed to update document status: {str(e)}")
-            return {"success": False, "error": f"Failed to update status: {str(e)}"}
+            return {
+                "success": False,
+                "error": f"Failed to update status: {caller_safe_error_summary(e)}",
+            }
         except Exception as e:
-            logger.error(f"Failed to update document status: {str(e)}")
-            return {"success": False, "error": f"Failed to update status: {str(e)}"}
+            logger.error(f"Failed to update document status: {str(e)}", exc_info=True)
+            return {
+                "success": False,
+                "error": f"Failed to update status: {caller_safe_error_summary(e)}",
+            }
 
     # Withdraw a review in progress (idempotent; the tracker also withdraws when
     # an aborted finalize execution ends).

@@ -45,6 +45,7 @@ data extraction,extraction de données,Noun phrase.
 date range,plage de dates,Noun phrase; alternative: intervalle de dates.
 default configuration,configuration par défaut,Noun phrase.
 discovery,découverte,Noun; feature name. Alternative: exploration.
+document attributes,attributs du document,"Noun phrase, plural; masculine. Key-value attributes a caller attaches to a document."
 document class,classe de document,Noun phrase.
 document classes,classes de document,"Noun phrase, plural."
 document classification,classification de documents,Noun phrase.

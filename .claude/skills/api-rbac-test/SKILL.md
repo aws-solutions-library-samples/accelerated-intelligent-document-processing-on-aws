@@ -89,6 +89,16 @@ Notes:
   placeholder ARN in the expectations file is (correctly) refused now, and every one
   of the four roles the matrix drives is an allowed role for that op (it is
   `ANY_GROUP`), so the matrix reads any refusal as a failure.
+- **A live run creates and removes a Configuration Profile,
+  `sectest-rbac-author-profile`.** Writing `default`, a stack-managed profile or a
+  profile that does not exist yet is Admin-only, so `apply_dynamic_args` creates
+  that profile as Admin (removing one an earlier run left, if any) and points
+  `updateConfiguration`, `restoreConfigProfileRevision`, `syncBdaIdp` and
+  `uploadMultiDocDiscoveryZip` at it, with the arguments the expectations file
+  gives them and `__resolved-at-runtime__` replaced. Each call then passes every
+  authorization check and changes nothing. Teardown deletes the profile; a run
+  that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
+  and the profile can then be deleted by hand from the Configuration page.
 - The Cognito pre-token IdP group-mapping trigger is NOT covered here — it is not
   an API operation. See `.claude/skills/live-auth-checks/SKILL.md`.
 

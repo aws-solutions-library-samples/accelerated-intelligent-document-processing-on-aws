@@ -47,6 +47,9 @@ def index(monkeypatch):
     import index as module
 
     importlib.reload(module)
+    # A profile an Author may write; which profiles are Admin-only is covered by
+    # test_profile_write_rules.py.
+    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
     table = mock.MagicMock()
     table.get_item.return_value = {}
     monkeypatch.setattr(module, "dynamodb", mock.MagicMock(Table=lambda _n: table))
@@ -116,7 +119,9 @@ class TestPolicyGroupArgument:
         monkeypatch.setattr(index, "_clear_version_schema", clear)
         monkeypatch.setattr(index, "_active_version", lambda: "production")
         _upload(index, saveMode="replace")
-        clear.assert_called_once_with("rules-profile", discovery_type="rules")
+        clear.assert_called_once_with(
+            "rules-profile", discovery_type="rules", created_by="admin@example.com"
+        )
 
     def test_a_group_with_page_ranges_is_refused(self, index):
         # Page ranges become classes jobs here, which would drop the group.
