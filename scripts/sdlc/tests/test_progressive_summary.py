@@ -2,10 +2,10 @@
 
 A run once showed "No deployment summary found" in GitLab even though it
 finished: the ONLY S3 upload happened after the whole primary suite, and a slow
-Step 12 pushed that past the ~45-min monitor handoff. deploy_and_test_stack now
-takes a progress_cb it calls at each milestone (after the parallel pool drains,
-and after each sequential step) so a current snapshot is in S3 well before the
-handoff. These tests pin: the callback fires progressively, sequential-step
+Step 12 pushed that past the monitor handoff. deploy_and_test_stack now takes a
+progress_cb it calls after each parallel step's verdict, once the pool has
+drained, and after each sequential step, so a current snapshot is in S3 before
+the handoff. These tests pin: the callback fires progressively, sequential-step
 results accumulate between calls, and a callback exception never fails the
 suite.
 """
@@ -91,7 +91,8 @@ def test_progress_cb_fires_progressively(cbd, monkeypatch):
     result = cbd_deploy("idp-x", "a@b.com", "https://t", progress_cb=cb)
 
     assert result["success"] is True
-    # At least: once after parallel pool + once per sequential step (2) = 3.
+    # At least: once per parallel verdict (2), once after the pool drains and
+    # once per sequential step (2) = 5; asserted loosely, as a floor.
     assert len(snapshots) >= 3
     # The first snapshot with the whole pool done: parallel steps passed,
     # sequential still cancelled (not yet run).

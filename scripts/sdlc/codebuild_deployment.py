@@ -7074,12 +7074,13 @@ def deploy_and_test_stack(
     stopping the steps. A deployment that never became healthy makes no
     comparison and reports no row; the twin is torn down by main() either way.
 
-    progress_cb, if given, is called with the current step_results dict at each
-    milestone (after the parallel pool drains, and after each sequential step).
-    It lets main() publish a running summary to S3 BEFORE the whole primary
-    suite finishes — so the GitLab monitor's ~45-min handoff always finds a
-    current snapshot even when the suite (e.g. a slow Step 12) runs long. Best
-    effort: a callback error must never fail the suite.
+    progress_cb, if given, is called with the current step_results dict after
+    each parallel step's verdict, once the pool has drained, and after each
+    sequential step. It lets main() publish a running summary to S3 BEFORE the
+    whole primary suite finishes, so the GitLab monitor's handoff (110 min after
+    the CI job starts, MONITOR_HANDOFF_SECONDS) finds a current snapshot even
+    when the suite runs long. Best effort: a callback error must never fail the
+    suite.
     """
     print(f"Starting deployment: {stack_name}")
 
@@ -14691,7 +14692,7 @@ def main():
         print(f"🚀 Starting deployment for stack: {stack_name}")
 
         # Publish a PROGRESSIVE summary after each primary-suite milestone so the
-        # GitLab monitor's ~45-min handoff always finds a current snapshot in S3
+        # GitLab monitor's handoff always finds a current snapshot in S3
         # — even when the primary suite itself runs long (a slow Step 12 pushed
         # a run's only upload past the handoff, so after_script saw "No summary
         # found" despite the run finishing fine). Marked IN-PROGRESS; overwritten
