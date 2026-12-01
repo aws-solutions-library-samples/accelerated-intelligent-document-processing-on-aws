@@ -71,6 +71,12 @@ mock_prefix_mappings = MagicMock()
 mock_prefix_mappings.is_internal_producer = real_prefix_mappings.is_internal_producer
 mock_prefix_mappings.SOURCE_REJECTED = real_prefix_mappings.SOURCE_REJECTED
 sys.modules["idp_common.config.prefix_mappings"] = mock_prefix_mappings
+# The attribute-mapping RULES are tested in
+# lib/idp_common_pkg/tests/unit/config/test_attribute_mappings.py. HERE: whether this
+# Lambda reads them, and what it hands the resolver.
+mock_attribute_mappings = MagicMock()
+mock_attribute_mappings.AttributeMappingStore.return_value.list.return_value = []
+sys.modules["idp_common.config.attribute_mappings"] = mock_attribute_mappings
 # The tenant RULE (`ingest_rejection_reason`) and the mode switch
 # (`is_strict_isolation`, read from TENANT_ISOLATION_MODE) are the real ones; only
 # the store is stubbed. The rule's own matrix is in
@@ -2650,6 +2656,35 @@ class TestPrefixMappingLookupFailureIsRecordedOnTheDocument:
         assert callable(exists)
         assert exists("present") is True
         assert exists("absent") is False
+
+    @pytest.mark.parametrize("attributes", [{}, {"document_type": "bordereau"}])
+    def test_attribute_mappings_are_read_only_for_a_document_with_attributes(
+        self, attributes
+    ):
+        """#1851: a document without attributes costs the reads it always did."""
+        import index
+
+        document = _issue_document("acme/x.pdf")
+        document.attributes = attributes
+        with (
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "PrefixMappingStore") as mock_store,
+            patch.object(index, "AttributeMappingStore") as mock_attr_store,
+            patch.object(index, "ConfigurationManager"),
+            patch.object(
+                index, "resolve_config_assignment", return_value=FakeAssignment()
+            ) as mock_resolve,
+        ):
+            mock_store.return_value.list.return_value = []
+            mock_attr_store.return_value.list.return_value = ["a mapping"]
+            index.resolve_configuration(document, "acme/x.pdf")
+        kwargs = mock_resolve.call_args.kwargs
+        assert kwargs["attributes"] == attributes
+        if attributes:
+            assert kwargs["attribute_mappings"] == ["a mapping"]
+        else:
+            mock_attr_store.assert_not_called()
+            assert kwargs["attribute_mappings"] == []
 
     def test_a_successful_read_records_nothing(self):
         document = _issue_document()

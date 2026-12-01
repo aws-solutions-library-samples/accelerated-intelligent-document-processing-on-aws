@@ -11,6 +11,11 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
+from idp_common.config.attribute_mappings import AttributeMappingStore
+from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
+from idp_common.config.attribute_mappings import (
+    mapping_rejection_reason as attribute_mapping_rejection_reason,
+)
 from idp_common.config.configuration_manager import (
     ConfigurationConflictError,
     ConfigurationManager,
@@ -64,6 +69,10 @@ from idp_common.config_scope import (
 )
 from idp_common.decision_tables.dmn import MAX_DMN_BYTES
 from idp_common.decision_tables.models import DecisionTableError
+from idp_common.document_attributes import (
+    AttributeValidationError,
+    validate_attributes,
+)
 from idp_common.metering_units import declared_free_units
 from idp_common.review_queues import routing_dmn
 from idp_common.review_queues.queue_defs import production_queue_lookup
@@ -203,6 +212,10 @@ _OPERATION_REQUIRED_GROUPS = {
     # every record carries a whole mapping entry before and after, so it is the
     # routing policy plus who set it, including for mappings since deleted.
     "listConfigPrefixMappingHistory": {"Admin"},
+    # Attribute mappings (#1851): Admin-only on the same grounds as prefix mappings.
+    "listConfigAttributeMappings": {"Admin"},
+    "putConfigAttributeMapping": {"Admin"},
+    "deleteConfigAttributeMapping": {"Admin"},
     # Tenant declarations: Admin-only on the same grounds as mapping CRUD. A
     # declaration decides which prefixes and profiles a scoped user may be
     # confined to, and the list is the deployment's isolation policy.
@@ -379,7 +392,12 @@ def handler(event, context):
         }
     }
     """
-    logger.info(f"Event received: {json.dumps(sanitize_event_for_logging(event))}")
+    # `attributes` (the dry run's) and `attributeValue` (an attribute mapping's)
+    # are document data, never logged (#1851).
+    logger.info(
+        "Event received: "
+        f"{json.dumps(sanitize_event_for_logging(event, extra_deny_keys=('attributes', 'attributeValue')))}"
+    )
 
     # Extract the GraphQL operation type
     operation = event["info"]["fieldName"]
@@ -656,6 +674,19 @@ def handler(event, context):
         elif operation == "deleteConfigPrefixMapping":
             return handle_delete_prefix_mapping(
                 manager, event["arguments"].get("prefix") or "", caller["email"]
+            )
+        elif operation == "listConfigAttributeMappings":
+            # Admin-only and unfiltered, like the prefix mappings beside it.
+            return handle_list_attribute_mappings(manager)
+        elif operation == "putConfigAttributeMapping":
+            # Admin-only: the scope that matters is enforced where a document is
+            # routed, on the resolved profile.
+            return handle_put_attribute_mapping(
+                manager, event["arguments"], caller["email"]
+            )
+        elif operation == "deleteConfigAttributeMapping":
+            return handle_delete_attribute_mapping(
+                manager, event["arguments"], caller["email"]
             )
         elif operation == "listConfigPrefixMappingHistory":
             # Admin-only and unfiltered, like the list it explains.
@@ -2048,6 +2079,161 @@ def _optional_positive_int(args, name, *, ceiling=None):
     return number
 
 
+# ---------------------------------------------------------------------------
+# Configuration attribute mappings (#1851): beside the prefix mappings, Admin-only
+# like them. See idp_common.config.attribute_mappings for how they are weighed.
+# ---------------------------------------------------------------------------
+
+
+def _attribute_value_argument(raw):
+    """The mapping's value from its ``AWSJSON`` argument: a JSON string, number or
+    boolean (``"\"bordereau\""``, ``42``, ``true``)."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise ValueError(
+                "attributeValue must be a JSON string, number or boolean"
+            ) from None
+    return raw
+
+
+def handle_list_attribute_mappings(manager):
+    try:
+        return {
+            "success": True,
+            "mappings": AttributeMappingStore(manager.table).list(),
+        }
+    except Exception as e:
+        logger.error(f"Error listing configuration attribute mappings: {e}")
+        error_text = caller_error_text(e, operation="handle_list_attribute_mappings")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list mappings: {error_text}",
+            },
+        }
+
+
+def handle_put_attribute_mapping(manager, args, actor):
+    """Create or replace one attribute mapping, refusing one that could not resolve.
+
+    An attribute mapping follows its profile's published revision; it does not pin
+    one, so there is no revision to retain or to refuse a revision delete over.
+    """
+    attribute_key = args.get("attributeKey") or ""
+    profile = args.get("configProfile") or ""
+    try:
+        value = _attribute_value_argument(args.get("attributeValue"))
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    rejection = attribute_mapping_rejection_reason(
+        attribute_key, value
+    ) or description_rejection_reason(args.get("description"))
+    if rejection:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": rejection},
+        }
+    if not validate_version_name(profile):
+        return {
+            "success": False,
+            "error": {
+                "type": "ValidationError",
+                "message": "configProfile is required and must be a valid profile name",
+            },
+        }
+    try:
+        if not _profile_head_exists(manager, profile):
+            return {
+                "success": False,
+                "error": {
+                    "type": "NotFound",
+                    "message": f"Configuration Profile '{profile}' does not exist",
+                },
+            }
+        entry = AttributeMappingStore(manager.table).put(
+            attribute_key,
+            value,
+            profile,
+            enabled=bool(True if args.get("enabled") is None else args["enabled"]),
+            description=args.get("description"),
+            actor=actor,
+        )
+        return {"success": True, "mapping": entry}
+    except PrefixMappingConflict as e:
+        return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    except Exception as e:
+        # Names the key, never the value: the value is document data.
+        logger.error(
+            f"Error saving the configuration attribute mapping on {attribute_key!r}: "
+            f"{type(e).__name__}"
+        )
+        error_text = caller_error_text(e, operation="handle_put_attribute_mapping")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save mapping: {error_text}",
+            },
+        }
+
+
+def handle_delete_attribute_mapping(manager, args, actor):
+    attribute_key = args.get("attributeKey") or ""
+    try:
+        value = _attribute_value_argument(args.get("attributeValue"))
+        rejection = attribute_mapping_rejection_reason(attribute_key, value)
+        if rejection:
+            return {
+                "success": False,
+                "error": {"type": "ValidationError", "message": rejection},
+            }
+        if not AttributeMappingStore(manager.table).delete(
+            attribute_key, value, actor=actor
+        ):
+            return {
+                "success": False,
+                "error": {
+                    "type": "NotFound",
+                    "message": (
+                        f"No configuration attribute mapping for that value of "
+                        f"'{attribute_key}'"
+                    ),
+                },
+            }
+        return {"success": True, "message": f"Deleted a mapping on '{attribute_key}'"}
+    except PrefixMappingConflict as e:
+        return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    except Exception as e:
+        logger.error(
+            f"Error deleting a configuration attribute mapping on {attribute_key!r}: "
+            f"{type(e).__name__}"
+        )
+        error_text = caller_error_text(e, operation="handle_delete_attribute_mapping")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to delete mapping: {error_text}",
+            },
+        }
+
+
 def handle_list_prefix_mapping_history(manager, args):
     """The append-only change log for config prefix mappings, newest first.
 
@@ -2202,6 +2388,24 @@ def handle_delete_tenant(manager, tenant_id):
         }
 
 
+def _dry_run_attributes(raw):
+    """``(attributes, None)`` or ``(None, message)`` for the dry run's argument.
+
+    ``attributes`` is ``AWSJSON``: a JSON-encoded object, or the decoded one.
+    """
+    if raw is None or raw == "" or raw == {}:
+        return {}, None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None, "attributes must be a JSON object of key to value"
+    try:
+        return validate_attributes(raw), None
+    except AttributeValidationError as e:
+        return None, str(e)
+
+
 def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
     """Dry run: what configuration would an object at this key process under?
 
@@ -2224,13 +2428,26 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
             "success": False,
             "error": {"type": "ValidationError", "message": "objectKey is required"},
         }
+    # The attributes the upload will carry (#1851), validated by the shared rules,
+    # so the dry run applies the attribute mappings ingest will apply.
+    attributes, attribute_error = _dry_run_attributes(args.get("attributes"))
+    if attribute_error:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": attribute_error},
+        }
     try:
         mappings = _prefix_mapping_store(manager).list()
+        attribute_mappings = (
+            AttributeMappingStore(manager.table).list() if attributes else []
+        )
         assignment = resolve_config_assignment(
             key,
             metadata_profile=args.get("metadataProfile"),
             metadata_revision=args.get("metadataRevision"),
             mappings=mappings,
+            attributes=attributes,
+            attribute_mappings=attribute_mappings,
             active_profile=manager.resolve_active_version,
             published_revision=manager.resolve_published_revision,
             # Supplied so this call site injects the same seams as the ingest path
@@ -2272,12 +2489,23 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
     # omitting it here would have the dry run approve a destination the upload then
     # 403s, which is the one failure mode a dry run must not have.
     matched = find_match(key, mappings)
+    # And every profile an attribute mapping would claim for these attributes, for
+    # the reason the declared profile is here.
+    claimed = (
+        []
+        if args.get("metadataProfile")
+        else [
+            m["configProfile"]
+            for m in find_attribute_matches(attributes, attribute_mappings)
+        ]
+    )
     subjects = [
         p
         for p in (
             assignment.profile,
             matched["configProfile"] if matched else None,
             args.get("metadataProfile"),
+            *claimed,
         )
         if p
     ]
@@ -2490,6 +2718,12 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
             naming = [
                 entry["prefix"]
                 for entry in _prefix_mapping_store(manager).list()
+                if entry["configProfile"] == version
+            ] + [
+                # Attribute mappings (#1851) are refused on the same grounds. Named
+                # by key only: the value is document data.
+                f"attribute {entry['attributeKey']!r}"
+                for entry in AttributeMappingStore(manager.table).list()
                 if entry["configProfile"] == version
             ]
         except Exception as e:  # noqa: BLE001

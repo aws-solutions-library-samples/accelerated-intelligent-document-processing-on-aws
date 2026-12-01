@@ -1803,6 +1803,118 @@
     "defaultMessage": "No matches",
     "description": "Heading a table shows when its filter matches no row."
   },
+  "configMappings.attributes.add": {
+    "defaultMessage": "Add attribute mapping",
+    "description": "Button that opens the form to create a configuration attribute mapping."
+  },
+  "configMappings.attributes.column.key": {
+    "defaultMessage": "Attribute",
+    "description": "Column header: the document attribute key a mapping matches."
+  },
+  "configMappings.attributes.column.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Column header: the configuration profile a matching document processes under."
+  },
+  "configMappings.attributes.column.status": {
+    "defaultMessage": "Status",
+    "description": "Column header: whether the attribute mapping is enabled."
+  },
+  "configMappings.attributes.column.value": {
+    "defaultMessage": "Value",
+    "description": "Column header: the attribute value a mapping matches."
+  },
+  "configMappings.attributes.delete.body": {
+    "defaultMessage": "Documents uploaded from now on with attribute {key} set to this value no longer claim profile {profile}.",
+    "description": "Body of the delete confirmation. {key} is the attribute key and {profile} the configuration profile name."
+  },
+  "configMappings.attributes.delete.title": {
+    "defaultMessage": "Delete attribute mapping",
+    "description": "Title of the dialog confirming deletion of an attribute mapping."
+  },
+  "configMappings.attributes.disabled": {
+    "defaultMessage": "Disabled",
+    "description": "Badge for a disabled attribute mapping."
+  },
+  "configMappings.attributes.empty": {
+    "defaultMessage": "No attribute mappings",
+    "description": "Shown in the attribute mappings table when there are none."
+  },
+  "configMappings.attributes.enabled": {
+    "defaultMessage": "Enabled",
+    "description": "Badge for an enabled attribute mapping, and the label of the enabled toggle in its form."
+  },
+  "configMappings.attributes.failed": {
+    "defaultMessage": "The attribute mapping operation failed.",
+    "description": "Error shown when an attribute mapping request fails and the server gave no message of its own."
+  },
+  "configMappings.attributes.form.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the attribute mapping form or the delete confirmation without saving."
+  },
+  "configMappings.attributes.form.description": {
+    "defaultMessage": "Description (optional)",
+    "description": "Label of the optional description field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.key": {
+    "defaultMessage": "Attribute key",
+    "description": "Label of the attribute key field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "defaultMessage": "Lower-case letters, digits, _ and -, starting with a letter or digit (at most 63).",
+    "description": "Error under the attribute key field when the key breaks the attribute key rule."
+  },
+  "configMappings.attributes.form.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of the configuration profile name field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.save": {
+    "defaultMessage": "Save",
+    "description": "Button that saves the attribute mapping form."
+  },
+  "configMappings.attributes.form.title": {
+    "defaultMessage": "Attribute mapping",
+    "description": "Title of the dialog that creates or replaces an attribute mapping."
+  },
+  "configMappings.attributes.form.type": {
+    "defaultMessage": "Value type",
+    "description": "Label of the value type selector in the attribute mapping form. Values are typed, so the text 1 and the number 1 differ."
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "defaultMessage": "True or false",
+    "description": "Value type option: the attribute value is a boolean."
+  },
+  "configMappings.attributes.form.type.number": {
+    "defaultMessage": "Number",
+    "description": "Value type option: the attribute value is a number."
+  },
+  "configMappings.attributes.form.type.string": {
+    "defaultMessage": "Text",
+    "description": "Value type option: the attribute value is text."
+  },
+  "configMappings.attributes.form.value": {
+    "defaultMessage": "Value",
+    "description": "Label of the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueHint": {
+    "defaultMessage": "Matched exactly, including case. A list attribute matches when any of its items is this value.",
+    "description": "Help text under the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "defaultMessage": "Enter a number, or true or false, to match the selected type.",
+    "description": "Error under the attribute value field when the text does not fit the chosen value type."
+  },
+  "configMappings.attributes.intro": {
+    "defaultMessage": "A document whose attribute holds the value processes under the mapping's profile, as if its upload had named that profile. A prefix mapping that governs the document decides between them by its conflict mode. Upload metadata that names a profile is used instead.",
+    "description": "Description under the attribute mappings header, explaining how an attribute mapping is weighed against prefix mappings and upload metadata."
+  },
+  "configMappings.attributes.remove": {
+    "defaultMessage": "Delete",
+    "description": "Button in an attribute mapping row that deletes it."
+  },
+  "configMappings.attributes.title": {
+    "defaultMessage": "Attribute mappings",
+    "description": "Header of the section listing configuration attribute mappings on the configuration mappings page."
+  },
   "configPrefixMappings.history.action.create": {
     "defaultMessage": "Created",
     "description": "Change history: the mapping was created."
@@ -2786,6 +2898,10 @@
   "documents.configSource.activeProfile": {
     "defaultMessage": "Active profile",
     "description": "Why the document got its configuration profile: the active profile applied."
+  },
+  "documents.configSource.attributeMapping": {
+    "defaultMessage": "Assigned by attribute mapping",
+    "description": "Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it."
   },
   "documents.configSource.documentPin": {
     "defaultMessage": "Kept from the previous run",
