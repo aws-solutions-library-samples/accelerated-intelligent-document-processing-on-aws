@@ -644,8 +644,8 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     outlived the re-upload purge (the queue sender removes ``summary/`` on a
     re-upload, but a failed purge is logged and processing goes on). A chat turn
     could write an earlier run's text after the stamp only by assembling it before
-    a new run starts and putting it after; ``_run_unchanged`` narrows that to the interval between its re-read
-    of the tracking row and the put. Unknown either way (no timestamp, an
+    a new run starts and putting it after; ``_run_unchanged`` narrows that to the
+    interval between its re-read of the tracking row and the put. Unknown either way (no timestamp, an
     unparseable one) counts as current. ``LastModified`` has whole-second
     precision and the stamps have microseconds, so a cache written in the same
     second its run started can read as stale; that costs one rebuild, whose
