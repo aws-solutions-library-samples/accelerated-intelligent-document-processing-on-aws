@@ -50,6 +50,7 @@ import {
 const messages = defineMessages<{
   classTaskPrompt: { readonly key: string; readonly code: MessageTag };
   classTaskPromptIntegrated: NoMessageValues;
+  classTaskPromptConfidenceFallback: { readonly block: string; readonly setting: string; readonly code: MessageTag };
   classSystemPrompt: { readonly key: string; readonly setting: string; readonly code: MessageTag };
   classSystemPromptUnused: { readonly key: string; readonly code: MessageTag };
 }>({
@@ -66,6 +67,13 @@ const messages = defineMessages<{
       'Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.',
     description:
       'Second line of the same note, shown when confidence scoring is set to integrated (one inference returns each value with its confidence).',
+  },
+  classTaskPromptConfidenceFallback: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallback',
+    defaultMessage:
+      'This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.',
+    description:
+      'Third line of the same note, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
   },
   classSystemPrompt: {
     id: 'configuration.promptPreview.classSystemPrompt',
@@ -701,6 +709,35 @@ export const classExtractionPromptsFor = (
   return { task, system: simple ? system : '', systemUnused: !simple && system !== '' };
 };
 
+/** The markers whose presence means a class prompt asks for confidence itself (service._INTEGRATED_CONFIDENCE_MARKERS). */
+const INTEGRATED_CONFIDENCE_MARKERS = ['<confidence-assessment>', 'provide_field_assessment', 'extraction_with_confidence'];
+
+/**
+ * Whether a class task prompt costs this class its inline confidence. Mirrors the
+ * warning in `ExtractionService._agentic_task_prompt`: Advanced mode, confidence
+ * enabled and `integrated`, `agentic.integrated_confidence_strategy` `two_step`
+ * (the default; blank also means it, as the pydantic validator normalizes), and a
+ * class prompt carrying none of the confidence markers. Under `single_shot` and
+ * `topk` the tool schema carries the confidence fields, so no fallback applies.
+ * Then, unless the agent calls `provide_field_assessment` on its own, the
+ * standalone Assessment step scores the class: a second inference.
+ */
+export const classPromptConfidenceFallback = (formValues: Record<string, unknown> | null | undefined, classTaskPrompt: string): boolean => {
+  if (!classTaskPrompt) return false;
+  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
+  const confidence = (extraction.confidence as Record<string, unknown>) || {};
+  if (String(confidence.mode ?? 'separate') !== 'integrated') return false;
+  if (!boolish(confidence.enabled, true)) return false;
+  if (extractionModeOf(formValues) !== 'advanced') return false;
+  const agentic = (extraction.agentic as Record<string, unknown>) || {};
+  const strategy =
+    String(agentic.integrated_confidence_strategy ?? '')
+      .trim()
+      .toLowerCase() || 'two_step';
+  if (strategy !== 'two_step') return false;
+  return !INTEGRATED_CONFIDENCE_MARKERS.some((m) => classTaskPrompt.includes(m));
+};
+
 /**
  * The server-side schema transforms this browser-side preview cannot show, plus
  * the two config-derived blocks it now reconstructs.
@@ -1259,7 +1296,14 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
   const classPrompts = useMemo(() => {
     const sentClasses = Array.isArray(sentConfig.classes) ? (sentConfig.classes as ClassSchema[]) : [];
     const sentClass = selectedClassId ? sentClasses.find((cls) => getClassId(cls) === selectedClassId) : undefined;
-    return classExtractionPromptsFor(sentConfig, sentClass);
+    const prompts = classExtractionPromptsFor(sentConfig, sentClass);
+    return {
+      ...prompts,
+      // Decided on the stripped class too: a comment-only class task prompt is
+      // empty on the backend, so it is not the downgrade's opt-out there either.
+      downgraded: simpleIntegratedDowngraded(sentConfig, sentClass),
+      confidenceFallback: classPromptConfidenceFallback(sentConfig, prompts.task),
+    };
   }, [sentConfig, selectedClassId]);
   const stepConfigFor = useCallback(
     (sent: Record<string, unknown>): StepConfig => {
@@ -1293,7 +1337,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         }
         // A Simple + integrated section on a list-bearing class is downgraded to a
         // separate pass server-side and gets the PLAIN prompt; show that.
-        const integrated = mode === 'integrated' && !simpleIntegratedDowngraded(formValues, selectedClass);
+        const integrated = mode === 'integrated' && !classPrompts.downgraded;
         let task = String(extraction.task_prompt ?? '');
         if (integrated) {
           // Mirrors prompt_assembly.select_extraction_task_prompt: Simple mode uses
@@ -1518,6 +1562,14 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                   <FormattedMessage {...messages.classTaskPromptIntegrated} />
                 </span>
               ),
+              classPrompts.confidenceFallback && (
+                <span key="confidence-fallback">
+                  <FormattedMessage
+                    {...messages.classTaskPromptConfidenceFallback}
+                    values={{ block: '<confidence-assessment>', setting: 'extraction.task_prompt_extraction_with_confidence', code }}
+                  />
+                </span>
+              ),
               classPrompts.system && (
                 <span key="system">
                   <FormattedMessage
@@ -1541,7 +1593,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 </Alert>
               );
             }
-            const downgraded = simpleIntegratedDowngraded(formValues, selectedClass);
+            const downgraded = classPrompts.downgraded;
             msg = downgraded
               ? `Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here (extraction.task_prompt) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set ${X_AWS_IDP_ALLOW_INTEGRATED_LISTS}: true on it once you have verified its lists come back complete.`
               : mode === 'integrated'

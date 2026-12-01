@@ -1967,6 +1967,10 @@
     "defaultMessage": "This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt and appends no bounding-box block to it.",
     "description": "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below."
   },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "defaultMessage": "This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.",
+    "description": "Third line of the same note, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
   "configuration.promptPreview.classTaskPromptIntegrated": {
     "defaultMessage": "Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.",
     "description": "Second line of the same note, shown when confidence scoring is set to integrated (one inference returns each value with its confidence)."

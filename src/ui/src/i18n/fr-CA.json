@@ -1967,6 +1967,10 @@
     "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Task Prompt » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée, sans y ajouter de bloc de zones de délimitation.",
     "sourceHash": "98c0b03425e4a5a8"
   },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "message": "Cette invite de classe ne demande pas de confiance; à moins que l’agent ne la signale de lui-même, c’est donc l’étape d’évaluation autonome qui évalue cette classe, au prix d’une deuxième inférence. Pour conserver l’inférence unique, ajoutez le bloc <code>{block}</code> de <code>{setting}</code> à l’invite de la classe.",
+    "sourceHash": "25c0cd627f27b9fd"
+  },
   "configuration.promptPreview.classTaskPromptIntegrated": {
     "message": "La confiance intégrée est configurée, et l’invite de la classe remplace aussi le gabarit d’extraction et de confiance; l’instruction de confiance de ce gabarit n’est donc pas envoyée pour cette classe.",
     "sourceHash": "e2bde5aed9d45e0a"

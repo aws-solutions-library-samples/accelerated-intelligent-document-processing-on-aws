@@ -32,6 +32,7 @@ import PromptPreview, {
   appendClassConfidenceBlock,
   applyModalityToPrompt,
   classExtractionPromptsFor,
+  classPromptConfidenceFallback,
   EXTRACTION_TOOL_NAME,
   expectedSchemaBlockFor,
   extractionModeOf,
@@ -1008,6 +1009,50 @@ describe('PromptPreview class extraction prompts', () => {
     await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-task-prompt': '{# draft #}' }), { mode: 'simple' }));
     expect(await promptBody(/^Task Prompt \(~/)).toContain('CONFIGURED TASK Invoice');
     expect(screen.queryByText(/This class sets its own extraction task prompt/)).toBeNull();
+  });
+
+  it('a comment-only class prompt is not the list-downgrade opt-out, so a list class gets the plain prompt', async () => {
+    // Simple + integrated on a list-bearing class is scored separately unless the
+    // class sets its own prompt. '{# draft #}' is empty once stripped, so the
+    // backend downgrades; reading the raw class would have shown 1S-TopK.
+    const listClass = classWith({
+      'x-aws-idp-extraction-task-prompt': '{# draft #}',
+      properties: { rows: { type: 'array', items: { type: 'object', properties: { amount: { type: 'number' } } } } },
+    });
+    await renderExtraction(configWith(listClass, { mode: 'simple', confidence: { mode: 'integrated' } }));
+    const body = await promptBody(/^Task Prompt \(~/);
+    expect(body).toContain('CONFIGURED TASK Invoice');
+    expect(body).not.toContain('CONFIGURED TOPK');
+  });
+
+  describe('classPromptConfidenceFallback', () => {
+    const cfg = (extraction: Record<string, unknown>) => ({
+      extraction: { mode: 'advanced', confidence: { mode: 'integrated' }, ...extraction },
+    });
+
+    it('is on for Advanced + integrated + two_step (the default) with no confidence marker', () => {
+      expect(classPromptConfidenceFallback(cfg({}), CLASS_TASK)).toBe(true);
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: ' ' } }), CLASS_TASK)).toBe(true);
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'TWO_STEP' } }), CLASS_TASK)).toBe(true);
+    });
+
+    it('is off when the prompt asks for confidence, for the other strategies, modes and confidence settings, and with no class prompt', () => {
+      expect(classPromptConfidenceFallback(cfg({}), `${CLASS_TASK}\n<confidence-assessment>...</confidence-assessment>`)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({}), 'then call provide_field_assessment')).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'single_shot' } }), CLASS_TASK)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'topk' } }), CLASS_TASK)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({ mode: 'simple' }), CLASS_TASK)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'separate' } }), CLASS_TASK)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'integrated', enabled: false } }), CLASS_TASK)).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({}), '')).toBe(false);
+    });
+
+    it('is the note the Extraction step shows', async () => {
+      await renderExtraction(
+        configWith(classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK }), { mode: 'advanced', confidence: { mode: 'integrated' } }),
+      );
+      expect(screen.getByText(/the standalone Assessment step scores this class instead/)).toBeTruthy();
+    });
   });
 
   it('Simple: the System Prompt tab is the class system prompt', async () => {
