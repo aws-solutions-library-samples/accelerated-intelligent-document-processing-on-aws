@@ -544,9 +544,9 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
-    args: { versionName: "__nope__", customConfig: "{}" }
+    args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
     note: >-
-      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that.
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -597,9 +597,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
     note: >-
-      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -755,9 +755,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
-    args: { direction: "__nope__" }
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
-      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration.
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -813,7 +813,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
-    args: { fileName: "x.zip", fileSize: 1, configVersion: "__nope__" }
+    args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
+    note: >-
+      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
