@@ -2408,6 +2408,16 @@ Analyze a document to generate a JSON Schema definition for a document class.
 
 **Returns:** `DiscoveryResult` with `status`, `document_class`, `json_schema`, `config_version`, `document_path`, `page_range`, and `error`. When `auto_detect=True`, returns `DiscoveryBatchResult`.
 
+**Permissions when saving to a profile.** Saving the discovered class
+(`config_profile` in stack mode) holds the profile's discovery save lease while it
+writes, so concurrent discovery jobs into one profile save one at a time. The lease
+is an item in the stack's configuration table, so besides reading and writing the
+profile the caller's credentials need `dynamodb:PutItem` and `dynamodb:DeleteItem`
+on that table. Without `DeleteItem` the save still succeeds, but the lease is left
+to expire on its own after five minutes, and other discovery saves into that
+profile wait for it in the meantime and may fail after a minute. A save with no
+profile named is refused. Policy discovery takes the same lease.
+
 ```python
 # Local mode — no stack needed
 client = IDPClient()

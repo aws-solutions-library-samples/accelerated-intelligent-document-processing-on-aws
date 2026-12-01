@@ -719,7 +719,7 @@ All pages with configuration profile selectors automatically respect scope:
 |------|----------|
 | **View/Edit Configuration** | Shows only scoped profiles in the Configuration Profiles table. Waits for that list, then opens the active profile if it is in scope, otherwise the first scoped one; a `?version=` link opens its profile directly. When no existing profile is in the user's scope the page says so instead of opening one |
 | **Upload Documents** | Profile picker shows only scoped profiles |
-| **Discovery** | Profile picker shows only scoped profiles |
+| **Discovery** | Profile picker shows only scoped profiles, and to a user who is not an Admin only those they may write (see [Profiles only an Admin writes](#profiles-only-an-admin-writes)); when there is none it says so. **Create profile** is shown to Admins only |
 | **Test Studio** | Test runner profile picker shows only scoped profiles |
 | **Capacity Planning** | Profile picker shows only scoped profiles, and says so when none is in the user's scope |
 | **Reprocess Document** | Defaults to the document's current profile (`ConfigVersion`), if in scope |
@@ -1211,6 +1211,11 @@ checked before any upload URL is issued and before **Replace** clears anything.
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
 in-band `Unauthorized` result. The rule is enforced in
 `ConfigurationManager.profile_write_refusal`.
+
+`getConfigVersions` reports the same decision for each listed profile as
+`adminOnlyWrite`, which the Discovery panels' profile pickers read to offer a
+non-Admin only the profiles they may write. That is a convenience; the write
+routes above still decide.
 
 A configuration written with the CLI or the SDK (`idp-cli config-upload`) is
 authorised by the caller's AWS credentials on the configuration table and bucket,
