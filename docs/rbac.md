@@ -599,13 +599,15 @@ listings, the bulk review job list and job results, `listDocuments`,
 `listDocumentsByDateRange` and `listFinetuningJobs` work this way, and
 `getMyReviewQueues` returns no token for its items.
 
-The listings whose page holds everything they read — `listAgentJobs`,
-`listChatSessions` and `getTestSetDocuments` — leave nothing out, so their position
-reveals nothing the caller was not shown. Their tokens are encoded rather than sealed
-(`idp_common.api_arguments`), and checked when they come back: a DynamoDB position
-must have exactly the queried key's attributes and the caller's own partition, and an
-S3 continuation token must have been issued for the same prefix. Anything else is
-refused with 400 before the query.
+`listAgentJobs`, `listChatSessions` and `getTestSetDocuments` encode their tokens
+rather than seal them (`idp_common.api_arguments`), and check them when they come
+back: a DynamoDB position must have exactly the queried key's attributes, with their
+types, and the caller's own partition, and an S3 continuation token must have been
+issued for the same prefix. Anything else is refused with 400 before the query. The
+position can name an entry the page left out (`listChatSessions` filters on `surface`
+after the read, `getTestSetDocuments` on `objectKey`), but only one in the caller's own
+partition or the same test set's prefix, so a token is of no use outside the listing
+that issued it.
 
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
   and the review listings' positions are sort keys or a merge frontier rather than
