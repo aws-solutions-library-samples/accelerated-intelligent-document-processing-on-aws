@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 """The feature SDK confirms that this account owns its default artifacts bucket.
 
 ``ensure_artifacts_bucket`` resolves ``idp-accelerator-artifacts-<account>-<region>``
@@ -293,7 +296,7 @@ class TestPublishEndpointPointer:
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
 
-    def test_the_caller_account_is_looked_up_once_for_every_region(
+    def test_the_caller_account_is_looked_up_once_for_all_regions(
         self, aws_credentials, monkeypatch
     ):
         sts_calls = []

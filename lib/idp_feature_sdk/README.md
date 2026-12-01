@@ -173,8 +173,8 @@ ARNs use the region's real partition (`arn:aws-us-gov:` in GovCloud), mirroring
 
 The default bucket is used only if your account owns it. `ensure_artifacts_bucket`
 looks it up with `ExpectedBucketOwner` set to the caller's account, and every later
-request to it from `publish`, `publish-pack`, `deploy-pack` and
-`seller-service publish-endpoint` carries the same value; before `sam package`,
+request to it from `publish`, `publish-pack`, `deploy-pack`, `deploy --from-code`
+and `seller-service publish-endpoint` carries the same value; before `sam package`,
 which uploads with its own client, an owner-checked `HeadBucket` confirms it. If a
 bucket of that name belongs to another account, the command stops with an error
 naming the bucket (`BucketNotOwnedError` from the Python API) and uploads nothing;

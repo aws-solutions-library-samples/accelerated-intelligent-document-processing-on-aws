@@ -829,8 +829,8 @@ idp-feature-cli deploy \
 
 The default `idp-accelerator-artifacts-<account>-<region>` bucket is used only if
 your account owns it. If a bucket of that name belongs to another account,
-`publish`, `publish-pack`, `deploy-pack` and `deploy --from-code` stop with an
-error naming the bucket and upload nothing; see
+`publish`, `publish-pack`, `deploy-pack`, `deploy --from-code` and
+`seller-service publish-endpoint` stop with an error naming the bucket and upload nothing; see
 the [feature SDK README](../lib/idp_feature_sdk/README.md).
 
 > The `--from-code` path requires the **AWS SAM CLI** (`sam`) on `PATH`: both

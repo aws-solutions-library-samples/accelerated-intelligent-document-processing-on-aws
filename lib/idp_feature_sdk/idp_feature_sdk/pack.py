@@ -42,6 +42,7 @@ from .publisher import FeaturePublisher
 from .s3_owner import (
     BucketNotOwnedError,
     bind_expected_bucket_owner,
+    default_artifacts_bucket,
     is_forbidden,
 )
 
@@ -820,7 +821,7 @@ def ensure_artifacts_bucket(
     cons = console or Console()
     sts = boto3.client("sts", region_name=region)
     account_id = sts.get_caller_identity()["Account"]
-    bucket = f"idp-accelerator-artifacts-{account_id}-{region}"
+    bucket = default_artifacts_bucket(account_id, region)
     s3 = boto3.client("s3", region_name=region)
     # The name is this account's, but a bucket that already exists counts only
     # if this account owns it: every request below carries ExpectedBucketOwner.
