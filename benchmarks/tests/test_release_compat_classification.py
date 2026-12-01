@@ -647,3 +647,32 @@ def test_a_non_default_page_order_fails_against_the_nested_release(
     assert any(
         e.startswith("classification.document_shape.pageOrder ") for e in errors
     ), errors
+
+
+def test_listed_prompt_attributes_are_still_refused_against_a_release_without_them():
+    """``prompt_attributes: []`` is what a release without the key does (#1851), so
+    dropping it is inert; a cell that lists a key asks for prompt content that
+    release never sends."""
+    path = "classification.prompt_attributes"
+    assert (
+        release_model_check._inert_at_prior_behaviour({"prompt_attributes": []}, path)
+        is True
+    )
+    assert (
+        release_model_check._inert_at_prior_behaviour(
+            {"prompt_attributes": ["account_id"]}, path
+        )
+        is False
+    )
+
+
+@needs_nested_release
+def test_listed_prompt_attributes_fail_against_the_nested_release(
+    built, nested_release_lib
+):
+    cfg = copy.deepcopy(built["split-disabled"])
+    cfg["classification"]["prompt_attributes"] = ["account_id"]
+    errors = release_model_check.check_config(cfg, nested_release_lib)
+    assert any(e.startswith("classification.prompt_attributes ") for e in errors), (
+        errors
+    )
