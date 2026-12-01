@@ -154,6 +154,36 @@ class TestTheUploadTargetIsConstrained:
 
         assert minted == []
 
+    @pytest.mark.parametrize("zip_file_name", ["a/b.zip", "../x.zip", "a\\b.zip"])
+    def test_starting_a_multi_document_run_takes_the_same_file_name_rule(
+        self, index, monkeypatch, zip_file_name
+    ):
+        """startMultiDocDiscovery rebuilds the upload's key from `zipFileName`, so
+        it refuses the names uploadMultiDocDiscoveryZip refuses before any job is
+        recorded or started."""
+        monkeypatch.setattr(index, "_assert_profile_in_scope", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_source_in_scope", lambda *a, **kw: None)
+        started = []
+        monkeypatch.setattr(
+            index.sfn_client,
+            "start_execution",
+            lambda **kw: started.append(kw) or {"executionArn": "arn"},
+        )
+        monkeypatch.setattr(index.dynamodb, "Table", lambda name: started.append(name))
+
+        with pytest.raises(ValueError, match="zipFileName"):
+            index.handle_start_multi_doc_discovery(
+                {
+                    "arguments": {
+                        "configVersion": "my-profile",
+                        "zipFileName": zip_file_name,
+                    }
+                },
+                None,
+            )
+
+        assert started == []
+
     def test_the_read_path_refuses_a_foreign_bucket_too(self, index):
         """`autoDetectSections` reads a caller-named bucket; the allow-list applies,
         the write-once key rule does not."""

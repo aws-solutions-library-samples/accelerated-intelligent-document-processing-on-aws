@@ -767,7 +767,10 @@ def handle_start_multi_doc_discovery(event, context):
         # The zip's key is derived from its name, never taken from the caller: the
         # Prepare step deletes the zip once it is extracted, so a caller-chosen key
         # would name another upload for deletion. A caller passing back the
-        # objectKey uploadMultiDocDiscoveryZip returned passes the same key.
+        # objectKey uploadMultiDocDiscoveryZip returned passes the same key. The
+        # name gets the same plain-file-name rule the upload applied before
+        # building that key, so the two halves agree on which names map to a key.
+        s3_targets.assert_object_name(zip_file_name, what="zipFileName")
         expected = multi_doc_zip_key(zip_file_name)
         if prefix and prefix != expected:
             raise ValueError(
