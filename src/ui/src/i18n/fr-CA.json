@@ -1955,16 +1955,48 @@
     "message": "Ouvrez d’abord un profil de configuration",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.promptPreview.about.body": {
+    "message": "Cet aperçu montre les invites réellement envoyées au grand modèle de langage (LLM). <green>Le texte surligné en vert</green> indique les valeurs dérivées de la configuration (noms de classe, schémas d’attributs) substituées à partir de votre configuration. <yellow>Le texte surligné en jaune</yellow> indique les espaces réservés d’exécution, remplis avec le contenu réel du document pendant le traitement.",
+    "sourceHash": "9cf1afff601d52ed"
+  },
+  "configuration.promptPreview.about.header": {
+    "message": "À propos de l’aperçu des invites",
+    "sourceHash": "60e757e33a08e1d2"
+  },
+  "configuration.promptPreview.bboxAppended": {
+    "message": "Le bloc d’instructions de zones de délimitation est ajouté (mode de géométrie : {geometry}).",
+    "sourceHash": "c80cc81b1b95cf00"
+  },
+  "configuration.promptPreview.bboxNone": {
+    "message": "Aucun bloc de zones de délimitation (mode de géométrie : {geometry}).",
+    "sourceHash": "ba7ad43846df616d"
+  },
+  "configuration.promptPreview.classDescription": {
+    "message": "Sélectionnez une classe pour voir comment son schéma apparaît dans l’invite",
+    "sourceHash": "46c46d9e49fb861a"
+  },
+  "configuration.promptPreview.classEmpty": {
+    "message": "Aucune classe de document configurée",
+    "sourceHash": "9d4798dcd70858e9"
+  },
+  "configuration.promptPreview.classLabel": {
+    "message": "Classe de document",
+    "sourceHash": "a45108f6c0c90b45"
+  },
+  "configuration.promptPreview.classPlaceholder": {
+    "message": "Sélectionnez une classe de document…",
+    "sourceHash": "abdc4be711f87d9a"
+  },
   "configuration.promptPreview.classSystemPrompt": {
-    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>); l’onglet « System Prompt » l’affiche donc à la place de <code>{setting}</code>.",
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>); l’onglet « Invite système » l’affiche donc à la place de <code>{setting}</code>.",
     "sourceHash": "efac3d0023ff6aab"
   },
   "configuration.promptPreview.classSystemPromptUnused": {
-    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. En mode Avancé, l’agent utilise sa propre invite système intégrée : ni cette clé de classe ni <code>{setting}</code> ne sont envoyées, et l’onglet « System Prompt » ci-dessous ne montre pas ce que l’agent reçoit.",
-    "sourceHash": "07b3a92e61b0c9c0"
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. En mode Avancé, l’agent utilise sa propre invite système intégrée, que cet aperçu n’affiche pas : ni cette clé de classe ni <code>{setting}</code> ne sont envoyées.",
+    "sourceHash": "5255437551e029fd"
   },
   "configuration.promptPreview.classTaskPrompt": {
-    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Task Prompt » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée.",
+    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Invite de tâche » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée.",
     "sourceHash": "4dfd1974bbc7670e"
   },
   "configuration.promptPreview.classTaskPromptConfidenceFallback": {
@@ -1983,9 +2015,293 @@
     "message": "Le mode de géométrie <code>{geometry}</code> demande au modèle des zones de délimitation au moyen de <code>{setting}</code>, qui n’est pas ajouté à cette invite de classe. Lorsque la confiance de cette classe est signalée en ligne, l’étape d’Évaluation de la confiance, qui porterait sinon cette instruction, ne s’exécute pas; la classe n’obtient donc aucune zone de délimitation du modèle, à moins que sa propre invite ne les demande.",
     "sourceHash": "d9f59c7401c78f22"
   },
+  "configuration.promptPreview.confidenceIntegrated": {
+    "message": "Mode de confiance intégrée : la confiance est produite dans l’inférence d’extraction; cette invite de confiance seule n’est PAS utilisée. Consultez l’étape Extraction.",
+    "sourceHash": "72c95f896a17c5db"
+  },
+  "configuration.promptPreview.confidenceOff": {
+    "message": "Le mode d’évaluation de la confiance est désactivé : cette invite n’est pas utilisée.",
+    "sourceHash": "59d7f16f3d908799"
+  },
+  "configuration.promptPreview.confidenceSeparate": {
+    "message": "Mode de confiance distincte : cette invite s’exécute comme deuxième inférence (dans chaque fragment, en mode Avancé) ou dans l’étape autonome d’Évaluation de la confiance.",
+    "sourceHash": "ae553436a051095d"
+  },
   "configuration.promptPreview.confidenceStepClassFallback": {
     "message": "La confiance intégrée est configurée, mais la classe sélectionnée définit sa propre invite de tâche d’extraction, qui remplace le gabarit intégré. À moins que la confiance de cette classe ne revienne en ligne, c’est l’étape autonome d’Évaluation de la confiance qui l’évalue avec cette invite. Consultez l’étape Extraction.",
     "sourceHash": "33de377db2c390d3"
+  },
+  "configuration.promptPreview.copy.failed": {
+    "message": "Échec de la copie",
+    "sourceHash": "0cf23c448974220c"
+  },
+  "configuration.promptPreview.copy.rawSuccess": {
+    "message": "Gabarit brut copié",
+    "sourceHash": "2c61a484a044152f"
+  },
+  "configuration.promptPreview.copy.rawSystemAria": {
+    "message": "Copier le gabarit système brut",
+    "sourceHash": "6c6a27fba681f852"
+  },
+  "configuration.promptPreview.copy.rawTaskAria": {
+    "message": "Copier le gabarit de tâche brut",
+    "sourceHash": "c56b8a13fccc21c2"
+  },
+  "configuration.promptPreview.copy.systemAria": {
+    "message": "Copier l’invite système",
+    "sourceHash": "577f93fcff5c471a"
+  },
+  "configuration.promptPreview.copy.systemSuccess": {
+    "message": "Invite système copiée",
+    "sourceHash": "c596d01fe7df33e9"
+  },
+  "configuration.promptPreview.copy.taskAria": {
+    "message": "Copier l’invite de tâche",
+    "sourceHash": "b52ff9b0ebc972c6"
+  },
+  "configuration.promptPreview.copy.taskSuccess": {
+    "message": "Invite de tâche copiée",
+    "sourceHash": "5382e3eb9af7ea8f"
+  },
+  "configuration.promptPreview.copy.toolAria": {
+    "message": "Copier le schéma d’outil",
+    "sourceHash": "1f4ffde0efeb6932"
+  },
+  "configuration.promptPreview.copy.toolSuccess": {
+    "message": "Schéma d’outil copié",
+    "sourceHash": "b9db916a6269df2a"
+  },
+  "configuration.promptPreview.divergence.authoritative": {
+    "message": "Les métadonnées stockées de la section sont le registre de référence de ce qui a été envoyé.",
+    "sourceHash": "a7464d25a9cfce9e"
+  },
+  "configuration.promptPreview.divergence.forcedTool": {
+    "message": "<strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
+    "sourceHash": "041c620295bcdd45"
+  },
+  "configuration.promptPreview.divergence.header": {
+    "message": "L’invite réelle diffère de cet aperçu",
+    "sourceHash": "e8ddf768b888c2fd"
+  },
+  "configuration.promptPreview.divergence.probe": {
+    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. En mode Avancé, elle n’est pas ajoutée lorsqu’une section est divisée en fragments par plages de pages. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
+    "sourceHash": "746e61642599981f"
+  },
+  "configuration.promptPreview.divergence.restatesSchema": {
+    "message": "<strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
+    "sourceHash": "17e3f4051d566d8a"
+  },
+  "configuration.promptPreview.divergence.wrapped": {
+    "message": "<strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
+    "sourceHash": "512883ae2bc08c86"
+  },
+  "configuration.promptPreview.extractionDowngraded": {
+    "message": "La confiance intégrée est configurée, mais cette classe déclare des champs de liste (le tableau instances d’une classe multi-instance compte); pour ses sections, le système dorsal envoie donc l’invite d’extraction DE BASE affichée ici ({setting}) et évalue la confiance dans un passage distinct, car Simple avec confiance intégrée perd des lignes de liste sans avertissement. Pour conserver 1S-TopK sur cette classe, définissez {snippet} sur celle-ci une fois que vous avez vérifié que ses listes reviennent complètes.",
+    "sourceHash": "eec9fdb10c6ef2be"
+  },
+  "configuration.promptPreview.extractionIntegrated": {
+    "message": "Mode de confiance intégrée : affichage du gabarit d’extraction et de confiance (une seule inférence produit la valeur et la confiance).",
+    "sourceHash": "2df9b7fde343793c"
+  },
+  "configuration.promptPreview.extractionOnly": {
+    "message": "Affichage du gabarit d’extraction seule (l’évaluation de la confiance est désactivée ou s’exécute séparément).",
+    "sourceHash": "8fa789fd4fa97eb4"
+  },
+  "configuration.promptPreview.noClassSelected": {
+    "message": "Aucune classe sélectionnée",
+    "sourceHash": "f3cafc81ac74a01a"
+  },
+  "configuration.promptPreview.noPromptTemplate": {
+    "message": "Aucun gabarit d’invite configuré pour cette étape.",
+    "sourceHash": "6e7bda9e9acdd86c"
+  },
+  "configuration.promptPreview.noSystemTemplate": {
+    "message": "Aucun gabarit d’invite système configuré.",
+    "sourceHash": "dc4b92d9a6510871"
+  },
+  "configuration.promptPreview.noTaskTemplate": {
+    "message": "Aucun gabarit d’invite de tâche configuré.",
+    "sourceHash": "9c721d616af6d648"
+  },
+  "configuration.promptPreview.placeholder.actualValue": {
+    "message": "La valeur réellement extraite sera insérée ici à l’exécution",
+    "sourceHash": "d208bd868fc7ddf2"
+  },
+  "configuration.promptPreview.placeholder.documentImage": {
+    "message": "Les images des pages du document seront insérées ici à l’exécution",
+    "sourceHash": "125d5401f2c144b8"
+  },
+  "configuration.promptPreview.placeholder.documentText": {
+    "message": "Le texte OCR du document sera inséré ici à l’exécution",
+    "sourceHash": "56ccac8f7ba1f5b0"
+  },
+  "configuration.promptPreview.placeholder.expectedValue": {
+    "message": "La valeur attendue sera insérée ici à l’exécution",
+    "sourceHash": "758266d6f3d30467"
+  },
+  "configuration.promptPreview.placeholder.extractionResults": {
+    "message": "Le JSON des résultats d’extraction sera inséré ici à l’exécution",
+    "sourceHash": "d79fef3f1d812b7d"
+  },
+  "configuration.promptPreview.placeholder.fewShotExamples": {
+    "message": "Les exemples d’apprentissage de la configuration de la classe seront insérés ici à l’exécution",
+    "sourceHash": "1fc6bc6690f6deb2"
+  },
+  "configuration.promptPreview.placeholder.ocrTextConfidence": {
+    "message": "Le texte OCR avec ses scores de confiance sera inséré ici à l’exécution",
+    "sourceHash": "d45fda9f10c9e892"
+  },
+  "configuration.promptPreview.rawSystemNotSent": {
+    "message": "Non envoyé en mode d’extraction Avancé : l’agent utilise sa propre invite système intégrée.",
+    "sourceHash": "dfa33d6ef030ad4b"
+  },
+  "configuration.promptPreview.stat.covers": {
+    "message": "Comprend l’invite système et l’invite de tâche. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "e43d0b4641575c85"
+  },
+  "configuration.promptPreview.stat.coversAdvanced": {
+    "message": "Comprend l’invite de tâche. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "c03aca8a2c75128c"
+  },
+  "configuration.promptPreview.stat.coversAdvancedRestated": {
+    "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, que la requête transmet aussi, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "dce4a6a77caa1ff0"
+  },
+  "configuration.promptPreview.stat.coversTool": {
+    "message": "Comprend l’invite système, l’invite de tâche et le schéma d’outil. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "2f23518262680d40"
+  },
+  "configuration.promptPreview.stat.model": {
+    "message": "Modèle",
+    "sourceHash": "5e2c614c23f02239"
+  },
+  "configuration.promptPreview.stat.modelFromClass": {
+    "message": "(<code>{key}</code> de cette classe)",
+    "sourceHash": "4693ad358974c83c"
+  },
+  "configuration.promptPreview.stat.modelNotConfigured": {
+    "message": "Non configuré",
+    "sourceHash": "dd1841d295024256"
+  },
+  "configuration.promptPreview.stat.restatedSchema": {
+    "message": "Schéma répété",
+    "sourceHash": "703b366c528c87d7"
+  },
+  "configuration.promptPreview.stat.system": {
+    "message": "Système",
+    "sourceHash": "6725e7bbcd28f3a8"
+  },
+  "configuration.promptPreview.stat.task": {
+    "message": "Tâche",
+    "sourceHash": "4bc74b21357c6cf5"
+  },
+  "configuration.promptPreview.stat.tokens": {
+    "message": "{count, plural, one {~# jeton} other {~# jetons}}",
+    "sourceHash": "1fab232c36dfcb7a"
+  },
+  "configuration.promptPreview.stat.toolSchema": {
+    "message": "Schéma d’outil",
+    "sourceHash": "31f4c90c41dd9af9"
+  },
+  "configuration.promptPreview.stat.total": {
+    "message": "Total (estim.)",
+    "sourceHash": "1440e7340920425e"
+  },
+  "configuration.promptPreview.step.classification": {
+    "message": "Classification : séparer et classifier ensemble",
+    "sourceHash": "8e7caddf401869ec"
+  },
+  "configuration.promptPreview.step.classificationSection": {
+    "message": "Classification : classification des sections (séparer puis classifier)",
+    "sourceHash": "4b203890e40e86d7"
+  },
+  "configuration.promptPreview.step.classificationSplitting": {
+    "message": "Classification : séparation (séparer puis classifier)",
+    "sourceHash": "632db46046925222"
+  },
+  "configuration.promptPreview.step.confidence": {
+    "message": "Évaluation de la confiance",
+    "sourceHash": "19c5e6631c0cb469"
+  },
+  "configuration.promptPreview.step.extraction": {
+    "message": "Extraction",
+    "sourceHash": "3ded2af71d1e6250"
+  },
+  "configuration.promptPreview.step.summarization": {
+    "message": "Synthèse",
+    "sourceHash": "30f5b09d7e66bc25"
+  },
+  "configuration.promptPreview.stepDescription": {
+    "message": "Sélectionnez une étape du pipeline pour prévisualiser ses invites",
+    "sourceHash": "f9ac7033f2fbb895"
+  },
+  "configuration.promptPreview.stepLabel": {
+    "message": "Étape de traitement",
+    "sourceHash": "dcde666de7c9d8d3"
+  },
+  "configuration.promptPreview.substitution.attributesBody": {
+    "message": "<strong>Espace réservé facultatif.</strong> Se développe en nom, description <em>et</em> noms des attributs de schéma (champs d’extraction) de chaque classe. Utile pour distinguer des classes aux noms semblables, mais aux schémas d’extraction différents. Il n’est intégré à l’invite que lorsque le gabarit y fait référence : le coût en jetons ne change pas si vous ne l’utilisez pas. Le nombre d’attributs par classe est plafonné de façon souple à {cap}, avec le marqueur de troncature <code>{marker}</code>. Consultez le <link>billet nº 262</link> pour le contexte.",
+    "sourceHash": "90076ce281dd7fd9"
+  },
+  "configuration.promptPreview.substitution.attributesHeading": {
+    "message": "{placeholder} → Liste des classes avec les noms des attributs de schéma (facultatif)",
+    "sourceHash": "a4420bdaa58742dd"
+  },
+  "configuration.promptPreview.substitution.classListBody": {
+    "message": "Voici la liste des classes, avec leurs descriptions, insérée dans l’invite de classification. Le modèle de langage s’en sert pour classifier les pages du document.",
+    "sourceHash": "af63b26efa4cb7c4"
+  },
+  "configuration.promptPreview.substitution.classListHeading": {
+    "message": "{placeholder} → Liste des classes mise en forme",
+    "sourceHash": "c12af096589d4a89"
+  },
+  "configuration.promptPreview.substitution.header": {
+    "message": "Détails des substitutions",
+    "sourceHash": "8f1922d73a7013a1"
+  },
+  "configuration.promptPreview.substitution.schemaBody": {
+    "message": "Voici la version nettoyée du schéma JSON de la classe (sans les champs personnalisés x-aws-idp-*) qui est insérée dans l’invite. C’est ce que le modèle de langage voit lorsqu’il extrait ou évalue les attributs.",
+    "sourceHash": "d470aa7ba7121632"
+  },
+  "configuration.promptPreview.substitution.schemaHeading": {
+    "message": "{placeholder} → Schéma JSON nettoyé pour « {className} »",
+    "sourceHash": "a3e1768b0f896f38"
+  },
+  "configuration.promptPreview.systemBuiltIn": {
+    "message": "En mode d’extraction Avancé, l’agent reçoit sa propre invite système intégrée, que cet aperçu n’affiche pas, et <code>{setting}</code> n’est pas envoyé. L’invite intégrée n’est pas comptée dans le total de jetons.",
+    "sourceHash": "32676e09d55aeacd"
+  },
+  "configuration.promptPreview.systemRestated": {
+    "message": "Ci-dessous figure le bloc <code>{label}</code>, dérivé de la configuration, que l’extraction Avancée (agentique) ajoute à cette invite intégrée, affiché sous forme d’<strong>approximation</strong> : le bloc réel est généré à partir d’un modèle Pydantic construit d’après cette classe et est environ 1,7 à 2,9 fois plus grand. Consultez l’avertissement ci-dessus.",
+    "sourceHash": "cc04ab8ade91f393"
+  },
+  "configuration.promptPreview.tab.rawSystem": {
+    "message": "Gabarit système brut",
+    "sourceHash": "2d57280874a3bc3b"
+  },
+  "configuration.promptPreview.tab.rawTask": {
+    "message": "Gabarit de tâche brut",
+    "sourceHash": "a97a2c795cd7cc6a"
+  },
+  "configuration.promptPreview.tab.system": {
+    "message": "{count, plural, one {Invite système (~# jeton)} other {Invite système (~# jetons)}}",
+    "sourceHash": "48004fb3cad48f4c"
+  },
+  "configuration.promptPreview.tab.systemBuiltIn": {
+    "message": "Invite système (intégrée)",
+    "sourceHash": "8b46bce63e050181"
+  },
+  "configuration.promptPreview.tab.task": {
+    "message": "{count, plural, one {Invite de tâche (~# jeton)} other {Invite de tâche (~# jetons)}}",
+    "sourceHash": "48c90b7017351151"
+  },
+  "configuration.promptPreview.tab.toolSchema": {
+    "message": "{count, plural, one {Schéma d’outil (~# jeton)} other {Schéma d’outil (~# jetons)}}",
+    "sourceHash": "dbc6e33510f0953a"
+  },
+  "configuration.promptPreview.toolSchemaNote": {
+    "message": "Envoyé comme <code>toolConfig</code> Converse avec les invites ci-dessus, accompagné de <code>{toolChoice}</code>, pour que le modèle soit tenu de l’appeler. Ses jetons sont facturés comme entrée, comme toute autre partie de la requête; c’est pourquoi ils figurent dans le total ci-dessus, comptés à partir de la forme compacte réellement sérialisée dans la requête, et non de l’indentation ajoutée ici pour la lisibilité. Les noms de propriétés sont affichés <strong>tels que vous les avez rédigés</strong> : les noms qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis dans le résultat stocké{count, plural, =0 {, et cette classe n’en a aucun} one {; cette classe en a # ({names})} other {; cette classe en a # ({names})}}. Les extensions <code>x-aws-idp-*</code> et les mots clés du document de schéma (<code>$id</code>, <code>$schema</code>) sont retirés, comme ils le sont dans la requête.",
+    "sourceHash": "772411ce95798652"
   },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",

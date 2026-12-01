@@ -67,6 +67,7 @@ evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
+few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
@@ -99,6 +100,7 @@ page grouping,regroupement de pages,Noun phrase.
 page size,taille de page,Noun phrase; alternative: nombre d’éléments par page.
 PDF viewer,visionneuse PDF,Noun phrase (component).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
+placeholder,espace réservé,"Noun; a {NAME} token in a prompt template, filled in at run time."
 policy group,groupe de politiques,Noun phrase.
 policy schema,schéma de politique,Noun phrase.
 post-processing hook,point d’ancrage de post-traitement,Noun phrase; alternative: crochet de post-traitement. Team to confirm.
@@ -109,6 +111,7 @@ production queue,file d’attente de production,Noun phrase.
 profile,profil,Noun (configuration profile); never a verb in this UI.
 profiles,profils,"Noun, plural."
 progress bar,barre de progression,Noun phrase.
+prompt template,gabarit d’invite,"Noun phrase; gabarit, as for a document template, to keep it apart from a model (modèle)."
 queue,file d’attente,Noun; never a verb in this UI. Short form file where space is tight is a reviewer call.
 queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
@@ -140,8 +143,10 @@ stack-managed profile,profil géré par la pile,"Noun phrase; a configuration pr
 start date,date de début,Noun phrase.
 status,statut,Noun; alternative: état.
 summarization,synthèse,Noun; alternative: résumé automatique.
+system prompt,invite système,Noun phrase.
 tags,étiquettes,"Noun, plural; alternative: balises."
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
+task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
 test executions,exécutions de test,"Noun phrase, plural."
@@ -150,6 +155,9 @@ test set,jeu de tests,Noun phrase; alternative: ensemble de tests.
 test sets,jeux de tests,"Noun phrase, plural."
 Test Studio,Studio de test,Feature name. Team decides between translation and keeping English name Test Studio. Alternative: Studio d’essais.
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
+token,jeton,Noun (a model token or an access token).
+tokens,jetons,"Noun, plural."
+tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.
 unread messages,messages non lus,Noun phrase.
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.
