@@ -2286,6 +2286,83 @@ def resolve_document_object_key(ctx, tokens):
     return None
 
 
+#: The Configuration Profile the profile-write operations are driven against: one an
+#: Author may write (it exists, is not `default` and is not stack-managed). Created
+#: as Admin by :func:`ensure_author_profile` and removed by
+#: :func:`cleanup_author_profile`. A valid profile name, and prefixed like the
+#: harness's other fixtures so a leftover is recognisable.
+AUTHOR_PROFILE = "sectest-rbac-author-profile"
+
+#: Per operation, the arguments that pass every authorization check on
+#: :data:`AUTHOR_PROFILE` and then do nothing lasting:
+AUTHOR_PROFILE_ARGS = {
+    # An empty delta on a profile with no description: accepted, nothing written.
+    "updateConfiguration": lambda p: {"versionName": p, "customConfig": "{}"},
+    # A revision the profile does not retain: refused as a ValidationError.
+    "restoreConfigProfileRevision": lambda p: {"profileName": p, "revision": 999999},
+    # An unknown direction on a profile with no BDA project: answered with
+    # CONFIGURATION_ERROR before any BDA call.
+    "syncBdaIdp": lambda p: {"versionName": p, "direction": "__nope__"},
+    # A presigned upload URL that is never used.
+    "uploadMultiDocDiscoveryZip": lambda p: {
+        "fileName": "sectest-rbac.zip",
+        "fileSize": 1,
+        "configVersion": p,
+    },
+}
+
+
+def _in_band_success(body):
+    try:
+        return (json.loads(body) or {}).get("success") is True
+    except Exception:  # noqa: BLE001 - an unreadable body is not a success
+        return False
+
+
+def cleanup_author_profile(ctx, token=None):
+    """Delete :data:`AUTHOR_PROFILE` as Admin. Never raises; returns whether it did.
+
+    Called before creating it, so a run that crashed before teardown cannot leave
+    the next run measuring a profile someone else changed, and again in teardown.
+    """
+    token = token or ctx.get("author_profile_token")
+    if not token or "api_base" not in ctx:
+        return False
+    st, body = call_body(
+        ctx["api_base"], "deleteConfigVersion", {"versionName": AUTHOR_PROFILE}, token
+    )
+    deleted = st == 200 and _in_band_success(body)
+    if deleted:
+        print(f"  removed the harness profile {AUTHOR_PROFILE}")
+    return deleted
+
+
+def ensure_author_profile(ctx, tokens):
+    """Create :data:`AUTHOR_PROFILE` as Admin, from the default configuration.
+
+    Returns whether it now exists. Save as Profile is Admin-only, which is why the
+    Admin token creates it; nothing about it is stack-managed.
+    """
+    token = tokens.get("Admin")
+    if not token or "api_base" not in ctx:
+        return False
+    cleanup_author_profile(ctx, token)
+    st, body = call_body(
+        ctx["api_base"],
+        "updateConfiguration",
+        {
+            "versionName": AUTHOR_PROFILE,
+            "customConfig": json.dumps({"saveAsVersion": True}),
+        },
+        token,
+    )
+    if st != 200 or not _in_band_success(body):
+        print(f"  could not create {AUTHOR_PROFILE}: {st} {body[:200]}")
+        return False
+    ctx["author_profile_token"] = token
+    return True
+
+
 def apply_dynamic_args(ops, ctx, tokens):
     """Replace placeholder args that a real object reference is needed for.
 
@@ -2350,6 +2427,29 @@ def apply_dynamic_args(ops, ctx, tokens):
         else:
             ops[field]["args"] = {"s3Uri": uri}
         print(f"  {field}: using this stack's input bucket {bucket}")
+
+    # Profile writes: `default`, a stack-managed profile and a profile that does not
+    # exist yet are written by Admins only (ConfigurationManager
+    # .profile_write_refusal), so with the YAML's nonexistent `__nope__` profile an
+    # Author is refused by THAT control and the allowed-role cell reads "DENIED but
+    # allowed" — the same mismeasurement as the bucket allow-list above. Point these
+    # operations at a profile an Author may write: one this harness creates as Admin
+    # and removes in teardown. Each call then passes the authorization checks and
+    # does nothing lasting (see AUTHOR_PROFILE_ARGS), and a disallowed role still gets
+    # the dispatcher's 403. The Admin-only rule itself is asserted offline, where the
+    # profiles are known: nested/api-resolvers/src/lambda/*/test_profile_write_rules.py.
+    wanted = [f for f in AUTHOR_PROFILE_ARGS if f in ops]
+    if wanted:
+        if ensure_author_profile(ctx, tokens):
+            for field in wanted:
+                ops[field]["args"] = AUTHOR_PROFILE_ARGS[field](AUTHOR_PROFILE)
+            print(f"  {', '.join(wanted)}: using the harness profile {AUTHOR_PROFILE}")
+        else:
+            skip.update(wanted)
+            print(
+                f"  {', '.join(wanted)}: could not create the harness profile "
+                f"{AUTHOR_PROFILE}"
+            )
 
     if "getStepFunctionExecution" in ops:
         arn = resolve_execution_arn(ctx, tokens)
@@ -3419,6 +3519,7 @@ def main():
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
         cleanup_seeded_inbox_messages(ctx)
+        cleanup_author_profile(ctx)
         if args.no_teardown:
             print(f"--no-teardown: keeping test users (password: {TEST_PW})")
         else:
