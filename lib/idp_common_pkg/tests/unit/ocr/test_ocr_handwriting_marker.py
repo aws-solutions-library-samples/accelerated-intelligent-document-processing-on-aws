@@ -16,14 +16,17 @@ handwriting is read from a LINE's WORD children.
 """
 
 import copy
+import importlib
 import inspect
 import io
 import logging
+import pkgutil
 import re
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import idp_common.ocr as ocr_package
 from idp_common.config.models import IDPConfig, OCRConfig
 from idp_common.ocr import service as service_module
 from idp_common.ocr.service import (
@@ -160,12 +163,15 @@ class TestConfig:
 class TestNoteHeaders:
     def test_every_note_header_in_the_module_is_listed(self):
         """OCR_NOTE_HEADERS is the inventory page_order uses to keep appended
-        notes out of the page-number footer zone. A note added to the OCR code
-        or to ocr_markup without listing its header would be read as the page's
-        last lines."""
-        source = inspect.getsource(service_module) + inspect.getsource(ocr_markup)
+        notes out of the page-number footer zone. A note header written anywhere
+        in the idp_common.ocr package or in ocr_markup without being listed
+        would be read as the page's last lines."""
+        modules = [ocr_markup] + [
+            importlib.import_module(f"idp_common.ocr.{info.name}")
+            for info in pkgutil.iter_modules(ocr_package.__path__)
+        ]
+        source = "".join(inspect.getsource(module) for module in modules)
         literals = set(re.findall(r"--- OCR [^\n\"']*? ---", source))
-        literals.discard("--- OCR ... ---")  # the placeholder in a comment
         assert literals == set(OCR_NOTE_HEADERS)
 
 
@@ -583,5 +589,8 @@ def test_handwritten_word_without_id_is_left_unmarked():
             {"BlockType": "WORD", "Text": "Smlth", "TextType": "HANDWRITING"},
         ]
     }
-    marked, _ = OcrService._mark_handwriting_blocks(response)
+    marked, count = OcrService._mark_handwriting_blocks(response)
+    assert count == 0
     assert "(HANDWRITING)" not in str(marked)
+    # No marker on the page, so no legend explaining one.
+    assert HANDWRITING_LEGEND not in _text(True, response)

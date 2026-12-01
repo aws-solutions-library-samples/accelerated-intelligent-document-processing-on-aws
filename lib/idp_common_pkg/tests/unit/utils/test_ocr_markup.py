@@ -11,6 +11,8 @@ of that setting, stays in the text they match.
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from idp_common.extraction.page_type_resolver import resolve_page_types
 from idp_common.ocr import service as ocr_service
 from idp_common.rule_validation.policy_classification import (
@@ -23,6 +25,8 @@ from idp_common.utils.ocr_markup import (
     without_handwriting_markup,
     without_ocr_notes,
 )
+
+pytestmark = pytest.mark.unit
 
 BODY_OFF = "Name: Smlth\nTotal: 5"
 BODY_ON = "Name: Smlth (HANDWRITING)\nTotal: 5"

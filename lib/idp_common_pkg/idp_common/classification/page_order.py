@@ -152,7 +152,8 @@ class PageOrderPlan:
 # they must not take up the footer zone: the text is cut at the first one. A page
 # number Textract typed as handwriting ("Page 2 (HANDWRITING)") is still the page
 # number, so the marker is removed before a line is matched. Both come from
-# idp_common.utils.ocr_markup, the one definition the OCR step writes from.
+# idp_common.utils.ocr_markup, where the OCR step's note headers are defined; a
+# test fails on a note header in idp_common.ocr that is not listed there.
 #
 # Only the OCR step's exact note headers start a note. A looser pattern would
 # also match text a page prints itself (a "--- OCR Report ---" line, say), and

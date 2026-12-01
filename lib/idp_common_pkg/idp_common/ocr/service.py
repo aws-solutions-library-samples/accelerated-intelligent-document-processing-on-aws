@@ -2371,6 +2371,7 @@ class OcrService:
             if not any(handwritten):
                 continue
             texts = []
+            line_marked = False
             for i, word in enumerate(words):
                 text = word.get("Text") or ""
                 # A word without an Id cannot be replaced in the copy, so it is
@@ -2382,7 +2383,12 @@ class OcrService:
                 ):
                     text = f"{text} {HANDWRITING_MARKER}"
                     new_text[word["Id"]] = text
+                    line_marked = True
                 texts.append(text)
+            # Count, and rewrite, only a line that really carries a marker, so
+            # the legend is never appended to a page with no marker on it.
+            if not line_marked:
+                continue
             new_text[line["Id"]] = " ".join(t for t in texts if t)
             marked_lines += 1
 
