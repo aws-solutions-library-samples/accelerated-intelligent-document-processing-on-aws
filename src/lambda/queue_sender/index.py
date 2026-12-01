@@ -38,6 +38,7 @@ import boto3
 from aws_xray_sdk.core import patch_all, xray_recorder
 from botocore.exceptions import ClientError
 
+from idp_common.attribute_lookup import IndexedKeysStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     SOURCE_REJECTED,
@@ -437,6 +438,25 @@ def _config_manager(table_name):
     if key not in _CONFIG_CLIENTS:
         _CONFIG_CLIENTS[key] = ConfigurationManager(table_name=table_name)
     return _CONFIG_CLIENTS[key]
+
+
+def _indexed_attribute_keys():
+    """The stack's indexed attribute keys (#1851); empty when none are configured.
+
+    Fails open to "none": a read fault must not stop intake. The document then gets
+    no lookup items until a reprocess or a backfill re-syncs it, and a lookup never
+    returns a wrong answer from a stale item, because it re-checks every hit
+    against the document's stored attributes.
+    """
+    config_table_name = os.environ.get("CONFIG_TABLE")
+    if not config_table_name:
+        return []
+    try:
+        return IndexedKeysStore(_config_table(config_table_name)).get()
+    except Exception as e:  # noqa: BLE001 - see docstring
+        logger.error("Could not read the indexed attribute keys (%s)", type(e).__name__)
+        _emit("AttributeIndexSettingsLookupFailed")
+        return []
 
 
 def _emit(metric_name, dimensions=None):
@@ -923,7 +943,11 @@ def handle_object_created(event):
         document.config_assignment_error = assignment.reason
         document.config_source = assignment.source
         document.config_mapping_prefix = assignment.mapping_prefix
-        document_service.create_document(document, expires_after=_expiry_timestamp())
+        document_service.create_document(
+            document,
+            expires_after=_expiry_timestamp(),
+            indexed_attribute_keys=_indexed_attribute_keys(),
+        )
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
             "statusCode": 200,
@@ -964,7 +988,9 @@ def handle_object_created(event):
 
     # Create document in document service with TTL
     created_key = document_service.create_document(
-        document, expires_after=_expiry_timestamp()
+        document,
+        expires_after=_expiry_timestamp(),
+        indexed_attribute_keys=_indexed_attribute_keys(),
     )
     logger.info(f"Document created with key: {created_key}")
 

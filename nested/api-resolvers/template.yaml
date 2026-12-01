@@ -3238,7 +3238,7 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: ./src/lambda/document_versions_resolver
-      Description: Lambda function serving document version-history API fields
+      Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
@@ -3260,9 +3260,26 @@ Resources:
           # version delete leaves alone.
           INPUT_BUCKET: !Ref InputBucketName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Attribute lookups (#1851): the stack's indexed attribute keys are one
+          # item in the Configuration table (grant below, that item only).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          # Seals and opens the attribute lookup's page tokens
+          # (idp_common.page_tokens), under the key granted below.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
       Policies:
+        # Attribute lookups read ONE Configuration-table item, the indexed
+        # attribute keys (idp_common.attribute_lookup.SETTINGS_CONFIGURATION_KEY),
+        # and nothing else in that table: no profile, mapping or tenant record.
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - "AttributeIndex#__settings"
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.

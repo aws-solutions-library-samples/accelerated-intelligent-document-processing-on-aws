@@ -829,3 +829,101 @@ def test_status_without_documents_in_review_carries_no_review_message(sdk, looku
     out = tool.execute(batch_id="x", caller=caller())
     assert out["status"]["awaiting_review"] == 0
     assert "message" not in out
+
+
+# --- the lookup_documents tool (#1851) ------------------------------------------
+
+
+@pytest.fixture
+def lookup_stack(monkeypatch):
+    """The tool's real path: the shared lookup over moto tables built from the
+    template's TrackingTable definition."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_common import attribute_lookup as al
+    from tests.unit.test_attribute_lookup import TRACKING as TEMPLATE_TRACKING
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("TRACKING_TABLE_NAME", "mcp-tracking")
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "mcp-config")
+    with mock_aws():
+        ddb = boto3.resource("dynamodb", region_name="us-east-1")
+        tracking = ddb.create_table(
+            TableName="mcp-tracking",
+            KeySchema=TEMPLATE_TRACKING["KeySchema"],
+            AttributeDefinitions=TEMPLATE_TRACKING["AttributeDefinitions"],
+            GlobalSecondaryIndexes=[
+                {k: g[k] for k in ("IndexName", "KeySchema", "Projection")}
+                for g in TEMPLATE_TRACKING["GlobalSecondaryIndexes"]
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        config = ddb.create_table(
+            TableName="mcp-config",
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        al.IndexedKeysStore(config).put(["account_id"])
+        for key, profile, value in (
+            ("a.pdf", "acme-invoices", "ACME-0042"),
+            ("g.pdf", "globex-w2", "ACME-0042"),
+            ("n.pdf", "acme-invoices", 42),
+        ):
+            attrs = {"account_id": value}
+            tracking.put_item(
+                Item={
+                    "PK": f"doc#{key}",
+                    "SK": "none",
+                    "ObjectKey": key,
+                    "ConfigVersion": profile,
+                    "DocumentAttributes": attrs,
+                }
+            )
+            al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+        yield importlib.import_module("tools.lookup").AttributeLookupTool()
+
+
+def test_lookup_documents_leaves_out_documents_outside_scope(lookup_stack):
+    out = lookup_stack.execute(caller=SCOPED, key="account_id", value="ACME-0042")
+    assert out["success"] is True
+    assert [d["document_id"] for d in out["documents"]] == ["a.pdf"]
+    assert out["more_available"] is False
+    # No resume token: a position names the last document read.
+    assert "next_token" not in out
+    everyone = lookup_stack.execute(
+        caller=caller(), key="account_id", value="ACME-0042"
+    )
+    assert sorted(d["document_id"] for d in everyone["documents"]) == ["a.pdf", "g.pdf"]
+
+
+def test_lookup_documents_reads_the_value_as_its_declared_type(lookup_stack):
+    as_text = lookup_stack.execute(caller=caller(), key="account_id", value="42")
+    assert as_text["documents"] == []
+    as_number = lookup_stack.execute(
+        caller=caller(), key="account_id", value="42", value_type="number"
+    )
+    assert [d["document_id"] for d in as_number["documents"]] == ["n.pdf"]
+    bad = lookup_stack.execute(
+        caller=caller(), key="account_id", value="x", value_type="number"
+    )
+    assert bad["success"] is False
+
+
+def test_lookup_documents_refuses_a_key_that_is_not_indexed(lookup_stack):
+    out = lookup_stack.execute(caller=caller(), key="claim", value="x")
+    assert out["success"] is False and "not indexed" in out["error"]
+
+
+def test_lookup_documents_needs_a_verified_caller(lookup_stack):
+    assert lookup_stack.execute(key="account_id", value="x")["success"] is False
+
+
+def test_lookup_documents_is_admitted_for_the_document_list_groups_only():
+    policy = ma.MCP_TOOL_POLICY["lookup_documents"]
+    assert set(policy.roles) == {"Admin", "Author", "Viewer"}
+    assert policy.write is False
+    assert ma.DOCUMENT_DERIVED_FIELDS["lookup_documents"] == ("documents",)

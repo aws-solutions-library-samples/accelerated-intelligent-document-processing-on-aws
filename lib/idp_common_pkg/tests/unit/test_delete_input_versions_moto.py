@@ -258,3 +258,37 @@ def test_a_caller_denied_the_version_listing_still_hides_the_sidecar(aws):
     # No delete was sent for a sidecar that never existed.
     assert SIDECAR in deleted_keys
     assert other + ".idp-attributes.json" not in deleted_keys
+
+
+@pytest.mark.unit
+def test_the_documents_attribute_lookup_items_go_with_it(aws):
+    """Lookup items share the document's partition (#1851); a neighbour's stay."""
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=KEY, Body=b"x")
+    for key in (KEY, f"{KEY}2"):
+        table.put_item(Item={"PK": f"doc#{key}", "SK": "none", "ObjectKey": key})
+        table.put_item(
+            Item={
+                "PK": f"doc#{key}",
+                "SK": "attr#account_id#s:A",
+                "AttributeLookup": "attr#account_id#s:A",
+            }
+        )
+
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert result["errors"] == []
+    assert result["deleted"]["attribute_lookups"] == 1
+    left = sorted((i["PK"], i["SK"]) for i in table.scan()["Items"])
+    assert left == [
+        (f"doc#{KEY}2", "attr#account_id#s:A"),
+        (f"doc#{KEY}2", "none"),
+    ]
+
+
+@pytest.mark.unit
+def test_a_document_without_lookup_items_reports_what_it_always_did(aws):
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=KEY, Body=b"x")
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+    assert "attribute_lookups" not in result["deleted"]

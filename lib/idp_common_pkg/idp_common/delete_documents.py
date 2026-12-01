@@ -1145,6 +1145,22 @@ def delete_single_document(
         logger.error(error_msg)
         result["errors"].append(error_msg)
 
+    # Delete the document's attribute lookup items (#1851), which share its
+    # partition. Always attempted, whatever the index is configured to hold now:
+    # items written while a key was indexed outlive the key being removed.
+    try:
+        from idp_common.attribute_lookup import delete_document_lookups
+
+        lookups_deleted = delete_document_lookups(tracking_table, object_key)
+        # Reported only when there were any, so the result for a document that
+        # never had an indexed attribute is the one it always was.
+        if lookups_deleted:
+            result["deleted"]["attribute_lookups"] = lookups_deleted
+    except Exception as e:
+        error_msg = f"Error deleting attribute lookup items: {type(e).__name__}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
     # Delete document record. Kept when list-entry cleanup FAILED: this record's
     # QueuedTime is the only route to the shard the orphaned list row sits in, so
     # deleting it here is what made the retry the reported failure asks for unable to

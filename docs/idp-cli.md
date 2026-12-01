@@ -2137,6 +2137,24 @@ idp-cli validate-manifest --manifest documents.json
 
 ---
 
+### `attributes`
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute).
+Every subcommand takes `--stack-name` and `--region`, and `--json` prints the
+result to stdout.
+
+| Command | What it does |
+|---|---|
+| `attributes indexed-keys [--set KEY ...] [--clear]` | Show the indexed keys, or replace them. Nothing is indexed by default |
+| `attributes lookup --key KEY --value VALUE [--type string\|number\|boolean] [--limit N] [--next-token T]` | One page of the documents whose attribute holds the value. The type defaults to `string`; `42` as a number and `"42"` as a string are different values |
+| `attributes backfill-index [--dry-run]` | Index documents ingested before a key was added, and drop entries for keys no longer indexed. Scans the whole tracking table |
+
+```bash
+idp-cli attributes indexed-keys --stack-name my-stack --set account_id
+idp-cli attributes backfill-index --stack-name my-stack
+idp-cli attributes lookup --stack-name my-stack --key account_id --value ACME-0042
+```
+
 ### `list-batches`
 
 List recent batch processing jobs.
