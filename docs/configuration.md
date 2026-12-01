@@ -1948,6 +1948,10 @@ Your Lambda receives:
 
 The Lambda should return modified prompt content or additional context.
 
+The Lambda is not applied to a sharded Advanced section: it returns content for the
+whole section, and each shard is built from the class or configured extraction prompt
+instead. See [Custom prompt generator Lambda](extraction-and-confidence.md#custom-prompt-generator-lambda).
+
 ### Use Cases
 
 - Document type-specific processing rules

@@ -6930,6 +6930,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     f"Using sharded concurrent extraction: {len(shard_payloads)} "
                     f"shard(s), parallelism {num_batches}, for {num_pages} pages"
                 )
+                # The section id is not in scope here; the page range names it.
+                self._warn_custom_prompt_lambda_not_applied_to_shards(
+                    section_info, len(shard_payloads), section_id=None
+                )
                 from idp_common.extraction.runtime import select_runtime
 
                 runtime = select_runtime(self.config, num_batches)
@@ -9245,6 +9249,48 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._integrated_downgrade_reason = self._class_prompt_confidence_fallback
             self._integrated_downgrade_label = "class prompt"
 
+    def _warn_custom_prompt_lambda_not_applied_to_shards(
+        self, section_info: SectionInfo, num_shards: int, section_id: str | None
+    ) -> None:
+        """Warn that ``custom_prompt_lambda_arn`` does not shape a sharded section.
+
+        The custom prompt Lambda's contract returns the content for the whole
+        section (``_build_extraction_content``). A sharded Advanced section sends
+        each shard its own content, built from ``_agentic_task_prompt`` and that
+        shard's pages, so neither the content nor the system prompt the Lambda
+        returned reaches any shard. The Lambda is not called per shard, by design,
+        so the section runs with the class or configured prompt instead, and this
+        says so once per section naming it.
+
+        Called by the in-process sharded branch, which runs once per section, and
+        by ``plan_section_shards`` on the Step Functions route rather than by
+        ``_build_agentic_shard_plan``, which every shard Lambda and the merge step
+        rebuild and would repeat the warning once per shard.
+        """
+        arn = self.config.extraction.custom_prompt_lambda_arn
+        if not (arn and arn.strip()):
+            return
+        section = (
+            f"section {section_id} (pages {section_info.start_page}-"
+            f"{section_info.end_page})"
+            if section_id is not None
+            else f"the section covering pages {section_info.start_page}-"
+            f"{section_info.end_page}"
+        )
+        logger.warning(
+            "extraction.custom_prompt_lambda_arn is configured, but %s "
+            "(class '%s') is extracted in %d shards, and the custom prompt Lambda "
+            "is not applied to sharded Advanced sections: each shard is built from "
+            "the class's x-aws-idp-extraction-task-prompt or the configured "
+            "extraction prompt, and the content and system prompt the Lambda "
+            "returns are not used. To apply the Lambda to every section, run "
+            "Advanced sections single-pass (extraction.agentic."
+            "max_concurrent_batches: 1) or use Simple extraction.",
+            section,
+            section_info.class_label,
+            num_shards,
+        )
+
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo
     ) -> tuple[str, type, list[dict[str, Any]], str | None]:
@@ -9509,6 +9555,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "shards": [],
             }
 
+        self._warn_custom_prompt_lambda_not_applied_to_shards(
+            section_info, len(shard_payloads), section_id
+        )
         shards = [
             {
                 "shard_index": i,

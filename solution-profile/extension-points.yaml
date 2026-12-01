@@ -218,6 +218,9 @@ extension_points:
         (fail-fast).
       - >-
         Read only on the LLM extraction path, so it has no effect in BDA mode.
+      - >-
+        Not applied to sharded Advanced sections, whose shards are built from the
+        class or configured extraction prompt; each such section logs a warning.
       - Image bytes are never sent, only S3 URIs.
     effort: M
     upgrade_risk: medium
