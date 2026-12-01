@@ -9104,6 +9104,11 @@ from .review_queues import review_queues as _review_queues_group  # noqa: E402
 
 cli.add_command(_review_queues_group)
 
+# `idp-cli attributes ...`, likewise.
+from .attributes import attributes as _attributes_group  # noqa: E402
+
+cli.add_command(_attributes_group)
+
 # `idp-cli terraform ...` (Terraform-only commands) likewise.
 from .terraform import configure as _configure_terraform  # noqa: E402
 from .terraform import terraform as _terraform_group  # noqa: E402

@@ -654,6 +654,10 @@ By default every class uses the global `extraction.system_prompt` and
 - **`x-aws-idp-extraction-system-prompt`** — overrides the system prompt for that class.
 - **`x-aws-idp-extraction-task-prompt`** — overrides the task prompt for that class.
 
+The system-prompt override applies in **Simple** extraction only. In Advanced mode the
+agent uses its own built-in system prompt, so neither `x-aws-idp-extraction-system-prompt`
+nor `extraction.system_prompt` is sent; the task-prompt override applies in both modes.
+
 This is useful when individual classes were independently optimized (e.g. via
 separate AutoTune runs). Because the pipeline classifies first and extracts
 per-class, the extraction step always knows which class it is processing. Classes
@@ -779,11 +783,11 @@ extraction:
     }
 ```
 
-**How prompts apply in each mode.** Both modes use the same `system_prompt` and
-`task_prompt` configuration; they are applied differently under the hood:
+**How prompts apply in each mode.** Both modes read the same `task_prompt`
+configuration; `system_prompt` is read in Simple mode only:
 
 - **Simple:** `system_prompt` is the Bedrock system message; `task_prompt` is the user message with document content; the model responds with JSON/YAML text that is parsed. No validation or retry.
-- **Advanced (agentic):** `system_prompt` is passed via `custom_instruction` and appended to the agentic system prompt; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
+- **Advanced (agentic):** the agent's system prompt is its own built-in one, and `system_prompt` (like a class's `x-aws-idp-extraction-system-prompt`) is not sent; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
 
 You do not need separate prompts for agentic extraction — the better you define
 your classes and attributes, the more accurate agentic extraction becomes.

@@ -111,6 +111,9 @@ class ToolPolicy:
 #:   filter what they return by the caller's scope.
 #: * ``process`` uploads a document (``uploadDocument``: Admin, Author).
 #: * ``reprocess`` re-runs documents (``reprocessDocument``: Admin, Author).
+#: * ``lookup_documents`` finds documents by an indexed attribute value, as
+#:   ``lookupDocumentsByAttribute`` does (Admin, Author, Viewer), and filters
+#:   what it returns by the caller's scope.
 MCP_TOOL_POLICY: Dict[str, ToolPolicy] = {
     "search": ToolPolicy(
         roles=("Admin", "Author", "Viewer"),
@@ -141,6 +144,12 @@ MCP_TOOL_POLICY: Dict[str, ToolPolicy] = {
         write=True,
         unscoped_only=False,
         equivalent_op="reprocessDocument",
+    ),
+    "lookup_documents": ToolPolicy(
+        roles=("Admin", "Author", "Viewer"),
+        write=False,
+        unscoped_only=False,
+        equivalent_op="lookupDocumentsByAttribute",
     ),
 }
 
@@ -589,6 +598,7 @@ def require_profile_in_scope(caller: Caller, profile: Optional[str]) -> None:
 DOCUMENT_DERIVED_FIELDS: Dict[str, tuple] = {
     "get_results": ("documents",),
     "status": ("documents",),
+    "lookup_documents": ("documents",),
     "search": ("result",),
 }
 

@@ -46,6 +46,11 @@ from .manifest import (
     bake_marketplace_identity,
     load_manifest,
 )
+from .s3_owner import (
+    bind_expected_bucket_owner,
+    confirm_bucket_owner,
+    default_bucket_owner,
+)
 
 #: The account in the placeholder image repository ``sam package`` is given. It
 #: is never contacted, so it names no real account.
@@ -229,6 +234,12 @@ class FeaturePublisher:
         bundle_info = self.build(manifest)
 
         s3 = self._s3_client(region)
+        # This account's default artifacts bucket is used only if this account
+        # owns it: every request below carries ExpectedBucketOwner, and the owner
+        # is confirmed before `sam package`, which uploads with its own client.
+        expected_owner = default_bucket_owner(feature_bucket, region)
+        if expected_owner:
+            bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
         # VERSION-FREE extension base; the template lives at the base and the
         # versioned artifacts under a <version>/ subkey. This matches the
         # bundled publisher (idp_sdk/_core/publish.py) exactly so both paths
@@ -260,6 +271,8 @@ class FeaturePublisher:
         #    publish-time tokens into THIS packaged template (not the raw
         #    source). Mirrors the bundled publisher
         #    (idp_sdk/_core/publish.py:_upload_sample_feature_artifacts).
+        if expected_owner:
+            confirm_bucket_owner(s3, feature_bucket, expected_owner)
         packaged_template = self._sam_build_and_package(
             manifest=manifest,
             artifact_bucket=feature_bucket,

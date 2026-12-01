@@ -63,6 +63,17 @@ def _cfn_lint_region_errors(
     return (True, errors, f"cfn-lint ran for region {region}")
 
 
+def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]):
+    """An S3 client for ``bucket``; with ``expected_owner``, every request to the
+    bucket carries it as ``ExpectedBucketOwner``."""
+    s3_client = boto3.client("s3", region_name=region)
+    if expected_owner:
+        from idp_sdk._core.s3_security import bind_expected_bucket_owner
+
+        bind_expected_bucket_owner(s3_client, bucket, expected_owner)
+    return s3_client
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -175,6 +186,7 @@ class PublishOperation:
 
             original_cwd = os.getcwd()
             os.chdir(source_dir)
+            publisher = None
             try:
                 publisher = IDPPublisher(verbose=verbose)
                 publisher.headless = headless
@@ -184,7 +196,8 @@ class PublishOperation:
                 if e.code != 0:
                     return PublishResult(
                         success=False,
-                        error=f"Build failed with exit code {e.code}",
+                        error=getattr(publisher, "fatal_error", None)
+                        or f"Build failed with exit code {e.code}",
                     )
             finally:
                 os.chdir(original_cwd)
@@ -197,6 +210,9 @@ class PublishOperation:
                     version = f.read().strip()
 
             bucket_full = f"{bucket}-{region}"
+            # The variant template uploads below go to the bucket the publisher
+            # just used, under the same ownership rule it applied.
+            expected_owner = getattr(publisher, "expected_bucket_owner", None)
             template_path = os.path.join(source_dir, ".aws-sam", "idp-main.yaml")
             template_url = f"https://s3.{region}.amazonaws.com/{bucket_full}/{prefix}/idp-main.yaml"
 
@@ -239,7 +255,7 @@ class PublishOperation:
                         ),
                     )
                 govcloud_template_path = govcloud_result.output_path
-                s3_client = boto3.client("s3", region_name=region)
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
                 gc_key = f"{prefix}/idp-govcloud.yaml"
                 s3_client.upload_file(
                     govcloud_template_path,
@@ -281,7 +297,9 @@ class PublishOperation:
                     headless_template_path = headless_result.output_path
 
                     # Upload headless template to S3
-                    s3_client = boto3.client("s3", region_name=region)
+                    s3_client = _artifacts_s3_client(
+                        region, bucket_full, expected_owner
+                    )
                     s3_key = f"{prefix}/idp-headless.yaml"
                     s3_client.upload_file(
                         headless_template_path,
@@ -456,7 +474,21 @@ class PublishOperation:
         os.makedirs(work, exist_ok=True)
         key = template_key or tf.variant_template_key(prefix, variant)
         local_template = os.path.join(work, os.path.basename(key))
-        s3 = boto3.client("s3", region_name=region)
+        from idp_sdk._core.s3_security import (
+            BucketNotOwnedError,
+            confirm_bucket_owner,
+            default_bucket_owner,
+        )
+
+        expected_owner = default_bucket_owner(bucket, region)
+        s3 = _artifacts_s3_client(region, bucket, expected_owner)
+        if expected_owner:
+            # The translator reads the nested templates from this bucket with its
+            # own S3 client, so the owner is also confirmed up front.
+            try:
+                confirm_bucket_owner(s3, bucket, expected_owner)
+            except BucketNotOwnedError as e:
+                raise IDPStackError(str(e)) from e
         try:
             s3.download_file(bucket, key, local_template)
         except Exception as e:

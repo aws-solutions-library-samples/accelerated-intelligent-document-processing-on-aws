@@ -271,6 +271,40 @@ API's resolver (`uploadDocument`), the MCP `process` tool and the document delet
   `from_s3_event` logs metadata only through it, because a value can be personal
   data.
 
+`idp_common.attribute_lookup` is the attribute index (user-facing description:
+[Looking documents up by attribute](../../docs/document-attributes.md#looking-documents-up-by-attribute)).
+For each indexed value a document carries, one lookup item is written into the
+tracking table in the document's own partition, `PK = doc#<key>`,
+`SK = attr#<attribute key>#<normalised value>`, carrying the same string as
+`AttributeLookup`, the hash key of the one generic `AttributeLookupIndex` (range key
+`PK`, `KEYS_ONLY`). Only lookup items carry `AttributeLookup`, so the index is sparse.
+
+- `normalise_value(value)` is the one definition of a value's index form,
+  type-tagged (`s:`, `n:`, `b:`), so `1`, `"1"` and `true` never collide. Strings are
+  NFC-normalised; whole-valued numbers are written as integers.
+- `desired_lookups(attributes, indexed_keys)` is the set a document should have
+  (one per list element, bounded per document); `sync_document_lookups(table,
+  object_key, attributes, indexed_keys, expires_after=...)` writes those and deletes
+  every other `attr#` item in the partition. It does nothing when no key is
+  indexed. `DocumentDynamoDBService.create_document(..., indexed_attribute_keys=...)`
+  calls it after writing the row, and logs and continues if it fails, so intake
+  (`queue_sender`) and a reprocess from the beginning (`ReprocessService`, given an
+  `indexed_keys_loader`) re-sync a document without risking it.
+- `delete_document_lookups(table, object_key)` is called by
+  `delete_single_document`, whatever the index holds now.
+- `lookup_documents(table, key, value, *, indexed_keys, allowed_config_versions,
+  limit, exclusive_start_key)` is the shared answer behind the API operation, the
+  SDK and the MCP tool. It refuses a key that is not indexed
+  (`AttributeNotIndexed`), re-reads each hit's document item, keeps it only when its
+  stored attributes still hold the value and the caller's scope allows its profile,
+  and returns the raw `last_key`. A scoped caller's token must be sealed
+  (`idp_common.page_tokens`); `encode_unsealed_token` is for the SDK only.
+- `IndexedKeysStore(configuration_table)` holds the stack-wide indexed keys in one
+  item, `AttributeIndex#__settings`, which does not begin with `Config` and so is
+  never read as a profile. `get()` is a consistent read returning `[]` by default.
+- `backfill_lookups(table, indexed_keys, dry_run=False)` re-syncs every document
+  with a paginated scan.
+
 Three properties to keep when extending it:
 
 - **An empty set is invisible.** `to_dict()` emits `attributes` and the tracking
