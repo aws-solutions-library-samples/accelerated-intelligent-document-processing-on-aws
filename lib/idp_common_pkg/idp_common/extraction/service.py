@@ -17,7 +17,7 @@ import re
 import time
 from typing import Any, Callable
 
-from idp_common import bedrock, image, metrics, s3, utils
+from idp_common import bedrock, document_attributes, image, metrics, s3, utils
 from idp_common.bedrock import format_prompt, is_openai_responses_model
 from idp_common.config import without_prompt_comments
 from idp_common.config.models import IDPConfig
@@ -423,7 +423,7 @@ class ExtractionService:
             for img in self._page_images:
                 content.append(image.prepare_bedrock_image_attachment(img))
 
-        return content
+        return self._with_attribute_block(content)
 
     def _get_class_schema(self, class_label: str) -> dict[str, Any]:
         """
@@ -600,10 +600,46 @@ class ExtractionService:
                     self._build_text_and_image_content(parts[1], image_for_after)
                 )
 
-                return content
+                return self._with_attribute_block(content)
 
         # No FEW_SHOT_EXAMPLES, just handle text and images
-        return self._build_text_and_image_content(prompt_template, image_content)
+        return self._with_attribute_block(
+            self._build_text_and_image_content(prompt_template, image_content)
+        )
+
+    def _attribute_prompt_block(self) -> str | None:
+        """The opted-in document attributes as prompt text (#1851), or None.
+
+        ``extraction.prompt_attributes`` lists the keys; nothing is sent for an
+        empty list (the default) or a document carrying none of them. The text is
+        built by ``idp_common.document_attributes.prompt_block`` and never logged.
+        """
+        keys = getattr(self.config.extraction, "prompt_attributes", None) or []
+        if not keys:
+            return None
+        document = getattr(self, "_document", None)
+        return document_attributes.prompt_block(
+            getattr(document, "attributes", None), keys
+        )
+
+    def _with_attribute_block(
+        self, content: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``content`` with the attribute block as its LAST item, when there is one.
+
+        Last, so it follows every ``<<CACHEPOINT>>`` marker in the template and
+        leaves the cached prefix, which is shared across documents, unchanged. It
+        is its own content item rather than part of the document text, so the
+        table parser, which reads the document text, never sees it. Every
+        extraction path builds its content here (Simple, single-agent Advanced and
+        each shard of a sharded Advanced section), so each gets the block once.
+        """
+        block = self._attribute_prompt_block()
+        if not block:
+            return content
+        if content and content[-1].get("text") == block:
+            return content
+        return [*content, {"text": block}]
 
     def _build_text_and_image_content(
         self,
@@ -1238,6 +1274,10 @@ class ExtractionService:
                     total += estimate_tokens(
                         _json.dumps(build_extraction_tool_config(wire_schema)[0])
                     )
+            # The opted-in attribute block (#1851) rides in every shard's request.
+            block = self._attribute_prompt_block()
+            if block:
+                total += estimate_tokens(block)
             self._prompt_overhead_cache = int(total)
             return self._prompt_overhead_cache
         except Exception as e:  # noqa: BLE001 - never break sizing on an estimate
@@ -2330,6 +2370,10 @@ class ExtractionService:
             # Use Lambda results
             system_prompt = lambda_result.get("system_prompt", system_prompt)
             content = lambda_result.get("task_prompt_content", default_content)
+            # The opted-in attributes reach the model on this path too (#1851):
+            # appended after whatever content the Lambda returned, unless it kept
+            # the block already at the end.
+            content = self._with_attribute_block(content)
 
             logger.info("Successfully applied custom prompt from Lambda function")
         else:
@@ -6733,7 +6777,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 message_prompt = content
 
             logger.info("Using Agentic extraction")
-            logger.debug(f"Using input: {str(message_prompt)}")
+            # Redacted: the content can carry opted-in document attributes (#1851).
+            logger.debug(
+                f"Using input: {document_attributes.redact_prompt_text(str(message_prompt))}"
+            )
 
             # Convert checkpoint data for resume-on-timeout
             existing_data_model = None

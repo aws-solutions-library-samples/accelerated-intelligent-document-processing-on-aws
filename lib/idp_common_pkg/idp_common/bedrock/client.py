@@ -3577,10 +3577,14 @@ class BedrockClient:
             Sanitized message objects suitable for logging
         """
         sanitized = copy.deepcopy(messages)
+        from idp_common.document_attributes import redact_prompt_text
 
         for message in sanitized:
             if "content" in message and isinstance(message["content"], list):
                 for content_item in message["content"]:
+                    # Opted-in document attributes (#1851) are never logged.
+                    if isinstance(content_item, dict) and "text" in content_item:
+                        content_item["text"] = redact_prompt_text(content_item["text"])
                     # Check for image type content
                     if (
                         isinstance(content_item, dict)
