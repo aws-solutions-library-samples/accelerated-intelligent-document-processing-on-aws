@@ -31,7 +31,11 @@ from idp_common.config.prefix_mappings import (
 
 pytestmark = pytest.mark.unit
 
-BORDEREAU = {"attributeKey": "document_type", "attributeValue": "bordereau", "configProfile": "bordereaux"}
+BORDEREAU = {
+    "attributeKey": "document_type",
+    "attributeValue": "bordereau",
+    "configProfile": "bordereaux",
+}
 
 
 def _resolve(key="in/x.pdf", **kwargs):
@@ -43,14 +47,20 @@ def _resolve(key="in/x.pdf", **kwargs):
 
 
 def test_with_no_attributes_or_no_mappings_nothing_changes():
-    for attrs, maps in ((None, [BORDEREAU]), ({"document_type": "bordereau"}, None), ({}, [])):
+    for attrs, maps in (
+        (None, [BORDEREAU]),
+        ({"document_type": "bordereau"}, None),
+        ({}, []),
+    ):
         plain = _resolve()
         assert _resolve(attributes=attrs, attribute_mappings=maps) == plain
         assert plain.source == SOURCE_ACTIVE_PROFILE
 
 
 def test_an_attribute_mapping_assigns_the_profile_when_nothing_else_does():
-    a = _resolve(attributes={"document_type": "bordereau"}, attribute_mappings=[BORDEREAU])
+    a = _resolve(
+        attributes={"document_type": "bordereau"}, attribute_mappings=[BORDEREAU]
+    )
     assert (a.profile, a.source, a.mapping_attribute) == (
         "bordereaux",
         SOURCE_ATTRIBUTE_MAPPING,
@@ -79,7 +89,12 @@ def test_values_are_typed_and_a_list_matches_on_any_element():
 
 def test_a_disabled_attribute_mapping_never_matches():
     off = {**BORDEREAU, "enabled": False}
-    assert _resolve(attributes={"document_type": "bordereau"}, attribute_mappings=[off]).source == SOURCE_ACTIVE_PROFILE
+    assert (
+        _resolve(
+            attributes={"document_type": "bordereau"}, attribute_mappings=[off]
+        ).source
+        == SOURCE_ACTIVE_PROFILE
+    )
 
 
 def test_a_prefix_mapping_keeps_its_profile_over_an_attribute_claim_by_default():
@@ -98,19 +113,31 @@ def test_a_prefix_mapping_that_defers_to_metadata_defers_to_the_attribute_claim(
     a = _resolve(
         "finance/x.pdf",
         mappings=[
-            {"prefix": "finance/", "configProfile": "finance", "metadataPrecedence": PRECEDENCE_METADATA}
+            {
+                "prefix": "finance/",
+                "configProfile": "finance",
+                "metadataPrecedence": PRECEDENCE_METADATA,
+            }
         ],
         attributes={"document_type": "bordereau"},
         attribute_mappings=[BORDEREAU],
     )
-    assert (a.profile, a.source, a.mapping_prefix) == ("bordereaux", SOURCE_ATTRIBUTE_MAPPING, "finance/")
+    assert (a.profile, a.source, a.mapping_prefix) == (
+        "bordereaux",
+        SOURCE_ATTRIBUTE_MAPPING,
+        "finance/",
+    )
 
 
 def test_a_reject_mode_prefix_mapping_refuses_a_disagreeing_attribute_claim():
     a = _resolve(
         "finance/x.pdf",
         mappings=[
-            {"prefix": "finance/", "configProfile": "finance", "metadataPrecedence": PRECEDENCE_REJECT}
+            {
+                "prefix": "finance/",
+                "configProfile": "finance",
+                "metadataPrecedence": PRECEDENCE_REJECT,
+            }
         ],
         attributes={"document_type": "bordereau"},
         attribute_mappings=[BORDEREAU],
@@ -122,7 +149,13 @@ def test_a_reject_mode_prefix_mapping_refuses_a_disagreeing_attribute_claim():
 def test_an_agreeing_attribute_claim_is_not_a_conflict():
     a = _resolve(
         "b/x.pdf",
-        mappings=[{"prefix": "b/", "configProfile": "bordereaux", "metadataPrecedence": PRECEDENCE_REJECT}],
+        mappings=[
+            {
+                "prefix": "b/",
+                "configProfile": "bordereaux",
+                "metadataPrecedence": PRECEDENCE_REJECT,
+            }
+        ],
         attributes={"document_type": "bordereau"},
         attribute_mappings=[BORDEREAU],
         published_revision=lambda p: None,
@@ -131,7 +164,11 @@ def test_an_agreeing_attribute_claim_is_not_a_conflict():
 
 
 def test_matches_naming_different_profiles_are_refused_not_guessed():
-    other = {"attributeKey": "region", "attributeValue": "eu", "configProfile": "eu-docs"}
+    other = {
+        "attributeKey": "region",
+        "attributeValue": "eu",
+        "configProfile": "eu-docs",
+    }
     a = _resolve(
         attributes={"document_type": "bordereau", "region": "eu"},
         attribute_mappings=[BORDEREAU, other],
@@ -198,7 +235,9 @@ def table():
         yield boto3.resource("dynamodb", region_name="us-east-1").create_table(
             TableName="cfg",
             KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
-            AttributeDefinitions=[{"AttributeName": "Configuration", "AttributeType": "S"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
             BillingMode="PAY_PER_REQUEST",
         )
 

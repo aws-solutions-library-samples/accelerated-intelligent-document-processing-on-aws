@@ -141,7 +141,11 @@ def test_put_refuses_what_could_never_resolve(table):
     bad_key = index.handler(
         _event(
             "putConfigAttributeMapping",
-            {"attributeKey": "Bad Key", "attributeValue": '"x"', "configProfile": "lending"},
+            {
+                "attributeKey": "Bad Key",
+                "attributeValue": '"x"',
+                "configProfile": "lending",
+            },
         ),
         None,
     )
