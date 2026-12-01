@@ -770,7 +770,11 @@ entries:
       configuration names (few_shot_example_builder.py), and, when the
       configuration names a custom prompt Lambda (a GENAIIDP-* function), the
       system prompt and task content that Lambda returns
-      (extraction/service.py, _build_extraction_content). The model is not given
+      (extraction/service.py, _build_extraction_content). That Lambda content
+      shapes single-pass requests only: a sharded section's shards (in process or
+      in ShardRuntimeFunction) are built from the class or configured prompt and
+      their own pages, and what the Lambda returned for the section is discarded
+      (_warn_custom_prompt_lambda_not_applied_to_shards). The model is not given
       the choice of either. Its output is the document's own extraction result,
       which the summarization and rule-validation prompts, the reporting tables,
       the knowledge base and the MCP get_results tool read later.
@@ -1038,6 +1042,31 @@ entries:
       - *mcp_unverified_test
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_get_results_refuses_a_document_outside_scope
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_status_counts_only_documents_in_scope
+
+  mcp-attribute-lookup:
+    surfaces: [mcp:lookup_documents]
+    note: >-
+      Return the documents whose indexed document attribute holds a value, with each
+      one's status, profile, times and attributes, to an MCP caller (#1851). For a
+      caller scoped to configuration profiles, documents outside the scope, and
+      documents with no profile recorded, are left out of the answer. No resume
+      token is returned, because a resume position names the last document read,
+      which can be one outside the scope.
+    roles: [AgentCoreMCPHandlerFunction]
+    reads: [tracking_and_logs]
+    inputs: [mcp_tool_arguments]
+    outputs: [mcp_client]
+    control:
+      - *mcp_verify_caller
+      - *mcp_authorize_tool
+      - *mcp_provenance
+      - {symbol: lib/idp_common_pkg/idp_common/attribute_lookup.py::lookup_documents,
+         limits: tracking_and_logs}
+    test:
+      - *mcp_provenance_test
+      - *mcp_signature_test
+      - *mcp_unverified_test
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_lookup_documents_leaves_out_documents_outside_scope
 
   mcp-write-tools:
     surfaces: [mcp:process, mcp:reprocess]

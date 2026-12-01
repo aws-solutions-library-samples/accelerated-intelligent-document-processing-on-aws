@@ -1955,6 +1955,38 @@
     "message": "Ouvrez d’abord un profil de configuration",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.promptPreview.classSystemPrompt": {
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>); l’onglet « System Prompt » l’affiche donc à la place de <code>{setting}</code>.",
+    "sourceHash": "efac3d0023ff6aab"
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. En mode Avancé, l’agent utilise sa propre invite système intégrée : ni cette clé de classe ni <code>{setting}</code> ne sont envoyées, et l’onglet « System Prompt » ci-dessous ne montre pas ce que l’agent reçoit.",
+    "sourceHash": "07b3a92e61b0c9c0"
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Task Prompt » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée.",
+    "sourceHash": "4dfd1974bbc7670e"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "message": "Cette invite de classe ne demande pas de confiance; à moins que l’agent ne la signale de lui-même, c’est donc l’étape autonome d’Évaluation de la confiance qui évalue cette classe, au prix d’une deuxième inférence. Pour conserver l’inférence unique, ajoutez le bloc <code>{block}</code> de <code>{setting}</code> à l’invite de la classe.",
+    "sourceHash": "25c0cd627f27b9fd"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "message": "Le mode Simple ne lit la confiance en ligne que dans une réponse au format de candidats 1S-TopK (<code>{g1}</code>/<code>{p1}</code>). À moins que cette invite de classe ne demande ce format, la réponse ne contient aucune confiance en ligne, et c’est l’étape autonome d’Évaluation de la confiance qui évalue cette classe, au prix d’une deuxième inférence.",
+    "sourceHash": "d6e3478339d27eec"
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "message": "La confiance intégrée est configurée, et l’invite de la classe remplace aussi le gabarit d’extraction et de confiance; l’instruction de confiance de ce gabarit n’est donc pas envoyée pour cette classe.",
+    "sourceHash": "e2bde5aed9d45e0a"
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "message": "Le mode de géométrie <code>{geometry}</code> demande au modèle des zones de délimitation au moyen de <code>{setting}</code>, qui n’est pas ajouté à cette invite de classe. Lorsque la confiance de cette classe est signalée en ligne, l’étape d’Évaluation de la confiance, qui porterait sinon cette instruction, ne s’exécute pas; la classe n’obtient donc aucune zone de délimitation du modèle, à moins que sa propre invite ne les demande.",
+    "sourceHash": "d9f59c7401c78f22"
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "message": "La confiance intégrée est configurée, mais la classe sélectionnée définit sa propre invite de tâche d’extraction, qui remplace le gabarit intégré. À moins que la confiance de cette classe ne revienne en ligne, c’est l’étape autonome d’Évaluation de la confiance qui l’évalue avec cette invite. Consultez l’étape Extraction.",
+    "sourceHash": "33de377db2c390d3"
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",
     "sourceHash": "45526c37ae89f806"

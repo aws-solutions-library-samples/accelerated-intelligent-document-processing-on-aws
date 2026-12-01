@@ -419,6 +419,9 @@ TIGHTENED_TO_ANY_GROUP = (
     "deleteInboxMessages",
     "clearReadInboxMessages",
     "updateInboxPreferences",
+    # Declared ANY_GROUP from the start (#1851): it returns the attribute key
+    # NAMES the stack indexes, an Admin setting, and never a value or a document.
+    "listIndexedAttributeKeys",
 )
 
 

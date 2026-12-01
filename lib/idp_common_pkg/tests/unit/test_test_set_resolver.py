@@ -15,6 +15,7 @@ from moto import mock_aws
 
 from idp_common.dynamodb.client import DynamoDBClient as RealDynamoDBClient
 from idp_common.dynamodb.client import DynamoDBError, _condition_failure_item
+from idp_common.evaluation.confidence_curve import MAX_BURNDOWN_POINTS
 from idp_common.forced_sections import decode_forced_sections
 from idp_common.review_queues.testset_docs import (
     SUMMARY_BUILDING,
@@ -3292,7 +3293,83 @@ class TestTestSetResolver:
         # Review depth and audit pool are bounded by the real size, not the sample.
         assert result["docsToReview"] <= 2008
         assert result["docsToReviewHigh"] <= 2008
-        assert len(result["burndown"]) == 2009  # 0..N inclusive
+        # The chart is capped, and still runs from no review to the whole set.
+        depths = [p["docsReviewed"] for p in result["burndown"]]
+        assert len(depths) == MAX_BURNDOWN_POINTS
+        assert (depths[0], depths[-1]) == (0, 2008)
+        assert result["docsToReview"] in depths
+
+    def _seed_drafts(self, s3, confidences):
+        for i, confidence in enumerate(confidences):
+            name = f"d{i:04d}.pdf"
+            s3.put_object(Bucket="test-set-bucket", Key=f"ts1/input/{name}", Body=b"x")
+            s3.put_object(
+                Bucket="test-set-bucket",
+                Key=f"ts1/baseline/{name}/sections/1/result.json",
+                Body=json.dumps(
+                    {
+                        "labelSource": "draft-machine",
+                        "explainability_info": [{"f": {"confidence": confidence}}],
+                    }
+                ).encode(),
+            )
+
+    @pytest.mark.parametrize(
+        "file_count, points",
+        [
+            # Below the cap: one point per review depth, 0..N.
+            (120, 121),
+            # At the cap: 499 documents have exactly 500 review depths.
+            (MAX_BURNDOWN_POINTS - 1, MAX_BURNDOWN_POINTS),
+            # Far above it: the same 500 points for a set of ten million.
+            (10_000_000, MAX_BURNDOWN_POINTS),
+        ],
+    )
+    def test_estimate_burndown_is_bounded_by_the_point_cap(
+        self, labeling_env, monkeypatch, file_count, points
+    ):
+        """The chart's size does not grow with the set, its endpoints are the whole
+        set unreviewed and fully reviewed, and the totals are the set's own."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=file_count)
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 4)
+        # Four sampled drafts and one past the cap, so the sample is extrapolated.
+        self._seed_drafts(s3, [0.2, 0.5, 0.8, 0.95, 0.99])
+        passed_lengths = []
+        real_estimate = test_set_index.estimate_for_target
+
+        def recording_estimate(*args, **kwargs):
+            passed_lengths.append(len(kwargs.get("doc_confidences") or []))
+            return real_estimate(*args, **kwargs)
+
+        monkeypatch.setattr(test_set_index, "estimate_for_target", recording_estimate)
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        # The sample goes to the estimator with its multiplicities, not repeated
+        # into a list as long as the set.
+        assert passed_lengths == [4]
+        assert result["totalDocs"] == file_count
+        assert result["sampledDocs"] == 4
+        burndown = result["burndown"]
+        assert len(burndown) == points
+        depths = [p["docsReviewed"] for p in burndown]
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, file_count)
+        assert result["docsToReview"] in depths
+        assert burndown[0]["residualErrorPct"] == pytest.approx(
+            result["baselineError"] * 100.0, abs=1e-4
+        )
+        assert burndown[-1]["residualErrorPct"] == 0.0
+        # The best-confidence sampled document is the last one reviewed.
+        assert burndown[-1]["cutoff"] == 0.95
+        target_point = next(
+            p for p in burndown if p["docsReviewed"] == result["docsToReview"]
+        )
+        assert target_point["residualErrorPct"] == pytest.approx(
+            result["residualError"] * 100.0, abs=1e-4
+        )
+        assert result["docsToReview"] <= result["docsToReviewHigh"] <= file_count
 
     def test_estimate_stops_sampling_before_the_lambda_times_out(
         self, labeling_env, monkeypatch

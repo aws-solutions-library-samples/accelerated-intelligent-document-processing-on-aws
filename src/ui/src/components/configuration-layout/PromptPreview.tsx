@@ -17,6 +17,7 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { stripPromptCommentsInConfig } from './promptComments';
 import { useFormatters } from '../../i18n/format';
+import { defineMessages, FormattedMessage, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Box,
   SpaceBetween,
@@ -36,9 +37,86 @@ import {
   REF_FIELD,
   SCHEMA_FIELD,
   X_AWS_IDP_ALLOW_INTEGRATED_LISTS,
+  X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT,
   X_AWS_IDP_EXTRACTION_TASK_PROMPT,
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
+
+// ─── Messages ────────────────────────────────────────────────────────────────
+
+// The notes the Extraction step shows when the selected class carries its own
+// prompts. `{key}` and `{setting}` are configuration keys, passed as arguments so
+// they are never translated.
+const messages = defineMessages<{
+  classTaskPrompt: { readonly key: string; readonly code: MessageTag };
+  classTaskPromptIntegrated: NoMessageValues;
+  classTaskPromptConfidenceFallback: { readonly block: string; readonly setting: string; readonly code: MessageTag };
+  classTaskPromptConfidenceFallbackSimple: { readonly g1: string; readonly p1: string; readonly code: MessageTag };
+  classTaskPromptNoBoxes: { readonly geometry: string; readonly setting: string; readonly code: MessageTag };
+  confidenceStepClassFallback: NoMessageValues;
+  classSystemPrompt: { readonly key: string; readonly setting: string; readonly code: MessageTag };
+  classSystemPromptUnused: { readonly key: string; readonly setting: string; readonly code: MessageTag };
+}>({
+  classTaskPrompt: {
+    id: 'configuration.promptPreview.classTaskPrompt',
+    defaultMessage:
+      'This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below.",
+  },
+  classTaskPromptIntegrated: {
+    id: 'configuration.promptPreview.classTaskPromptIntegrated',
+    defaultMessage:
+      'Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.',
+    description:
+      'Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence).',
+  },
+  classTaskPromptConfidenceFallback: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallback',
+    defaultMessage:
+      'This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptConfidenceFallbackSimple: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallbackSimple',
+    defaultMessage:
+      'Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptNoBoxes: {
+    id: 'configuration.promptPreview.classTaskPromptNoBoxes',
+    defaultMessage:
+      'Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  confidenceStepClassFallback: {
+    id: 'configuration.promptPreview.confidenceStepClassFallback',
+    defaultMessage:
+      'Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.',
+    description:
+      'Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps.',
+  },
+  classSystemPrompt: {
+    id: 'configuration.promptPreview.classSystemPrompt',
+    defaultMessage:
+      'This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below.",
+  },
+  classSystemPromptUnused: {
+    id: 'configuration.promptPreview.classSystemPromptUnused',
+    defaultMessage:
+      'This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, so neither this class key nor <code>{setting}</code> is sent, and the System Prompt tab below does not show what the agent receives.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes. 'System Prompt' names a tab below.",
+  },
+});
+
+/** Renders a `<code>...</code>` element value. */
+const code = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -623,6 +701,79 @@ export const simpleIntegratedDowngraded = (
 };
 
 /**
+ * The class's own extraction prompts, as the backend resolves them for this class.
+ *
+ * - `task`: `x-aws-idp-extraction-task-prompt`. When set it REPLACES the configured
+ *   prompt wholesale on every path — `ExtractionService._build_extraction_content`
+ *   (Simple, and the single-agent Advanced content) and `_agentic_task_prompt`
+ *   (the Advanced shards) both take it ahead of `select_extraction_task_prompt`,
+ *   so the integrated-confidence variants are not chosen and no bounding-box block
+ *   is appended to it. It is sent as written.
+ * - `system`: `x-aws-idp-extraction-system-prompt`, which replaces
+ *   `extraction.system_prompt` in SIMPLE mode only. The agentic path discards the
+ *   system prompt `_build_extraction_content` returns and sends its own, so in
+ *   Advanced mode the class key is unused; `systemUnused` reports that case so the
+ *   preview can say so rather than show it.
+ *
+ * Python's `or` is the precedence rule on both sides, so an empty string falls back
+ * to the configured prompt. Pass the class from the comment-stripped config: a class
+ * prompt holding only `{# ... #}` comments is empty by the time the backend reads it.
+ */
+export const classExtractionPromptsFor = (
+  formValues: Record<string, unknown> | null | undefined,
+  selectedClass: Record<string, unknown> | null | undefined,
+): { task: string; system: string; systemUnused: boolean } => {
+  const take = (key: string): string => {
+    const value = selectedClass?.[key];
+    return typeof value === 'string' ? value : '';
+  };
+  const task = take(X_AWS_IDP_EXTRACTION_TASK_PROMPT);
+  const system = take(X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT);
+  const simple = extractionModeOf(formValues) === 'simple';
+  return { task, system: simple ? system : '', systemUnused: !simple && system !== '' };
+};
+
+/** The markers whose presence means a class prompt asks for confidence itself (service._INTEGRATED_CONFIDENCE_MARKERS). */
+const INTEGRATED_CONFIDENCE_MARKERS = ['<confidence-assessment>', 'provide_field_assessment', 'extraction_with_confidence'];
+
+/**
+ * Whether a class task prompt can cost this class its inline confidence under
+ * integrated confidence, and in which mode — the standalone Assessment step then
+ * scores the class, a second inference. `null` when it cannot.
+ *
+ * - `'advanced'` mirrors the warning in `ExtractionService._agentic_task_prompt`:
+ *   `agentic.integrated_confidence_strategy` `two_step` (the default; blank also
+ *   means it, as the pydantic validator normalizes) and a class prompt carrying
+ *   none of the confidence markers. Under `single_shot` and `topk` the tool
+ *   schema carries the confidence fields, so no fallback applies. Even then the
+ *   agent may call `provide_field_assessment` on its own.
+ * - `'simple'`: a class prompt replaces the 1S-TopK prompt and is the list
+ *   downgrade's opt-out, so integrated stays on; inline confidence is read only
+ *   from a response in the TopK candidate format, and a flat response leaves the
+ *   standalone Assessment step to run (`_split_inline_confidence`, shape 2). The
+ *   backend decides that from the RESPONSE, not the prompt, and logs nothing, so
+ *   this is returned for every Simple class prompt and the note is conditional.
+ */
+export const classPromptConfidenceFallback = (
+  formValues: Record<string, unknown> | null | undefined,
+  classTaskPrompt: string,
+): 'advanced' | 'simple' | null => {
+  if (!classTaskPrompt) return null;
+  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
+  const confidence = (extraction.confidence as Record<string, unknown>) || {};
+  if (String(confidence.mode ?? 'separate') !== 'integrated') return null;
+  if (!boolish(confidence.enabled, true)) return null;
+  if (extractionModeOf(formValues) === 'simple') return 'simple';
+  const agentic = (extraction.agentic as Record<string, unknown>) || {};
+  const strategy =
+    String(agentic.integrated_confidence_strategy ?? '')
+      .trim()
+      .toLowerCase() || 'two_step';
+  if (strategy !== 'two_step') return null;
+  return INTEGRATED_CONFIDENCE_MARKERS.some((m) => classTaskPrompt.includes(m)) ? null : 'advanced';
+};
+
+/**
  * The server-side schema transforms this browser-side preview cannot show, plus
  * the two config-derived blocks it now reconstructs.
  *
@@ -1176,6 +1327,19 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
   // exactly that, comments included) or the values as sent: {# ... #} comments
   // are removed before any request (idp_common/prompt_comments.py), so the
   // rendered tabs and the token counts use the stripped values.
+  const sentConfig = useMemo(() => stripPromptCommentsInConfig(formValues || {}) as Record<string, unknown>, [formValues]);
+  const classPrompts = useMemo(() => {
+    const sentClasses = Array.isArray(sentConfig.classes) ? (sentConfig.classes as ClassSchema[]) : [];
+    const sentClass = selectedClassId ? sentClasses.find((cls) => getClassId(cls) === selectedClassId) : undefined;
+    const prompts = classExtractionPromptsFor(sentConfig, sentClass);
+    return {
+      ...prompts,
+      // Decided on the stripped class too: a comment-only class task prompt is
+      // empty on the backend, so it is not the downgrade's opt-out there either.
+      downgraded: simpleIntegratedDowngraded(sentConfig, sentClass),
+      confidenceFallback: classPromptConfidenceFallback(sentConfig, prompts.task),
+    };
+  }, [sentConfig, selectedClassId]);
   const stepConfigFor = useCallback(
     (sent: Record<string, unknown>): StepConfig => {
       const extraction = (sent.extraction as Record<string, unknown>) || {};
@@ -1188,9 +1352,27 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       const bboxBlock = String(geometry.task_prompt_bbox ?? '');
 
       if (selectedStep === 'extraction') {
+        // The class's own prompts win, decided on the comment-stripped class (see
+        // classExtractionPromptsFor) and read from `sent`, so the Raw tabs show the
+        // class prompt as typed and the rendered tabs show it as sent.
+        const sentClasses = Array.isArray(sent.classes) ? (sent.classes as ClassSchema[]) : [];
+        const sentClass = sentClasses.find((cls) => getClassId(cls) === selectedClassId);
+        const system = classPrompts.system
+          ? String(sentClass?.[X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT] ?? '')
+          : String(extraction.system_prompt ?? '');
+        if (classPrompts.task) {
+          // Replaces the configured prompt wholesale, integrated-confidence
+          // variants included, and gets no bounding-box block — exactly as
+          // _build_extraction_content and _agentic_task_prompt send it.
+          return {
+            system_prompt: system,
+            task_prompt: String(sentClass?.[X_AWS_IDP_EXTRACTION_TASK_PROMPT] ?? ''),
+            model: String(extraction.model ?? ''),
+          };
+        }
         // A Simple + integrated section on a list-bearing class is downgraded to a
         // separate pass server-side and gets the PLAIN prompt; show that.
-        const integrated = mode === 'integrated' && !simpleIntegratedDowngraded(formValues, selectedClass);
+        const integrated = mode === 'integrated' && !classPrompts.downgraded;
         let task = String(extraction.task_prompt ?? '');
         if (integrated) {
           // Mirrors prompt_assembly.select_extraction_task_prompt: Simple mode uses
@@ -1202,7 +1384,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           if (needsBbox) task = appendBboxBlock(task, bboxBlock);
         }
         return {
-          system_prompt: String(extraction.system_prompt ?? ''),
+          system_prompt: system,
           task_prompt: task,
           model: String(extraction.model ?? ''),
         };
@@ -1230,12 +1412,9 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       if (!cfg || typeof cfg !== 'object') return {};
       return cfg as StepConfig;
     },
-    [formValues, selectedStep, selectedClass, classes],
+    [formValues, selectedStep, selectedClassId, classPrompts, classes],
   );
-  const stepConfig = useMemo(
-    () => stepConfigFor(stripPromptCommentsInConfig(formValues || {}) as Record<string, unknown>),
-    [stepConfigFor, formValues],
-  );
+  const stepConfig = useMemo(() => stepConfigFor(sentConfig), [stepConfigFor, sentConfig]);
   const rawStepConfig = useMemo(() => stepConfigFor(formValues || {}), [stepConfigFor, formValues]);
 
   // Whether this step needs a class selection
@@ -1407,14 +1586,90 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             : ` No bounding-box block (Geometry mode: ${geomMode}).`;
           let msg: string;
           if (selectedStep === 'extraction') {
-            const downgraded = simpleIntegratedDowngraded(formValues, selectedClass);
+            const classNotes = [
+              classPrompts.task && (
+                <span key="task">
+                  <FormattedMessage {...messages.classTaskPrompt} values={{ key: X_AWS_IDP_EXTRACTION_TASK_PROMPT, code }} />
+                </span>
+              ),
+              classPrompts.task && mode === 'integrated' && (
+                <span key="integrated">
+                  <FormattedMessage {...messages.classTaskPromptIntegrated} />
+                </span>
+              ),
+              classPrompts.confidenceFallback === 'simple' && (
+                <span key="confidence-fallback-simple">
+                  <FormattedMessage {...messages.classTaskPromptConfidenceFallbackSimple} values={{ g1: 'G1', p1: 'P1', code }} />
+                </span>
+              ),
+              classPrompts.confidenceFallback === 'advanced' && (
+                <span key="confidence-fallback">
+                  <FormattedMessage
+                    {...messages.classTaskPromptConfidenceFallback}
+                    values={{ block: '<confidence-assessment>', setting: 'extraction.task_prompt_extraction_with_confidence', code }}
+                  />
+                </span>
+              ),
+              classPrompts.task && mode === 'integrated' && LLM_BOX_GEOMETRY_MODES.includes(geomMode) && (
+                <span key="no-boxes">
+                  <FormattedMessage
+                    {...messages.classTaskPromptNoBoxes}
+                    values={{ geometry: geomMode, setting: 'extraction.geometry.task_prompt_bbox', code }}
+                  />
+                </span>
+              ),
+              classPrompts.system && (
+                <span key="system">
+                  <FormattedMessage
+                    {...messages.classSystemPrompt}
+                    values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, setting: 'extraction.system_prompt', code }}
+                  />
+                </span>
+              ),
+              classPrompts.systemUnused && (
+                <span key="system-unused">
+                  <FormattedMessage
+                    {...messages.classSystemPromptUnused}
+                    values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, setting: 'extraction.system_prompt', code }}
+                  />
+                </span>
+              ),
+            ].filter(Boolean);
+            if (classPrompts.task) {
+              // The configured-prompt note below would describe a template this
+              // class does not send, so the class notes replace it.
+              return (
+                <Alert type="info">
+                  <SpaceBetween size="xxs">{classNotes}</SpaceBetween>
+                </Alert>
+              );
+            }
+            const downgraded = classPrompts.downgraded;
             msg = downgraded
               ? `Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here (extraction.task_prompt) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set ${X_AWS_IDP_ALLOW_INTEGRATED_LISTS}: true on it once you have verified its lists come back complete.`
               : mode === 'integrated'
                 ? `Integrated confidence mode: showing the extraction + confidence template (one inference emits value and confidence).${bbox}`
                 : 'Showing the extraction-only template (confidence scoring is off or runs separately).';
+            if (classNotes.length) {
+              return (
+                <Alert type="info">
+                  <SpaceBetween size="xxs">
+                    <span>{msg}</span>
+                    {classNotes}
+                  </SpaceBetween>
+                </Alert>
+              );
+            }
           } else if (!enabled) {
             msg = 'Confidence scoring mode is Off — this prompt is not used.';
+          } else if (mode === 'integrated' && classPrompts.confidenceFallback) {
+            // The class's own task prompt can leave its confidence to the standalone
+            // Assessment step, which sends exactly this prompt.
+            return (
+              <Alert type="info">
+                <FormattedMessage {...messages.confidenceStepClassFallback} />
+              </Alert>
+            );
           } else if (mode === 'integrated') {
             msg =
               'Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.';

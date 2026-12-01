@@ -203,6 +203,86 @@ copy and names it in the copy's metadata, and intake reads them back by the same
 rules. The attributes are carried unchanged: they are producer-supplied
 identifiers, not document content, so the anonymizer does not redact them.
 
+## Looking documents up by attribute
+
+An Admin can choose attribute keys to **index**, so that "every document with
+`account_id = ACME-0042`" is a query rather than a scan of the tracking table.
+Nothing is indexed by default, and a key that is not indexed cannot be looked up.
+
+### Choosing the indexed keys
+
+The indexed keys are a stack-wide setting, not a configuration profile setting:
+the index is shared by every profile and a lookup returns documents from every
+profile the caller can see, so a per-profile setting would make a lookup miss
+documents processed under a profile that did not list the key. Like config prefix
+mappings, the setting is one item in the stack's configuration table, read once
+per document at intake. At most 20 keys can be indexed.
+
+```bash
+idp-cli attributes indexed-keys --stack-name my-stack --set account_id --set claim_ref
+idp-cli attributes backfill-index --stack-name my-stack     # documents ingested earlier
+idp-cli attributes indexed-keys --stack-name my-stack --clear
+```
+
+The SDK equivalents are `client.attributes.indexed_keys()`,
+`client.attributes.set_indexed_keys([...])` and
+`client.attributes.backfill_index(dry_run=False)`. Documents ingested after a key is
+added are indexed at intake. Documents ingested before it are indexed by a
+**backfill**, which reads the whole tracking table, so it costs read capacity in
+proportion to the table's size; `--dry-run` counts what would change without
+writing. A backfill also removes the index entries of keys that are no longer
+indexed.
+
+### How values are matched
+
+- **Values are typed.** The string `"42"`, the number `42` and the boolean `true`
+  are different values, so look a value up with the type it was stored with.
+- **Strings match exactly**, after Unicode NFC normalisation: case, spaces and
+  punctuation all count.
+- **Numbers match by value**: `1` and `1.0` are the same value.
+- **A list-valued attribute matches any one of its elements**: a document tagged
+  `["a", "b"]` is found by a lookup for `"a"` and by one for `"b"`.
+
+### Bounds
+
+- A value longer than 512 bytes after normalisation is not indexed, and a lookup
+  for one is refused.
+- A document has at most 100 index entries (one per indexed value, counting each
+  list element), chosen in sorted key order and then list order.
+- Values left out of the index by either bound are logged by count and key name,
+  never by value.
+
+### Looking up
+
+| Route | How |
+|---|---|
+| API | `lookupDocumentsByAttribute(key, value, limit, nextToken)`, where `value` is a JSON value (`"\"ACME-0042\""`, `42`, `true`). Admin, Author and Viewer only. `listIndexedAttributeKeys` returns the indexed keys to any assigned group |
+| SDK | `client.attributes.lookup("account_id", "ACME-0042", limit=50, next_token=None)` |
+| CLI | `idp-cli attributes lookup --stack-name my-stack --key account_id --value ACME-0042 [--type string\|number\|boolean]` |
+| MCP | The `lookup_documents` tool, with `key`, `value`, an optional `value_type` and `limit` |
+
+Each result names the document, its status, its configuration profile, its upload
+and completion times and its attributes. A page can hold fewer documents than were
+asked for, even none, while a `nextToken` says there are more.
+
+The API and MCP routes return only documents the caller can already see: a
+document outside the caller's configuration scope, or with no profile recorded, is
+left out, under the same scope rules as the document list. The API's `nextToken`
+is sealed and bound to the caller, the key and the value, because its position
+names the last document read, which can be one the scope left out; the MCP tool
+returns no token and says `more_available` instead. The SDK and CLI use the
+caller's AWS credentials directly, like every other SDK call, so they are not
+filtered by a user's configuration scope.
+
+Every result is checked against the document's stored attributes before it is
+returned, so a document deleted, or re-uploaded with different attributes, never
+appears for a value it no longer holds. Deleting a document deletes its index
+entries, and a reprocess from the beginning re-syncs them with the current indexed
+keys.
+
+The web UI's document list does not have an attribute filter yet; use the API, SDK,
+CLI or MCP tool.
+
 ## Including attributes in prompts
 
 A profile can send chosen attributes to the classification and extraction models,
@@ -258,8 +338,9 @@ sources it does not control, the values are still treated as untrusted:
 - they are validated against the rules above on every route;
 - the web UI renders them as text, never as HTML;
 - they reach a model prompt only for a profile that lists the key, escaped inside
-  delimited data tags with a sentence saying they are data, and they build no
-  storage path;
+  delimited data tags with a sentence saying they are data;
+- they build no storage path. An indexed value is part of its index entry's key in
+  the tracking table, which is where the attributes themselves are already stored;
 - their values are never written to logs, since an account or claim number can be
   personal data. The intake log line lists attribute names with the values
   replaced by `<redacted>`, and the upload API and the MCP server log the

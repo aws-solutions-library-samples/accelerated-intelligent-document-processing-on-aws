@@ -62,6 +62,9 @@ INERT_TOOL_ARGS = {
     "process": {},
     "reprocess": {"step": "extraction", "document_ids": "rbac-test-nonexistent.pdf"},
     "search": {"query": "how many documents"},
+    # An attribute key no stack indexes, so an admitted caller gets the benign
+    # "not indexed" refusal and nothing is read (#1851).
+    "lookup_documents": {"key": "rbac_test_not_indexed", "value": "x"},
 }
 TARGET = "IDPTools___"
 

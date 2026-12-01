@@ -215,6 +215,18 @@ bucket it makes no explicit Block Public Access call; it relies on S3's default,
 which turns Block Public Access on for every new bucket. ARNs use the region's real
 partition, so GovCloud gets `arn:aws-us-gov:`.
 
+The default artifacts bucket is used only if the caller's account owns it.
+Every request `idp-cli publish`, `deploy --from-code` and `deploy --headless` /
+`--govcloud` make to `idp-accelerator-artifacts-<account>-<region>` carries
+`ExpectedBucketOwner`, and before `sam package`, `aws s3 sync` and the Terraform
+translator (which upload or read with their own clients) an owner-checked
+`HeadBucket` confirms it. If a bucket of that name belongs to another account, the
+run stops with an error naming the bucket, and nothing is uploaded; it does not
+switch to another bucket name. The same answer comes back when the identity lacks
+`s3:ListBucket` on a bucket the account does own. A bucket whose name is not
+this account's default artifacts bucket is used as given, so a bucket shared from
+another account keeps working.
+
 To supply your own pre-hardened bucket (KMS CMK, access logging, tags), pass
 `--bucket-basename` with `publish` or `deploy --from-code`; a pre-built
 `deploy --headless` / `--govcloud` always uses the default bucket name — see
