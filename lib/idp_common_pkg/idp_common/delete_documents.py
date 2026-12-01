@@ -23,6 +23,7 @@ from botocore.retries.standard import (
     TransientRetryableChecker,
 )
 
+from idp_common.document_attributes import sidecar_key_for
 from idp_common.document_versions import is_own_output, nested_document_keys
 
 logger = logging.getLogger(__name__)
@@ -971,6 +972,14 @@ def delete_single_document(
     # stop* mode above all — promise the upload is gone, so every version and delete
     # marker of the **exact** key is purged (#2166). Exact, not prefix: the document's
     # outputs never live in this bucket, and ``a.pdf`` must not reach ``a.pdf.bak``.
+    #
+    # The document's attributes sidecar goes with it (#1851), and only that one: the
+    # key is derived from the document's own key (``sidecar_key_for``), the same rule
+    # intake uses to decide which sidecar a document may read, and never taken from
+    # the ``idp-attributes-uri`` metadata, which names whatever the uploader wrote. It
+    # sits under the same listing prefix, so this costs no extra call, and its
+    # versions are counted in ``input_versions``.
+    sidecar_key = sidecar_key_for(object_key)
     input_tally = _PurgeTally()
     try:
         logger.debug(f"Purging from input bucket: {input_bucket}/{object_key}")
@@ -978,7 +987,7 @@ def delete_single_document(
             s3_client,
             input_bucket,
             object_key,
-            lambda key: key == object_key,
+            lambda key: key == object_key or key == sidecar_key,
             f"input version purge for {object_key}",
             input_tally,
         )
@@ -1013,6 +1022,48 @@ def delete_single_document(
             )
             logger.error(fallback_msg)
             result["errors"].append(fallback_msg)
+        # The same floor for the attributes sidecar, which holds caller data. Only
+        # when it exists: a versionless delete of an absent key in a versioned bucket
+        # still writes a delete marker, so every document without a sidecar would
+        # gain one. Its versions stay, as the document's do, and the error above
+        # already reports that the purge was refused.
+        try:
+            _call_with_retry(
+                f"attributes sidecar check for {object_key}",
+                s3_client.head_object,
+                Bucket=input_bucket,
+                Key=sidecar_key,
+            )
+        except ClientError as missing:
+            if missing.response.get("Error", {}).get("Code") not in (
+                "404",
+                "NoSuchKey",
+            ):
+                logger.error(
+                    "Could not check for the attributes sidecar of %s (%s)",
+                    object_key,
+                    type(missing).__name__,
+                )
+                result["errors"].append(
+                    f"Error checking the attributes sidecar: {str(missing)}"
+                )
+        except Exception as check:
+            result["errors"].append(f"Error checking the attributes sidecar: {check}")
+        else:
+            try:
+                _call_with_retry(
+                    f"attributes sidecar delete for {object_key}",
+                    s3_client.delete_object,
+                    Bucket=input_bucket,
+                    Key=sidecar_key,
+                )
+            except Exception as sidecar_error:
+                sidecar_msg = (
+                    f"Error deleting the attributes sidecar (versionless fallback): "
+                    f"{str(sidecar_error)}"
+                )
+                logger.error(sidecar_msg)
+                result["errors"].append(sidecar_msg)
     finally:
         result["deleted"]["input_versions"] = input_tally.deleted
 

@@ -3729,6 +3729,13 @@
           "name": "revision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributes",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

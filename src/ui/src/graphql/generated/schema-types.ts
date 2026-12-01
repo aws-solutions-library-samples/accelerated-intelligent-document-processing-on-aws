@@ -579,6 +579,7 @@ export type Document = DynamoDbBase & {
   ConfigRevision?: Maybe<Scalars['Int']['output']>;
   ConfigSource?: Maybe<Scalars['String']['output']>;
   ConfigVersion?: Maybe<Scalars['String']['output']>;
+  DocumentAttributes?: Maybe<Scalars['AWSJSON']['output']>;
   EvaluationReportUri?: Maybe<Scalars['String']['output']>;
   EvaluationStatus?: Maybe<Scalars['String']['output']>;
   ExpiresAfter?: Maybe<Scalars['AWSTimestamp']['output']>;
@@ -1957,6 +1958,7 @@ export type MutationUploadDiscoveryDocumentArgs = {
 
 
 export type MutationUploadDocumentArgs = {
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
   bucket?: InputMaybe<Scalars['String']['input']>;
   contentType?: InputMaybe<Scalars['String']['input']>;
   fileName: Scalars['String']['input'];

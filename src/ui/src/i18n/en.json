@@ -5975,6 +5975,18 @@
     "defaultMessage": "Troubleshoot Document",
     "description": "Title of the Troubleshoot dialog, which asks an agent why a document failed."
   },
+  "documents.upload.attributes.description": {
+    "defaultMessage": "A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.",
+    "description": "Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is."
+  },
+  "documents.upload.attributes.invalid": {
+    "defaultMessage": "Document attributes must be a JSON object, such as {example}.",
+    "description": "Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is."
+  },
+  "documents.upload.attributes.label": {
+    "defaultMessage": "Document attributes (optional)",
+    "description": "Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file."
+  },
   "documents.upload.autoImport.alreadyImported": {
     "defaultMessage": "This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
     "description": "Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile."
