@@ -164,6 +164,24 @@ _VERIFIED_IDENTITY = {"claims": {"email": "scoped.user@example.com"}}
 _CACHED_ONE_PAGE = b"<page-number>1</page-number>\nFULL DOC TEXT\n"
 
 
+
+def _answer_document_rows_only(tracking_table):
+    """Serve the tracking double's document row for ``doc#`` keys only.
+
+    The processor also reads the ``testrun#<id>`` record a document key's first
+    folder could name, for a caller without Test Studio; a double that answered
+    every key with the document row would report every document as a Test Studio
+    run's.
+    """
+    if tracking_table.get_item.side_effect is not None:
+        return tracking_table  # already key-aware
+    document = tracking_table.get_item.return_value
+    tracking_table.get_item.side_effect = lambda Key, **_kwargs: (
+        {} if str(Key.get("PK", "")).startswith("testrun#") else document
+    )
+    return tracking_table
+
+
 def _install_capture_sink(index, publishes: list[dict]) -> None:
     """Install an emission sink on the processor that records every event.
 
@@ -214,7 +232,7 @@ class TestProcessorHappyPath:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
         # get_object answers the cache read with non-empty text, so the turn
         # uses the cached fulltext and does not exercise the page-assembly branch.
@@ -297,7 +315,7 @@ class TestProcessorOpenAIResponses:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
         s3 = MagicMock()
         s3.get_object.return_value = {
@@ -377,6 +395,7 @@ def _run_scope_turn(
     doc_config_version: str | None = "secret-v1",
     users_store: dict | None = None,
     users_get_item_error: Exception | None = None,
+    item_extra: dict | None = None,
 ) -> tuple:
     """Run one chat turn against a restricted document and report the outcome.
 
@@ -387,10 +406,11 @@ def _run_scope_turn(
     item = {"PK": "doc#uploads/restricted.pdf", "SK": "none", "Pages": []}
     if doc_config_version is not None:
         item["ConfigVersion"] = doc_config_version
+    item.update(item_extra or {})
     tracking_table = MagicMock()
     tracking_table.get_item.return_value = {"Item": item}
     dyn_resource = _dynamodb_resource(
-        tracking_table,
+        _answer_document_rows_only(tracking_table),
         users_items=users_items,
         users_query_error=users_query_error,
         users_store=users_store,
@@ -478,6 +498,42 @@ class TestProcessorRBAC:
             index,
             {"identity": _VERIFIED_IDENTITY},
             users_items=[{"allowedConfigVersions": ["secret-v1", "other-v2"]}],
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert bedrock.converse_stream.call_count == 1
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("groups", [["Viewer"], ["Reviewer"]])
+    def test_a_test_run_document_is_denied_to_a_role_without_test_studio(
+        self, groups
+    ):
+        import index
+
+        identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
+        result, publishes, bedrock, _users = _run_scope_turn(
+            index,
+            {"identity": identity},
+            users_items=[],
+            item_extra={"SubmissionSource": "test-studio"},
+        )
+
+        assert result == {"ok": False, "reason": "scope_denied"}
+        bedrock.converse_stream.assert_not_called()
+        err = [p for p in publishes if p.get("method") == "assistant_error"]
+        assert "configuration" in err[0]["content"].lower()
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("groups", [["Author"], ["Annotator"], ["Admin"]])
+    def test_a_test_run_document_is_allowed_to_a_role_with_test_studio(self, groups):
+        import index
+
+        identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
+        result, _publishes, bedrock, _users = _run_scope_turn(
+            index,
+            {"identity": identity},
+            users_items=[],
+            item_extra={"TestSetId": "set-1"},
         )
 
         assert result == {"ok": True, "turnId": "t-1"}
@@ -1022,7 +1078,7 @@ class TestProcessorScopeFailsClosed:
         import index
 
         tracking_table = MagicMock()
-        dyn_resource = _dynamodb_resource(tracking_table, users_items=[])
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table), users_items=[])
 
         with patch.object(index, "_dynamodb", dyn_resource):
             assert (
@@ -1167,8 +1223,10 @@ class TestProcessorFullTextCache:
         rows = [_row(document)]
         if row_on_reread is not None:
             rows.append(_row(row_on_reread))
-        tracking_table.get_item.side_effect = lambda Key: (
-            rows.pop(0) if len(rows) > 1 else rows[0]
+        tracking_table.get_item.side_effect = lambda Key, **_kwargs: (
+            {}
+            if str(Key.get("PK", "")).startswith("testrun#")
+            else (rows.pop(0) if len(rows) > 1 else rows[0])
         )
         bedrock = MagicMock()
         bedrock.converse_stream.return_value = {
@@ -1179,7 +1237,7 @@ class TestProcessorFullTextCache:
             _install_capture_sink(index, publishes)
         else:
             index.set_sink(None)
-        dyn_resource = _dynamodb_resource(tracking_table, users_items=[])
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table), users_items=[])
         if messages_table is not None:
             by_name = dyn_resource.Table.side_effect
             dyn_resource.Table.side_effect = lambda name: (
@@ -1731,7 +1789,7 @@ class TestProcessorModelIdSuffixes:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
         s3 = MagicMock()
         s3.get_object.return_value = {

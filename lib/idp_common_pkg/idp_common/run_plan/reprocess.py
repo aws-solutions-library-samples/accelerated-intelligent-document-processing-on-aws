@@ -45,8 +45,10 @@ from idp_common.config.prefix_mappings import (
 )
 from idp_common.config_scope import scope_allows
 from idp_common.document_versions import delete_current_output_objects
+from idp_common.dynamodb.service import REVIEW_HISTORY_ATTRIBUTE
 from idp_common.models import Document, Status, attributes_dropped_issue
 from idp_common.review_queues.exceptions import ReviewConflict
+from idp_common.review_queues.statuses import is_review_finished
 
 from .clearing import clear_for_start
 from .eligibility import (
@@ -72,6 +74,8 @@ __all__ = [
     "ORIGIN_KINDS",
     "QUEUED",
     "REFUSED",
+    "REQUESTED_VIA",
+    "SUPERSEDED_BY_REPROCESS",
     "InputObjectMissing",
     "ReprocessOrigin",
     "ReprocessOutcome",
@@ -80,6 +84,16 @@ __all__ = [
 
 #: The kinds of run this service queues.
 ORIGIN_KINDS = frozenset({RunKind.REPROCESS, RunKind.SENT_BACK, RunKind.RESTART_FAILED})
+
+#: The ``action`` of the review-history entry a run records when it supersedes a
+#: finished review. The web UI's Review Activity names it (``eventMessageByCode``
+#: in ``src/ui/src/components/review-queues/ReviewHistoryModal.tsx``).
+SUPERSEDED_BY_REPROCESS = "superseded_by_reprocess"
+
+#: How a request reached the service (``ReprocessOrigin.requested_via``): the REST
+#: API the web UI calls, the MCP server acting for a principal, or a direct invoke
+#: of the resolver function (the SDK, the CLI, the review queues resolver).
+REQUESTED_VIA = frozenset({"api", "mcp", "direct_invoke"})
 
 #: The profile name the queue processor uses when none is active.
 _DEFAULT_PROFILE = "default"
@@ -108,11 +122,21 @@ class ReprocessOrigin(BaseModel):
     """Why a run is asked for, when it is not a plain reprocess."""
 
     kind: RunKind = RunKind.REPROCESS
-    #: Who asked, for the review history of a send-back.
+    #: Who asked: recorded in the review history of a send-back, and of a run
+    #: that supersedes a finished review.
     actor: str = ""
+    #: How the request arrived, one of ``REQUESTED_VIA``; empty when not known.
+    requested_via: str = ""
     #: The review cycle a send-back leaves.
     cycle_id: str = ""
     note: str = ""
+
+    @field_validator("requested_via")
+    @classmethod
+    def _a_known_route(cls, value: str) -> str:
+        if value and value not in REQUESTED_VIA:
+            raise ValueError(f"{value!r} is not a route a reprocess arrives by")
+        return value
 
     @field_validator("kind")
     @classmethod
@@ -840,9 +864,15 @@ class ReprocessService:
         """Queue one accepted document, and return the message id.
 
         In this order: the plan is built, so a plan that cannot be sent raises
-        before anything is changed; the input object is checked; a live review
-        is withdrawn; the outputs are cleared and the tracking row written; and
+        before anything is changed; the input object is checked; the tracking
+        row's review record is read; a live review is withdrawn; the outputs
+        are cleared and the tracking row written, with the review history; and
         the message is sent.
+
+        A run that supersedes a finished review records it in the document's
+        review history (``_superseded_entry``). The record is part of the run:
+        when it cannot be read or written the document is not queued, and it is
+        read before anything is changed so that such a failure changes nothing.
         """
         existing = answer.document
         start = answer.start
@@ -869,12 +899,33 @@ class ReprocessService:
         encode(plan)
 
         head = self._require_input_object(object_key)
+        finished = (
+            existing is not None
+            and not plan.reviewed
+            and is_review_finished(getattr(existing, "hitl_status", None))
+        )
+        # The row is recreated whole from the beginning, so its history is read
+        # to be carried over; a later start keeps it and reads it only to record.
+        record = (
+            self._documents.read_review_record(object_key)
+            if existing is not None and (start == BEGINNING or finished)
+            else {}
+        )
+        entries = (
+            [_superseded_entry(record, existing, origin, start)] if finished else []
+        )
         withdrawn = self._withdraw_review(object_key, origin, start)
 
         if start == BEGINNING:
-            document = self._start_over(object_key, existing, pins, head)
+            history = list(record.get(REVIEW_HISTORY_ATTRIBUTE) or []) + entries
+            document = self._start_over(
+                object_key, existing, pins, head, review_history=history
+            )
             working_bucket = None
         else:
+            if entries:
+                # Before the row is written, so a failed append queues nothing.
+                self._documents.append_review_history(object_key, entries)
             if withdrawn:
                 # The withdrawal removed the review status from the tracking row.
                 # This document was read before that, and the row and the run are
@@ -1007,10 +1058,15 @@ class ReprocessService:
         existing: Any,
         pins: _Pins,
         head: Optional[Dict[str, Any]] = None,
+        review_history: Sequence[Dict[str, Any]] = (),
     ) -> Document:
         """Purge the output and recreate the tracking row for a run from the start.
 
         ``head`` is what ``head_object`` said about the input object.
+        ``review_history`` is the row's ``HITLReviewHistory``, with any entry
+        this run adds: the row is written whole, and the history is the record
+        of the document's reviews, so it is carried into the new row rather than
+        dropped with the outputs.
         """
         self._delete_output_data(object_key)
 
@@ -1064,15 +1120,15 @@ class ReprocessService:
             processing_issues=attribute_issues,
         )
         expires_after = int((now + timedelta(days=self._retention_days)).timestamp())
+        # Each option only when it has something to carry, so the row is written
+        # as before for a document with no history and a stack with no indexed keys.
+        options: Dict[str, Any] = {"expires_after": expires_after}
+        if review_history:
+            options["review_history"] = list(review_history)
         indexed_keys = self._indexed_attribute_keys()
         if indexed_keys:
-            self._documents.create_document(
-                document,
-                expires_after=expires_after,
-                indexed_attribute_keys=indexed_keys,
-            )
-        else:
-            self._documents.create_document(document, expires_after=expires_after)
+            options["indexed_attribute_keys"] = indexed_keys
+        self._documents.create_document(document, **options)
         logger.info("Created fresh document object for reprocessing: %s", object_key)
         return document
 
@@ -1146,6 +1202,41 @@ class ReprocessService:
             self._metrics(name, dimensions)
         except Exception as error:  # noqa: BLE001
             logger.warning("Could not publish the metric %s: %s", name, error)
+
+
+def _superseded_entry(
+    record: Dict[str, Any], document: Any, origin: ReprocessOrigin, start: str
+) -> Dict[str, Any]:
+    """The review-history entry of a run that supersedes a finished review.
+
+    A finished review is a legacy review completed or skipped, or a queue review
+    that ended complete or rejected (``is_review_finished``), and the run
+    supersedes it unless it leaves it standing (``RunPlan.reviewed``). The run is
+    allowed either way; this records that it happened. The entry is in the shape
+    the legacy review's own entries have (``action``, ``timestamp``, ``user``),
+    which is the shape the web UI's Review Activity reads, and names who asked
+    (``user``; ``requestedVia`` says how the request arrived), when, the step the
+    run starts at, and the review it supersedes: its status, who finished it and,
+    for a queue review, the cycle and the queue.
+    """
+    status = record.get("HITLStatus") or getattr(document, "hitl_status", None)
+    entry: Dict[str, Any] = {
+        "action": SUPERSEDED_BY_REPROCESS,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "user": origin.actor or None,
+        "requestedVia": origin.requested_via or None,
+        "runKind": origin.kind.value,
+        "startStep": start,
+        "supersededStatus": status,
+        "supersededReviewBy": (
+            record.get("HITLReviewedByEmail") or record.get("HITLReviewedBy")
+        ),
+        "supersededCycleId": record.get("ReviewCycleId"),
+        "supersededQueue": record.get("ReviewQueue"),
+    }
+    # Only what is known: a direct invoke names no requester, a legacy review
+    # has no queue cycle.
+    return {name: value for name, value in entry.items() if value}
 
 
 def _unresolvable_refusal(object_key: str, mapping_prefix: Optional[str]) -> str:

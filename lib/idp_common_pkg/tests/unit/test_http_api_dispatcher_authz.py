@@ -399,8 +399,8 @@ TIGHTENED_TO_ANY_GROUP = (
     # extracted values — an object key, a run's section and page URIs plus a
     # model-written description of the contents, the execution input and step
     # history, the size of the document population, and the chat transcript.
-    "listDocumentsDateHour",
-    "listDocumentsDateShard",
+    # (listDocumentsDateHour and listDocumentsDateShard were here too, and are now
+    # narrower still: see TEST_STUDIO_GROUP_OPS.)
     "listDocumentVersions",
     "getStepFunctionExecution",
     "getDocumentCount",
@@ -423,6 +423,27 @@ TIGHTENED_TO_ANY_GROUP = (
     # NAMES the stack indexes, an Admin setting, and never a value or a document.
     "listIndexedAttributeKeys",
 )
+
+
+# The raw date-partition lists return index rows carrying ObjectKey, Test Studio run
+# documents included, with nothing on the row to filter those on. A Viewer or
+# Reviewer is not shown test-run documents, so these are declared for the groups
+# that have Test Studio. Pinned for the same reason as the list above.
+TEST_STUDIO_GROUP_OPS = ("listDocumentsDateHour", "listDocumentsDateShard")
+
+
+@pytest.mark.parametrize("field", TEST_STUDIO_GROUP_OPS)
+def test_date_partition_lists_are_for_the_groups_that_have_test_studio(
+    field, manifest, authz
+):
+    from idp_common.testrun_documents import TEST_STUDIO_GROUPS
+
+    assert manifest[field] == sorted(TEST_STUDIO_GROUPS)
+    for group in TEST_STUDIO_GROUPS:
+        authz.enforce(field, {"identity": {"claims": {"cognito:groups": [group]}}})
+    for group in ("Viewer", "Reviewer"):
+        with pytest.raises(PermissionError):
+            authz.enforce(field, {"identity": {"claims": {"cognito:groups": [group]}}})
 
 
 def _app_groups() -> list[str]:

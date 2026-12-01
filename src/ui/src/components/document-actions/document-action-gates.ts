@@ -133,6 +133,11 @@ export interface GatedDocument {
   /** The document's metering has entries, so it has a cost to estimate. */
   hasCost?: boolean;
   executionArn?: string | null;
+  /**
+   * A Test Studio run submitted the document (getDocument's IsTestRunDocument).
+   * copyToBaseline refuses such a document, so Use As Evaluation Baseline is not offered.
+   */
+  isTestRunDocument?: boolean | null;
   sectionCount: number;
   pageCount: number;
   pagesWithText: number;
@@ -257,14 +262,18 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
     reextract: gate('reextract', H, Q, P, C, B, ...O, [doc.sectionCount === 0, reason(documentEditStatusMessages.noSections)]),
     'page-text': gate('page-text', H, Q, P, C, B, ...O, [doc.pagesWithText === 0, reason(actionReasonMessages.noPageText)]),
     'reset-class': gate('reset-class', H, Q, P, C, B, ...O, [doc.pageCount === 0, reason(actionReasonMessages.noPages)]),
-    baseline: gate(
-      'baseline',
-      H,
-      Q,
-      P,
-      [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
-      [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
-    ),
+    // Not offered on a Test Studio run's document, which copyToBaseline refuses: its
+    // ground truth is the test set's, edited in Test Studio.
+    baseline: doc.isTestRunDocument
+      ? { shown: false }
+      : gate(
+          'baseline',
+          H,
+          Q,
+          P,
+          [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
+          [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
+        ),
     'skip-all': gate(
       'skip-all',
       H,

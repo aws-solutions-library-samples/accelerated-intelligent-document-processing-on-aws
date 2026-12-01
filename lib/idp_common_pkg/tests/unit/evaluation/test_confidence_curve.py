@@ -655,6 +655,75 @@ class TestBurndownIsBounded:
         runs = cc._worst_first_runs(sample, None, 3)
         assert self._expanded(runs) == [-1.0, 0.3, 0.3]
 
+    @staticmethod
+    def _interpolated(burndown, depth):
+        """The residual a chart drawing straight lines between points shows."""
+        for left, right in zip(burndown, burndown[1:]):
+            a, b = left["docsReviewed"], right["docsReviewed"]
+            if a <= depth <= b:
+                share = (depth - a) / (b - a)
+                return left["residualErrorPct"] + share * (
+                    right["residualErrorPct"] - left["residualErrorPct"]
+                )
+        raise AssertionError(f"depth {depth} is outside the series")
+
+    @pytest.mark.parametrize(
+        "sample, counts",
+        [
+            # Three low-confidence documents hold most of the expected error, then
+            # a long, almost error-free tail: the drop ends inside the even grid's
+            # first step (about four documents).
+            ([0.05, 0.99], [3, 1_997]),
+            # Two steep steps over twelve documents of a hundred thousand, where one
+            # grid step is about two hundred.
+            ([0.05, 0.15, 0.99], [7, 5, 99_988]),
+        ],
+    )
+    def test_a_sharp_early_drop_is_drawn_exactly(self, sample, counts):
+        """Past the cap, straight lines through the plotted points reproduce the
+        residual at every review depth, including inside a drop that spans fewer
+        documents than one step of the even grid."""
+        # Low confidence is always wrong and high confidence almost always right,
+        # so nearly all the expected error sits in the first few documents.
+        curve = ConfidenceCurve.from_observations(
+            [(0.99, True)] * 10_000 + [(0.05, False)] * 500 + [(0.15, False)] * 500
+        )
+        docs = sum(counts)
+        estimate = estimate_for_target(curve, 99.0, docs, sample, doc_counts=counts)
+
+        burndown = estimate.burndown
+        depths = [p["docsReviewed"] for p in burndown]
+        assert len(depths) == self.CAP
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, docs)
+        assert estimate.docs_to_review in depths
+        # Every place the per-document error changes is a plotted point.
+        boundary = 0
+        for count in counts[:-1]:
+            boundary += count
+            assert boundary in depths
+
+        repeated = [c for c, n in zip(sample, counts) for _ in range(n)]
+        _, residuals = _reference_walk(curve, repeated)
+        # The drop is sharp: the first few documents carry most of the error.
+        head = sum(counts[:-1])
+        assert residuals[head] < 0.5 * residuals[0]
+        for depth in range(docs + 1):
+            assert self._interpolated(burndown, depth) == pytest.approx(
+                residuals[depth] * 100.0, abs=5e-4
+            ), depth
+
+    def test_more_boundaries_than_the_cap_fall_back_to_the_even_grid(self):
+        curve = _calibrated_curve()
+        sample = [i / 2_000 for i in range(2_000)]
+        estimate = estimate_for_target(
+            curve, 99.0, 20_000, sample, doc_counts=[10] * 2_000
+        )
+        depths = [p["docsReviewed"] for p in estimate.burndown]
+        assert len(depths) == self.CAP
+        assert (depths[0], depths[-1]) == (0, 20_000)
+        assert estimate.docs_to_review in depths
+
     def test_doc_counts_must_match_the_confidences(self):
         with pytest.raises(ValueError):
             estimate_for_target(

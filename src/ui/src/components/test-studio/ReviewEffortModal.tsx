@@ -498,7 +498,9 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                                   position: 'top',
                                 }}
                               />
-                              <Line type="monotone" dataKey="error" stroke="#0073bb" strokeWidth={2} dot={false} />
+                              {/* Linear: the residual falls in straight segments between the plotted depths, so
+                                  straight lines draw it exactly where a smoothing curve would bend it. */}
+                              <Line type="linear" dataKey="error" stroke="#0073bb" strokeWidth={2} dot={false} />
                             </LineChart>
                           </ResponsiveContainer>
                         </div>

@@ -127,6 +127,9 @@ describe('ReviewEffortModal burndown chart on a sampled series', () => {
     expect(xAxis?.dataKey).toBe('docs');
     expect(xAxis?.domain).toEqual([0, 'dataMax']);
 
+    // Straight segments: the residual is linear between the plotted depths.
+    expect(chartProps.Line.at(-1)?.type).toBe('linear');
+
     const target = chartProps.ReferenceLine.at(-1);
     expect(target?.x).toBe(DOCS_TO_REVIEW);
     expect(data.some((p) => p.docs === DOCS_TO_REVIEW)).toBe(true);

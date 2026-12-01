@@ -66,6 +66,8 @@ Test Studio submits its documents through the same pipeline as ordinary uploads 
 
 The two views are mutually exclusive by design — there is no combined view. On a stack that uses Test Studio regularly the test documents outnumber real uploads by an order of magnitude, so merging them would bury the uploads. The selection is not remembered between visits, so the list always opens on Production.
 
+The control is shown to the roles that have Test Studio: Admin, Author and Annotator. A Viewer or Reviewer who holds none of them sees the Production view only, and the API does not list Test Studio run documents to them or let them open one, its evaluation report or its ground truth (see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
 ### Review actions on selected documents
 
 Admins and Reviewers get a **Review** menu in the Document List's toolbar (Production
@@ -220,7 +222,7 @@ still loading, it ran in BDA mode, or there is no report to show. Who may do wha
 | Estimated Cost | Admin, Author, Viewer (it reads the stack's pricing) |
 | Edit Page Grouping, Re-extract Sections, Reset Page Class, Skip All Reviews, Send to review, Start Review | Admin, Reviewer |
 | Edit Page Text | Admin (it saves the page text and reprocesses the document, and only Admins may do both) |
-| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author |
+| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author (Use As Evaluation Baseline is not offered on a Test Studio run document, whose ground truth is its test set's) |
 | Troubleshoot | Admin, Author, Viewer |
 | Edit | Admin, Author, Reviewer; and Admins and Annotators on a document in a review queue |
 

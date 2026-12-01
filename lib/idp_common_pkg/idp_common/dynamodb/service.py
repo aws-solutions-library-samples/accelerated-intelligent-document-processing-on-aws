@@ -37,6 +37,22 @@ from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
 
+#: The tracking-row attribute holding a document's review history: the legacy
+#: review's records, and an entry for each reprocess that superseded a finished
+#: review (``idp_common.run_plan.reprocess``).
+REVIEW_HISTORY_ATTRIBUTE = "HITLReviewHistory"
+
+#: What ``read_review_record`` reads: the history, who finished the last review,
+#: and the queue cycle it was.
+REVIEW_RECORD_ATTRIBUTES = (
+    REVIEW_HISTORY_ATTRIBUTE,
+    "HITLStatus",
+    "HITLReviewedBy",
+    "HITLReviewedByEmail",
+    "ReviewCycleId",
+    "ReviewQueue",
+)
+
 #: Tracking-row attribute holding the usage of step attempts that failed
 #: transiently and were retried, which ``Metering`` cannot keep (#2155). See
 #: ``DocumentDynamoDBService.record_failed_attempt_usage``.
@@ -1483,6 +1499,7 @@ class DocumentDynamoDBService:
         document: Document,
         expires_after: Optional[int] = None,
         *,
+        review_history: Optional[Sequence[Mapping[str, Any]]] = None,
         indexed_attribute_keys: Sequence[str] = (),
     ) -> Optional[str]:
         """
@@ -1491,6 +1508,10 @@ class DocumentDynamoDBService:
         Args:
             document: The Document object to create
             expires_after: Optional TTL timestamp for document expiration
+            review_history: ``HITLReviewHistory`` for the new row. The row is
+                written whole, so a caller recreating the row of a document that
+                has a review history passes it here, or it is gone. Not on the
+                ``Document`` model: see ``read_review_record``.
             indexed_attribute_keys: The stack's indexed attribute keys
                 (``idp_common.attribute_lookup.IndexedKeysStore``). When any are
                 given, the document's attribute lookup items are re-synced after
@@ -1504,6 +1525,8 @@ class DocumentDynamoDBService:
         """
         # Create the main document item
         doc_item = self._document_to_create_item(document, expires_after)
+        if review_history:
+            doc_item[REVIEW_HISTORY_ATTRIBUTE] = [dict(e) for e in review_history]
 
         # Generate shard information for list partition
         list_pk, list_sk = self._generate_shard_info(document.queued_time)
@@ -1763,6 +1786,52 @@ class DocumentDynamoDBService:
             update_expression=" ".join(parts),
             expression_attribute_names=names,
             expression_attribute_values=values or None,
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+
+    def read_review_record(self, object_key: str) -> Dict[str, Any]:
+        """The review attributes of a document's tracking row, read consistently.
+
+        ``HITLReviewHistory`` and the attributes that say who finished the last
+        review and in which queue cycle (``REVIEW_RECORD_ATTRIBUTES``). None of
+        them is on the ``Document`` model. Empty when the row does not exist.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        names = {f"#a{i}": name for i, name in enumerate(REVIEW_RECORD_ATTRIBUTES)}
+        item = self.client.get_item(
+            {"PK": f"doc#{object_key}", "SK": "none"},
+            consistent_read=True,
+            projection_expression=", ".join(names),
+            expression_attribute_names=names,
+        )
+        return dict(item or {})
+
+    def append_review_history(
+        self, object_key: str, entries: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Append entries to a document's ``HITLReviewHistory``.
+
+        Appended by DynamoDB (``list_append``), as every writer of the attribute
+        does, so a concurrent append is not lost. Requires the row to exist.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        if not entries:
+            return
+        self.client.update_item(
+            key={"PK": f"doc#{object_key}", "SK": "none"},
+            update_expression=(
+                "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
+            ),
+            expression_attribute_names={"#h": REVIEW_HISTORY_ATTRIBUTE},
+            expression_attribute_values={
+                ":empty": [],
+                ":entries": [dict(e) for e in entries],
+            },
             return_values="NONE",
             condition_expression="attribute_exists(PK)",
         )

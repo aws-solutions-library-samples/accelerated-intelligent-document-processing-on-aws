@@ -191,6 +191,35 @@ EXPIRED_REVISION_REMEDY = (
 )
 
 
+def admin_only_write_reason(
+    profile: str, *, exists: bool, managed: bool
+) -> Optional[str]:
+    """Why only an Admin may write `profile`, or None when an Author may too.
+
+    The one statement of the rule: `default`, a profile that does not exist yet
+    (writing it would create it) and a stack-managed profile are written by Admins
+    only. `ConfigurationManager.profile_write_refusal` applies it to the stored
+    profile before a write, and `list_config_versions` reports it per profile as
+    `adminOnlyWrite`, which the web UI's profile pickers read.
+    """
+    if profile == DEFAULT_VERSION:
+        return (
+            f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
+            f"Admin only"
+        )
+    if not exists:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and only an "
+            f"Admin can create one"
+        )
+    if managed:
+        return (
+            f"Configuration Profile '{profile}' is stack-managed and can be "
+            f"changed by an Admin only"
+        )
+    return None
+
+
 def _is_full_config(raw_dict: Dict[str, Any]) -> bool:
     """
     Detect whether a raw config dict is a full configuration or a legacy sparse delta.
@@ -1874,13 +1903,12 @@ class ConfigurationManager:
           only an Admin creates a profile (Save as Profile).
 
         Decided from the stored profile rather than from the request, so every
-        route that writes a profile's configuration applies the same rule.
+        route that writes a profile's configuration applies the same rule. The
+        profile listing reports the same decision for each profile it lists as
+        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`).
         """
         if profile == DEFAULT_VERSION:
-            return (
-                f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
-                f"Admin only"
-            )
+            return admin_only_write_reason(profile, exists=True, managed=False)
         # Read consistently: an authorization decision must not be made from a
         # copy older than a write that just marked the profile stack-managed.
         item = self.table.get_item(
@@ -1892,17 +1920,40 @@ class ConfigurationManager:
             if isinstance(item, dict)
             else None
         )
-        if record is None:
-            return (
-                f"Configuration Profile '{profile}' does not exist, and only an "
-                f"Admin can create one"
-            )
-        if getattr(record.config, "managed", False) is True:
-            return (
-                f"Configuration Profile '{profile}' is stack-managed and can be "
-                f"changed by an Admin only"
-            )
-        return None
+        return admin_only_write_reason(
+            profile,
+            exists=record is not None,
+            managed=record is not None
+            and getattr(record.config, "managed", False) is True,
+        )
+
+    def _stored_managed(self, profile: str, head: Dict[str, Any]) -> bool:
+        """Whether a listed profile head is stored as stack-managed.
+
+        Decided as `profile_write_refusal` decides it, so the listing and the write
+        check cannot disagree. The head's `Managed` attribute, which every head
+        written since the attribute was introduced carries, is parsed as the
+        validated read parses it (a string such as "true" included). A head without
+        it is read in full, since the validated read then falls back to a `managed`
+        key an older writer left in the body. A value the validated read cannot
+        parse raises, as it does there.
+
+        The listing is not an authorization decision: its reads are not
+        consistent, so a profile saved a moment ago can list with the decision
+        it had before, and every write route decides again on its own consistent
+        read. The full read costs one item per head without the attribute; a
+        head gains the attribute on its next save.
+        """
+        if "Managed" in head:
+            parsed = IDPConfig.model_validate({"managed": head["Managed"]})
+            return parsed.managed is True
+        item = self.table.get_item(
+            Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"}
+        ).get("Item")
+        if not isinstance(item, dict):
+            return False
+        record = ConfigurationRecord.from_dynamodb_item(self._decompress_item(item))
+        return getattr(record.config, "managed", False) is True
 
     def activate_version(self, version: str) -> None:
         """
@@ -2054,7 +2105,9 @@ class ConfigurationManager:
         Returns:
             List of profile info dicts with versionName, isActive, createdAt,
             updatedAt, description, bdaProjectArn, bdaSyncStatus,
-            bdaLastSyncedAt, managed, latestRevision, publishedRevision
+            bdaLastSyncedAt, managed, adminOnlyWrite, latestRevision,
+            publishedRevision. ``adminOnlyWrite`` is True when only an Admin may
+            write the profile, by the rule `profile_write_refusal` applies.
         """
         try:
             # DynamoDB scan returns at most 1MB per call, so paginate through
@@ -2079,6 +2132,26 @@ class ConfigurationManager:
                             continue
                         latest = item.get("LatestRevision")
                         published = item.get("PublishedRevision")
+                        try:
+                            managed = self._stored_managed(version, item)
+                            admin_only = (
+                                admin_only_write_reason(
+                                    version, exists=True, managed=managed
+                                )
+                                is not None
+                            )
+                        except Exception as e:  # noqa: BLE001 - one bad head must not hide every profile
+                            # Undecidable. Listed as Admin-only, so a picker offers
+                            # it only to an Admin (the write check decides on its
+                            # own read), while `managed` keeps the attribute the
+                            # head carries: readers of `managed` treat it as "the
+                            # stack owns this", which an unknown is not.
+                            logger.warning(
+                                f"Could not tell whether profile '{version}' is "
+                                f"stack-managed: {e}"
+                            )
+                            managed = item.get("Managed", False) is True
+                            admin_only = True
                         versions.append(
                             {
                                 "versionName": version,
@@ -2089,7 +2162,8 @@ class ConfigurationManager:
                                 "bdaProjectArn": item.get("BdaProjectArn"),
                                 "bdaSyncStatus": item.get("BdaSyncStatus"),
                                 "bdaLastSyncedAt": item.get("BdaLastSyncedAt"),
-                                "managed": item.get("Managed", False),
+                                "managed": managed,
+                                "adminOnlyWrite": admin_only,
                                 "latestRevision": int(latest)
                                 if latest is not None
                                 else None,

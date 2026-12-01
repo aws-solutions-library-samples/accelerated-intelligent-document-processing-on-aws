@@ -6,8 +6,9 @@
  * only the pages are stand-ins). What has to hold: an Annotator-only user opens a
  * document's edit page, the key decoded once, because Inbox messages and Tasks link
  * there; the rest of /documents is not theirs and lands on Home › Tasks; a user
- * with the full shell reaches the same edit page; and Test Studio is refused to a
- * Reviewer-only user but not to a Reviewer who also holds another role.
+ * with the full shell reaches the same edit page; and Test Studio opens for an Admin,
+ * Author or Annotator (a Reviewer who also holds one of those included) and is refused
+ * to a Viewer or Reviewer holding none of them.
  */
 
 import React from 'react';
@@ -125,9 +126,19 @@ describe('Test Studio', () => {
   });
 
   it.each([
+    ['a Viewer', ['Viewer']],
+    ['a Viewer + Reviewer user', ['Viewer', 'Reviewer']],
+  ])('is refused to %s, whom the API serves no Test Studio run documents', (_name, groups) => {
+    roleRef.current = { ...FULL_SHELL, groups, isReviewer: groups.includes('Reviewer'), isReviewerOnly: false };
+    renderAt('/test-studio');
+    expect(screen.queryByTestId('test-studio')).toBeNull();
+    expect(screen.getByText("You don't have access to this page")).toBeTruthy();
+  });
+
+  it.each([
     ['a Reviewer + Author user', ['Reviewer', 'Author']],
     ['an Author', ['Author']],
-    ['a Viewer', ['Viewer']],
+    ['a Viewer + Annotator user', ['Viewer', 'Annotator']],
     ['an Admin', ['Admin']],
   ])('opens for %s', (_name, groups) => {
     roleRef.current = { ...FULL_SHELL, groups, isReviewer: groups.includes('Reviewer'), isReviewerOnly: false };
