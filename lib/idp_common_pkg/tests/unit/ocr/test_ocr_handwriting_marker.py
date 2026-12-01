@@ -594,3 +594,20 @@ def test_handwritten_word_without_id_is_left_unmarked():
     assert "(HANDWRITING)" not in str(marked)
     # No marker on the page, so no legend explaining one.
     assert HANDWRITING_LEGEND not in _text(True, response)
+
+
+def test_table_parser_reads_a_marked_cell_without_the_marker():
+    """The table tool's rows become extracted values without the model reading
+    them, so a handwritten cell must parse to its value alone."""
+    from idp_common.extraction.tools.table_parser import parse_markdown_tables
+    from idp_common.utils.ocr_markup import HANDWRITING_LEGEND
+
+    text = (
+        "| Item | Amount              |\n"
+        "|------|---------------------|\n"
+        "| Fee  | 42.00 (HANDWRITING) |\n"
+        f"\n\n{HANDWRITING_LEGEND}"
+    )
+    result = parse_markdown_tables(text)
+    assert result["status"] == "success"
+    assert result["rows"] == [{"Item": "Fee", "Amount": "42.00"}]

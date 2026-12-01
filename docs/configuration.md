@@ -1987,8 +1987,11 @@ never sends page images to a model.
   a [policy class](rule-validation.md#policy-classes) in rule validation, and a
   page type under `x-aws-idp-page-types` in
   [missing-page handling](missing-page-handling.md).
-  A pattern matches the same whether the setting is on or off, so write it for the
-  page as printed, with no allowance for the marker. The signature-detection note
+  Write a pattern for the page as printed, with no allowance for the marker. One
+  difference remains inside Markdown tables: a marked cell widens its column, so
+  the padding spaces between cells differ with the setting on. A pattern that
+  spans table cells should match whitespace with `\s+` rather than a fixed run of
+  spaces. The signature-detection note
   that the `SIGNATURES` feature appends is not removed, so a pattern can still
   match it, as before this setting existed.
 - **The OCR Lines pane shows no marker.** The page viewer's OCR Lines pane reads
@@ -1999,9 +2002,10 @@ never sends page images to a model.
 - **Token cost.** Each marker adds a few tokens, and the note adds a few dozen
   tokens to each page that has handwriting. Pages without handwriting are
   unchanged.
-- **Table parsing.** A handwritten table cell reads `329.00 (HANDWRITING)`
-  rather than a bare number, which the agentic `parse_table` tool may not treat
-  as numeric. This has not been measured.
+- **Table parsing.** A handwritten table cell reads `329.00 (HANDWRITING)` in the
+  page text, but the agentic `parse_table` tool removes the markers and legend
+  before parsing, so its rows, and the values `map_table_to_schema` writes from
+  them, carry the bare value.
 - **Unchanged files.** `rawText.json` is the unmodified Textract response, and
   `textConfidence.json` and `pageData.json` are not changed by this setting.
 - **Takes effect when OCR runs.** Documents already processed keep their page
