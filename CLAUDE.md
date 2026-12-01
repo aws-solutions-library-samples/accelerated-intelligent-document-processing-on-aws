@@ -480,8 +480,8 @@ documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 Of what runs only on GitLab, three things are left to describe here, and none is
 a gate, so the parity assertion is unaffected by them. `deployment_validation` is
-the pre-deploy IAM check, which belongs to the deploy path above and is
-nightly-only for the same reason — note the *check itself* still runs on every MR
+the IAM check that runs alongside the deploy, which belongs to the deploy path
+above and is nightly-only for the same reason — note the *check itself* still runs on every MR
 as the last step of `static_checks`, where it needs no credentials. The advisory
 MR UX test is the second: `ux_test_build` and `ai_ux_test`, which run on a non-Draft
 MR to `develop` that changes `src/ui/`, are both `allow_failure: true` and absent

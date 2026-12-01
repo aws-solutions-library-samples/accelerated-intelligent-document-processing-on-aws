@@ -275,9 +275,9 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
             raising, so cleanup paths always continue.
 
     Commands run from test-pool threads (anything off the main thread) are
-    abortable: when the suite fails fast, in-flight ones are killed and new
-    ones refuse to start, so abandoned test threads cannot keep mutating the
-    stack while cleanup deletes it.
+    abortable: when the parallel pool passes its deadline, in-flight ones are
+    killed and new ones refuse to start, so abandoned test threads cannot keep
+    mutating the stack while cleanup deletes it.
     """
     # Abortable = runs on a test-pool thread AND has not opted out. The APIGW
     # hosting thread opts out (never_abort) so the primary suite's deadline kill
@@ -7280,6 +7280,13 @@ def deploy_and_test_stack(
                 _record(key, exc=e)
             _emit(step_results)
 
+        if timed_out and not failures:
+            # The deadline fired after the last step finished but before it was
+            # collected: nothing is marked failed, yet the sequential steps were
+            # skipped, so this run did not pass.
+            failures.append(
+                ("Sequential steps", "not run: the parallel pool passed its deadline")
+            )
         if failures:
             names = ", ".join(name for name, _ in failures)
             print(f"\n❌ {len(failures)} step(s) failed: {names}")
@@ -8636,7 +8643,11 @@ def generate_deployment_summary(result, stack_name, template_url):
         surrounding context, noise classes (pip output, teardown inventory, table
         borders) removed. Every step runs to its own verdict, so several failed
         steps are several reported failures, but they share one stack: look for
-        one cause behind them before reporting each separately. Steps 3-10/13-14
+        one cause behind them before reporting each separately. One exception:
+        "exit code -9" lines are SIGKILLs from the suite's deadline sweep, so
+        steps that failed with one at the deadline are collateral of that single
+        event; report the deadline, not each step. A command's own timeout
+        shows as "Command timed out" and exit code -1. Steps 3-10/13-14
         run concurrently against one shared stack and share one log stream, so
         their output interleaves — correlate by timestamp, not adjacency:
         {log_tail}

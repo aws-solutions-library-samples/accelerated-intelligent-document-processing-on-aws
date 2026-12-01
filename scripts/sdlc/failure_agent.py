@@ -590,8 +590,10 @@ Method:
      verdict, so each failed step is a reported failure, but the steps share one
      stack: one cause (a broken Lambda, a throttled model) can fail several of
      them. Find what the failed steps have in common before reporting each as an
-     independent cause. A `exit code -9` line is a command killed on its own
-     timeout, not a step killed because another one failed.
+     independent cause. `Command timed out` with exit code -1 is a command's own
+     timeout. `exit code -9` is a SIGKILL from the suite's deadline sweep: the
+     parallel pool ran past its deadline and every step still running was
+     killed, so those steps are collateral of that one event, not causes.
   3. Follow the evidence to where the cause actually lives. If the build log
      dead-ends, go to the Lambda logs or the Step Functions `cause` field.
   4. Distinguish a product regression from a harness/timeout/environment

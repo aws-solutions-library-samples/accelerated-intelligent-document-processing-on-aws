@@ -2010,7 +2010,12 @@ Notes:
   set: Step 13, the read-only permissions-boundary check, Step 14, the
   pipeline-hook test, Step 15, the config-prefix-mapping routing check, and Step
   16, the Quick Start bootstrap, join Steps 3–11 there
-- **Every step runs**: a failing step does not cancel the others, and the sequential steps (12 and 17) run whatever the pool's verdict was. Every step finishes before cleanup starts, so none can race it. The pool's one bound is a 75-minute deadline (`SUITE_POOL_DEADLINE_SECONDS`): a step still running then is reported as failed, the suite's abort kills its commands, and the sequential steps do not run
+- **Every step runs**: a failing step does not cancel the others, and the
+  sequential steps (12 and 17) run whatever the pool's verdict was. Every step
+  finishes before cleanup starts, so none can race it. The pool's one bound is a
+  75-minute deadline (`SUITE_POOL_DEADLINE_SECONDS`): a step still running then
+  is reported as failed, the suite's abort kills its commands (`exit code -9`),
+  and the sequential steps do not run
 - **Expected runtime**: ~25-35 minutes (vs 60+ minutes sequential)
 
 ### On failure: evidence is copied out, and the stack is kept
@@ -3407,7 +3412,8 @@ but revisit:
 - [x] API RBAC: static scan in the MR gate + live harness as CodeBuild Step 12.
       *(PR #494)*
 - [x] SRT security scan runs fail-fast (before the ~2h integration stage) on
-      branch pipelines. *(PR #494)*
+      branch pipelines. *(PR #494)* It no longer holds the scheduled deploy back:
+      both run at once, and its verdict is reported beside the deploy's.
 - [x] Deployment-failure AI root-cause summary (incl. Step 4b) + failure email
       (`FailureNotificationEmail` SNS). *(PR #494)*
 - [x] `make test` auto-discovers all test roots; a new/unregistered test dir

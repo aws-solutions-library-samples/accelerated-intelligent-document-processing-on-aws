@@ -395,3 +395,24 @@ def test_a_wedged_step_is_failed_at_the_deadline_and_the_suite_aborts(
         assert statuses["Step 12: API RBAC"] == "cancelled"
     finally:
         release.set()
+
+
+def test_a_deadline_with_every_step_done_still_fails_the_run(cbd, monkeypatch):
+    """The deadline can fire after the last step finished but before it was
+    collected. Nothing is then marked failed, yet the sequential steps were
+    skipped, and a run that skipped them must not report success."""
+    import concurrent.futures
+
+    _stub_suite(cbd, monkeypatch)
+
+    def late_as_completed(futures, timeout=None):
+        concurrent.futures.wait(futures)
+        raise cbd.FuturesTimeoutError()
+        yield  # pragma: no cover - makes this a generator, like the real one
+
+    monkeypatch.setattr(cbd, "as_completed", late_as_completed)
+    result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+
+    assert result["success"] is False
+    assert "passed its deadline" in result["error"]
+    assert result["step_results"]["Step 11: test-compare"]["status"] == "cancelled"

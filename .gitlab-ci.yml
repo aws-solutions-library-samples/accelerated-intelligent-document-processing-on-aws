@@ -1334,8 +1334,10 @@ srt_security_review:
   # managed venv, no pip cache) can take 10-15 min; setup.py retries once, then
   # the scan itself runs 5-15 min. 50m leaves headroom for the worst case.
   # It's not "fast", but it needs no AWS and runs in PARALLEL with static_checks
-  # (needs: []), so it adds no wall-clock to the fast gate while still gating the
-  # expensive deploy.
+  # (needs: []), so it adds no wall-clock to the fast gate. It gates the
+  # pipeline, not the deploy: the scheduled deploy runs alongside it into the
+  # CI account (see the `needs` note on deployment_validation), and a finding
+  # here turns the run red and is posted beside the deploy's result.
   timeout: 50m
 
   # Use runner with more memory for SRT security scanning
