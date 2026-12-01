@@ -4155,8 +4155,8 @@ def estimate_review_effort(args):
     # When the listing was read to its end, what it found *is* the set, and the
     # stored counter is not consulted: it can also run ahead of the set (a count
     # supplied when the set was created, before the copy found what it matched), and
-    # the estimate builds one burndown point per document, so its work must be sized
-    # by the documents stored rather than by a number nobody reconciled.
+    # every total the estimate reports must be sized by the documents stored rather
+    # than by a number nobody reconciled.
     if whole_set_inspected:
         set_size = inspected_docs
     else:
@@ -4165,11 +4165,16 @@ def estimate_review_effort(args):
     sampled_docs = len(doc_confidences)
 
     # A sample is treated as representative and repeated across the whole set, so the
-    # ordering the estimator walks has one entry per real document. Repetition
-    # preserves the distribution's shape, which is what the estimate depends on.
+    # ordering the estimator walks stands for every real document. Repetition
+    # preserves the distribution's shape, which is what the estimate depends on. It
+    # is passed as a multiplicity per sampled confidence rather than as a list one
+    # entry per document, so the estimate's work does not grow with the set: the
+    # first total_docs entries of the sample repeated end to end, which is what
+    # these counts describe, hold sample entry i this many times.
+    doc_counts = None
     if doc_confidences and sampled_docs < total_docs:
-        repeats = -(-total_docs // sampled_docs)  # ceil
-        doc_confidences = (doc_confidences * repeats)[:total_docs]
+        per_entry, extra = divmod(total_docs, sampled_docs)
+        doc_counts = [per_entry + (1 if i < extra else 0) for i in range(sampled_docs)]
         logger.info(
             f"estimateReviewEffort({test_set_id}): extrapolating {sampled_docs} "
             f"sampled confidences across {total_docs} documents"
@@ -4184,6 +4189,7 @@ def estimate_review_effort(args):
         fields_per_doc=fields_per_doc,
         pages_per_doc=pages_per_doc,
         alerts_per_doc=alerts_per_doc,
+        doc_counts=doc_counts,
     )
 
     result = estimate.to_dict()
