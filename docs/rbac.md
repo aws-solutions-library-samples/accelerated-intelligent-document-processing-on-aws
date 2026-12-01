@@ -599,6 +599,16 @@ listings, the bulk review job list and job results, `listDocuments`,
 `listDocumentsByDateRange` and `listFinetuningJobs` work this way, and
 `getMyReviewQueues` returns no token for its items.
 
+`listAgentJobs`, `listChatSessions` and `getTestSetDocuments` encode their tokens
+rather than seal them (`idp_common.api_arguments`), and check them when they come
+back: a DynamoDB position must have exactly the queried key's attributes, with their
+types, and the caller's own partition, and an S3 continuation token must have been
+issued for the same prefix. Anything else is refused with 400 before the query. The
+position can name an entry the page left out (`listChatSessions` filters on `surface`
+after the read, `getTestSetDocuments` on `objectKey`), but only one in the caller's own
+partition or the same test set's prefix, so a token is of no use outside the listing
+that issued it.
+
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
   and the review listings' positions are sort keys or a merge frontier rather than
   document keys. The date-range listing's offset, which counts entries the scope left
@@ -641,7 +651,7 @@ listings, the bulk review job list and job results, `listDocuments`,
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
 | **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
 | **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered. The web UI does not call them |
-| **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. Admins are never looked up |
+| **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. Admins are never looked up |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, or with the set's own named, that profile is used and the set itself is governed by `allowedTestSets` |
 | **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus` and `compareTestRuns` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
 | **Config Profile List** (server-side) | `getConfigVersions` Lambda resolver filters returned profiles |

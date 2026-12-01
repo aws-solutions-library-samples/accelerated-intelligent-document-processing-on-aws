@@ -1097,6 +1097,60 @@ def test_naming_a_profile_other_than_the_sets_own_is_still_refused(
     reached["estimate_review_effort"].assert_not_called()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("token", ["not-a-token", "1abc-raw-s3-continuation-token"])
+def test_a_page_token_this_listing_did_not_issue_is_a_client_error(resolver, token):
+    """Handed to S3 as is, a made-up token came back as InvalidArgument: a 500."""
+    index, s3 = resolver
+    _seed_document(s3, "doc-0.pdf")
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments", {"testSetId": TEST_SET_ID, "nextToken": token}
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_a_page_token_from_another_listing_is_refused(resolver):
+    """The token is bound to the prefix it pages through."""
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    first = index.handler(
+        _event("getTestSetDocuments", {"testSetId": TEST_SET_ID, "limit": 1}), None
+    )
+    assert first["nextToken"]
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments",
+                {
+                    "testSetId": TEST_SET_ID,
+                    "objectKey": "doc-1.pdf",
+                    "nextToken": first["nextToken"],
+                },
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bucket_type", ["output", "", "INPUT"])
+def test_an_unknown_bucket_type_is_a_client_error(resolver, bucket_type):
+    """listBucketFiles raised a bare Exception for these, which answered 500."""
+    index, _s3 = resolver
+
+    with pytest.raises(ValueError, match="bucketType must be one of"):
+        index.handler(
+            _event("listBucketFiles", {"bucketType": bucket_type, "filePattern": "*"}),
+            None,
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Granting the test set on the Annotator's own user row
 # --------------------------------------------------------------------------- #

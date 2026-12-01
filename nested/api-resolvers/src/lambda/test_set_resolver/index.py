@@ -16,6 +16,12 @@ from idp_common.api_adapter import (  # type: ignore
     ReportedServerError,
     ResourceAccessDenied,
     ResourceNotFound,
+    caller_safe_error_summary,
+)
+from idp_common.api_arguments import (  # type: ignore
+    decode_opaque_token,
+    encode_opaque_token,
+    require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
     ScopeLookupError,
@@ -698,8 +704,15 @@ def add_test_set_from_upload(args):
     }
 
 
+#: The buckets a test set's files are copied from; the copier reads the same two.
+TEST_SET_SOURCE_BUCKET_TYPES = ("input", "testset")
+
+
 def add_test_set(args):
     logger.info(f"Adding test set: {args}")
+    # Before anything is written: the copier refuses any other value, which would
+    # otherwise leave a queued set that fails with no files.
+    require_choice("bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES)
 
     test_set_name = args["name"]
     description = args.get("description", "")  # Optional field
@@ -986,7 +999,9 @@ def add_documents_to_test_set(args):
 
     test_set_id = args["testSetId"]
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
 
     # Before the set is claimed for the append, so a cutoff the copier cannot
     # read is a 400 here rather than a set marked UPDATING and then failed.
@@ -6696,14 +6711,20 @@ def get_test_set_documents(args, deadline=None):
         # "Failed to load test set documents" with no indication of why.
         if next_token and next_token.startswith(_SEARCH_OFFSET_PREFIX):
             raise ValueError("Invalid pagination token without a search")
+        list_prefix = f"{input_prefix}{object_key}" if object_key else input_prefix
         list_kwargs = {
             "Bucket": test_set_bucket,
             # The objectKey equality check below drops same-prefix siblings.
-            "Prefix": f"{input_prefix}{object_key}" if object_key else input_prefix,
+            "Prefix": list_prefix,
             "MaxKeys": limit,
         }
         if next_token:
-            list_kwargs["ContinuationToken"] = next_token
+            # S3's continuation token, as this listing issued it: wrapped with the
+            # prefix it pages through, so a token made up or issued for another
+            # listing is a 400 here instead of an InvalidArgument (500) from S3.
+            list_kwargs["ContinuationToken"] = decode_opaque_token(
+                next_token, listing=list_prefix
+            )
         response = s3_client.list_objects_v2(**list_kwargs)
 
         documents = []
@@ -6715,7 +6736,9 @@ def get_test_set_documents(args, deadline=None):
             if object_key and relative_name != object_key:
                 continue
             documents.append(_document_row(obj, relative_name))
-        response_next_token = response.get("NextContinuationToken")
+        response_next_token = encode_opaque_token(
+            response.get("NextContinuationToken"), listing=list_prefix
+        )
 
     if documents:
         # Baseline layout: <id>/baseline/<relative_name>/sections/<n>/result.json,
@@ -7343,10 +7366,11 @@ def _validate_test_set_files(s3_client, bucket, prefix, allow_unlabeled=False):
         # ``valid=False`` and no ``labeled`` key, and reconcile would happily
         # write that over a valid COMPLETED/labeled/N-file row, destroying its
         # state until the next successful call.
+        error_text = caller_safe_error_summary(e)
         return {
             "valid": False,
             "validation_failed": True,
-            "error": f"Validation error: {str(e)}",
+            "error": f"Validation error: {error_text}",
             "input_count": 0,
             "labeled": False,
             "signature": "",
@@ -7936,16 +7960,18 @@ def list_bucket_files(args):
     )
 
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    # A 400 for a value the operation does not know, not the 500 a bare Exception
+    # was answered with.
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
     modified_after = args.get("modifiedAfter")
 
     # Determine which bucket to use based on bucket type
     if bucket_type == "input":
         bucket = os.environ["INPUT_BUCKET"]
-    elif bucket_type == "testset":
-        bucket = os.environ["TEST_SET_BUCKET"]
     else:
-        raise Exception(f"Invalid bucket type: {bucket_type}")
+        bucket = os.environ["TEST_SET_BUCKET"]
 
     files = find_matching_files(bucket, file_pattern, modified_after=modified_after)
     logger.info(f"Found {len(files)} matching files in {bucket_type} bucket")

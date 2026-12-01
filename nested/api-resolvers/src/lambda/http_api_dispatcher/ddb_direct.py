@@ -32,6 +32,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from idp_common import document_scope
+from idp_common.api_arguments import decode_page_token, encode_page_token
 
 logger = logging.getLogger(__name__)
 
@@ -347,9 +348,7 @@ def _list_documents_date_hour(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     return {
         "Documents": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -372,9 +371,7 @@ def _list_documents_date_shard(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     return {
         "Documents": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -385,9 +382,7 @@ def _list_discovery_jobs(_event: Dict[str, Any]) -> Dict[str, Any]:
     resp = _discovery_table().scan(Limit=50)
     return {
         "DiscoveryJobs": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -473,7 +468,14 @@ def _list_agent_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
     if args.get("limit"):
         kwargs["Limit"] = _clamped_limit(args["limit"])
     if args.get("nextToken"):
-        kwargs["ExclusiveStartKey"] = args["nextToken"]
+        # Decoded from the token this operation issued, and only as a position in
+        # the caller's own partition. The raw string used to be passed to DynamoDB,
+        # which rejects anything but a key map, so every second page answered 500.
+        kwargs["ExclusiveStartKey"] = decode_page_token(
+            args["nextToken"],
+            attributes=("PK", "SK"),
+            pinned={"PK": _agent_pk(user_id)},
+        )
     resp = _agent_table().query(**kwargs)
     items = [_shape_agent_job(i) for i in resp.get("Items", [])]
     # listAgentJobs response shape excludes agent_messages in VTL; drop it.
@@ -481,9 +483,7 @@ def _list_agent_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
         it.pop("agent_messages", None)
     return {
         "items": _to_native(items),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 

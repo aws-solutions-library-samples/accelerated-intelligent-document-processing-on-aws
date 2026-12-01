@@ -2137,6 +2137,9 @@ Resources:
           # bucket prefixes through the configuration prefix mappings. Not named
           # INPUT_BUCKET, which s3_targets reads into the upload allow-list.
           SCOPED_SOURCE_INPUT_BUCKET: !Ref InputBucketName
+          # The other bucket the multi-document panel offers as a source, alongside
+          # the two above. Read into the source allow-list only, for the same reason.
+          MULTI_DOC_SOURCE_TEST_SET_BUCKET: !Ref TestSetBucketName
           DISCOVERY_TRACKING_TABLE: !Ref DiscoveryTrackingTableName
           DISCOVERY_QUEUE_URL: !Ref DiscoveryQueueUrl
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
