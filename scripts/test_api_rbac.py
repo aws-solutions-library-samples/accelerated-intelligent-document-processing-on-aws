@@ -2293,23 +2293,34 @@ def resolve_document_object_key(ctx, tokens):
 #: harness's other fixtures so a leftover is recognisable.
 AUTHOR_PROFILE = "sectest-rbac-author-profile"
 
-#: Per operation, the arguments that pass every authorization check on
-#: :data:`AUTHOR_PROFILE` and then do nothing lasting:
+#: The placeholder the expectations file writes where a value is resolved per run.
+RESOLVED_AT_RUNTIME = "__resolved-at-runtime__"
+
+#: Per operation, the argument that names the profile. The rest of each
+#: operation's arguments are the expectations file's, chosen there so that, on
+#: :data:`AUTHOR_PROFILE`, the call passes every authorization check and then does
+#: nothing lasting; that file's notes say what each does.
 AUTHOR_PROFILE_ARGS = {
-    # An empty delta on a profile with no description: accepted, nothing written.
-    "updateConfiguration": lambda p: {"versionName": p, "customConfig": "{}"},
-    # A revision the profile does not retain: refused as a ValidationError.
-    "restoreConfigProfileRevision": lambda p: {"profileName": p, "revision": 999999},
-    # An unknown direction on a profile with no BDA project: answered with
-    # CONFIGURATION_ERROR before any BDA call.
-    "syncBdaIdp": lambda p: {"versionName": p, "direction": "__nope__"},
-    # A presigned upload URL that is never used.
-    "uploadMultiDocDiscoveryZip": lambda p: {
-        "fileName": "sectest-rbac.zip",
-        "fileSize": 1,
-        "configVersion": p,
-    },
+    "updateConfiguration": "versionName",
+    "restoreConfigProfileRevision": "profileName",
+    "syncBdaIdp": "versionName",
+    "uploadMultiDocDiscoveryZip": "configVersion",
 }
+
+
+def author_profile_args(field, args, profile=AUTHOR_PROFILE):
+    """``args`` with the profile argument of ``field`` set to ``profile``.
+
+    Refuses (ValueError) arguments whose profile is not the runtime placeholder,
+    so the expectations file and this substitution cannot drift apart silently.
+    """
+    key = AUTHOR_PROFILE_ARGS[field]
+    if (args or {}).get(key) != RESOLVED_AT_RUNTIME:
+        raise ValueError(
+            f"{field}: args.{key} must be {RESOLVED_AT_RUNTIME!r} in "
+            f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+        )
+    return {**args, key: profile}
 
 
 def _in_band_success(body):
@@ -2334,6 +2345,13 @@ def cleanup_author_profile(ctx, token=None):
     deleted = st == 200 and _in_band_success(body)
     if deleted:
         print(f"  removed the harness profile {AUTHOR_PROFILE}")
+    elif ctx.get("author_profile_token"):
+        # It was created this run and is still there: say so, so it can be
+        # removed by hand (an expired token is the usual cause).
+        print(
+            f"  WARNING: could not remove the harness profile {AUTHOR_PROFILE} "
+            f"({st} {body[:200]}); delete it as an Admin"
+        )
     return deleted
 
 
@@ -2442,7 +2460,7 @@ def apply_dynamic_args(ops, ctx, tokens):
     if wanted:
         if ensure_author_profile(ctx, tokens):
             for field in wanted:
-                ops[field]["args"] = AUTHOR_PROFILE_ARGS[field](AUTHOR_PROFILE)
+                ops[field]["args"] = author_profile_args(field, ops[field]["args"])
             print(f"  {', '.join(wanted)}: using the harness profile {AUTHOR_PROFILE}")
         else:
             skip.update(wanted)

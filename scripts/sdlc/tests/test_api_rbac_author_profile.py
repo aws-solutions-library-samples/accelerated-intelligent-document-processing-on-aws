@@ -46,6 +46,13 @@ def _load(name, path):
 h = _load("_rbac_harness_author_profile", ROOT / "scripts" / "test_api_rbac.py")
 
 FIELDS = sorted(h.AUTHOR_PROFILE_ARGS)
+# The expectations file's own entries: the arguments the live matrix sends.
+EXPECTED = h.load_expectations()[0]
+
+
+def _sent(field):
+    """What the harness sends for ``field`` once it has its profile."""
+    return h.author_profile_args(field, EXPECTED[field]["args"])
 
 
 class _FakeApi:
@@ -62,7 +69,8 @@ class _FakeApi:
 
 def _ops():
     return {
-        f: {"groups": ["Admin", "Author"], "args": {"x": "__nope__"}} for f in FIELDS
+        f: {"groups": ["Admin", "Author"], "args": dict(EXPECTED[f]["args"])}
+        for f in FIELDS
     }
 
 
@@ -79,7 +87,8 @@ class TestTheHarness:
 
         assert not set(FIELDS) & skip
         for field in FIELDS:
-            assert ops[field]["args"] == h.AUTHOR_PROFILE_ARGS[field](h.AUTHOR_PROFILE)
+            assert ops[field]["args"] == _sent(field)
+            assert ops[field]["args"][h.AUTHOR_PROFILE_ARGS[field]] == h.AUTHOR_PROFILE
         # A leftover is removed first, then the profile is created, both as Admin.
         names = [(c[0], c[2]) for c in api.calls[:2]]
         assert names == [
@@ -100,7 +109,7 @@ class TestTheHarness:
         )
 
         assert set(FIELDS) <= skip
-        assert all(ops[f]["args"] == {"x": "__nope__"} for f in FIELDS)
+        assert all(ops[f]["args"] == EXPECTED[f]["args"] for f in FIELDS)
 
     def test_teardown_deletes_the_profile_it_created(self, monkeypatch):
         api = _FakeApi({})
@@ -114,6 +123,19 @@ class TestTheHarness:
             ("deleteConfigVersion", {"versionName": h.AUTHOR_PROFILE}, "admin-token")
         ]
 
+    def test_a_teardown_that_cannot_delete_the_profile_says_so(
+        self, monkeypatch, capsys
+    ):
+        api = _FakeApi({})
+        monkeypatch.setattr(h, "call_body", api)
+        ctx = {"api_base": API, "input_bucket": ""}
+        h.apply_dynamic_args(_ops(), ctx, {"Admin": "admin-token"})
+        api.answers["deleteConfigVersion"] = (401, "expired")
+        capsys.readouterr()
+
+        assert h.cleanup_author_profile(ctx) is False
+        assert "could not remove the harness profile" in capsys.readouterr().out
+
     def test_teardown_without_a_created_profile_calls_nothing(self, monkeypatch):
         api = _FakeApi({})
         monkeypatch.setattr(h, "call_body", api)
@@ -121,7 +143,13 @@ class TestTheHarness:
         assert h.cleanup_author_profile({"api_base": API}) is False
         assert api.calls == []
 
-    def test_the_profile_name_is_one_the_api_accepts(self):
+    def test_a_profile_argument_that_is_not_the_placeholder_is_refused(self):
+        """The expectations file and the substitution cannot drift apart."""
+        with pytest.raises(ValueError, match="__resolved-at-runtime__"):
+            h.author_profile_args("syncBdaIdp", {"direction": "__nope__"})
+
+    def test_the_profile_name_is_one_the_api_accepts(self, monkeypatch):
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
         index = _load(
             "_rbac_author_profile_config_index",
             RESOLVERS / "configuration_resolver" / "index.py",
@@ -217,7 +245,7 @@ class TestTheArgumentsAgainstTheRealResolvers:
 
     def test_update_configuration(self, stack):
         before = _stored(h.AUTHOR_PROFILE)
-        args = h.AUTHOR_PROFILE_ARGS["updateConfiguration"](h.AUTHOR_PROFILE)
+        args = _sent("updateConfiguration")
 
         result = stack.handler(_event("updateConfiguration", args, "Author"), None)
 
@@ -227,7 +255,7 @@ class TestTheArgumentsAgainstTheRealResolvers:
 
     def test_restore_config_profile_revision(self, stack):
         before = _stored(h.AUTHOR_PROFILE)
-        args = h.AUTHOR_PROFILE_ARGS["restoreConfigProfileRevision"](h.AUTHOR_PROFILE)
+        args = _sent("restoreConfigProfileRevision")
 
         result = stack.handler(
             _event("restoreConfigProfileRevision", args, "Author"), None
@@ -250,7 +278,7 @@ class TestTheArgumentsAgainstTheRealResolvers:
             discovery, "resolve_allowed_config_versions", lambda *a, **k: None
         )
         before = _stored(h.AUTHOR_PROFILE)
-        args = h.AUTHOR_PROFILE_ARGS["uploadMultiDocDiscoveryZip"](h.AUTHOR_PROFILE)
+        args = _sent("uploadMultiDocDiscoveryZip")
 
         result = discovery.handler(
             _event("uploadMultiDocDiscoveryZip", args, "Author"), None
@@ -270,7 +298,7 @@ class TestTheArgumentsAgainstTheRealResolvers:
         service = MagicMock()
         monkeypatch.setattr(sync, "BdaBlueprintService", service)
         before = _stored(h.AUTHOR_PROFILE)
-        args = h.AUTHOR_PROFILE_ARGS["syncBdaIdp"](h.AUTHOR_PROFILE)
+        args = _sent("syncBdaIdp")
 
         result = sync.handler(_event("syncBdaIdp", args, "Author"), None)
 
