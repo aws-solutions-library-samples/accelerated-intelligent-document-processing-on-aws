@@ -1937,6 +1937,12 @@ class ConfigurationManager:
         it is read in full, since the validated read then falls back to a `managed`
         key an older writer left in the body. A value the validated read cannot
         parse raises, as it does there.
+
+        The listing is not an authorization decision: its reads are not
+        consistent, so a profile saved a moment ago can list with the decision
+        it had before, and every write route decides again on its own consistent
+        read. The full read costs one item per head without the attribute; a
+        head gains the attribute on its next save.
         """
         if "Managed" in head:
             parsed = IDPConfig.model_validate({"managed": head["Managed"]})

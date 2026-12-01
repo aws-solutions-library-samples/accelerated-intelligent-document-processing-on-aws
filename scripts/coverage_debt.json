@@ -183,6 +183,7 @@
         "idp_common/discovery/prompts/__init__.py": 100.0,
         "idp_common/discovery/regional_defaults.py": 100.0,
         "idp_common/discovery/rules_discovery.py": 72.33,
+        "idp_common/discovery/save_lease.py": 97.22,
         "idp_common/docs_service.py": 80.0,
         "idp_common/document_attributes.py": 99.45,
         "idp_common/document_failure.py": 100.0,

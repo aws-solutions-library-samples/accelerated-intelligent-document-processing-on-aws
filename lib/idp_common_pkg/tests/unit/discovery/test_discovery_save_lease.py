@@ -256,20 +256,26 @@ class TestWaiting:
     ):
         released = threading.Event()
         holding = threading.Event()
+        svc = _classes_service()
 
         def rules_save() -> None:
             with discovery_save_lease(table, PROFILE, "Policy Discovery"):
                 holding.set()
-                threading.Event().wait(0.3)
+                # Held until the class save has been refused the lease at least
+                # once, so the test cannot pass without the class save waiting.
+                deadline = time.monotonic() + 10
+                while not event_wait_sleep and time.monotonic() < deadline:
+                    threading.Event().wait(0.01)
                 released.set()
 
         holder = threading.Thread(target=rules_save)
         holder.start()
         assert holding.wait(10)
-        _classes_service()._merge_and_save_class(_new_class("Invoice"))
+        svc._merge_and_save_class(_new_class("Invoice"))
         saved_after_release = released.is_set()
         holder.join(timeout=10)
 
+        assert event_wait_sleep
         assert saved_after_release
         assert _saved_class_ids() == ["Invoice"]
 
