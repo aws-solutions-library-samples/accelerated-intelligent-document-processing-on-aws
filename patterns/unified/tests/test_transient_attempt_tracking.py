@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 
 """A step retried after a transient failure is not shown as FAILED, and the failed
-attempt's usage is recorded (#2122).
+attempt's usage is recorded (#2122), for every failed attempt rather than the most
+recent one (#2155).
 
 When classification or summarization fails transiently the handler raises
 ``TransientError`` and Step Functions runs the step again. Writing ``FAILED`` to the
@@ -11,6 +12,13 @@ Web UI and to anything polling its status, for as long as the retries lasted. An
 model calls the attempt had completed were billed but recorded nowhere, so an
 execution that ended unsuccessfully under-reported its spend: the workflow tracker
 reports such a run from the tracking record's ``Metering`` (#1951).
+
+Each attempt starts by writing the document it was given, which replaces the
+record's ``Metering``, so a failed attempt's usage is recorded apart from it, in the
+row's ``FailedAttemptMetering`` under the execution and the attempt, and the workflow
+tracker adds it to the execution's usage. Page-level classification is the exception:
+its page cache restores earlier attempts' pages with their usage on every attempt, so
+its failed attempt's usage goes onto ``Metering`` and nothing is kept apart.
 
 Each test drives the real handler and the real service down to
 ``idp_common.bedrock.invoke_model``, with the tracking table in moto and read back
@@ -52,6 +60,7 @@ _PRESET = (
 REGION = "us-east-1"
 TRACKING = "tracking-table"
 KEY = "run1/packet.pdf"
+ARN = "arn:aws:states:us-east-1:111122223333:execution:sm:x"
 
 #: What the document had spent before this step (OCR), which must be neither lost
 #: nor counted twice by the record the failed attempt writes.
@@ -154,7 +163,7 @@ def _document(status: Status, sections: bool) -> Document:
         input_bucket="in",
         output_bucket="out",
         status=status,
-        workflow_execution_arn="arn:aws:states:us-east-1:111122223333:execution:sm:x",
+        workflow_execution_arn=ARN,
     )
     doc.metering = copy.deepcopy(EARLIER_STEPS)
     doc.pages = {
@@ -250,6 +259,28 @@ def _bedrock_tokens(document: Document) -> float:
     )
 
 
+class _Context:
+    """A Lambda context: each attempt is a separate invocation with its own id."""
+
+    _count = 0
+
+    def __init__(self):
+        type(self)._count += 1
+        self.aws_request_id = f"request-{type(self)._count}"
+
+
+def _failed_attempts(service, execution_arn: str = ARN):
+    return service.get_failed_attempt_usage(KEY, execution_arn)
+
+
+def _failed_tokens(service) -> float:
+    return sum(
+        float(units.get("inputTokens", 0))
+        for key, units in _failed_attempts(service).metering.items()
+        if "/bedrock/" in key
+    )
+
+
 def _recorded(service) -> Document:
     row = service.get_document(KEY, consistent_read=True)
     assert row is not None, "the handler never wrote the tracking record"
@@ -262,7 +293,8 @@ def _earlier_steps_kept(row: Document) -> bool:
 
 @contextlib.contextmanager
 def _record_write_fails(module):
-    """The handler's own in-progress write succeeds; every later write raises."""
+    """The handler's own in-progress write succeeds; every later write raises,
+    including the write of a failed attempt's usage."""
     real = module.create_document_service
 
     class Service:
@@ -276,6 +308,10 @@ def _record_write_fails(module):
             if Service.writes > 1:
                 raise RuntimeError("tracking table unavailable")
             return self._inner.update_document(document)
+
+        def record_failed_attempt_usage(self, *args, **kwargs):
+            Service.writes += 1
+            raise RuntimeError("tracking table unavailable")
 
     with patch.object(module, "create_document_service", Service):
         yield Service
@@ -300,7 +336,9 @@ def _summarize(module, config, model, sections=True):
         patch("idp_common.bedrock.invoke_model", model),
         _storage(),
     ):
-        return module.handler({"document": {"id": KEY}}, None)
+        return module.handler(
+            {"document": {"id": KEY}, "execution_arn": ARN}, _Context()
+        )
 
 
 class TestSummarization:
@@ -315,9 +353,11 @@ class TestSummarization:
         row = _recorded(tracking)
         assert model.raised == 1 and model.answered == 1
         assert row.status == Status.SUMMARIZING
-        # Section 1's call was billed; it is on the record, once.
-        assert _bedrock_tokens(row) == TOKENS * model.answered
-        assert _earlier_steps_kept(row)
+        # Section 1's call was billed; it is recorded once, as a failed attempt's,
+        # and Metering keeps what the attempt started with.
+        assert _failed_tokens(tracking) == TOKENS * model.answered
+        assert len(_failed_attempts(tracking).keys) == 1
+        assert row.metering == EARLIER_STEPS
 
     def test_usage_the_failed_section_carried_is_recorded_too(
         self, summarization, config, tracking
@@ -331,7 +371,7 @@ class TestSummarization:
         with pytest.raises(TransientError):
             _summarize(summarization, config, model)
 
-        assert _bedrock_tokens(_recorded(tracking)) == TOKENS + 7
+        assert _failed_tokens(tracking) == TOKENS + 7
 
     def test_a_throttled_whole_document_call_is_not_marked_failed(
         self, summarization, config, tracking
@@ -346,14 +386,14 @@ class TestSummarization:
         row = _recorded(tracking)
         assert model.raised == 1
         assert row.status == Status.SUMMARIZING
-        assert _bedrock_tokens(row) == 0
-        assert _earlier_steps_kept(row)
+        assert _failed_attempts(tracking).keys == []
+        assert row.metering == EARLIER_STEPS
 
     def test_a_whole_document_call_that_carried_usage_records_it_unfailed(
         self, summarization, config, tracking
     ):
         """The service marks its in-memory document FAILED on this path before
-        raising, so what is written must be the document as the attempt began."""
+        raising, so nothing written may be that document."""
         fault = attach_failure_metering(
             _throttle(), {"Summarization/bedrock/m": {"inputTokens": 7}}
         )
@@ -364,8 +404,8 @@ class TestSummarization:
 
         row = _recorded(tracking)
         assert row.status == Status.SUMMARIZING
-        assert _bedrock_tokens(row) == 7
-        assert _earlier_steps_kept(row)
+        assert _failed_tokens(tracking) == 7
+        assert row.metering == EARLIER_STEPS
 
     def test_a_failing_record_write_cannot_replace_the_transient_error(
         self, summarization, config, tracking
@@ -380,27 +420,36 @@ class TestSummarization:
 
         assert service.writes == 2
 
-    def test_a_second_failed_attempt_records_only_its_own_usage(
-        self, summarization, config, tracking
-    ):
-        """The limit this change leaves. Each attempt starts by writing the document
-        it was given, which replaces the record's metering, so after two failed
-        attempts the record holds the most recent attempt's usage only. Carrying
-        usage across attempts is a separate change; this test pins today's
-        behaviour so that change is visible when it lands."""
-        first = Model('{"summary": "ok"}', _throttle(), _about_page("2"))
-        with pytest.raises(TransientError):
-            _summarize(summarization, config, first)
-        assert _bedrock_tokens(_recorded(tracking)) == TOKENS
-
-        second = Model('{"summary": "ok"}', _throttle(), lambda kwargs: True)
-        with pytest.raises(TransientError):
-            _summarize(summarization, config, second)
+    def test_every_failed_attempt_is_kept(self, summarization, config, tracking):
+        """Each attempt starts by writing the document it was given, which replaces
+        the record's Metering. The failed attempts' usage is kept apart from it, so
+        after three failed attempts all three are there, each once (#2155)."""
+        attempts = [
+            Model('{"summary": "ok"}', _throttle(), _about_page("2")),
+            Model('{"summary": "ok"}', _throttle(), _about_page("2")),
+            Model('{"summary": "ok"}', _throttle(), lambda kwargs: True),
+        ]
+        for model in attempts:
+            with pytest.raises(TransientError):
+                _summarize(summarization, config, model)
 
         row = _recorded(tracking)
         assert row.status == Status.SUMMARIZING
-        assert _bedrock_tokens(row) == 0
-        assert _earlier_steps_kept(row)
+        assert [m.answered for m in attempts] == [1, 1, 0]
+        assert _failed_tokens(tracking) == TOKENS * 2
+        assert len(_failed_attempts(tracking).keys) == 2
+        assert row.metering == EARLIER_STEPS
+
+    def test_another_executions_failed_attempts_are_not_counted(
+        self, summarization, config, tracking
+    ):
+        model = Model('{"summary": "ok"}', _throttle(), _about_page("2"))
+        with pytest.raises(TransientError):
+            _summarize(summarization, config, model)
+
+        other = _failed_attempts(tracking, ARN + "-reprocessed")
+        assert other.metering == {} and other.keys == []
+        assert other.stale_keys == []
 
     def test_a_deterministic_failure_is_still_persisted_as_failed(
         self, summarization, config, tracking
@@ -413,8 +462,10 @@ class TestSummarization:
         assert not isinstance(caught.value, TransientError)
         row = _recorded(tracking)
         assert row.status == Status.FAILED
-        # The section that completed is counted on the failed document too.
+        # The section that completed is counted on the failed document too, and
+        # nothing is recorded as a retried attempt.
         assert _bedrock_tokens(row) == TOKENS * model.answered == TOKENS
+        assert _failed_attempts(tracking).keys == []
         assert _earlier_steps_kept(row)
 
 
@@ -439,7 +490,7 @@ def _classify(module, config, model):
         _storage(),
     ):
         return module.handler(
-            {"OCRResult": {"document": {}}, "execution_arn": "arn:x"}, None
+            {"OCRResult": {"document": {}}, "execution_arn": ARN}, _Context()
         )
 
 
@@ -470,6 +521,8 @@ class TestPageClassification:
         assert not row.pages["2"].classification
         assert _bedrock_tokens(row) == TOKENS
         assert _earlier_steps_kept(row)
+        # On Metering, not kept apart: the page cache carries it to the retry.
+        assert _failed_attempts(tracking).keys == []
 
     def test_the_retry_counts_the_failed_attempts_page_once(
         self, classification, config, tracking
@@ -489,6 +542,7 @@ class TestPageClassification:
         assert row.status != Status.FAILED
         assert _bedrock_tokens(row) == TOKENS * (failing.answered + retry.answered)
         assert _earlier_steps_kept(row)
+        assert _failed_attempts(tracking).keys == []
 
     def test_a_failing_record_write_cannot_replace_the_transient_error(
         self, classification, config, tracking
@@ -523,6 +577,7 @@ class TestPageClassification:
         row = _recorded(tracking)
         assert _bedrock_tokens(row) == 0
         assert row.metering == EARLIER_STEPS
+        assert _failed_attempts(tracking).keys == []
 
     def test_a_deterministic_page_failure_still_writes_the_classified_document(
         self, classification, config, tracking
@@ -576,5 +631,31 @@ class TestSplitThenClassify:
         # Two splitting calls and the first segment's labelling call.
         assert model.raised == 1 and model.answered == 3
         assert row.status == Status.CLASSIFYING
-        assert _bedrock_tokens(row) == TOKENS * model.answered
-        assert _earlier_steps_kept(row)
+        assert _failed_tokens(tracking) == TOKENS * model.answered
+        assert row.metering == EARLIER_STEPS
+
+    def test_a_second_failed_attempt_adds_to_the_first(
+        self, classification, split_config, tracking
+    ):
+        """No page cache on this path: the retry makes every call again, and each
+        failed attempt's calls are kept (#2155)."""
+
+        def fails(kwargs) -> bool:
+            return kwargs.get("context") == "SectionClassification" and _about_page(
+                "2"
+            )(kwargs)
+
+        attempts = [
+            Model(
+                '{"document_boundary": "start", "class": "Payslip"}', _throttle(), fails
+            )
+            for _ in range(2)
+        ]
+        for model in attempts:
+            with _one_worker(classification), pytest.raises(TransientError):
+                _classify(classification, split_config, model)
+
+        assert [m.answered for m in attempts] == [3, 3]
+        assert _failed_tokens(tracking) == TOKENS * 6
+        assert len(_failed_attempts(tracking).keys) == 2
+        assert _recorded(tracking).metering == EARLIER_STEPS
