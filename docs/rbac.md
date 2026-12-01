@@ -296,7 +296,7 @@ CONFIGURATION PROFILE REVISIONS
   Delete a revision                ✅      ❌       ❌        ❌        ❌
 
 DISCOVERY
-  List/run discovery jobs          ✅      ✅       ❌        ❌        ❌
+  List/run discovery jobs          ✅      ✅†      ❌        ❌        ❌
 
 AGENT CHAT & CODE EXPLORER
   Chat with agent                  ✅      ✅       ❌        ✅        ❌
@@ -345,6 +345,8 @@ Claim/Release review, Complete section review: an Annotator only on a document o
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
+Edit configuration, Restore a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
+Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
 Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
@@ -655,7 +657,7 @@ refused with 400 before the query.
 | **Revision Operations** (server-side) | All five `*ConfigProfileRevision*` operations reject out-of-scope profiles before doing any work |
 | **Revision Bodies in S3** (server-side) | A revision's configuration is stored as an object in the Configuration bucket, so the object-read path applies the same profile check to the **key**: `getFileContents` / `getFilePresignedUrl` match the profile in a `config_revisions/<profile>/` key against `allowedConfigVersions` before reading anything. Without it the revision operations above could be bypassed by asking for the body directly, and the Configuration bucket is no longer readable with the browser's own credentials either |
 | **Test-Set Objects in S3** (server-side) | The same path applies `allowedTestSets` to every Test Set bucket key (`<test_set_id>/…` — source documents, ground truth, published baseline snapshots), so a scoped Annotator cannot read another test set's documents or labels through it, and a Reviewer or Viewer reads none of them |
-| **Document Objects in S3** (server-side) | `document_scope` finds the document that owns an Input- or Output-bucket key — walking the key's `/` boundaries longest-first against the tracking table — and matches its `ConfigVersion` against `allowedConfigVersions` on all three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`), before any S3 call. Fails closed twice over: a key no tracked document owns is refused, and so is a document carrying no `ConfigVersion`. The refusal text is the same non-disclosing 403 the key check uses, and on the batch operation a single refusal fails the whole request, so it cannot be used to probe which documents are in scope key by key |
+| **Document Objects in S3** (server-side) | `document_scope` finds the document that owns an Input-, Output- or Evaluation-Baseline-bucket key — walking the key's `/` boundaries longest-first against the tracking table — and matches its `ConfigVersion` against `allowedConfigVersions` on all three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`), before any S3 call. Fails closed twice over: a key no tracked document owns is refused, and so is a document carrying no `ConfigVersion`. The refusal text is the same non-disclosing 403 the key check uses, and on the batch operation a single refusal fails the whole request, so it cannot be used to probe which documents are in scope key by key. Every bucket on the allow-list declares how its reads are scoped (`READ_SCOPE_RULES` in the resolver), and a bucket with no declared rule is refused |
 | **Profile Dropdowns** (UI) | `useConfigurationVersions` hook filters profiles client-side for immediate UX |
 | **Default Profile Selection** (UI) | Profile pickers and the View/Edit Configuration page select the active profile when it is in scope, otherwise the first scoped one. A scoped user is never sent to `default` unless their scope admits it |
 
@@ -948,9 +950,12 @@ document byte:
 2. **The resolver's bucket allow-list**, built from injected environment variables and
    fail-closed: an unset allow-list refuses every request rather than skipping the
    check.
-3. **Per-document scope**, in `document_scope`. The document owning the key is found on
-   the tracking table by walking the key's `/` boundaries longest-first, and its
-   `ConfigVersion` is matched against the caller's `allowedConfigVersions`.
+3. **Per-document scope**, in `document_scope`, on the Input, Output and Evaluation
+   Baseline buckets. The document owning the key is found on the tracking table by
+   walking the key's `/` boundaries longest-first, and its `ConfigVersion` is matched
+   against the caller's `allowedConfigVersions`. An Evaluation Baseline object is the
+   ground truth for one document and is stored under that document's key, including
+   the labels a test run stages under its own documents (`<test_run_id>/<key>/…`).
 
 ⚠️ **State what the per-document check closes precisely, because the two caller shapes
 differ.** For a **scoped** caller — one whose UsersTable row sets
@@ -1109,7 +1114,7 @@ enforcement itself is Layer 2.
 | `updatePricing`, `restoreDefaultPricing` | Admin |
 | `updateModelConfigLimits`, `restoreDefaultModelConfigLimits` | Admin |
 | `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author |
-| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` refuses a section result of a document in a review queue (`QUEUE_MANAGED`). `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
+| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. It refuses a section result of a document in a review queue (`QUEUE_MANAGED`). `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
 | `getReprocessOptions` | Admin, Author. The steps each named document can be reprocessed from; scope-checked like `reprocessDocument`, and it reads only |
 | `getProcessChangesPlan` | Admin, Reviewer. What `processChanges` would run for the document as saved: the step the run starts at, its steps and the sections extracted again. It starts no run and writes nothing. A caller who is not an Admin passes the same review-ownership, review-state, document-status and configuration-scope checks as for `processChanges`; a document in a review queue is refused (`QUEUE_MANAGED`) |
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |
@@ -1117,8 +1122,8 @@ enforcement itself is Layer 2.
 | `testRoutingTable`, `getReviewQueueReferences` | Admin |
 | `convertRoutingDmn` | Admin, Author, Viewer. A pure conversion between a routing section and DMN XML: it reads no profile and no document |
 | `addTestSet`, `addDocumentsToTestSet`, `listBucketFiles` (import by file pattern searches a whole bucket, so it is not offered to Authors) | Admin |
-| `startTestRun`, `addTestSetFromUpload`, `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
-| `addDocumentsToTestSetFromUpload`, `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author |
+| `startTestRun`, `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
+| `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author |
 | `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author |
 | `copyToBaseline` | Admin, Author |
 | `createFinetuningJob`, `deleteFinetuningJob` | Admin, Author |
@@ -1144,7 +1149,7 @@ enforcement itself is Layer 2.
 |-------|---------------|
 | `getDocument`, `listDocuments`, `listDocumentsByDateRange` | Any assigned group (`ANY_GROUP`); configuration-profile scope applied server-side on top (see [Scope Enforcement Points](#scope-enforcement-points)) |
 | `getDocumentVersion`, `compareDocumentVersions` | Any assigned group (`ANY_GROUP`) |
-| `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input and Output buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
+| `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input, Output and Evaluation Baseline buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
 | `getDocumentCount`, `listDocumentVersions`, `listDocumentsDateHour`, `listDocumentsDateShard`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top; both of the narrowings available to them stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
 | `getConfigVersions`, `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
 | `getConfigVersion` | Admin, Author, Viewer, Reviewer, Annotator. A Reviewer or an Annotator receives only the profile's class names and descriptions, which the annotation class dropdown reads, never the rest of the configuration |
@@ -1177,6 +1182,30 @@ save; when it differs and the caller is not an Admin, the save is
 refused with **403** and nothing is written. The same caller's save of any other
 section goes through. The Routing Rules tab is read-only for other roles, which is a
 convenience: the refusal is the control.
+
+Each of these writes is conditional on the configuration the operation read. When
+another save lands between that read and the write, the change is applied again
+to the newer configuration and the guard compares against that, so a concurrent
+save is never overwritten with the configuration read before it, and a routing
+change an Admin saved meanwhile is kept. An operation that cannot complete after a
+few such attempts answers with a `Conflict` error, and its write over the newer
+configuration is refused.
+
+#### Profiles only an Admin writes
+
+Three kinds of profile are written by Admins only, whichever operation writes
+them: `default`, a stack-managed profile, and a profile that does not exist yet
+(writing one creates it, and only an Admin creates a profile). The rule is decided
+from the stored profile rather than from the request, so it holds on every route
+that writes a profile's configuration: `updateConfiguration` in every mode,
+`restoreConfigProfileRevision`, `syncBdaIdp` (every direction, since
+`cleanup_orphaned` records the profile's BDA link too), and discovery
+(`uploadDiscoveryDocument` when it creates a
+job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
+checked before any upload URL is issued and before **Replace** clears anything.
+A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
+in-band `Unauthorized` result. The rule is enforced in
+`ConfigurationManager.profile_write_refusal`.
 
 A configuration written with the CLI or the SDK (`idp-cli config-upload`) is
 authorised by the caller's AWS credentials on the configuration table and bucket,

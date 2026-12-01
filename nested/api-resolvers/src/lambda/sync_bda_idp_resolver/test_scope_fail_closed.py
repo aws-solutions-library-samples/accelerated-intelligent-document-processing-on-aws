@@ -105,7 +105,11 @@ def no_bda_calls(monkeypatch):
     service = MagicMock()
     service.sync_bda_to_idp.return_value = {"success": True, "processedClasses": []}
     monkeypatch.setattr(index, "BdaBlueprintService", lambda *a, **k: service)
-    monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: MagicMock())
+    manager = MagicMock()
+    # A profile an Author may write; which profiles are Admin-only is
+    # test_profile_write_rules.py's subject.
+    manager.profile_write_refusal.return_value = None
+    monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: manager)
     monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
     return service
 
@@ -167,6 +171,49 @@ class TestScopeFailsClosed:
 
         assert not _is_unauthorized(result)
         table.query.assert_not_called()
+
+
+@pytest.mark.unit
+class TestProfilesOnlyAnAdminWrites:
+    """A sync writes the profile, so `default`, a stack-managed profile and a
+    profile that does not exist are Admin-only here as on every profile write."""
+
+    @pytest.fixture
+    def refusing(self, monkeypatch, no_bda_calls):
+        manager = MagicMock()
+        manager.profile_write_refusal.return_value = "Admin only"
+        monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: manager)
+        return manager
+
+    @pytest.mark.parametrize(
+        "direction", ["bda_to_idp", "idp_to_bda", "bidirectional", "cleanup_orphaned"]
+    )
+    def test_an_author_sync_into_such_a_profile_is_refused(
+        self, users_table, refusing, no_bda_calls, direction
+    ):
+        """cleanup_orphaned included: it records the BDA link it cleaned up."""
+        users_table(items=[])
+        event = _event(_author_claims(), version_name="default")
+        event["arguments"]["direction"] = direction
+
+        result = index.handler(event, None)
+
+        assert _is_unauthorized(result)
+        assert result["error"]["message"] == "Admin only"
+        refusing.profile_write_refusal.assert_called_once_with("default")
+        refusing.set_bda_project_arn.assert_not_called()
+        no_bda_calls.create_blueprints_from_custom_configuration.assert_not_called()
+        no_bda_calls.cleanup_orphaned_blueprints.assert_not_called()
+        no_bda_calls.get_or_create_project_for_version.assert_not_called()
+
+    def test_an_admin_is_not_asked(self, refusing):
+        result = index.handler(
+            _event({"cognito:groups": ["Admin"], "email": "admin@example.com"}),
+            None,
+        )
+
+        assert not _is_unauthorized(result)
+        refusing.profile_write_refusal.assert_not_called()
 
 
 @pytest.mark.unit

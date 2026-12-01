@@ -3014,7 +3014,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-11-17-reprocess-steps"
+      ToolSchemaVersion: "2026-12-01-process-attributes"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -15658,6 +15658,10 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
+      # For idp_common.s3_targets: the archive key and every entry path are checked
+      # with the same key rule the upload operations apply to their arguments.
+      Layers:
+        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC

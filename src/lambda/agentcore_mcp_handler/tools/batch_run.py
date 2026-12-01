@@ -43,6 +43,7 @@ class BatchRunTool(IDPTool):
         name: Optional[str] = None,
         prefix: Optional[str] = None,
         profile: Optional[str] = None,
+        attributes: Any = None,
         caller: Any = None,
         **kwargs
     ) -> Dict[str, Any]:
@@ -58,6 +59,13 @@ class BatchRunTool(IDPTool):
         document the caller may not see into a profile they can. And the profile
         the uploaded document will process under is resolved before anything is
         written and refused if it is outside the scope.
+
+        ``attributes`` is an optional object of caller-supplied document attributes,
+        attached to every document the call queues (see
+        ``docs/document-attributes.md``). It is validated by the shared rules before
+        anything is written, and an invalid set is refused naming keys and reasons,
+        never values. The SDK carries it from there, choosing inline metadata or the
+        sidecar exactly as it does for any other caller.
         """
         logger.info(f"=== Batch Run Tool ===")
         logger.info(f"Version: {TOOL_VERSION}")
@@ -69,6 +77,9 @@ class BatchRunTool(IDPTool):
         validation = self._validate_parameters(location, content, name)
         if not validation['valid']:
             return validation['error_response']
+        attributes, refusal = self._validate_attributes(attributes)
+        if refusal:
+            return refusal
 
         scoped = caller is not None and caller.scope is not None
         if scoped and location and not content:
@@ -84,9 +95,33 @@ class BatchRunTool(IDPTool):
 
         # Route to appropriate handler
         if content:
-            return self._process_base64_content(content, name, prefix, profile, caller)
+            return self._process_base64_content(
+                content, name, prefix, profile, caller, attributes
+            )
         else:
-            return self._process_s3_location(location, prefix, profile)
+            return self._process_s3_location(location, prefix, profile, attributes)
+
+    @staticmethod
+    def _validate_attributes(attributes: Any):
+        """``(validated attributes or None, None)``, or ``(None, error response)``.
+
+        The rules are ``idp_common.document_attributes``'s, the single home of them;
+        the SDK applies the same function again, which is harmless and keeps it the
+        authority. Checked here too only so that an invalid set is refused before the
+        content path writes anything to the MCP bucket.
+        """
+        if attributes is None or attributes == {}:
+            return None, None
+        from idp_common.document_attributes import validate_attributes
+
+        try:
+            return validate_attributes(attributes), None
+        except ValueError as e:
+            return None, {
+                'success': False,
+                'error': 'invalid_attributes',
+                'message': str(e),
+            }
 
     def _validate_parameters(self, location: Optional[str], content: Optional[str], name: Optional[str]) -> Dict[str, Any]:
         """Validate parameters and return validation result"""
@@ -126,7 +161,11 @@ class BatchRunTool(IDPTool):
         return {'valid': True}
 
     def _process_s3_location(
-        self, location: str, prefix: Optional[str], profile: Optional[str] = None
+        self,
+        location: str,
+        prefix: Optional[str],
+        profile: Optional[str] = None,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Process S3 location using IDPClient public API"""
         try:
@@ -140,6 +179,7 @@ class BatchRunTool(IDPTool):
                 recursive=True,
                 batch_prefix=batch_prefix,
                 config_profile=profile,
+                attributes=attributes,
             )
 
             return {
@@ -167,6 +207,7 @@ class BatchRunTool(IDPTool):
         prefix: Optional[str],
         profile: Optional[str] = None,
         caller: Any = None,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Process base64 content by uploading to MCP temp S3 first, then processing via IDPClient"""
         try:
@@ -231,6 +272,7 @@ class BatchRunTool(IDPTool):
                 batch_prefix=batch_id,
                 batch_id=batch_id,
                 config_profile=profile,
+                attributes=attributes,
             )
             logger.info(f"Batch processing completed: batch_id={result.batch_id}, queued={result.documents_queued}")
 

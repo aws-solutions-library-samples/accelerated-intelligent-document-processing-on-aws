@@ -1,10 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Per-document authorization on the Input and Output buckets.
+"""Per-document authorization on the Input, Output and Evaluation Baseline buckets.
 
 ``test_key_scope.py`` covers the two buckets partitioned by a **per-user** axis.
-This file covers the two document buckets, where the axis is the **document**:
+This file covers the three document buckets, where the axis is the **document**:
 ``Document.ConfigVersion`` on the tracking table against the caller's
 ``allowedConfigVersions`` on the UsersTable.
 
@@ -46,6 +46,7 @@ from moto import mock_aws
 INPUT_BUCKET = "idp-input-bucket"
 OUTPUT_BUCKET = "idp-output-bucket"
 CONFIGURATION_BUCKET = "idp-configuration-bucket"
+BASELINE_BUCKET = "idp-evaluation-baseline-bucket"
 TRACKING_TABLE = "idp-tracking-table"
 USERS_TABLE = "idp-users-table"
 
@@ -95,13 +96,19 @@ def resolver(monkeypatch):
     monkeypatch.setenv("INPUT_BUCKET", INPUT_BUCKET)
     monkeypatch.setenv("OUTPUT_BUCKET", OUTPUT_BUCKET)
     monkeypatch.setenv("CONFIGURATION_BUCKET", CONFIGURATION_BUCKET)
+    monkeypatch.setenv("EVALUATION_BASELINE_BUCKET", BASELINE_BUCKET)
     monkeypatch.setenv("TRACKING_TABLE_NAME", TRACKING_TABLE)
     monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
         s3 = boto3.client("s3", region_name="us-east-1")
-        for bucket in (INPUT_BUCKET, OUTPUT_BUCKET, CONFIGURATION_BUCKET):
+        for bucket in (
+            INPUT_BUCKET,
+            OUTPUT_BUCKET,
+            CONFIGURATION_BUCKET,
+            BASELINE_BUCKET,
+        ):
             s3.create_bucket(Bucket=bucket)
         for object_key in (MINE, THEIRS, UNSTAMPED):
             s3.put_object(Bucket=INPUT_BUCKET, Key=object_key, Body=b"%PDF-1.4")
@@ -115,6 +122,13 @@ def resolver(monkeypatch):
                 Bucket=OUTPUT_BUCKET,
                 Key=_section_key(object_key),
                 Body=b'{"inference_result": {"EmployeeName": "x"}}',
+                ContentType="application/json",
+            )
+            # The document's ground truth, under the document's own key.
+            s3.put_object(
+                Bucket=BASELINE_BUCKET,
+                Key=_section_key(object_key),
+                Body=b'{"inference_result": {"EmployeeName": "expected"}}',
                 ContentType="application/json",
             )
 
@@ -1282,3 +1296,101 @@ def test_the_memo_is_per_request_not_per_container(resolver):
     )
     with pytest.raises(PermissionError, match="^Unauthorized:"):
         index.handler(_event("getFilePresignedUrl", uri, email=SCOPED_EMAIL), None)
+
+
+# --------------------------------------------------------------------------- #
+# the Evaluation Baseline bucket is a document bucket
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field,locator",
+    [
+        ("getFileContents", lambda: f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"),
+        (
+            "getFilePresignedUrl",
+            lambda: f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}",
+        ),
+        (
+            "getFilePresignedUrls",
+            lambda: [f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"],
+        ),
+    ],
+)
+def test_a_scoped_caller_is_refused_another_documents_ground_truth(
+    resolver, field, locator
+):
+    """A baseline object is the ground truth for one document and lives under that
+    document's key, so the owning document's profile is checked as it is for an
+    Output-bucket object, on all three fields.
+
+    **Mutation that fails it:** drop ``baseline_bucket`` from
+    ``document_scope.is_document_bucket``, which makes every baseline key read as
+    belonging to no document and so skip the check.
+    """
+    index, *_ = resolver
+    with pytest.raises(PermissionError, match="^Unauthorized:"):
+        index.handler(_event(field, locator(), email=SCOPED_EMAIL), None)
+
+
+@pytest.mark.unit
+def test_a_scoped_caller_reads_their_own_documents_ground_truth(resolver):
+    index, *_ = resolver
+    result = index.handler(
+        _event(
+            "getFileContents",
+            f"s3://{BASELINE_BUCKET}/{_section_key(MINE)}",
+            email=SCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert "expected" in result["content"]
+
+
+@pytest.mark.unit
+def test_a_baseline_key_no_document_owns_is_refused_not_reported_missing(resolver):
+    """An absent baseline key and an out-of-scope one answer the same 403 to a
+    scoped caller, so the answer does not say which baseline objects exist."""
+    index, *_ = resolver
+    absent = f"s3://{BASELINE_BUCKET}/no-such-run/doc.pdf/sections/1/result.json"
+    out_of_scope = f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"
+    messages = []
+    for uri in (absent, out_of_scope):
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(_event("getFileContents", uri, email=SCOPED_EMAIL), None)
+        messages.append((type(excinfo.value).__name__, str(excinfo.value)))
+    assert messages[0] == messages[1]
+
+
+@pytest.mark.unit
+def test_an_unscoped_caller_reads_any_ground_truth_by_design(resolver):
+    """The same opt-in bound as every document read: a caller with no
+    ``allowedConfigVersions`` is unrestricted on this axis."""
+    index, *_ = resolver
+    result = index.handler(
+        _event(
+            "getFileContents",
+            f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}",
+            email=UNSCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert "expected" in result["content"]
+
+
+@pytest.mark.unit
+def test_baseline_keys_are_walked_like_output_keys():
+    import document_scope
+
+    assert document_scope.document_key_candidates(
+        "base",
+        "run-1/inbox/a.pdf/sections/1/result.json",
+        output_bucket="out",
+        baseline_bucket="base",
+    ) == [
+        "run-1/inbox/a.pdf/sections/1/result.json",
+        "run-1/inbox/a.pdf/sections/1",
+        "run-1/inbox/a.pdf/sections",
+        "run-1/inbox/a.pdf",
+        "run-1/inbox",
+        "run-1",
+    ]
