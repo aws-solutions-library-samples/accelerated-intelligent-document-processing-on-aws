@@ -641,10 +641,19 @@ STDERR:
                 return 1
         return 0
 
-    def setup_artifacts_bucket(self):
-        """Create bucket if necessary"""
+    def setup_artifacts_bucket(self, expected_owner=None):
+        """Create the artifacts bucket if necessary.
+
+        ``expected_owner`` is an account id. When given, an existing bucket of
+        that name counts only if that account owns it: S3 answers 403 for a
+        bucket owned by any other account, which ends the run below rather than
+        uploading into it.
+        """
+        head_args = {"Bucket": self.bucket}
+        if expected_owner:
+            head_args["ExpectedBucketOwner"] = expected_owner
         try:
-            self.s3_client.head_bucket(Bucket=self.bucket)
+            self.s3_client.head_bucket(**head_args)
             self.console.print(f"[green]Using existing bucket: {self.bucket}[/green]")
             # Additive hardening on a bucket we didn't create: ensure non-TLS
             # requests are denied. Never fatal — the operator may own the

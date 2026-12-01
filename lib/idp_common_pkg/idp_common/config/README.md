@@ -669,7 +669,46 @@ holds `config_library/` and `samples/` under the same rule, so sparing
 still expire.
 
 `restore_revision()` is forward-only: it saves the chosen revision as a *new*
-revision rather than rewinding the counter, so history is never rewritten.
+revision rather than rewinding the counter, so history is never rewritten. It
+returns the number of the revision it cut, or the published one when the restored
+configuration is what the profile already runs.
+
+`delete_revision()` refuses the published revision and any revision a
+configuration prefix mapping pins (`ValueError`, naming the prefixes), and reads
+the mapping list fail-closed: a mapping left pinning a deleted revision would fail
+every document arriving under its prefix.
+
+### Profile writes are conditional on what was read
+
+Every profile save is a read-modify-write of the whole head item, so every head
+write is conditional (`_head_put_condition`) on the attributes it copies from the
+head it replaces: `UpdatedAt`, `IsActive`, the revision counters and the BDA link.
+A put whose copy has gone stale fails and is retried with the newer values, so a
+concurrent revision cut's `LatestRevision` increment is never rolled back (which
+would hand the same revision number out twice), and an activation or a BDA link
+made meanwhile is kept.
+
+On top of that, `save_configuration(..., expected_head=token)` refuses the write
+with `ConfigurationConflictError` when the profile changed after the caller's
+`read_profile_token(profile)`. Read the token *before* the configuration the write
+is computed from. `handle_update_custom_configuration()` and `restore_revision()`
+do this themselves and, on a conflict, run again against the newer configuration,
+so the change is re-applied to it and the `write_guard` judges the configuration
+actually replaced; after a bounded number of attempts the error propagates. The
+discovery merges (`ClassesDiscovery._merge_and_save_class`,
+`RulesDiscovery._save_rules_to_config`) and the discovery Replace clear do the
+same, and because several discovery jobs routinely save into one profile at once,
+they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
+exponential backoff, capped per wait) and give up after `DISCOVERY_SAVE_ATTEMPTS`,
+failing the job with the conflict. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
+callers. A writer that passes no token keeps last-writer-wins on the body, though
+not on the copied attributes.
+
+`profile_write_refusal(profile)` answers why a caller who is not an Admin may not
+write a profile (`default`, a stack-managed profile, or one with no head, since
+writing it would create it), or `None`. The UI API resolvers call it on every route
+that writes a profile; the manager itself does not, because IAM callers (the CLI,
+the SDK, the stack's custom resource) are not role-checked.
 
 ### Whether a profile is stack-managed
 

@@ -1226,13 +1226,19 @@ _APIGW_OUTPUTS = {
     "ApplicationWebURL": "https://abc123.execute-api.us-east-1.amazonaws.com/api"
 }
 _GOOD_CSP = (
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; "
+    "script-src 'self' https://cdn.jsdelivr.net/npm/; "
     "object-src 'none'; frame-ancestors 'none';"
 )
 
 
-def _apigw_probe(cbd, monkeypatch, csp_header, http_code="200"):
-    """Run validate_apigw_global_hosting with a canned response-header block."""
+def _apigw_probe(
+    cbd, monkeypatch, csp_header, http_code="200", missing_asset=("Not Found", "404")
+):
+    """Run validate_apigw_global_hosting with a canned response-header block.
+
+    ``missing_asset`` is the (body, status) the missing-asset request answers
+    with, either a single pair for every Accept header or a dict keyed by it.
+    """
     _fake_boto3(
         cbd,
         monkeypatch,
@@ -1243,6 +1249,12 @@ def _apigw_probe(cbd, monkeypatch, csp_header, http_code="200"):
     )
 
     def fake_run_command(cmd, check=True, timeout=None):
+        if "idp-probe-missing-asset" in cmd:
+            answer = missing_asset
+            if isinstance(missing_asset, dict):
+                answer = next(v for k, v in missing_asset.items() if k in cmd)
+            body, code = answer
+            return _Completed(stdout=f"{body}\n{code}")
         # One request carries both the header dump and the status code, so the
         # probe cannot judge the headers of a response it never status-checked.
         assert "-D -" in cmd and "http_code" in cmd, cmd
@@ -1261,6 +1273,66 @@ def test_apigw_global_hosting_pass_includes_the_csp(cbd, monkeypatch):
     res = _apigw_probe(cbd, monkeypatch, _GOOD_CSP)
     assert res["success"] is True
     assert res["csp"] == _GOOD_CSP
+
+
+_S3_ERROR_DOCUMENT = (
+    '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code>'
+    "<Message>Access Denied</Message></Error>"
+)
+
+
+def test_apigw_global_hosting_fails_when_a_missing_asset_returns_the_s3_document(
+    cbd, monkeypatch
+):
+    res = _apigw_probe(
+        cbd, monkeypatch, _GOOD_CSP, missing_asset=(_S3_ERROR_DOCUMENT, "404")
+    )
+    assert res["success"] is False
+    assert "response template was not applied" in res["error"]
+    # The error reports the size, never the upstream body itself.
+    assert "AccessDenied" not in res["error"]
+
+
+def test_apigw_global_hosting_checks_each_accept_header(cbd, monkeypatch):
+    """Template selection can follow the Accept header, so one fetch is not enough."""
+    res = _apigw_probe(
+        cbd,
+        monkeypatch,
+        _GOOD_CSP,
+        missing_asset={
+            "Accept: */*'": ("Not Found", "404"),
+            "Accept: image/webp": (_S3_ERROR_DOCUMENT, "404"),
+        },
+    )
+    assert res["success"] is False
+    assert "image/webp" in res["error"]
+
+
+def test_apigw_global_hosting_fails_when_a_missing_asset_is_not_a_404(cbd, monkeypatch):
+    res = _apigw_probe(cbd, monkeypatch, _GOOD_CSP, missing_asset=("Not Found", "200"))
+    assert res["success"] is False
+    assert "returned HTTP '200'" in res["error"]
+
+
+def test_apigw_global_hosting_sends_every_accept_header(cbd, monkeypatch):
+    """Including one no template is keyed under, and none at all."""
+    accepts = cbd.WEB_UI_PROXY_PROBE_ACCEPTS
+    assert "" in accepts and "text/css" in accepts
+    sent: list[str] = []
+    # Install the canned fakes, then wrap the fake run_command to record each
+    # missing-asset request's Accept value.
+    _apigw_probe(cbd, monkeypatch, _GOOD_CSP)
+    canned = cbd.run_command
+
+    def recording(cmd, check=True, timeout=None):
+        if "idp-probe-missing-asset" in cmd:
+            sent.append(cmd.split("-H 'Accept: ", 1)[1].split("'", 1)[0])
+        return canned(cmd, check=check, timeout=timeout)
+
+    monkeypatch.setattr(cbd, "run_command", recording)
+    res = cbd.validate_apigw_global_hosting("idp-s")
+    assert res["success"] is True, res
+    assert sent == list(accepts)
 
 
 def test_apigw_global_hosting_fails_without_a_csp(cbd, monkeypatch):

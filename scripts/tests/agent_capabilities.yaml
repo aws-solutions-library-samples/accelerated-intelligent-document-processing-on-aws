@@ -248,22 +248,31 @@ roles:
       - {kind: write, bucket: ReportingBucket, key: /athena-results/*,
          uses: Athena writes query results with the caller's credentials}
       - {kind: read, bucket: OutputBucket, key: /*,
-         uses: "Chat with Document reads each page's text from its TextUri
-           (vendored/chat_with_document_processor.py, _get_full_text)"}
+         uses: "Chat with Document reads each page's text from its TextUri, or the
+           cached <document key>/summary/fulltext.txt
+           (vendored/chat_with_document_processor.py, _get_full_text and
+           _read_cached_full_text)"}
       - {kind: write, bucket: OutputBucket, key: /*/summary/fulltext.txt,
-         uses: Chat with Document caches the assembled text at
-           <document key>/summary/fulltext.txt}
+         uses: "Chat with Document caches the assembled text at
+           <document key>/summary/fulltext.txt (vendored/chat_with_document_processor.py,
+           _load_full_text and _store_full_text), only for a COMPLETED document whose
+           page text was all read, with a conditional put that creates the copy or
+           replaces only the one it read and found empty, from a previous run or
+           missing pages"}
   ChatWithDocumentProcessorFunction:
     template: template.yaml
     object_access:
       - {kind: read, bucket: OutputBucket, key: /*,
          uses: "reads each page's text from its TextUri, or the cached
            <document key>/summary/fulltext.txt (chat_with_document_processor/index.py,
-           _get_full_text and handler)"}
+           _get_full_text and _read_cached_full_text)"}
       - {kind: write, bucket: OutputBucket, key: /*,
          uses: "caches the assembled text at <document key>/summary/fulltext.txt
-           (chat_with_document_processor/index.py, handler); S3WritePolicy grants the
-           whole bucket and no other key is written"}
+           (chat_with_document_processor/index.py, _load_full_text and
+           _store_full_text), only for a COMPLETED document whose page text was all
+           read, with a conditional put that creates the copy or replaces only the
+           one it read and found empty, from a previous run or missing pages;
+           S3WritePolicy grants the whole bucket and no other key is written"}
   # Single-document class and rule discovery. The sampled document is read from the
   # discovery bucket; profile saves cut a revision.
   DiscoveryProcessorFunction:

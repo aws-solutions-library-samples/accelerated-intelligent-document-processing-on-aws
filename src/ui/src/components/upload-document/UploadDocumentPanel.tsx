@@ -19,6 +19,7 @@ import {
   SegmentedControl,
   Checkbox,
   Box,
+  Textarea,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import yaml from 'js-yaml';
@@ -37,6 +38,7 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
+import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
 
 const client = generateClient();
 
@@ -96,6 +98,9 @@ const messages = defineMessages<{
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
   resultsObjectKey: { readonly key: string };
+  attributesLabel: NoMessageValues;
+  attributesDescription: { readonly example: string };
+  attributesInvalid: { readonly example: string };
 }>({
   title: {
     id: 'documents.upload.title',
@@ -311,6 +316,25 @@ const messages = defineMessages<{
     defaultMessage: 'Object Key: {key}',
     description: 'Line under a successful upload result. {key} is the S3 object key the file was stored under.',
   },
+  attributesLabel: {
+    id: 'documents.upload.attributes.label',
+    defaultMessage: 'Document attributes (optional)',
+    description:
+      'Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file.',
+  },
+  attributesDescription: {
+    id: 'documents.upload.attributes.description',
+    defaultMessage:
+      'A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.',
+    description:
+      'Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is.',
+  },
+  attributesInvalid: {
+    id: 'documents.upload.attributes.invalid',
+    defaultMessage: 'Document attributes must be a JSON object, such as {example}.',
+    description:
+      'Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is.',
+  },
 });
 
 /** The submit button's two labels, by source mode; exported for the locale test of the upload plural. */
@@ -341,6 +365,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [uploadStatus, setUploadStatus] = useState<UploadStatusItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [prefix, setPrefix] = useState('');
+  const [attributesText, setAttributesText] = useState('');
   const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
   // null = the profile's current configuration.
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
@@ -540,6 +565,11 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       setError(intl.formatMessage(messages.errorNoFiles));
       return;
     }
+    const attributes = attributesArgument(attributesText);
+    if (attributes === null) {
+      setError(intl.formatMessage(messages.attributesInvalid, { example: ATTRIBUTES_EXAMPLE }));
+      return;
+    }
 
     setIsUploading(true);
     setUploadStatus([]);
@@ -566,6 +596,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               bucket: (settings as Record<string, unknown>).InputBucket as string, // Explicitly pass the input bucket
               version: selectedVersion?.value, // Pass selected version (optional)
               revision: selectedRevision ?? undefined, // Pin a revision (optional)
+              attributes, // Document attributes as JSON text (optional)
             },
           });
 
@@ -829,6 +860,22 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               showFileSize
               showFileLastModified
               {...({ showFileThumbnail: true, tokenLimit: 10, disabled: isUploading } as Record<string, unknown>)}
+            />
+          </FormField>
+        )}
+
+        {!isSampleMode && (
+          <FormField
+            label={intl.formatMessage(messages.attributesLabel)}
+            description={intl.formatMessage(messages.attributesDescription, { example: ATTRIBUTES_EXAMPLE })}
+          >
+            <Textarea
+              value={attributesText}
+              onChange={({ detail }) => setAttributesText(detail.value)}
+              placeholder={ATTRIBUTES_EXAMPLE}
+              disabled={isUploading}
+              rows={3}
+              ariaLabel={intl.formatMessage(messages.attributesLabel)}
             />
           </FormField>
         )}

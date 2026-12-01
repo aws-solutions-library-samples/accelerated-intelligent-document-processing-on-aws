@@ -7,7 +7,11 @@ import os
 from datetime import datetime, timezone
 
 import boto3
-from idp_common.api_adapter import ResourceAccessDenied, ResourceNotFound
+from idp_common.api_adapter import (
+    ResourceAccessDenied,
+    ResourceNotFound,
+    caller_error_text,
+)
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
 
@@ -1478,9 +1482,10 @@ def handler(event, context):
         # a scope lookup that cannot be answered is turned into a refusal before it
         # reaches here (`_assert_caller_may_process`), and this arm must not read as
         # a success-shaped answer either way.
+        error_text = caller_error_text(e, operation="processChanges")
         return {
             "success": False,
-            "message": f"Error processing changes: {str(e)}",
+            "message": f"Error processing changes: {error_text}",
             "processingJobId": None,
         }
 

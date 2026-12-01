@@ -61,8 +61,9 @@ for one is ignored. If the same key appears both inline and in the sidecar, the
 inline value is kept. If two inline names map to the same key (`idp-attr-case-ref`
 and `idp-attr-case_ref`), both inline values are dropped with a warning.
 
-Deleting a document does not delete its sidecar. The values in it stay in the
-input bucket until the sidecar itself is deleted.
+Deleting a document deletes its sidecar too, every version of it: the sidecar
+at the document's own key plus `.idp-attributes.json`, and no other object, even
+one the document's `idp-attributes-uri` metadata names.
 
 ### SDK
 
@@ -104,7 +105,46 @@ document_path,attributes
 /data/statement-2.pdf,"{""account_id"": ""ACME-0043"", ""priority"": true}"
 ```
 
-The upload API (web UI) and the MCP `process` tool do not accept attributes yet.
+### Web UI and upload API
+
+On the **Upload Documents** page, when uploading local files, the optional
+**Document attributes** field takes a JSON object, which is attached to every file
+in that upload:
+
+```json
+{"account_id": "ACME-0042", "priority": 2}
+```
+
+The page refuses text that is not a JSON object before sending anything. The rest
+of the rules are applied by the upload API.
+
+The API operation behind the page, `uploadDocument`, takes the same object as its
+optional `attributes` argument (`AWSJSON`: a JSON-encoded string or an object). It
+is accepted only for an upload to the input bucket. The API refuses an invalid set
+with an error naming each key and the rule it broke, and puts a valid set into the
+presigned POST's signed fields and policy conditions, so the browser cannot change
+or add an attribute after signing. It chooses the transport the way the SDK does:
+inline metadata when the set fits, counting the configuration keys in S3's 2 KB
+limit, otherwise a sidecar, which the API writes beside the document's key before
+returning the POST and names in the signed `idp-attributes-uri` field. If a POST
+is never used, a sidecar the API wrote stays in the input bucket until something
+deletes it.
+
+### MCP `process` tool
+
+The [MCP server](./mcp-server.md#process)'s `process` tool takes an optional
+`attributes` object, attached to every document the call queues:
+
+```json
+{
+  "content": "JVBERi0xLjQK...",
+  "name": "statement.pdf",
+  "attributes": {"account_id": "ACME-0042"}
+}
+```
+
+An invalid set is refused with the `invalid_attributes` error before anything is
+uploaded. The tool passes the set to the SDK, which chooses the transport.
 
 ## Rules
 
@@ -119,7 +159,7 @@ The upload API (web UI) and the MCP `process` tool do not accept attributes yet.
 | Count | At most 100 attributes per document |
 | Total | At most 32 KB for the whole set as compact JSON, which is also the largest sidecar intake reads |
 
-The SDK and CLI **refuse** an invalid set with a message naming every attribute
+The SDK, CLI, upload API and MCP `process` tool **refuse** an invalid set with a message naming every attribute
 that broke a rule. At S3 intake there is no caller to answer, so an invalid
 attribute is **dropped**: the document still processes with the valid ones, and a
 warning (`ingest_attributes_dropped`) is recorded on the document, naming each
@@ -141,7 +181,9 @@ so `2.0` is returned as `2` (and `-0.0` as `0`).
   otherwise.
 - **The document status lookup** returns `attributes` for a document that has any.
 - **The tracking table** stores them as `DocumentAttributes` on the document's
-  item, written only when the document has any.
+  item, written only when the document has any. The UI API schema declares it on
+  the `Document` type as `DocumentAttributes: AWSJSON`, so typed clients can read
+  it.
 - **The document object** carried between workflow steps has an `attributes` key,
   again only when the document has any, so post-processing hooks receive them.
 
@@ -167,12 +209,13 @@ sources it does not control, the values are still treated as untrusted:
 - they are not included in any prompt and build no storage path;
 - their values are never written to logs, since an account or claim number can be
   personal data. The intake log line lists attribute names with the values
-  replaced by `<redacted>`.
+  replaced by `<redacted>`, and the upload API and the MCP server log the
+  `attributes` argument as redacted.
 
 ## Developer reference
 
 The rules and the S3 intake route are implemented once, in
-`idp_common.document_attributes`; the SDK and the queue sender both use that
-module. See the
+`idp_common.document_attributes`; the SDK, the queue sender, the upload API and
+the MCP `process` tool all use that module. See the
 [`idp_common` README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/README.md#document-attributes)
 for the library-level description.

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.config_scope import (
     ScopeLookupError,
     caller_email_from_claims,
@@ -73,6 +74,14 @@ def _state_machine_name_from_arn(arn: str) -> str:
     return parts[6].split("/")[0]
 
 
+def _arn_owner(arn: str) -> tuple:
+    """``(partition, service, region, account)`` of an ARN, or ``()`` if unparseable."""
+    parts = arn.split(":") if isinstance(arn, str) else []
+    if len(parts) < 7 or parts[0] != "arn":
+        return ()
+    return tuple(parts[1:5])
+
+
 def _require_execution_in_this_stack(execution_arn: str) -> None:
     """Reject an executionArn that is not one of this stack's executions.
 
@@ -93,11 +102,18 @@ def _require_execution_in_this_stack(execution_arn: str) -> None:
 
     expected = _state_machine_name_from_arn(_STATE_MACHINE_ARN)
     requested = _state_machine_name_from_arn(execution_arn)
-    if not requested or requested != expected:
+    # The name alone is not enough: an ARN naming the same state machine in another
+    # account, Region or partition passed it and reached Step Functions, whose
+    # refusal then named this function's role. Partition, service, Region and
+    # account must all be this state machine's too.
+    same_owner = _arn_owner(execution_arn) == _arn_owner(_STATE_MACHINE_ARN)
+    if not requested or requested != expected or not same_owner:
         logger.warning(
-            "Rejected executionArn for state machine %r (this stack runs %r)",
+            "Rejected executionArn for state machine %r (this stack runs %r; "
+            "same partition, Region and account: %s)",
             requested,
             expected,
+            same_owner,
         )
         raise _unauthorized("Execution does not belong to this deployment")
 
@@ -407,9 +423,12 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         raise
 
     except Exception as e:
-        logger.error(f"Error getting Step Functions execution: {str(e)}")
-        logger.error(f"Traceback: {traceback.format_exc()}")
-        # Return error in a format that can be displayed in the UI
+        # Reported in the result so the flow viewer can render it, but as a generic
+        # message and request id: the exception is usually a Step Functions error,
+        # whose text names this function's role. The detail is logged.
+        message = caller_safe_error_message(
+            e, operation="getStepFunctionExecution", context=context, event=event
+        )
         execution_arn = "Unknown"
         if isinstance(event, dict):
             if "arguments" in event:
@@ -420,7 +439,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         return {
             "executionArn": execution_arn,
             "status": "ERROR",
-            "error": f"Failed to retrieve execution details: {str(e)}",
+            "error": f"Failed to retrieve execution details. {message}",
             "steps": [],
         }
 

@@ -79,10 +79,14 @@ export interface AnnotationEditFlags {
   /** Save through `completeSectionReview` (true) or the editor's direct write (false). */
   saveViaReview: boolean;
   /**
-   * Wider than `!isReadOnly` on purpose. A class correction persists via
-   * `reextractTestSetDocument` (Admin, Author, Annotator), which stamps the baseline
-   * server-side and needs no review record — so every role that may work this queue may
-   * also correct a class, even on a document whose FIELD edits they could not save.
+   * The class and page grouping controls. A class correction persists via
+   * `reextractTestSetDocument` and a regroup via `updateTestSetDocumentSections`, not
+   * through the field-save path, so this is decided separately from `isReadOnly`. It
+   * currently comes out the same: both are open to Admin, Author and Annotator on
+   * authored ground truth, and to Admin and Annotator on a document with a review copy,
+   * where the server refuses an Author every write to the labels because completion is
+   * an Admin's or an Annotator's. Kept as its own flag because the two server rules are
+   * separate and could diverge.
    */
   canChangeClass: boolean;
   canSaveViaReview: boolean;
@@ -120,7 +124,7 @@ export const annotationEditFlags = (
   return {
     isReadOnly: saveViaReview ? !mayEditReviewCopy : !canSaveDirectToBaseline,
     saveViaReview,
-    canChangeClass: roles.canAnnotate,
+    canChangeClass: roles.canAnnotate && (!saveViaReview || mayEditReviewCopy),
     canSaveViaReview,
     canSaveDirectToBaseline,
   };

@@ -146,6 +146,10 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # as a counter on the doc item; intentionally NOT part of the TypeDateIndex
   # GSI projection so document versioning required no GSI schema change.
   VersionCount: Int
+  # Caller-supplied document attributes, a JSON object of key to value, as
+  # accepted at intake (see docs/document-attributes.md). Written when the
+  # document is created and absent when none were supplied. Render as text.
+  DocumentAttributes: AWSJSON
 }
 
 # An immutable record of one successful processing run of a document. Output
@@ -2550,6 +2554,8 @@ type Mutation {
     # Optional revision of `version` to pin the upload to. Omit for the profile's
     # current configuration.
     revision: Int
+    # Optional document attributes, a JSON object (docs/document-attributes.md).
+    attributes: AWSJSON
   ): PresignedUrlResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   # Server-side copy of a bundled sample document (by id, from the
