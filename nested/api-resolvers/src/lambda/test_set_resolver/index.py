@@ -11,10 +11,17 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from idp_common import s3_targets  # type: ignore
 from idp_common.api_adapter import (  # type: ignore
     ReportedServerError,
     ResourceAccessDenied,
     ResourceNotFound,
+    caller_safe_error_summary,
+)
+from idp_common.api_arguments import (  # type: ignore
+    decode_opaque_token,
+    encode_opaque_token,
+    require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
     ScopeLookupError,
@@ -599,6 +606,11 @@ def add_test_set_from_upload(args):
     document_class_type = input_data.get("documentClassType")  # Optional field
     requested_name = (input_data.get("name") or "").strip()
 
+    # One key segment: the archive lands at `<test_set_id>/<fileName>`, the one
+    # depth the zip extractor acts on, and a path here would choose a different key
+    # inside the set (its baseline, or a published version's snapshot).
+    s3_targets.assert_object_name(zip_filename)
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -634,6 +646,9 @@ def add_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -689,8 +704,15 @@ def add_test_set_from_upload(args):
     }
 
 
+#: The buckets a test set's files are copied from; the copier reads the same two.
+TEST_SET_SOURCE_BUCKET_TYPES = ("input", "testset")
+
+
 def add_test_set(args):
     logger.info(f"Adding test set: {args}")
+    # Before anything is written: the copier refuses any other value, which would
+    # otherwise leave a queued set that fails with no files.
+    require_choice("bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES)
 
     test_set_name = args["name"]
     description = args.get("description", "")  # Optional field
@@ -977,7 +999,9 @@ def add_documents_to_test_set(args):
 
     test_set_id = args["testSetId"]
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
 
     # Before the set is claimed for the append, so a cutoff the copier cannot
     # read is a 400 here rather than a set marked UPDATING and then failed.
@@ -1175,6 +1199,10 @@ def add_documents_to_test_set_from_upload(args):
     test_set_id = input_data["testSetId"]
     zip_filename = input_data["fileName"]
 
+    # Same rule as add_test_set_from_upload: the archive is named, not placed.
+    s3_targets.assert_object_name(zip_filename)
+    s3_targets.assert_object_name(test_set_id, what="testSetId")
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -1201,6 +1229,9 @@ def add_documents_to_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -6680,14 +6711,20 @@ def get_test_set_documents(args, deadline=None):
         # "Failed to load test set documents" with no indication of why.
         if next_token and next_token.startswith(_SEARCH_OFFSET_PREFIX):
             raise ValueError("Invalid pagination token without a search")
+        list_prefix = f"{input_prefix}{object_key}" if object_key else input_prefix
         list_kwargs = {
             "Bucket": test_set_bucket,
             # The objectKey equality check below drops same-prefix siblings.
-            "Prefix": f"{input_prefix}{object_key}" if object_key else input_prefix,
+            "Prefix": list_prefix,
             "MaxKeys": limit,
         }
         if next_token:
-            list_kwargs["ContinuationToken"] = next_token
+            # S3's continuation token, as this listing issued it: wrapped with the
+            # prefix it pages through, so a token made up or issued for another
+            # listing is a 400 here instead of an InvalidArgument (500) from S3.
+            list_kwargs["ContinuationToken"] = decode_opaque_token(
+                next_token, listing=list_prefix
+            )
         response = s3_client.list_objects_v2(**list_kwargs)
 
         documents = []
@@ -6699,7 +6736,9 @@ def get_test_set_documents(args, deadline=None):
             if object_key and relative_name != object_key:
                 continue
             documents.append(_document_row(obj, relative_name))
-        response_next_token = response.get("NextContinuationToken")
+        response_next_token = encode_opaque_token(
+            response.get("NextContinuationToken"), listing=list_prefix
+        )
 
     if documents:
         # Baseline layout: <id>/baseline/<relative_name>/sections/<n>/result.json,
@@ -7327,10 +7366,11 @@ def _validate_test_set_files(s3_client, bucket, prefix, allow_unlabeled=False):
         # ``valid=False`` and no ``labeled`` key, and reconcile would happily
         # write that over a valid COMPLETED/labeled/N-file row, destroying its
         # state until the next successful call.
+        error_text = caller_safe_error_summary(e)
         return {
             "valid": False,
             "validation_failed": True,
-            "error": f"Validation error: {str(e)}",
+            "error": f"Validation error: {error_text}",
             "input_count": 0,
             "labeled": False,
             "signature": "",
@@ -7920,16 +7960,18 @@ def list_bucket_files(args):
     )
 
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    # A 400 for a value the operation does not know, not the 500 a bare Exception
+    # was answered with.
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
     modified_after = args.get("modifiedAfter")
 
     # Determine which bucket to use based on bucket type
     if bucket_type == "input":
         bucket = os.environ["INPUT_BUCKET"]
-    elif bucket_type == "testset":
-        bucket = os.environ["TEST_SET_BUCKET"]
     else:
-        raise Exception(f"Invalid bucket type: {bucket_type}")
+        bucket = os.environ["TEST_SET_BUCKET"]
 
     files = find_matching_files(bucket, file_pattern, modified_after=modified_after)
     logger.info(f"Found {len(files)} matching files in {bucket_type} bucket")

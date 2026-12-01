@@ -486,12 +486,14 @@ def handler(event, context):
         return response
 
     except ClientError as e:
-        error_msg = f"DynamoDB error: {str(e)}"
-        logger.error(error_msg)
-        # Return error as assistant message
+        logger.error(f"DynamoDB error: {e}", exc_info=True)
+        # Return error as assistant message. The code only: the message of an AWS
+        # error names this function's role and the table, and this is shown to the
+        # user in the chat.
+        code = e.response.get("Error", {}).get("Code") or "ClientError"
         return {
             "role": "assistant",
-            "content": f"Error: {error_msg}",
+            "content": f"Error: the chat history could not be saved ({code})",
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "isProcessing": False,
             "sessionId": str(session_id) if session_id else "",

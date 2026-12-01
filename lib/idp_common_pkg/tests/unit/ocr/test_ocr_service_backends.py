@@ -5,7 +5,8 @@
 Unit tests for the per-page and per-file processing paths of `OcrService` — the
 methods that turn one page into the five S3 artifacts (`image.*`, `rawText.json`,
 `textConfidence.json`, `result.json`, `pageData.json`) that every later stage of
-the pipeline reads, and the file-type and document-level plumbing that decides
+the pipeline reads, plus the `metering.json` usage record a PDF page also gets for
+a retry to read back, and the file-type and document-level plumbing that decides
 which of those paths runs.
 
 `idp_common/ocr/service.py` is the widest single place in this library where a
@@ -1406,7 +1407,9 @@ class TestRunBdaOcr:
         assert raw_key == "doc/pages/4/rawText.json"
         assert confidence_key == "doc/pages/4/textConfidence.json"
         assert parsed_key == "doc/pages/4/result.json"
-        assert set(s3_writes.keys) == {raw_key, confidence_key, parsed_key}
+        usage_key = "doc/pages/4/metering.json"
+        assert set(s3_writes.keys) == {raw_key, confidence_key, parsed_key, usage_key}
+        assert s3_writes.content_for(usage_key) == metering
         assert s3_writes.content_for(parsed_key) == {"text": "x"}
         assert s3_writes.content_for(raw_key) == blocks
         assert text == "x"
