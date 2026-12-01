@@ -944,6 +944,9 @@ class TestCustomPromptLambdaOnShardedSections:
         assert "section 7 (pages 1-6)" in warnings[0]
         assert "class 'statement'" in warnings[0]
         assert f"in {plan['num_shards']} shards" in warnings[0]
+        # The plan step still invokes the Lambda once, while preparing the
+        # section, and discards the result; the documentation says so.
+        assert svc.lambda_calls == [LAMBDA_ARN]  # type: ignore[attr-defined]
 
     def test_step_functions_plan_is_silent_without_a_lambda(self, monkeypatch, caplog):
         svc = self._sfn_service(monkeypatch, None)

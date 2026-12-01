@@ -1020,6 +1020,7 @@ def validate_config(
     # only inside a comment must not count. The stored text is not changed.
     sent_prompts = strip_prompt_comments_in_config(merged)
     _validate_task_prompt_placeholders(sent_prompts, result)
+    _validate_class_extraction_prompt_placeholders(sent_prompts, result)
     _validate_confidence_prompt_as_sent(validated, merged, result)
     _validate_document_image_placeholders(validated, sent_prompts, result)
     _validate_schema_fields(config.get("classes", []), result)
@@ -2067,8 +2068,6 @@ def _validate_task_prompt_placeholders(
                 result["valid"] = False
                 # `replace`, not `format`: the messages hold literal braces.
                 result["errors"].append(error_message.replace("{path}", path))
-
-    _validate_class_extraction_prompt_placeholders(merged_config, result)
 
 
 def _validate_class_extraction_prompt_placeholders(

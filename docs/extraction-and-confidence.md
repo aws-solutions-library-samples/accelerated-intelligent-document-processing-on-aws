@@ -2557,9 +2557,12 @@ extraction:
   (`extraction.agentic.max_concurrent_batches` above 1 and a section large enough to
   shard), each shard is built from the class's `x-aws-idp-extraction-task-prompt` or
   the configured extraction prompt instead, and neither the content nor the system
-  prompt the Lambda returns is used. The Lambda can still be invoked for such a
-  section; what it returns is discarded. Each such section logs one warning naming it
-  and its class. To apply the Lambda to every section, run Advanced sections
+  prompt the Lambda returns is used. The Lambda is still invoked for such a section,
+  once in each step that prepares it (the Step Functions route's plan step, each
+  shard and the merge step; the in-process route once), and what it returns is
+  discarded. Its fail-fast rules still apply there, so a Lambda that fails or returns
+  an invalid response still fails the section. Each such section logs one warning
+  naming it and its class. To apply the Lambda to every section, run Advanced sections
   single-pass (`extraction.agentic.max_concurrent_batches: 1`) or use Simple
   extraction.
 
