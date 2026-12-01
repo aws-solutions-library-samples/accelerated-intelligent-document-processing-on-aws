@@ -16,7 +16,7 @@ The GenAIIDP solution includes a built-in evaluation framework to assess the acc
 ## Enhanced Reporting
 
 The evaluation framework runs on the pinned `stickler-eval` release
-(currently 1.0.0 — see `stickler_version.STICKLER_VERSION` for the resolved
+(the version pinned in `lib/idp_common_pkg/pyproject.toml` — see `stickler_version.STICKLER_VERSION` for the resolved
 version). Reports include confidence calibration metrics:
 
 - **📊 Confidence Calibration Metrics** - ECE (Expected Calibration Error), Brier score, and AUROC analyze how well-calibrated confidence predictions are
@@ -131,7 +131,7 @@ The evaluation framework is powered by [Stickler](https://github.com/awslabs/sti
 - **Extensible Comparators**: Support for exact, fuzzy, numeric, semantic, and LLM-based comparison
 - **Native JSON Schema Support**: Direct use of JSON Schema with custom extensions
 
-The IDP solution installs Stickler from PyPI (`stickler-eval==1.0.0`, verified at import via `idp_common.evaluation.stickler_version`).
+The IDP solution installs Stickler from PyPI (`stickler-eval==1.0.2`, verified at import via `idp_common.evaluation.stickler_version`).
 
 ### Architecture
 
@@ -282,7 +282,7 @@ Name-token overrides (fire on top of the type rule, using the field name):
 | `*_date`, `*_time`, `date`, `dob` | DateComparator | 0.95 |
 
 For the authoritative and current list see Stickler's release notes
-([v1.0.0](https://github.com/awslabs/stickler/releases/tag/v1.0.0)) — this
+([releases](https://github.com/awslabs/stickler/releases)) — this
 table is a summary; upstream is the source of truth. The applied comparator
 and its provenance (`configured` vs `auto-inferred`) are recorded per
 attribute in every `results.json` (`inference_source` + `inference_why`),
@@ -402,6 +402,8 @@ The dynamic schema generation uses:
 ## Evaluation Methods
 
 The framework supports multiple comparison methods. All method names in evaluation reports use **PascalCase** formatting (e.g., `Fuzzy`, `NumericExact`) to match the UI configuration interface.
+
+A score that floating-point rounding leaves within 1e-10 below its threshold counts as a match, the same tolerance Stickler applies, so a value that scores, say, 0.7999999999 against a 0.8 threshold is a match.
 
 ### Supported Methods and Their Characteristics
 
@@ -595,6 +597,8 @@ The evaluation framework automatically integrates with the assessment feature to
 The evaluation framework automatically extracts confidence scores from the `explainability_info` section of assessment results and displays them in both JSON and Markdown evaluation reports:
 
 - **Confidence**: Confidence score for extraction results being evaluated
+
+A confidence that is not a number between 0 and 1 (for example `2.0`, `100` or `NaN`) is left out of the confidence calibration metrics, and the field is still evaluated normally. The assessment step reports a numeric value outside that range as an `assessment_confidence_out_of_range` processing issue; a value that is not a number at all is visible only in the evaluation log. See the [evaluation module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/evaluation/README.md#confidence-calibration-metrics) for details.
 
 ### Enhanced Evaluation Reports
 
@@ -942,6 +946,13 @@ Different evaluation methods work with different field types:
 
 Every threshold above is optional. Omitting one is accepted and the comparator
 falls back to its own default — it is not reported as a missing required value.
+
+**Amounts in non-ASCII digits.** `NUMERIC_EXACT` reads amounts written in Arabic-Indic,
+Persian, Devanagari and full-width digits, in their usual formats, when the field is
+declared `"type": "string"`: `"١٬٢٥٠٫٠٠"` matches `"1,250.00"`. A field declared
+`"type": "number"` is converted with `float()` first, which reads bare digits such as
+`"١٢٥٠"` but not their separators, so `"١٬٢٥٠٫٠٠"` scores `0.0` there. Declare amount
+fields `"type": "string"` for documents that write them in other scripts.
 
 **How a mismatch is handled**:
 
@@ -1663,7 +1674,7 @@ All existing configurations are compatible through the `SticklerConfigMapper`, w
 
 ### Stickler Version Information
 
-The solution installs Stickler from PyPI (`stickler-eval==1.0.0`, pinned in
+The solution installs Stickler from PyPI (`stickler-eval==1.0.2`, pinned in
 `lib/idp_common_pkg/pyproject.toml`). The resolved version is
 exposed at runtime via
 `idp_common.evaluation.stickler_version.STICKLER_VERSION` — derived from
@@ -1796,6 +1807,19 @@ Three things make that true:
   `$.document` could not resolve and raised `States.Runtime` — which no `Catch`
   intercepts, failing the execution and throwing away the fully processed
   document at the very last step.
+
+A transient failure inside evaluation is retried rather than scored. When reading a
+section's extraction result, the document, or the baseline from S3 is throttled,
+answered with a 5xx or times out, and when an `LLM`-method judge call fails with a
+throttle that outlasted the Bedrock client's retries, a bare HTTP 5xx or a read
+timeout, the evaluation step fails with `TransientError` without recording a failed
+evaluation, and the state machine retries it with its usual backoff
+([Step Functions Retry Configuration](./configuration.md#step-functions-retry-configuration)).
+So such a failure no longer appears as fields scored as misses or a judge score of
+0.0. If the retries run out, the evaluation is recorded as `FAILED` and the document
+keeps its results. A missing object or an unreadable file keeps its existing outcome,
+and a judge error a retry cannot fix (a request Bedrock rejects, a reply that is not
+JSON) still scores the field 0.0.
 
 If you see `TIMED_OUT`, the document's extraction results are intact — only its
 score is missing. Re-run evaluation for that document after reducing the

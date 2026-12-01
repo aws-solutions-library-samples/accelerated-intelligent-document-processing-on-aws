@@ -210,6 +210,39 @@ def _stored_version(raw: Any, queue_id: Any) -> int:
     return 0
 
 
+def production_queue_lookup(definitions: "QueueDefStore") -> Callable[[str], Any]:
+    """A lookup of production review queues by id, for routing validation.
+
+    The answer is a ``routing_validation.QueueInfo``, or ``None`` when no
+    production queue has that id. Each read is strongly consistent and goes past
+    the queue cache, so a queue an Admin created a moment ago is found, and each
+    id is read once per lookup. The Default queue always exists: it is seeded on
+    first use, so before that it is answered from its seed. A Test Studio queue
+    is not a queue definition, so it is not found.
+    """
+    from idp_common.config.routing_validation import QueueInfo
+
+    found: dict[str, Any] = {}
+
+    def lookup(queue_id: str) -> Any:
+        if queue_id not in found:
+            definition = definitions.read_current(queue_id)
+            if definition is None and queue_id == DEFAULT_QUEUE_ID:
+                definition = default_definitions()[0]
+            found[queue_id] = (
+                QueueInfo(
+                    definition.id,
+                    definition.name or display_name(definition.id),
+                    definition.enabled,
+                )
+                if definition is not None
+                else None
+            )
+        return found[queue_id]
+
+    return lookup
+
+
 def default_definitions() -> list[QueueDefinition]:
     """The queues a stack always has: only Default, seeded enabled."""
     return [
@@ -386,6 +419,23 @@ class QueueDefStore:
 
     def get(self, queue_id: str) -> Optional[QueueDefinition]:
         return QueuesView(self.list()).queue(queue_id)
+
+    def list_page(
+        self, limit: int, after: Optional[str], *, fresh: bool = False
+    ) -> tuple[list[QueueDefinition], Optional[str]]:
+        """One page of the definitions, ordered by id, and the last id when more follow.
+
+        Pages are cut from the full list (``list``), which is small and cached;
+        ``fresh`` reads past the cache, as ``list`` does. ``after`` is the last id
+        of the page before (the service seals it into the caller's token), so a
+        queue created or deleted between two pages moves nothing that was already
+        returned.
+        """
+        ordered = sorted(self.list(fresh=fresh), key=lambda d: d.id)
+        remaining = [d for d in ordered if d.id > (after or "")]
+        page = remaining[: max(1, limit)]
+        more = len(remaining) > len(page)
+        return page, (page[-1].id if more else None)
 
     def seed_defaults(self) -> list[QueueDefinition]:
         """Write the Default queue if absent; return the definitions as stored.

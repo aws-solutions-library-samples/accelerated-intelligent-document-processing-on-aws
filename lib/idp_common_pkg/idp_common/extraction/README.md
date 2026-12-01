@@ -248,6 +248,40 @@ rule in `idp_common/document_image_placeholder.py`) for the whole template, befo
 the few-shot split, and `_build_extraction_content` lets it out instead of falling
 back to the default prompt as it does for other formatting errors.
 
+Which prompt is "the task prompt" is decided per class: a class's
+`x-aws-idp-extraction-task-prompt` replaces the configured one. Three places
+resolve it: `_build_extraction_content` (Simple and single-agent request content),
+`_prompt_overhead_tokens` (the shard token budget), and
+`ExtractionService._agentic_task_prompt`, which both sharded plans (in-process and
+Step Functions) build each shard's content from and which the single-agent branch
+reads to decide whether `view_image` gets a page pool. A class prompt without
+`{DOCUMENT_IMAGE}` therefore extracts that class from text only on every path (#2301).
+Under `confidence.mode: integrated` a class prompt replaces the confidence-bearing
+prompt too, so `_agentic_task_prompt` warns when the class prompt carries no
+confidence-reporting instruction.
+
+Because a class prompt replaces the configured one on every path, `validate_config`
+holds it to the same rule as `extraction.task_prompt`: it must contain
+`{DOCUMENT_TEXT}` or `{DOCUMENT_IMAGE}` once its `{# ... #}` comments are removed, or
+validation fails with an error naming the class
+(`config/merge_utils.py::_validate_class_extraction_prompt_placeholders`). An empty
+class prompt is not judged, because the configured prompt is then used instead.
+
+`extraction.custom_prompt_lambda_arn` is applied only in `_build_extraction_content`,
+so it shapes Simple and single-agent Advanced requests and **not** a sharded Advanced
+section. The Lambda's contract returns content for the whole section, and each shard
+is built from `_agentic_task_prompt` and its own pages, so neither the content nor the
+system prompt the Lambda returns reaches a shard; there is no per-shard Lambda contract.
+`_prepare_section_context` still calls it for such a section (the Step Functions plan
+step, each shard Lambda and the merge step each prepare the section; the in-process
+route prepares it once), and its result is discarded. `_invoke_custom_prompt_lambda`
+stays fail-fast on that path, so a Lambda error or an invalid response still fails the
+section, on the Step Functions route before the plan step reaches the warning.
+`_warn_custom_prompt_lambda_not_applied_to_shards` logs one warning per
+sharded section naming it: from the in-process sharded branch, and from
+`plan_section_shards` on the Step Functions route rather than from
+`_build_agentic_shard_plan`, which every shard rebuilds.
+
 Example fields are read under either the `x-aws-idp-*` names or the legacy
 camelCase names (`x-aws-idp-class-prompt` / `x-aws-idp-attributes-prompt` / `x-aws-idp-image-path`). Unreadable
 example images log a warning and the example is sent as text-only rather than
@@ -1184,9 +1218,12 @@ reason. The same handling applies to a reply withheld by stop reason
 (`bedrock_utils.ModelOutputWithheld`, raised after the Simple-mode model call and
 by agentic extraction when its last regeneration round is withheld). With
 `hitl.enabled`, the issue is a human-review reason
-(`review_queues.reasons.failed_extraction_issue`): an `extraction_failed` reason in
-queue mode and a pending section in legacy HITL, so the document is held for review
-rather than completing with the section empty. Not covered: `run_one_section_shard`
+(`review_queues.reasons.failed_extraction_issue`): in queue mode an
+`extraction_failed` reason, counted by the routing input `extraction_failed_count`
+that the built-in routing rule `builtin-extraction-failed` tests, and a pending
+section in legacy HITL, so the document is held for review rather than completing
+with the section empty. A profile whose routing table has no such routing rule holds
+the document only when another of its routing rules matches. Not covered: `run_one_section_shard`
 on the Distributed Map path, where a blocked or withheld shard still fails
 `ExtractionShardMap`.
 
@@ -1375,7 +1412,7 @@ The extraction service is designed to be thread-safe, supporting concurrent proc
 > counts), `ExtractionService._simple_integrated_list_downgrade` switches the section
 > to the plain extraction prompt and emits no inline confidence, so the standalone
 > Assessment step (which skips only when `explainability_info` is already present)
-> scores it separately. Benchmarked reason: Simple + integrated returned 1–10 of 100
+> scores it separately. Benchmarked reason: at v0.6.5 Simple + integrated returned 1–10 of 100
 > rows on 4/4 repeats and an 800-row list came back absent, all reporting COMPLETED
 > (config-guidance §2.1). The cost delta is model-dependent: ~2.5× per 100-row document
 > at Sonnet 5, cheaper than the integrated call at Sonnet 4.6 (live pass 2026-09-09). Recorded

@@ -84,12 +84,13 @@ Both options open the same `~/.cline/data/settings/cline_mcp_settings.json` file
 - Click the **MCP Servers icon** in the Cline panel (top right)
 - Select the **"Installed"** tab (or **"Configure"** tab)
 - Look for **`idp-accelerator`** with a **🟢 green dot** — this means the connector is running and authenticated
-- Click on **`idp-accelerator`** to expand it — you should see all 5 tools listed:
+- Click on **`idp-accelerator`** to expand it — you should see all 6 tools listed:
   - `search`
   - `process`
   - `reprocess`
   - `status`
   - `get_results`
+  - `lookup_documents`
 - A **🔴 red dot** means the connector failed to start — check the troubleshooting section below
 
 See `settings/cline_mcp_settings.json` and `settings/kiro_mcp_settings.json` for ready-to-edit configuration templates.
@@ -115,7 +116,7 @@ The connector dynamically discovers tools from the IDP MCP Server at startup. Cu
 |------|-------------|
 | `search` | Natural language queries on document analytics |
 | `process` | Submit documents for processing (S3 URI or base64) |
-| `reprocess` | Re-run classification or extraction on documents |
+| `reprocess` | Process documents again, starting at a chosen pipeline step and optionally skipping later optional steps |
 | `status` | Check batch processing status |
 | `get_results` | Retrieve extracted fields and confidence scores |
 
@@ -133,7 +134,7 @@ python -m idp_mcp_connector
 # Authenticating with Cognito...
 # Authentication successful. Token valid for 3600s.
 # Discovering tools from IDP MCP Server...
-# Discovered 5 tools: search, process, reprocess, status, get_results
+# Discovered 6 tools: search, process, reprocess, status, get_results, lookup_documents
 # IDP MCP Connector ready. Listening on stdio.
 ```
 

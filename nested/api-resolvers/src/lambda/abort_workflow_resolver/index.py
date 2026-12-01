@@ -9,6 +9,10 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.api_adapter import (
+    caller_safe_error_message,
+    caller_safe_error_summary,
+)
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED, DynamoDBError
 
@@ -48,6 +52,13 @@ def _review_service():
 
 # Statuses that can be aborted (have active workflows or are waiting to start)
 ABORTABLE_STATUSES = {
+    # Held at the malware-scanning ingest gate, waiting for its GuardDuty verdict.
+    # Like QUEUED there is no execution to stop and, unlike QUEUED, no message on
+    # the queue yet: the verdict is what would send one. Writing ABORTED is the
+    # whole abort, and the queue sender's verdict path treats an ABORTED row with
+    # no recorded verdict as a deliberate outcome -- a clean verdict does not
+    # admit it, and a refusing one is still applied (see handle_scan_result).
+    Status.MALWARE_SCANNING,
     Status.QUEUED,
     Status.RUNNING,
     Status.PREPROCESSING,
@@ -56,6 +67,10 @@ ABORTABLE_STATUSES = {
     Status.EXTRACTING,
     Status.ASSESSING,
     Status.POSTPROCESSING,
+    # Policy rule validation runs between the assembly step and review routing.
+    Status.RULE_VALIDATION_POLICY_CLASSIFICATION,
+    Status.RULE_VALIDATION,
+    Status.RULE_VALIDATION_ORCHESTRATOR,
     Status.HITL_IN_PROGRESS,
     Status.SUMMARIZING,
     Status.EVALUATING,
@@ -182,13 +197,17 @@ def handler(event, context):
         # RBAC denial must reach the dispatcher as 403; do not swallow into 200.
         raise
     except Exception as e:
-        logger.error(f"Error in abort workflow handler: {str(e)}", exc_info=True)
+        # The result is returned with HTTP 200, so the exception text would reach
+        # the caller unfiltered; it is logged under the request id instead.
+        message = caller_safe_error_message(
+            e, operation="abortWorkflow", context=context, event=event
+        )
         return {
             "success": False,
-            "message": f"Error: {str(e)}",
+            "message": f"Error: {message}",
             "abortedCount": 0,
             "failedCount": len(object_keys) if object_keys else 0,
-            "errors": [str(e)]
+            "errors": [message]
         }
 
 
@@ -241,7 +260,14 @@ def abort_document(object_key):
     # if that is refused too the document is reported as not aborted rather
     # than chased. A re-read that is running is stopped and written like any
     # running document, unconditionally, as before.
-    for attempt in (1, 2):
+    #
+    # A document held at the malware gate (MALWARE_SCANNING) is handled the same
+    # way, with one more step available: its verdict can admit it to QUEUED and
+    # the processor can then start it, both after the read above. So it gets one
+    # extra attempt -- held, then queued, then running -- and each write is made
+    # only if the status it was read in still holds.
+    attempts = 3 if document and document.status == Status.MALWARE_SCANNING else 2
+    for attempt in range(1, attempts + 1):
         if not document:
             return {"success": False, "error": "Document not found"}
 
@@ -252,34 +278,61 @@ def abort_document(object_key):
                 "error": f"Cannot abort document with status {document.status.value}"
             }
 
-        read_as_queued = document.status == Status.QUEUED
+        # Held or queued: nothing has started, so there is no execution to stop
+        # and the ABORTED write must land only if nothing has started since.
+        read_as_waiting = document.status in (Status.MALWARE_SCANNING, Status.QUEUED)
+        read_status = document.status
 
-        # For documents with active workflows (not QUEUED), stop the Step Functions execution
-        if not read_as_queued and document.workflow_execution_arn:
+        # For documents with active workflows, stop the Step Functions execution
+        if not read_as_waiting and document.workflow_execution_arn:
             _stop_execution(object_key, document.workflow_execution_arn)
 
-        # Update document status to ABORTED
-        document.status = Status.ABORTED
-        document.completion_time = datetime.now(timezone.utc).isoformat()
-
+        # Write ABORTED onto the upload that was read, and nothing else. A
+        # write-back of the document read above would also write back its
+        # MalwareScanVersionId, and a same-key re-upload between the read and
+        # the write would then be stamped ABORTED with the old upload's version
+        # -- after which the old upload's verdict matches the row. So every
+        # abort, running ones included, is a targeted write conditional on the
+        # version read (and, for a waiting document, on the status read).
+        read_version = document.malware_scan_version_id
         try:
-            document_service.update_document(
-                document,
-                expected_status=Status.QUEUED if read_as_queued else None,
+            document_service.mark_aborted(
+                object_key,
+                malware_scan_version_id=read_version,
+                expected_status=read_status if read_as_waiting else None,
+                completion_time=datetime.now(timezone.utc).isoformat(),
             )
-            logger.info(f"Document {object_key} status updated to ABORTED")
+            logger.info(
+                f"Document {object_key} status updated to ABORTED "
+                f"(was {read_status.value})"
+            )
             break
         except DynamoDBError as e:
-            if e.error_code == CONDITIONAL_CHECK_FAILED and attempt == 1:
-                logger.info(
-                    f"Document {object_key} is no longer QUEUED; re-reading it "
-                    "to stop the execution it was started as"
-                )
+            if e.error_code == CONDITIONAL_CHECK_FAILED:
                 document = document_service.get_document(
                     object_key, consistent_read=True
                 )
-                continue
-            if e.error_code == CONDITIONAL_CHECK_FAILED:
+                if document is not None and (
+                    document.malware_scan_version_id != read_version
+                ):
+                    # Another upload of the key replaced the one being aborted.
+                    # It is not what the caller asked to abort; it goes through
+                    # the gate on its own.
+                    logger.warning(
+                        f"Document {object_key} was re-uploaded while being "
+                        "aborted; not aborting the new upload"
+                    )
+                    return {
+                        "success": False,
+                        "error": "Document was re-uploaded while being aborted; "
+                        "abort it again if the new upload should be stopped too",
+                    }
+                if attempt < attempts:
+                    logger.info(
+                        f"Document {object_key} is no longer {read_status.value}; "
+                        "re-reading it to abort it in its current state"
+                    )
+                    continue
                 logger.error(
                     f"Document {object_key} changed again while being aborted"
                 )
@@ -288,10 +341,16 @@ def abort_document(object_key):
                     "error": "Document changed while being aborted; retry the abort",
                 }
             logger.error(f"Failed to update document status: {str(e)}")
-            return {"success": False, "error": f"Failed to update status: {str(e)}"}
+            return {
+                "success": False,
+                "error": f"Failed to update status: {caller_safe_error_summary(e)}",
+            }
         except Exception as e:
-            logger.error(f"Failed to update document status: {str(e)}")
-            return {"success": False, "error": f"Failed to update status: {str(e)}"}
+            logger.error(f"Failed to update document status: {str(e)}", exc_info=True)
+            return {
+                "success": False,
+                "error": f"Failed to update status: {caller_safe_error_summary(e)}",
+            }
 
     # Withdraw a review in progress (idempotent; the tracker also withdraws when
     # an aborted finalize execution ends).

@@ -31,12 +31,14 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
   — the arm64 container that actually runs generation. Installs `seed-data` +
   `idp_common[synthesis]`.
 
-### numpy isolation (important)
+### Dependency isolation (important)
 
-`seed-data` requires **numpy 2.x** (opencv/scikit-image/numba), which conflicts
-with the `numpy==1.26.4` pin in `idp_common`'s `ocr`/`evaluation`/`all` extras.
-The image therefore installs only `idp_common[synthesis]` (jsonschema-only), and
-the generator runs in its own container — never co-located with those extras.
+`seed-data` brings its own numpy 2.x stack (opencv/scikit-image/numba) and needs a
+Pillow older than the one `idp_common` pins. `idp_common`'s `ocr`/`evaluation`/`all`
+extras pin numpy and Pillow exactly, and nothing keeps those pins in step with
+`seed-data`'s. The image therefore installs only `idp_common[synthesis]`
+(jsonschema-only), and the generator runs in its own container — never co-located
+with those extras.
 
 ## What the generator's model can do
 
@@ -133,6 +135,7 @@ feature-platform/idp-data-generator/
     requirements.txt        image deps: idp_common_pkg[synthesis] + AgentCore/SigV4
     runtime/handler.py       AgentCore /invocations + /ping entrypoint
   bootstrap-processor/       SQS processor: authors schema, invokes the runtime
+  contracts/                 generation-job.schema.json: the BootstrapQueue message
   ui-deployer/handler.py     copies UI bundle to host WebUIBucket + registerFeature
   feature-api/handler.py     POST /generate, /generate-from-config, /estimate-cost,
                              /suggest-scenario; GET /jobs, /jobs/{id}, /config
@@ -141,16 +144,31 @@ feature-platform/idp-data-generator/
 
 ## Entry points
 
-- **Quick Start** (host, core): the onboarding agent discovers this extension via
-  `list_available_extensions` (matches `featureId: idp-data-generator`) and
-  delegates generation to it.
+- **Quick Start** (host, core): the onboarding agent finds this extension in the
+  installed-features registry (`featureId: idp-data-generator`) and sends a
+  generation job straight to the BootstrapQueue, at the `generationQueueArn` the
+  extension registered.
 - **Test Studio → Test Sets**: a "Generate Synthetic Data" button (shown only
   when this extension is installed) opens a modal that POSTs to the feature API's
-  `/generate` or `/generate-from-config`.
+  `/generate` or `/generate-from-config`, which enqueues the job.
 
-Both hit the feature API → BootstrapQueue → BootstrapProcessor → AgentCore
-runtime → test set written to the host TestSet bucket (Test Studio auto-discovers
-the `{testSetId}/input` + `{testSetId}/baseline` layout).
+Both end on BootstrapQueue → BootstrapProcessor → AgentCore runtime → test set
+written to the host TestSet bucket (Test Studio auto-discovers the
+`{testSetId}/input` + `{testSetId}/baseline` layout).
+
+The job message is specified by `contracts/generation-job.schema.json`, which
+allows no key the processor does not read. Quick Start's tests
+(`lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py`) and the
+feature API's (`feature-api/tests/test_generation_job_contract.py`) validate every
+message they send against it, and the second also holds the processor's reads to
+it. Quick Start ships with the host and this extension ships on its own, so a key
+added, renamed or removed changes the schema, both senders and the processor in
+one change. Nothing validates the message at runtime, and the processor ignores a
+key it does not read. A host that still sends a key removed from the schema keeps
+working. The other direction is silent: the extension upgrades on its own
+schedule, so a key added here takes effect only once the installed extension's
+processor reads it, and a sender must work when it is ignored, or check the
+extension's `installedVersion` first.
 
 ## Host contract this extension depends on
 
@@ -191,7 +209,7 @@ Install = the CloudFormation quick-create URL with `MainStackName=<your IDP stac
 ## Remaining validation (before release)
 - ⏳ Live install cycle: CodeBuild arm64 image build (`seed-data` +
   `idp_common[synthesis]`) → ECR → AgentCore runtime → end-to-end generate.
-- ⏳ FeatureApi request/response contract vs. the Test Studio modal + Quick Start.
+- ⏳ FeatureApi request/response contract vs. the Test Studio modal.
 - The `feature-ui` page is a landing card that points to Test Studio → Test Sets
   → Generate Synthetic Data (the host modal, with profile/class dropdowns, is the
   single source of truth); the feature bundle intentionally doesn't duplicate it.

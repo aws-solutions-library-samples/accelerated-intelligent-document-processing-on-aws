@@ -30,6 +30,13 @@ from idp_common.models import (  # noqa: E402
     serialize_issue_list,
 )
 
+# The run plan and the one sender of the document queue, kept REAL (imported here,
+# so they stay in ``sys.modules`` when the parent package is stubbed below). The
+# message this Lambda queues is built by ``send_run``; a stub would let every
+# assertion on that message pass whatever the handler sends.
+from idp_common.run_plan import models as real_run_plan_models  # noqa: E402
+from idp_common.run_plan import sender as real_run_plan_sender  # noqa: E402
+
 # idp_common and aws_xray_sdk are heavy/AWS-dependent; mock them before import.
 sys.modules["idp_common"] = MagicMock()
 mock_models_module = MagicMock()
@@ -82,6 +89,12 @@ sys.modules["idp_common.testrun_status"] = real_testrun_status
 # Kept REAL: which keys are sidecars, and the code the verdict path carries over,
 # are the behaviour the attribute tests below pin (#1851).
 sys.modules["idp_common.document_attributes"] = real_document_attributes
+# The attribute index's lookup items are tested against moto in
+# lib/idp_common_pkg/tests/unit/test_attribute_lookup.py. HERE: which indexed keys
+# this Lambda reads and hands to create_document. Nothing is indexed by default.
+mock_attribute_lookup = MagicMock()
+mock_attribute_lookup.IndexedKeysStore.return_value.get.return_value = []
+sys.modules["idp_common.attribute_lookup"] = mock_attribute_lookup
 
 mock_xray_core = MagicMock()
 # capture() is used as a decorator; make it a pass-through.
@@ -208,6 +221,45 @@ class TestFolderPseudoObject:
         assert "skipped" not in response
         mock_doc_service.create_document.assert_called_once()
         mock_sqs.send_message.assert_called_once()
+
+    def test_the_message_carries_a_run_plan_for_a_new_upload(self):
+        """Every message on the document queue carries a plan; a new upload's
+        says the run starts at the beginning. The body is the document's JSON,
+        and the other two attributes are what they were before run plans."""
+        import index
+
+        mock_document = MagicMock()
+        mock_document.config_version = "v1"
+        mock_document.id = "doc.pdf"
+        mock_document.input_key = "doc.pdf"
+        mock_document.to_json.return_value = '{"id": "doc.pdf"}'
+
+        with (
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "document_service"),
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=mock_document),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_sqs.send_message.return_value = {"MessageId": "mid"}
+            index.handler(make_event("doc.pdf"), None)
+
+        assert index.send_run is real_run_plan_sender.send_run
+        sent = mock_sqs.send_message.call_args.kwargs
+        assert sent["QueueUrl"] == index.queue_url
+        assert sent["MessageBody"] == '{"id": "doc.pdf"}'
+        attributes = {
+            name: value["StringValue"]
+            for name, value in sent["MessageAttributes"].items()
+        }
+        assert set(attributes) == {"EventType", "ObjectKey", "RunPlan"}
+        assert attributes["EventType"] == "DocumentQueued"
+        assert attributes["ObjectKey"] == "doc.pdf"
+        plan = real_run_plan_models.decode(attributes["RunPlan"])
+        assert plan == real_run_plan_models.RunPlan(
+            kind=real_run_plan_models.RunKind.NEW_UPLOAD, start="beginning"
+        )
+        mock_document.serialize_document.assert_not_called()
 
 
 @pytest.mark.unit
@@ -3677,6 +3729,44 @@ class TestReusedKeyVerdictOrdering:
 class TestDocumentAttributes:
     """Caller-supplied attributes at ingest (#1851)."""
 
+    def _ingest(self, indexed):
+        import index
+
+        doc = _mock_document("batch/doc.pdf")
+        store = MagicMock()
+        store.get.return_value = indexed
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "sqs"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=doc),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+        ):
+            index.handler(make_event("batch/doc.pdf"), None)
+        (call,) = mock_doc_service.create_document.call_args_list
+        return call.kwargs
+
+    def test_intake_hands_the_indexed_keys_to_create_document(self):
+        assert self._ingest(["account_id"])["indexed_attribute_keys"] == ["account_id"]
+
+    def test_with_nothing_indexed_intake_hands_over_no_keys(self):
+        assert self._ingest([])["indexed_attribute_keys"] == []
+
+    def test_an_unreadable_index_setting_does_not_stop_intake(self):
+        import index
+
+        store = MagicMock()
+        store.get.side_effect = RuntimeError("throttled")
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+        ):
+            assert index._indexed_attribute_keys() == []
+
     def test_an_attributes_sidecar_is_not_processed_as_a_document(self):
         import index
 
@@ -3788,3 +3878,211 @@ class TestDocumentAttributes:
         assert [i["code"] for i in written] == [
             real_document_attributes.ISSUE_ATTRIBUTES_DROPPED
         ]
+
+
+@pytest.mark.unit
+class TestAVerdictForADocumentAbortedAtTheGate:
+    """A document can be aborted while it waits for its verdict.
+
+    The abort writes ABORTED over MALWARE_SCANNING, so the verdict's own
+    compare-and-set fails and the re-read finds an ABORTED row with no recorded
+    verdict. A clean verdict must not undo the abort -- nothing is queued, the
+    status stays ABORTED, nothing raises -- and a refusing one must still be
+    applied with all of its handling, because an abort must never let a file
+    GuardDuty found a threat in read as anything but quarantined.
+    """
+
+    def _deliver(self, result_status="NO_THREATS_FOUND", threats=None, key=None):
+        import index
+
+        key = key or "report.pdf"
+
+        def aborted_row():
+            d = _mock_document(key)
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            return d
+
+        writes = []
+
+        def update(*args, **kwargs):
+            writes.append((args, kwargs))
+            if len(writes) == 1:
+                # The admission's compare-and-set: the row is not MALWARE_SCANNING.
+                raise ConditionalCheckFailed()
+
+        mock_job_completion.finalize_job_file.reset_mock()
+        mock_job_completion.finalize_job_file.return_value = {
+            "found": True,
+            "files": {},
+            "job_complete": False,
+        }
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "ALERTS_TOPIC_ARN", "arn:aws:sns:us-east-1:1:alerts"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns") as mock_sns,
+            patch.object(index, "cloudwatch") as mock_cw,
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(index, "job_service", MagicMock()),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: aborted_row()
+            mock_doc_service.update_document_status.side_effect = update
+            response = index.handler(
+                make_scan_result_event(
+                    key=key, result_status=result_status, threats=threats
+                ),
+                None,
+            )
+        return {
+            "response": response,
+            "writes": writes,
+            "sqs": mock_sqs,
+            "sns": mock_sns,
+            "metrics": str(mock_cw.put_metric_data.call_args_list),
+        }
+
+    def test_a_clean_verdict_does_not_admit_an_aborted_document(self):
+        run = self._deliver()
+
+        assert run["response"]["aborted_before_verdict"] is True
+        assert run["response"]["queued"] is False
+        run["sqs"].send_message.assert_not_called()
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.ABORTED
+        # Recorded on the row, without moving it: the condition pins the abort.
+        condition = second[1]["condition_expression"]
+        assert "#ObjectStatus = :aborted" in condition
+        assert "attribute_not_exists(#MalwareScanTime)" in condition
+        attrs = second[1]["extra_attributes"]
+        assert attrs[":aborted"] == "ABORTED"
+        assert attrs["MalwareScanResult"] == "NO_THREATS_FOUND"
+        assert attrs["MalwareScanTime"]
+
+    def test_a_clean_verdict_after_an_abort_raises_no_alarm(self):
+        run = self._deliver()
+
+        run["sns"].publish.assert_not_called()
+        # Counted as applied, so the no-verdicts alarm does not read an aborted
+        # document's verdict as GuardDuty having stopped answering...
+        assert "MalwareScanVerdictApplied" in run["metrics"]
+        # ...and not as an unapplied refusal or a duplicate.
+        assert "MalwareScanVerdictUnappliedRefusal" not in run["metrics"]
+        assert "MalwareScanVerdictDuplicate" not in run["metrics"]
+
+    def test_a_threat_verdict_after_an_abort_still_quarantines(self):
+        run = self._deliver(
+            result_status="THREATS_FOUND",
+            threats=[{"name": "EICAR-Test-File (not a virus)"}],
+        )
+
+        assert run["response"]["queued"] is False
+        run["sqs"].send_message.assert_not_called()
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.QUARANTINED
+        assert "#ObjectStatus = :aborted" in second[1]["condition_expression"]
+        attrs = second[1]["extra_attributes"]
+        assert attrs["MalwareScanThreat"] == "EICAR-Test-File (not a virus)"
+        # The security handling is the gate's ordinary refusal handling.
+        run["sns"].publish.assert_called_once()
+        assert "malware detected" in run["sns"].publish.call_args.kwargs["Subject"]
+        assert "MalwareScanThreatsFound" in run["metrics"]
+        assert "MalwareScanVerdictApplied" in run["metrics"]
+        # Not the alarm that says a document was processed unscanned: it was not.
+        assert "MalwareScanVerdictUnappliedRefusal" not in run["metrics"]
+
+    def test_an_unscannable_verdict_after_an_abort_is_still_refused(self):
+        run = self._deliver(result_status="", threats=None)
+
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.MALWARE_SCAN_FAILED
+        run["sns"].publish.assert_called_once()
+
+    def test_an_aborted_jobs_document_is_marked_terminal(self):
+        run = self._deliver(key="jobs/job-1/a.pdf")
+
+        assert run["response"]["aborted_before_verdict"] is True
+        mock_job_completion.finalize_job_file.assert_called_once()
+
+    def test_an_aborted_row_that_moves_again_is_handled_from_the_top(self):
+        """The aborted compare-and-set lost too: re-run once, then re-deliver."""
+        import index
+
+        def aborted_row():
+            d = _mock_document("report.pdf")
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            return d
+
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns"),
+            patch.object(index, "cloudwatch"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: aborted_row()
+            mock_doc_service.update_document_status.side_effect = (
+                ConditionalCheckFailed()
+            )
+            with pytest.raises(index.ScanVerdictBeforeIngestError):
+                index.handler(make_scan_result_event(key="report.pdf"), None)
+
+        mock_sqs.send_message.assert_not_called()
+        # admission, aborted write; then the one re-run: admission, aborted write.
+        assert mock_doc_service.update_document_status.call_count == 4
+
+    def test_a_document_aborted_after_admission_is_still_a_duplicate(self):
+        """An ABORTED row that carries a verdict was admitted before the abort, so
+        a redelivered verdict for it is the ordinary duplicate."""
+        import index
+
+        def admitted_then_aborted():
+            d = _mock_document("report.pdf")
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            d.malware_scan_time = "2026-10-11T00:00:00Z"
+            return d
+
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns"),
+            patch.object(index, "cloudwatch"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: (
+                admitted_then_aborted()
+            )
+            mock_doc_service.update_document_status.side_effect = (
+                ConditionalCheckFailed()
+            )
+            response = index.handler(make_scan_result_event(key="report.pdf"), None)
+
+        assert response["duplicate"] is True
+        mock_sqs.send_message.assert_not_called()
+        assert mock_doc_service.update_document_status.call_count == 1

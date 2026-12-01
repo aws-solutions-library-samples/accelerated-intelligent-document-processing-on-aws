@@ -109,9 +109,11 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 - **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
-  sync and optimization, the Quick Start bootstrap, a discovery Replace and an update
-  through the API or `idp-cli config-upload` can all save a managed profile, and none
-  of them makes it a custom one. A save never clears the flag, including one whose
+  sync and optimization, a discovery Replace and an update through the API or
+  `idp-cli config-upload` can all save a managed profile, and none of them makes it a
+  custom one. Quick Start, `idp-cli bootstrap` and the Test Set Generator do not write
+  to it at all: they refuse `default` and every managed profile as a target and save
+  into a profile of their own. A save never clears the flag, including one whose
   configuration says `managed: false`, and an update through the editor, API, SDK or
   CLI cannot set it either. The stack's presets set it, and so does restoring a
   revision saved while the profile was managed. A profile created by copying a
@@ -166,7 +168,8 @@ From the panel you can:
   word-level inline diff that makes prompt edits easy to read. (The profiles table's
   *Compare profiles* button is the other axis: across profiles rather than within
   one.)
-- **Restore an earlier revision** — Admin or Author. Restoring is **forward-only**:
+- **Restore an earlier revision** — Admin, or an Author on a profile an Author may
+  save (not `default` or a stack-managed profile). Restoring is **forward-only**:
   the restored configuration is saved as a *new* revision, so the configuration it
   replaced remains in the history and can itself be restored. History is never
   rewritten.
@@ -175,7 +178,11 @@ From the panel you can:
   but the label does not stop its body expiring `DataRetentionInDays` after it was
   cut (see [Retention](#retention)).
 - **Delete a revision** (Admin only) — permanently removes that revision's stored
-  configuration. The current revision cannot be deleted.
+  configuration. The current revision cannot be deleted, and neither can a revision
+  a [prefix mapping](#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  pins, whether the mapping is enabled or disabled: repoint or delete the mapping
+  first, so documents arriving under its prefix are never routed to a configuration
+  that no longer exists, including after the mapping is enabled again.
 
 ### What a revision records
 
@@ -190,11 +197,28 @@ From the panel you can:
 
 ### A save that changes nothing records nothing
 
-Saving a profile whose configuration is byte-for-byte unchanged does not create a
-revision. This matters because every stack deployment re-saves `default` and each
-managed profile whether or not the shipped configuration moved — without this, a
-handful of upgrades would fill the retention window with identical revisions and
+A save records a revision only when it changes the configuration new documents run,
+which is the profile's current revision. Saving the same configuration again does
+not create one. This matters because every stack deployment re-saves `default` and
+each managed profile whether or not the shipped configuration moved — without this,
+a handful of upgrades would fill the retention window with identical revisions and
 push your real history out of it.
+
+The save is compared with the current revision as the running release reads it,
+not with the profile's stored configuration, because after an upgrade the two can
+read differently:
+
+- **A setting the release adds** reads as its shipped default from the revision and
+  from the profile alike. It changes nothing documents run, so it records nothing.
+- **A setting whose shipped default changed from empty to a value**, as `max_tokens`
+  did for the classification calls and LLM evaluation, can differ. A profile does
+  not store an empty value while empty is the default, so a profile saved before the
+  change reads the new value. Its current revision stores the empty value, so
+  documents running it request the model's maximum. The stack update that ships the
+  change therefore records a revision of `default` and of each stack-managed profile,
+  with the notes **Updated by stack deployment**, and new documents run the new value
+  from then on. A custom profile gets its revision from the same update, as a
+  [setting filled in from `default`](#settings-filled-in-from-default-are-recorded-as-a-revision).
 
 ### Selecting a revision for processing or testing
 
@@ -227,6 +251,39 @@ is empty. Two things follow:
 
 **Restore** saves the revision as a pinned read runs it, so the restored profile
 includes the settings filled in from `default`.
+
+### Reprocessing from a later step
+
+**Reprocess** can start a document at any step of its processing mode, not only at
+the beginning (see [Document Versions](./document-versions.md#reprocessing)). The
+configuration a later start may run under is limited, because a run that starts
+later reuses what the earlier steps produced under the document's own
+configuration:
+
+| Reprocess with … | Start steps offered |
+|---|---|
+| The document's profile at the revision it was processed with | Every step whose inputs the document has |
+| Another revision of the document's profile | Every step, unless that revision has an enabled preprocessing hook or a different processing mode; then only the beginning |
+| Another profile | The beginning only |
+
+The Reprocess dialog greys out a step that is not available and says why. The
+runs that follow a review (completing it, removing it, sending the document back)
+always use the revision the document was processed with.
+
+### Routing rules are part of a profile
+
+A profile's review routing table (the **Routing Rules** tab; see
+[Review Routing](./review-routing.md)) is in its `routing` section, so it is saved,
+compared, restored and pinned with the rest of the configuration: a revision's
+diff shows a changed routing rule, restoring a revision restores its routing rules,
+and a document is routed by the table of the revision it runs under. A revision that
+holds no `routing` section, such as one saved before routing tables existed, routes
+with the table the `default` profile holds, as a pinned revision takes every setting
+it lacks from `default`: the built-in routing rules unless an Admin changed
+`default`'s. Only Admins can
+save a change to that section. **Routing rules that use this queue**, on a review
+queue's page, lists the routing rules of each profile's current configuration and of
+its newer revisions that are not yet the one documents run.
 
 ### Revisions from the CLI and SDK
 
@@ -369,7 +426,10 @@ state is flagged: the editor shows **New documents do not run this configuration
 naming the revision they do run, the revision history marks that revision
 **Differs from profile**, and the revision picker says so beside **Current**. To
 repair it, make any change in the editor and save, which records a revision matching
-what the editor shows; saving it unchanged does not.
+what the editor shows; saving it unchanged in the editor does not. Uploading its
+configuration with `idp-cli config-upload` repairs it too, changed or not, because a
+save is compared with the revision documents run. `default` and stack-managed
+profiles are repaired by the next stack update, which re-saves them.
 
 ### Settings filled in from `default` are recorded as a revision
 
@@ -1123,9 +1183,10 @@ inside a profile, never its own access-control object. See [RBAC](rbac.md).
 When you upgrade the IDP solution to a new release:
 
 1. **`default` profile is updated** with new settings, prompts, or model defaults from the deployment — recorded as a new revision, so `default` r(n-1) → r(n) is a diff of exactly what the upgrade changed
-2. **All other profiles remain unchanged** — they are locked snapshots
-3. **Trade-off**: New default features (e.g., improved prompts, new model options) do NOT automatically propagate to existing profiles
-4. **Rollback**: If an upgrade's configuration changes are unwanted, restore the previous revision of `default` from its revision history
+2. **Managed profiles are overwritten** with the versions shipped in the release, so they always reflect its defaults
+3. **Custom profiles keep every setting they hold** — a changed prompt or model default in `default` does not replace a value your profile already has
+4. **Settings a custom profile lacks come from `default`** — typically a section the release adds. Every profile is read against `default` ([see above](#every-profile-resolves-against-default)), and for a profile with revision history the deployment records the filled-in result as a new revision by `system` ([see above](#settings-filled-in-from-default-are-recorded-as-a-revision)). From then on those values belong to the profile and later changes to them in `default` no longer reach it
+5. **Rollback**: If an upgrade's configuration changes are unwanted, restore the previous revision of `default` from its revision history
 
 ### Managing Divergence
 

@@ -117,6 +117,9 @@ class _Cfn:
     def describe_stacks(self, StackName):
         return {"Stacks": [self.described[StackName]]}
 
+    def describe_type(self, Type, TypeName):
+        return {"Schema": json.dumps({"primaryIdentifier": ["/properties/Id"]})}
+
 
 class _S3:
     def __init__(self, objects):
@@ -208,6 +211,7 @@ def _session(tf_secret=SECRET_VALUE, cfn_secret=SECRET_VALUE, tf_extra=()):
             "s3": _S3({("bridge", "dir.json"): directory}),
             "cloudcontrol": _CloudControl(props),
             "lambda": object(),
+            "sqs": object(),
         }
     )
 
@@ -217,6 +221,8 @@ def test_the_reads_ride_out_throttling(cbd):
     cbd.check_terraform_parity(TWIN, STACK, ROLE, session=session)
     assert session.configs["cloudcontrol"] is cbd._THROTTLE_RETRY_CONFIG
     assert session.configs["lambda"] is cbd._THROTTLE_RETRY_CONFIG
+    assert session.configs["cloudformation"] is cbd._THROTTLE_RETRY_CONFIG
+    assert session.configs["sqs"] is cbd._THROTTLE_RETRY_CONFIG
 
 
 def test_two_matching_deployments_are_the_same(cbd):
@@ -253,7 +259,7 @@ def test_a_resource_on_one_side_only_fails(cbd):
 
 def test_a_comparison_that_could_not_run_is_an_error_not_a_difference(cbd):
     class Denied:
-        def client(self, name):
+        def client(self, name, config=None):
             raise RuntimeError("AccessDenied")
 
     verdict = cbd.check_terraform_parity(TWIN, STACK, ROLE, session=Denied())
@@ -289,6 +295,7 @@ def _report(tool, **fields):
         ({"only_cfn": ["A"]}, "differs"),
         ({"only_tf": ["A"]}, "differs"),
         ({"stale": [("AWS::X::Y", ".P")]}, "differs"),
+        ({"refused": ["A (AWS::X::Y)"]}, "differs"),
     ],
 )
 def test_the_verdict_is_the_tools_own(cbd, tool, fields, status):
@@ -296,6 +303,18 @@ def test_the_verdict_is_the_tools_own(cbd, tool, fields, status):
     verdict = cbd.judge_terraform_parity(report)
     assert verdict["status"] == status
     assert (status == "same") == report.ok
+
+
+def test_the_row_counts_the_policies_compared_through_their_targets(cbd, tool):
+    """A per-target policy is not a one-sided resource, so the row passes; the
+    count keeps that visible rather than silent."""
+    report = _report(tool, through_target=["P (AWS::SQS::QueuePolicy: q)"] * 2)
+    verdict = cbd.judge_terraform_parity(report)
+    assert verdict["status"] == "same"
+    assert (
+        "2 per-target polic(y/ies) compared through their targets"
+        in (verdict["detail"])
+    )
 
 
 def test_the_listed_findings_are_bounded(cbd, tool):
@@ -467,6 +486,11 @@ def suite(cbd, monkeypatch, tmp_path):
     monkeypatch.setattr(cbd, "SEQUENTIAL_TEST_STEPS", [])
     monkeypatch.setattr(cbd, "ALL_TEST_STEPS", steps)
     monkeypatch.setattr(cbd, "terraform_suite_time_shortfall", lambda started: None)
+    # The steps run with Review Routing off (a new stack turns it on); the upload
+    # that switches it off is covered in test_review_routing_off_config.py.
+    monkeypatch.setattr(
+        cbd, "switch_off_review_routing", lambda stack, region=None: {"success": True}
+    )
     run = cbd.TerraformRun(
         module_url="https://example.test/m.zip",
         directory=str(tmp_path / "run"),

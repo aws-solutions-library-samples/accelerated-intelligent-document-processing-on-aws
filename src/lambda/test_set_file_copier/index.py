@@ -233,7 +233,11 @@ def handler(event, context):
             logger.error(f"Error processing test set {test_set_id}: {str(e)}")
             if "test_set_id" in locals() and "tracking_table" in locals():
                 _update_test_set_status(
-                    tracking_table, test_set_id, "FAILED", error=str(e)
+                    tracking_table,
+                    test_set_id,
+                    "FAILED",
+                    error=str(e),
+                    file_count=_recount_after_failure(test_set_id),
                 )
 
     return {"statusCode": 200}
@@ -512,6 +516,21 @@ def _copy_baseline_from_testset(test_set_id, files):
             logger.warning(
                 f"Unexpected file path format for testset baseline: {file_key}"
             )
+
+
+def _recount_after_failure(test_set_id):
+    """The set's file count from storage after a failed copy, or None if unreadable.
+
+    A new set's stored count is the one its creator supplied, before the copy found
+    what the pattern matches. A copy that fails (a pattern matching nothing, say)
+    would otherwise leave that number on the set for good, and readers that size
+    work by it would size it by a count nothing ever reconciled.
+    """
+    try:
+        return _count_test_set_files(test_set_id)
+    except Exception as e:  # noqa: BLE001 — the FAILED status must still be written
+        logger.warning(f"Could not recount test set {test_set_id} after a failure: {e}")
+        return None
 
 
 def _count_test_set_files(test_set_id):

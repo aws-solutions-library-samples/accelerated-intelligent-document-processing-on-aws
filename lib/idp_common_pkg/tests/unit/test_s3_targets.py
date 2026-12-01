@@ -177,3 +177,101 @@ class TestTheReadPathDoesNotGetTheKeyRule:
         s3_targets.assert_bucket_allowed(
             "stack-config", s3_targets.resolve_allowed_buckets(WIRED)
         )
+
+
+class TestAnObjectNameIsOneKeySegment:
+    @pytest.mark.parametrize("name", ["invoice.pdf", "Q3 report (final).pdf", "a.b.c"])
+    def test_a_plain_file_name_is_accepted(self, name):
+        s3_targets.assert_object_name(name)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "config_library/catalog.json",
+            "versions/1/baseline/x.zip",
+            "/abs.pdf",
+            "dir\\file.pdf",
+            ".",
+            "..",
+            "line\nbreak.pdf",
+            "nul\x00.pdf",
+            "",
+            None,
+        ],
+    )
+    def test_a_path_or_a_non_name_is_refused(self, name):
+        with pytest.raises(ValueError):
+            s3_targets.assert_object_name(name)
+
+
+class TestARelativeKeyIsCanonical:
+    @pytest.mark.parametrize(
+        "key", ["a.pdf", "lending/2026/a.pdf", "doc.pdf/sections/1/result.json"]
+    )
+    def test_a_canonical_key_is_accepted(self, key):
+        s3_targets.assert_relative_key(key)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "a/../b.pdf",
+            "../b.pdf",
+            "a/./b.pdf",
+            "/a.pdf",
+            "a//b.pdf",
+            "a/",
+            "a\\b.pdf",
+            "a/\tb.pdf",
+            "",
+        ],
+    )
+    def test_a_non_canonical_key_is_refused(self, key):
+        with pytest.raises(ValueError):
+            s3_targets.assert_relative_key(key)
+
+
+class TestAMediaTypeIsParsedNotPrefixMatched:
+    @pytest.mark.parametrize(
+        ("value", "parsed"),
+        [
+            ("application/pdf", "application/pdf"),
+            ("Text/HTML; charset=utf-8", "text/html"),
+            (" image/svg+xml ", "image/svg+xml"),
+            (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+        ],
+    )
+    def test_one_media_type_parses(self, value, parsed):
+        assert s3_targets.media_type(value) == parsed
+
+    @pytest.mark.parametrize(
+        "value",
+        ["text/html,", "text/html,text/plain", "text / html", "texthtml", "", None],
+    )
+    def test_a_near_miss_does_not_parse(self, value):
+        """A browser sniffs a value it cannot parse, so these must read as
+        "unknown" rather than as some type other than the blocked one."""
+        assert s3_targets.media_type(value) is None
+
+
+class TestAnOperationWritesOnlyItsOwnBuckets:
+    def test_a_destination_of_the_operation_is_accepted(self):
+        s3_targets.assert_destination_bucket(
+            "stack-output", ("INPUT_BUCKET", "OUTPUT_BUCKET"), WIRED
+        )
+
+    def test_another_deployment_bucket_is_refused(self):
+        """The Configuration bucket is ours, so the allow-list admits it; it is
+        not a destination of a document upload, so this refuses it."""
+        assert "stack-config" in s3_targets.resolve_allowed_buckets(WIRED)
+        with pytest.raises(s3_targets.ResourceAccessDenied) as excinfo:
+            s3_targets.assert_destination_bucket(
+                "stack-config", ("INPUT_BUCKET", "OUTPUT_BUCKET"), WIRED
+            )
+        assert str(excinfo.value).startswith("Unauthorized")
+
+    def test_an_unwired_destination_admits_nothing(self):
+        with pytest.raises(PermissionError):
+            s3_targets.assert_destination_bucket("", ("TEST_SET_BUCKET",), WIRED)

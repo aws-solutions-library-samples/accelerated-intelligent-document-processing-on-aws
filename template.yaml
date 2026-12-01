@@ -137,6 +137,21 @@ Parameters:
       set-user-tenant. Under IdpClaim and Api, Admins cannot edit scopes and a
       non-Admin user with no tenant sees nothing.
 
+  TenantSelection:
+    Type: String
+    Default: "Disabled"
+    AllowedValues:
+      - "Disabled"
+      - "UserSelect"
+    Description: >-
+      Disabled (default): a user the identity provider grants two or more tenants is
+      granted none. UserSelect: such a user chooses which of their granted tenants is
+      active after signing in (a dialog, then a switcher in the navigation bar). The
+      choice is stored on the user's record and applies to every session of that user
+      until their next fresh sign-in. Requires TenantGrantSource=IdpClaim, because the
+      tenants offered are the ones the identity provider's claim grants. Admins are
+      never scoped and never choose.
+
   RefreshTokenValidityHours:
     Type: Number
     Default: 720
@@ -1260,6 +1275,14 @@ Rules:
       - Assert: !Not [ !Equals [ !Ref ExternalIdPGroupAttributeName, "" ] ]
         AssertDescription: "TenantGrantSource=IdpClaim requires ExternalIdPGroupAttributeName (the claim that carries the group or role values)."
 
+  # The tenants a user may choose from are the ones the identity provider's claim
+  # grants, written by the sign-in trigger. Under Manual or Api there is no such list.
+  TenantSelectionNeedsIdpClaim:
+    RuleCondition: !Equals [ !Ref TenantSelection, "UserSelect" ]
+    Assertions:
+      - Assert: !Equals [ !Ref TenantGrantSource, "IdpClaim" ]
+        AssertDescription: "TenantSelection=UserSelect requires TenantGrantSource=IdpClaim (the tenants a user chooses from are the ones the identity provider's claim grants)."
+
   MLflowTrackingURIRequired:
     RuleCondition: !Equals [ !Ref EnableMLflow, "true" ]
     Assertions:
@@ -1597,6 +1620,7 @@ Metadata:
           - AllowedSignUpEmailDomain
           - TenantIsolationMode
           - TenantGrantSource
+          - TenantSelection
           - RefreshTokenValidityHours
       - Label:
           default: "Configuration"
@@ -2603,6 +2627,9 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
+          # The reprocess tool asks this function to process documents again; it
+          # holds no reprocess logic of its own.
+          REPROCESS_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
           STRANDS_LOG_LEVEL: !Ref LogLevel
           AGENT_TABLE: !Ref AgentTable
           APPSYNC_API_URL: ""
@@ -2701,15 +2728,9 @@ Resources:
                 - !Sub "${InputBucket.Arn}/*"
                 - !Sub "${OutputBucket.Arn}/*"
                 - !Sub "${MCPContentBucket.Arn}/*"
-            # Reprocessing from classification deletes the document's earlier
-            # section results, which live in the Output bucket only. Nothing this
-            # function runs deletes from the Input, Reporting or MCP content
-            # buckets (the content bucket expires its objects by lifecycle rule).
-            - Effect: Allow
-              Action:
-                - s3:DeleteObject
-              Resource:
-                - !Sub "${OutputBucket.Arn}/*"
+            # No s3:DeleteObject: nothing this function runs deletes an object. A
+            # reprocess is the reprocess resolver's work, under its own role, and
+            # the MCP content bucket expires its objects by lifecycle rule.
             - Effect: Allow
               Action:
                 - glue:GetTable
@@ -2813,6 +2834,14 @@ Resources:
                 - !GetAtt TrackingTable.Arn
                 - !GetAtt ConfigurationTable.Arn
                 - !GetAtt AgentTable.Arn
+            # The lookup_documents tool (#1851): query the attribute lookup index
+            # and read the matching document items in batches.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${TrackingTable.Arn}/index/AttributeLookupIndex"
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -2823,11 +2852,13 @@ Resources:
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
-              # The only function the agents call is the document lookup
-              # (LOOKUP_FUNCTION_NAME), so the grant names it rather than every
-              # function in the stack.
+              # The agents call the document lookup (LOOKUP_FUNCTION_NAME) and the
+              # reprocess tool calls the reprocess resolver
+              # (REPROCESS_FUNCTION_ARN), so the grant names those two rather than
+              # every function in the stack.
               Resource:
                 - !GetAtt LookupFunction.Arn
+                - !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -2991,7 +3022,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-11-11-mcp-caller-interceptor"
+      ToolSchemaVersion: "2026-12-01-lookup-documents"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -3293,7 +3324,9 @@ Resources:
 
   # The MCP Configuration page's operations (list, create, update, rotate, revoke,
   # setMcpCredentialTenant), reached through the UI REST API, and the daily sweep
-  # that revokes expired credentials and warns their creators beforehand.
+  # that revokes expired credentials and warns their creators beforehand. An API
+  # request leaves slow gateway work to an asynchronous invoke of this function,
+  # which the sweep backs up.
   McpCredentialManagerFunction:
     Type: AWS::Serverless::Function
     Condition: CreateAgentCoreLambda
@@ -3304,7 +3337,7 @@ Resources:
             reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "Invoked synchronously by the API dispatcher and by a daily schedule; a DLQ does not apply"
+    # checkov:skip=CKV_AWS_116: "Its asynchronous invokes are idempotent finishing tasks it schedules for itself, and the daily sweep re-runs any that fail; a DLQ would add nothing"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
@@ -3394,6 +3427,12 @@ Resources:
             - Effect: Allow
               Action: iam:PassRole
               Resource: !GetAtt AgentCoreGatewayExecutionRole.Arn
+            # An API request finishes a slow gateway update by invoking this
+            # function asynchronously. Built from the fixed FunctionName, since
+            # a reference to the function's own ARN would be circular.
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
             # The function is also a custom resource's service token, so its last
             # log lines on a stack delete could otherwise recreate its log group
             # with no retention and no key.
@@ -5750,6 +5789,9 @@ Resources:
               Type: string
             - Name: timestamp
               Type: timestamp
+            # The routing rule's reason as written, placeholders unfilled.
+            - Name: routing_reason
+              Type: string
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -8050,6 +8092,8 @@ Resources:
           AttributeType: S
         - AttributeName: ItemType
           AttributeType: S
+        - AttributeName: AttributeLookup
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -8134,6 +8178,25 @@ Resources:
               - ConfigRevision
               - MissingRequiredFieldCount
               - ProcessingIssueCount
+        # AttributeLookupIndex: the one generic index behind document-attribute
+        # lookups (#1851, idp_common.attribute_lookup). Only lookup items carry
+        # AttributeLookup ("attr#<key>#<normalised value>"), so the index is sparse
+        # and holds nothing else; its range key is the base PK ("doc#<key>"), so an
+        # entry is (attr#<key>#<value>, doc#<document key>). One index for every
+        # indexed attribute key: adding a key needs a backfill, never an index.
+        # KEYS_ONLY on purpose: a projection cannot be changed once the index
+        # exists, and the document key is all a lookup needs from it.
+        # ⚠️ CloudFormation adds at most ONE GSI per table update. This one is the
+        # only GSI added since the previous release; a further one must ship in a
+        # later release.
+        - IndexName: AttributeLookupIndex
+          KeySchema:
+            - AttributeName: AttributeLookup
+              KeyType: HASH
+            - AttributeName: PK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
       TimeToLiveSpecification:
         AttributeName: ExpiresAfter
         Enabled: true
@@ -9804,7 +9867,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
           # Needed to fully delete an original superseded by a redacted copy
-          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook).
+          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook), and
+          # listed by the run snapshot to find documents stored beneath a key.
           INPUT_BUCKET: !Ref InputBucket
           REPORTING_BUCKET:
             !If [
@@ -9900,7 +9964,9 @@ Resources:
         # redacted copy replaces it). The input bucket is versioned, so the
         # un-redacted upload is purged by VersionId — every version and delete
         # marker of the exact key (#2166): ListBucketVersions to enumerate them,
-        # DeleteObjectVersion to delete them.
+        # DeleteObjectVersion to delete them. ListBucket also serves the run
+        # snapshot, which lists the documents stored beneath a key so its
+        # manifest pins only that document's outputs.
         - Statement:
             - Effect: Allow
               Action:
@@ -14397,12 +14463,11 @@ Resources:
     DependsOn: ExternalIdentityProviderReady
     # MAINTENANCE NOTE: In APIGateway hosting mode the WebUIClientOAuthUrls custom
     # resource does a read-modify-write of this client (to add the execute-api
-    # CallbackURLs/LogoutURLs post-deploy — see that resource). Its Lambda
-    # preserves a fixed list of this client's writable properties when calling
-    # UpdateUserPoolClient. If you add a new writable property here (e.g.
-    # AuthSessionValidity, AnalyticsConfiguration), also add it to that Lambda's
-    # preserve list (WebUIClientOAuthUrlsFunction InlineCode), or the custom
-    # resource will silently reset it on update.
+    # CallbackURLs/LogoutURLs post-deploy — see that resource). Its Lambda sends
+    # back every field DescribeUserPoolClient returns that the SDK's
+    # UpdateUserPoolClient model accepts, so a writable property added here is
+    # preserved without a code change, as long as the Lambda runtime's botocore
+    # models it.
     Properties:
       ClientName: !Sub "${AWS::StackName}-Client"
       AllowedOAuthFlows:
@@ -14613,23 +14678,22 @@ Resources:
             else:
                 cb |= urls
                 lo |= urls
-            # Preserve every writable field cognito requires on update.
+            # The update is a full replace, so send back every described field
+            # the update accepts, per the same SDK model that parsed the describe:
+            # no read-only field (ClientType) is sent and no writable one cleared.
+            # (A field this runtime's botocore does not model stays invisible.)
+            accepted = cognito.meta.service_model.operation_model(
+                "UpdateUserPoolClient"
+            ).input_shape.members
             update = {
-                "UserPoolId": pool_id,
-                "ClientId": client_id,
-                "CallbackURLs": sorted(cb),
-                "LogoutURLs": sorted(lo),
+                k: v for k, v in client.items() if k in accepted and v is not None
             }
-            for k in (
-                "ClientName", "RefreshTokenValidity", "AccessTokenValidity",
-                "IdTokenValidity", "TokenValidityUnits", "ReadAttributes",
-                "WriteAttributes", "ExplicitAuthFlows", "SupportedIdentityProviders",
-                "AllowedOAuthFlows", "AllowedOAuthScopes",
-                "AllowedOAuthFlowsUserPoolClient", "PreventUserExistenceErrors",
-                "EnableTokenRevocation",
-            ):
-                if k in client:
-                    update[k] = client[k]
+            update.update(
+                UserPoolId=pool_id,
+                ClientId=client_id,
+                CallbackURLs=sorted(cb),
+                LogoutURLs=sorted(lo),
+            )
             cognito.update_user_pool_client(**update)
 
         def handler(event, context):
@@ -14848,6 +14912,7 @@ Resources:
           # custom:idp_groups.
           EXTERNAL_IDP_NAME: !Ref ExternalIdPName
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          TENANT_SELECTION: !Ref TenantSelection
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           USERS_TABLE_NAME: !Ref UsersTable
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
@@ -15622,6 +15687,10 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
+      # For idp_common.s3_targets: the archive key and every entry path are checked
+      # with the same key rule the upload operations apply to their arguments.
+      Layers:
+        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC
@@ -16499,9 +16568,20 @@ Resources:
             #     frames presigned S3 URLs (PDFs and other binaries) and data:
             #     URLs (sanitized HTML/text). Without it frame-src would fall
             #     back to default-src 'self' and blank those viewers.
-            #   - script-src/style-src: 'unsafe-inline' and 'unsafe-eval'
-            #     retained pending Monaco editor compatibility work
-            #     (tracked as Talos finding #12 phase 2).
+            #   - script-src carries neither 'unsafe-inline' nor 'unsafe-eval'.
+            #     The built index.html has no inline script (Vite emits one
+            #     external module entry), and nothing the app runs needs string
+            #     evaluation: Monaco's loader and editor arrive as <script src>
+            #     from the jsDelivr path above, and its worker loader probes for
+            #     eval and falls back to importScripts; pdf.js would fall back to
+            #     its interpreter too, and every getDocument call passes
+            #     isEvalSupported: false so it does not probe; the class schema
+            #     check in useSchemaValidation is plain code rather than an
+            #     Ajv-compiled validator, because Ajv compiles with new Function
+            #     (its test runs the hook with Function and eval refused).
+            #   - style-src keeps 'unsafe-inline': Monaco adds <style> elements
+            #     for its themes and decorations at runtime, and the markdown
+            #     print view writes an inline <style>; neither takes a nonce.
             #   - KEEP IN SYNC with the APIGateway-hosting copy of this policy in
             #     nested/api-resolvers/template.yaml (Mappings -> WebUiSecurity ->
             #     ContentSecurityPolicy), which serves the SPA when there is no
@@ -16544,7 +16624,7 @@ Resources:
             #     any subdomain depth, which is why the app worked throughout.
             #     Removed rather than corrected, so the policy says what it does.
             #     Do not re-add a host with a wildcard anywhere but the front.
-            ContentSecurityPolicy: "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
+            ContentSecurityPolicy: "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
             Override: true
@@ -16808,8 +16888,7 @@ Resources:
                 - echo `ls -altr`
                 - echo `pwd`
                 - echo Installing NodeJS
-                - n 22.14.0
-                - npm install -g npm@11.1.0
+                - n 26.13.1
                 - echo Installing Web UI dependencies
                 - npm ci
             build:
@@ -17194,6 +17273,7 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          TENANT_SELECTION: !Ref TenantSelection
           ALLOWED_SIGNUP_EMAIL_DOMAINS: !Ref AllowedSignUpEmailDomain
       LoggingConfig:
         LogGroup: !Ref UserManagementFunctionLogGroup
@@ -17990,6 +18070,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           FINETUNING_STATE_MACHINE_ARN: !Ref FinetuningStateMachine
           FINETUNING_DATA_BUCKET: !Ref FinetuningDataBucket
+          # Seals and opens listFinetuningJobs page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       LoggingConfig:
         LogGroup: !Ref FinetuningJobsResolverLogGroup
       Policies:
@@ -18020,6 +18102,15 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # Seals listFinetuningJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
 
 

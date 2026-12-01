@@ -74,8 +74,11 @@ You need the following before you deploy:
   scoped rather than administrator-level is described under
   [Deploying with a scoped role](#deploying-with-a-scoped-role).
 - Terraform 1.7 or later, or OpenTofu 1.7 or later, on your path.
-- Access to the Amazon Bedrock models the solution uses, as listed in the
-  [Deployment Guide](./deployment.md).
+- Access to the Amazon Bedrock models the solution uses, in the Region you deploy to.
+  The models the shipped configuration defaults call are listed in the
+  [README](../README.md), under the request-access note; the authoritative set is
+  whatever `lib/idp_common_pkg/idp_common/config/system_defaults/` names, plus any
+  model your own configuration names.
 - Read access to the S3 bucket the module was published to. The module refers to the
   Lambda code and other artifacts that the CloudFormation publish uploaded beside it,
   exactly as the CloudFormation template does.
@@ -1100,6 +1103,21 @@ Three things in the module do what CloudFormation does implicitly on an update:
   replaces the resource only when one of its other inputs changes, which is when
   CloudFormation would.
 
+A role's inline policies are named in the module by policy name
+(`aws_iam_role_policy.<role>_<policy name>`), as IAM identifies them, so a release
+that adds a policy to a role, or reorders the role's list, updates the role's other
+policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
+the upgrade from such a module moves each one, by name, to its new address.
+
+⚠️ Those moves follow the 0.6.16 module's names. A deployment on an older module
+(0.6.15, the first published) that upgrades straight past 0.6.16 is paired as if it
+were on 0.6.16, so wherever a role's policy order differs between the two it can, as
+on the 0.6.15 to 0.6.16 upgrade, finish the apply without one or more of that role's
+inline policies. Comparing the two modules, the state machine role's policy that
+lets it invoke the pipeline-hooks dispatcher is the one that differs. Run
+`terraform plan` after the apply; if it shows an `aws_iam_role_policy` to create,
+apply again.
+
 The plan check in `idp-cli deploy --terraform` is the backstop for anything these
 miss. If you deploy the module from your own configuration, read the plan for
 deletions of the addresses in `statefulAddresses` before applying.
@@ -1231,6 +1249,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W11` | Wildcard resource required as AgentCore Gateway ARNs are dynamically generated and unknown at deployment time | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `W11` | X-Ray daemon actions and CloudWatch Logs log-delivery actions genuinely require Resource=*: the X-Ray tracing API accepts no resource ARN, and CloudWatch Logs log-delivery calls (logs:CreateLogDelivery / GetLogDelivery / UpdateLogDelivery / DeleteLogDelivery / ListLogDeliveries) also accept no resource ARN. The sibling DataMartRollupFunction role at line 5497 carries an equivalent W12 suppression for the same reason. | `DataMartMigrationStateMachineRole` |
 | cfn_nag `W11` | aws-marketplace and logs:DescribeLogGroups APIs do not support resource-level permissions | `AgentCoreMCPHandlerFunction` |
+| cfn_nag `W11` | cloudwatch:PutMetricData does not support resource-level permissions; the statement is limited to this stack's metric namespace by a condition | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | cfn_nag `W11` | cloudwatch:PutMetricData takes no resource-level permissions; it is scoped by namespace condition | `ReviewQueueSweeperFunction`, `TestRunSweeperFunction` |
 | cfn_nag `W11` | servicequotas:GetServiceQuota and ListServiceQuotas APIs do not support resource-level permissions | `CalculateCapacityFunction` |
 | cfn_nag `W12` | Amazon Inspector ListCoverage and ListFindings require wildcard resource per AWS documentation | `PATTERNSTACK/DockerBuildRole` |
@@ -1265,6 +1284,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W89` | This Lambda function does not require VPC access as it only interacts with AWS services via AWS APIs — placed in VPC when ApiGatewayVisibility=PRIVATE | `PATTERNSTACK/BDAProcessResultsFunction` |
 | cfn_nag `W89` | VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below). The resolver must live in the same VPC as the private REST API so its DynamoDB reads can traverse a gateway endpoint. On the default/public path the resolver only talks to DynamoDB and Lambda over AWS-managed networking and VPC access is not required. | `APIRESOLVERSTACK/CircuitBreakerResolverFunction` |
 | cfn_nag `W89` | VPC attachment is conditional: required when ApiGatewayVisibility=PRIVATE (the private REST API and its callers only resolve inside the VPC) or DeployInVPC=true (DynamoDB reached via gateway endpoint). On the default/public path the function only talks to DynamoDB, SNS, and CloudWatch over AWS-managed networking and VPC access is not required. | `CircuitBreakerManagerFunction` |
+| cfn_nag `W89` | VPC placement follows the stack's DeployInVPC and IsPrivateApi conditions; without them the function calls only AWS service APIs (DynamoDB, S3, CloudWatch) | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | cfn_nag `W92` | Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock, not reserved concurrency | `APIRESOLVERSTACK/BulkReviewWorkerFunction` |
 | cfn_nag `W92` | Custom resource scales on demand; no reserved concurrency needed | `WebUIClientOAuthUrlsFunction` |
 | cfn_nag `W92` | Function does not require concurrent execution limits as it is designed to scale based on demand | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/MLflowLoggerFunction`, `PATTERNSTACK/OCRFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/ShardRuntimeFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
@@ -1274,6 +1294,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Function does not require reserved concurrency as it scales with UI polling demand | `APIRESOLVERSTACK/NotificationsResolverFunction` |
 | cfn_nag `W92` | Function does not require reserved concurrency as it scales with reviewer UI demand | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
 | cfn_nag `W92` | Function does not require reserved concurrency; it runs only during stack operations | `McpDefaultCredentialFunction`, `McpInterceptorAttachFunction` |
+| cfn_nag `W92` | Invoked once per document by the state machine, whose concurrency the queue processor bounds; a reserved concurrency would cap document throughput | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | cfn_nag `W92` | Lambda function does not need reserved concurrency | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `TestSetZipExtractorFunction` |
 | cfn_nag `W92` | One-shot per stack update; no ReservedConcurrentExecutions required | `DataMartMigrationDispatcherFunction` |
 | cfn_nag `W92` | Reserved concurrency not required | `ApiHandlerFunction`, `BatchPreProcessorFunction`, `ConfigurationCopyFunction`, `CustomerManagedKmsKeyCheckFunction`, `ReadPreviousIDPPatternFunction`, `StacknameCheckFunction` |
@@ -1300,6 +1321,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold only resource names and settings - no sensitive data | `ReviewQueueSweeperFunction`, `TestRunSweeperFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold only resource names, log level and stack name - no sensitive data | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
+| checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
 

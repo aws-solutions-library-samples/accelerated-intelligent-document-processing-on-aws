@@ -105,6 +105,16 @@ SESSION_KEYED_EXEMPT: dict[str, tuple[int, str, str]] = {
         "reads its earlier ownership table (keyed by sessionId) as evidence inside "
         "_check_session_ownership",
     ),
+    "nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py": (
+        1,
+        "nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py",
+        "_owner_key builds the knowledge-base#<session id> owner row of "
+        "ChatSessionOwnersTable, keyed by sessionId alone like every row of the "
+        "owner registry. _session_to_continue reads that row and calls "
+        "claim_chat_session (allow_new=False) before a session id is passed to "
+        "Bedrock, and _record_session claims a new id for the caller before it is "
+        "returned; no messages are stored under these ids",
+    ),
     "src/lambda/agent_chat_processor/index.py": (
         2,
         "src/lambda/agent_chat_processor/index.py",

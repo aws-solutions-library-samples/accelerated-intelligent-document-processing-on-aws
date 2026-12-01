@@ -262,7 +262,7 @@ def test_config_validation_warns_about_the_affected_classes_without_failing():
                 "$id": "Custom",
                 "type": "object",
                 "properties": LIST_SCHEMA["properties"],
-                "x-aws-idp-extraction-task-prompt": "x",
+                "x-aws-idp-extraction-task-prompt": "x {DOCUMENT_TEXT}",
             },
         ],
     }
@@ -270,9 +270,7 @@ def test_config_validation_warns_about_the_affected_classes_without_failing():
     hits = [w for w in result.get("warnings", []) if "declare list fields" in w]
     assert len(hits) == 1 and "BankStatement" in hits[0]
     assert "IdCard" not in hits[0] and "Custom" not in hits[0]
-    assert result["valid"] is True or not any(
-        "integrated" in e for e in result.get("errors", [])
-    )
+    assert result["valid"] is True, result["errors"]
 
 
 @pytest.mark.unit

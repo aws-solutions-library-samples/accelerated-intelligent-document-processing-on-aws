@@ -138,10 +138,17 @@ def _create_table(properties, index_names):
         g for g in properties["GlobalSecondaryIndexes"] if g["IndexName"] in index_names
     ]
     assert len(gsis) == len(index_names)
+    # DynamoDB refuses a definition no key uses, and the template defines the keys
+    # of indexes this table leaves out (AttributeLookupIndex, #1851).
+    used = {k["AttributeName"] for k in properties["KeySchema"]} | {
+        k["AttributeName"] for g in gsis for k in g["KeySchema"]
+    }
     table = dynamodb.create_table(
         TableName=TABLE,
         KeySchema=properties["KeySchema"],
-        AttributeDefinitions=properties["AttributeDefinitions"],
+        AttributeDefinitions=[
+            d for d in properties["AttributeDefinitions"] if d["AttributeName"] in used
+        ],
         BillingMode="PAY_PER_REQUEST",
         GlobalSecondaryIndexes=gsis,
     )
@@ -179,8 +186,15 @@ def _list(module, **arguments):
 
 @pytest.fixture
 def env():
+    """moto, with a KMS key that seals this listing's page tokens."""
+    import page_tokens
+
     with patch.dict(os.environ, _ENV), mock_aws():
-        yield
+        arn = boto3.client("kms").create_key()["KeyMetadata"]["Arn"]
+        with patch.dict(os.environ, {page_tokens.KEY_ARN_ENV: arn}):
+            page_tokens.clear_client_cache()
+            yield
+    page_tokens.clear_client_cache()
 
 
 def _resolver(dynamodb):
@@ -420,3 +434,104 @@ class TestFallback:
             with pytest.raises(ClientError):
                 _list(module)
         assert calls == [NEW_INDEX]
+
+
+def _scoped_list(module, **arguments):
+    return module.handler(
+        {
+            "info": {"fieldName": "listDocuments"},
+            "arguments": arguments,
+            "identity": {
+                "claims": {
+                    "cognito:groups": ["Author"],
+                    "cognito:username": "scoped",
+                    "sub": "sub-scoped",
+                    "email": "Scoped@Example.com",
+                }
+            },
+        },
+        None,
+    )
+
+
+def _token_body(token):
+    import base64
+
+    body = token.split(".", 2)[2]
+    return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+
+
+@pytest.mark.unit
+class TestPageTokens:
+    """The listDocuments nextToken is sealed: it names no document, is refused for
+    another caller, view or range, and a bad one is refused, never restarted."""
+
+    def _seed(self, tracking_table_properties):
+        dynamodb, table = _create_table(
+            tracking_table_properties, [OLD_INDEX, NEW_INDEX]
+        )
+        # Newest first: d3 (in scope), d2 (outside it, read last on a page of 2).
+        for n, profile in enumerate(
+            ["profile-a", "profile-a", "profile-b", "profile-a"]
+        ):
+            _put_document(table, n, ConfigVersion=profile)
+        module = _resolver(dynamodb)
+        module._get_user_allowed_config_versions = lambda *a, **k: ["profile-a"]
+        return module
+
+    def test_a_scoped_callers_token_names_no_document(
+        self, env, tracking_table_properties
+    ):
+        module = self._seed(tracking_table_properties)
+        first = _scoped_list(module, limit=2)
+        assert [r["ObjectKey"] for r in first["Documents"]] == ["d3.pdf"]
+        token = first["nextToken"]
+        assert token.startswith("pt1.")
+        for marker in ("d2.pdf", "doc#", '"PK"', "2026-10-01"):
+            assert marker not in token
+            assert marker.encode() not in _token_body(token)
+        rest = _scoped_list(module, limit=2, nextToken=token)
+        assert [r["ObjectKey"] for r in rest["Documents"]] == ["d1.pdf", "d0.pdf"]
+
+    def test_an_old_format_token_is_refused_not_restarted(
+        self, env, tracking_table_properties
+    ):
+        import json
+
+        module = self._seed(tracking_table_properties)
+        old = json.dumps({"PK": "doc#d2.pdf", "SK": "none"})
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            _scoped_list(module, limit=2, nextToken=old)
+
+    def test_a_token_from_another_caller_view_or_range_is_refused(
+        self, env, tracking_table_properties
+    ):
+        module = self._seed(tracking_table_properties)
+        token = _scoped_list(module, limit=2)["nextToken"]
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            _list(module, limit=2, nextToken=token)  # another caller
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            _scoped_list(module, limit=2, nextToken=token, view="TEST")
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            _scoped_list(
+                module,
+                limit=2,
+                nextToken=token,
+                startDateTime="2026-10-01T00:00:00Z",
+            )
+
+    def test_a_refused_token_is_not_logged(
+        self, env, tracking_table_properties, caplog
+    ):
+        import logging
+
+        module = self._seed(tracking_table_properties)
+        token = _scoped_list(module, limit=2)["nextToken"]
+        with caplog.at_level(logging.INFO):
+            with pytest.raises(ValueError):
+                _list(module, limit=2, nextToken=token)
+            with pytest.raises(ValueError):
+                _scoped_list(module, limit=2, nextToken="not-a-token-SECRETVALUE")
+        assert token[20:] not in caplog.text
+        assert "SECRETVALUE" not in caplog.text
+        assert "Rejecting page token" in caplog.text

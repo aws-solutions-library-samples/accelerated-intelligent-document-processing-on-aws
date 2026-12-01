@@ -238,8 +238,10 @@ pipeline reads it. The user-facing description, with the input routes and limits
 is [docs/document-attributes.md](../../docs/document-attributes.md).
 
 `idp_common.document_attributes` is the one implementation of the rules; the SDK,
-the queue sender (through `Document.from_s3_event`) and the reprocess resolver all
-call it.
+the queue sender (through `Document.from_s3_event`), the reprocess service
+(`idp_common.run_plan.reprocess`, which the reprocess resolver runs), the upload
+API's resolver (`uploadDocument`), the MCP `process` tool and the document deleter
+(`idp_common.delete_documents`) all call it.
 
 - `validate_attributes(candidate)` returns the set or raises
   `AttributeValidationError` naming every violation. Use it on any route with a
@@ -247,20 +249,61 @@ call it.
 - `sanitize_attributes(candidate)` keeps what satisfies the rules and reports the
   rest as `(key, reason)` pairs, considering keys in sorted order so which ones
   survive the count and size bounds is deterministic.
-- `read_object_attributes(metadata, bucket, s3_client)` is the S3 intake route:
-  inline `idp-attr-<name>` metadata (`-` in the name becomes `_`) and the
-  `idp-attributes-uri` sidecar, which must be in the same bucket with a key ending
-  in `.idp-attributes.json` and is read up to the 32 KB bound. It never raises for
+- `read_object_attributes(metadata, bucket, s3_client, *, document_key)` is the S3
+  intake route: inline `idp-attr-<name>` metadata (`-` in the name becomes `_`) and
+  the `idp-attributes-uri` sidecar, which must be in the same bucket at exactly the
+  document's key plus `.idp-attributes.json` (`sidecar_key_for(document_key)`) and
+  is read up to the 32 KB bound. It never raises for
   bad input.
 - `idp_common.models.attributes_dropped_issue(dropped)` builds the document-level
   `ingest_attributes_dropped` warning, naming keys and reasons but never values.
   It is in `models` so that `document_attributes` imports nothing from it.
 - `encode_for_upload(attributes, base_metadata)` picks the transport for an
-  upload: inline when that reproduces the set exactly, otherwise a sidecar body the
-  caller uploads first.
+  upload: inline when that reproduces the set exactly and the whole metadata block,
+  `base_metadata` included, fits S3's 2 KB limit; otherwise a sidecar body the
+  caller uploads first. The SDK and the upload API's resolver both use it, so the
+  two routes choose alike; the resolver writes the sidecar itself and signs only
+  its URI into the presigned POST.
+- `sidecar_key_for(document_key)` is the one key a document's sidecar may have.
+  Intake reads only that key, and `delete_single_document` purges only that key
+  with the document, never the object an `idp-attributes-uri` value names.
 - `loggable_metadata(metadata)` replaces attribute values with `<redacted>`.
   `from_s3_event` logs metadata only through it, because a value can be personal
   data.
+
+`idp_common.attribute_lookup` is the attribute index (user-facing description:
+[Looking documents up by attribute](../../docs/document-attributes.md#looking-documents-up-by-attribute)).
+For each indexed value a document carries, one lookup item is written into the
+tracking table in the document's own partition, `PK = doc#<key>`,
+`SK = attr#<attribute key>#<normalised value>`, carrying the same string as
+`AttributeLookup`, the hash key of the one generic `AttributeLookupIndex` (range key
+`PK`, `KEYS_ONLY`). Only lookup items carry `AttributeLookup`, so the index is sparse.
+
+- `normalise_value(value)` is the one definition of a value's index form,
+  type-tagged (`s:`, `n:`, `b:`), so `1`, `"1"` and `true` never collide. Strings are
+  NFC-normalised; whole-valued numbers are written as integers.
+- `desired_lookups(attributes, indexed_keys)` is the set a document should have
+  (one per list element, bounded per document); `sync_document_lookups(table,
+  object_key, attributes, indexed_keys, expires_after=...)` writes those and deletes
+  every other `attr#` item in the partition. It does nothing when no key is
+  indexed. `DocumentDynamoDBService.create_document(..., indexed_attribute_keys=...)`
+  calls it after writing the row, and logs and continues if it fails, so intake
+  (`queue_sender`) and a reprocess from the beginning (`ReprocessService`, given an
+  `indexed_keys_loader`) re-sync a document without risking it.
+- `delete_document_lookups(table, object_key)` is called by
+  `delete_single_document`, whatever the index holds now.
+- `lookup_documents(table, key, value, *, indexed_keys, allowed_config_versions,
+  limit, exclusive_start_key)` is the shared answer behind the API operation, the
+  SDK and the MCP tool. It refuses a key that is not indexed
+  (`AttributeNotIndexed`), re-reads each hit's document item, keeps it only when its
+  stored attributes still hold the value and the caller's scope allows its profile,
+  and returns the raw `last_key`. A scoped caller's token must be sealed
+  (`idp_common.page_tokens`); `encode_unsealed_token` is for the SDK only.
+- `IndexedKeysStore(configuration_table)` holds the stack-wide indexed keys in one
+  item, `AttributeIndex#__settings`, which does not begin with `Config` and so is
+  never read as a profile. `get()` is a consistent read returning `[]` by default.
+- `backfill_lookups(table, indexed_keys, dry_run=False)` re-syncs every document
+  with a paginated scan.
 
 Three properties to keep when extending it:
 
@@ -270,8 +313,10 @@ Three properties to keep when extending it:
 - **The intake snapshot is authoritative.** `from_s3_event(..., read_attributes=False)`
   skips the read for a caller that already holds the stored set: the malware-gate
   verdict path does, and copies the set and its drop warning from the tracking row,
-  so a sidecar edited during the scan cannot change them. Reprocess copies them
-  from the row for the same reason.
+  so a sidecar edited during the scan cannot change them. The reprocess service
+  copies them from the row for the same reason when a run starts at the beginning
+  and recreates the row (`ReprocessService._start_over`); a run that starts at a
+  later step keeps the row.
 - **`update_document` never writes them.** Only `create_document` does, so a
   whole-document update from a payload without attributes cannot clear them.
 

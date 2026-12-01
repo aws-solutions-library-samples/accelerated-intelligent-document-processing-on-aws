@@ -76,7 +76,7 @@ When disabled, these resources are not created, reducing deployment complexity a
 
 ## Current Capabilities
 
-The AgentCore Gateway provides five integrated tools for document processing and analytics:
+The AgentCore Gateway provides six integrated tools for document processing and analytics:
 
 ### search
 
@@ -158,9 +158,23 @@ Process documents from S3 or base64 content. To process documents via S3:
   "profile": {
     "type": "string",
     "description": "Optional Configuration Profile to process under. Without it the destination decides (a configured prefix mapping, else the active profile)."
+  },
+  "attributes": {
+    "type": "object",
+    "description": "Optional document attributes stored with every queued document and returned with its results."
   }
 }
 ```
+
+`attributes` is a JSON object of key to value, for example
+`{"account_id": "ACME-0042"}`, attached to every document the call queues and
+returned unchanged with its results. Keys match `^[a-z0-9][a-z0-9_-]{0,62}$` and
+values are strings, numbers, booleans or flat lists of those; the full rules are in
+[Document Attributes](./document-attributes.md#rules). An invalid set is refused
+with `"error": "invalid_attributes"` and a message naming each key and the rule it
+broke, before anything is uploaded. The tool passes the set to the SDK, which
+stores it inline or in a sidecar. Attribute values are not written to the MCP
+server's logs.
 
 **Output Schema:**
 ```json
@@ -195,7 +209,8 @@ Process documents from S3 or base64 content. To process documents via S3:
     "arguments": {
       "content": "JVBERi0xLjQKJeLjz9MNCjEgMCBvYmo...",
       "name": "invoice.pdf",
-      "prefix": "mcp-batch"
+      "prefix": "mcp-batch",
+      "attributes": {"account_id": "ACME-0042"}
     }
   }
 }
@@ -213,15 +228,23 @@ Process documents from S3 or base64 content. To process documents via S3:
 
 ### reprocess
 
-Reprocess documents from classification or extraction steps.
+Process documents again, starting at a pipeline step. The run produces the output of
+that step and of every later step again; what the earlier steps produced is kept. The
+tool asks the stack's reprocess function to do the work, as the web UI, the SDK and the
+CLI do, so it offers the same steps and refuses the same requests (see
+[Reprocessing](./document-versions.md#reprocessing)).
 
 **Input Schema:**
 ```json
 {
   "step": {
     "type": "string",
-    "enum": ["classification", "extraction"],
-    "description": "Pipeline step to reprocess from"
+    "description": "Pipeline step to start at. One of: beginning, classification, extraction, assessment, policy_rule_validation, summarization, evaluation, ocr, resume. 'ocr' is the beginning; 'resume' starts each document at the first step it has no output for. In BDA mode 'classification' and 'extraction' mean the beginning, and 'assessment' does not exist."
+  },
+  "skip": {
+    "type": "array",
+    "items": { "type": "string" },
+    "description": "Optional steps to leave out of the run; their existing output is kept. Any of: assessment, policy_rule_validation, summarization, evaluation."
   },
   "document_ids": {
     "type": "string",
@@ -238,16 +261,34 @@ Reprocess documents from classification or extraction steps.
 }
 ```
 
+`step` is required. The step names are listed in the description rather than as an
+`enum`, and a value outside the list is refused by the server with `UNKNOWN_STEP`.
+
 **Output Schema:**
 ```json
 {
   "success": "boolean",
   "batch_id": "string",
   "documents_queued": "integer",
+  "documents_failed": "integer",
   "step": "string",
+  "summary": { "queued": "integer", "failed": "integer" },
+  "results": [
+    {
+      "document_id": "string",
+      "status": "QUEUED | REFUSED | FAILED",
+      "start_step": "string",
+      "reason": "string",
+      "message": "string"
+    }
+  ],
   "message": "string"
 }
 ```
+
+A document the server refuses (it is being processed, it lacks the output of the
+earlier steps, the step does not exist in its processing mode) is reported in
+`results` with its reason; it does not fail the call or stop the other documents.
 
 **Example Request:**
 ```json
@@ -257,6 +298,7 @@ Reprocess documents from classification or extraction steps.
     "name": "reprocess",
     "arguments": {
       "step": "extraction",
+      "skip": ["evaluation"],
       "batch_id": "mcp-batch-20250124-143000-5c1d9e2a"
     }
   }
@@ -269,8 +311,13 @@ Reprocess documents from classification or extraction steps.
   "success": true,
   "batch_id": "mcp-batch-20250124-143000-5c1d9e2a",
   "documents_queued": 5,
+  "documents_failed": 0,
   "step": "extraction",
-  "message": "Successfully queued 5 documents for extraction reprocessing"
+  "summary": { "queued": 5, "failed": 0 },
+  "results": [
+    { "document_id": "mcp-batch-20250124-143000-5c1d9e2a/invoice-1.pdf", "status": "QUEUED", "start_step": "extraction" }
+  ],
+  "message": "Queued 5 of 5 documents for reprocessing from extraction"
 }
 ```
 
@@ -380,6 +427,41 @@ Exactly one of `batch_id` or `document_id` must be provided; passing neither ret
 }
 ```
 
+### lookup_documents
+
+Find the documents whose [document attribute](./document-attributes.md#looking-documents-up-by-attribute)
+holds a value, for an attribute key an Admin has indexed. Admin, Author and Viewer
+callers only, and only documents in the caller's configuration scope are returned.
+
+**Parameters:**
+- `key` (string, required): an indexed attribute key, such as `account_id`
+- `value` (string, required): the value, compared exactly
+- `value_type` (string, optional): `string` (default), `number` or `boolean`;
+  values are typed, so the string `42` does not match the number `42`
+- `limit` (integer, optional): documents to return (default 25, at most 100)
+
+```json
+{
+  "success": true,
+  "documents": [
+    {
+      "document_id": "statements/acme-2026-11.pdf",
+      "status": "COMPLETED",
+      "config_version": "bank-statements",
+      "initial_event_time": "2026-11-30T09:12:03+00:00",
+      "completion_time": "2026-11-30T09:14:41+00:00",
+      "attributes": {"account_id": "ACME-0042"}
+    }
+  ],
+  "more_available": false
+}
+```
+
+The tool returns no page token, because a resume position names the last document
+read, which can be one outside the caller's scope. When `more_available` is true,
+narrow the query or use the API operation. A key that is not indexed is refused with
+a message saying so. `documents` is listed in the result's `provenance` envelope.
+
 ### status
 
 Query batch and document processing status.
@@ -441,8 +523,9 @@ no error-detail field either way. What you get instead is the **count** of failu
 
 `all_complete` is `true` once no document is queued or running. A document
 waiting for human review (`awaiting_review`, status `HITL_IN_PROGRESS`) counts as
-settled, because nothing more happens to it until a reviewer completes or rejects
-it in the web UI's review queues, so an agent polling this tool stops rather than
+settled, because nothing more happens to it until its review ends in the web UI's
+review queues (completed, rejected or sent back), so an agent polling this tool
+stops rather than
 waiting on a person. It does not mean every document has an outcome: check
 `awaiting_review` before treating the batch's results as final.
 `progress.percentage` is the share of documents that **completed**, so it stays
@@ -509,18 +592,31 @@ Configuration, shown when MCP is enabled), with `idp-cli mcp credentials`, or wi
   Connector settings entry. The secret is also stored in Secrets Manager as
   `<stack>/mcp/credentials/<clientId>`, encrypted with the stack's key, where an
   operator with access to that secret can read it.
+  The page waits up to 8 seconds for the gateway to accept a new credential.
+  If the gateway's update takes longer, the page still shows the secret and
+  keeps the credential: once you see the secret, it is never withdrawn. The
+  credential then starts working when that gateway update finishes, which takes
+  as long as AgentCore takes to apply it. Until then the dialog says so and the
+  credentials table shows it as *activating*. If the update fails, the daily
+  sweep adds the credential.
 - **Use.** Exchange the client ID and secret at the token URL (`MCPTokenURL`) for an
   access token that lasts one hour, and call the MCP server with it. The gateway's
   interceptor reads the credential on every call, so its role and profiles apply as
   they would to a user's.
 - **Rotate.** Issues a replacement with the same access and shows its secret once;
-  the old one keeps working for up to seven days so callers can move across. The
+  the old one keeps working for up to seven days so callers can move across.
+  With no overlap, the old one is revoked at once, unless the gateway has not
+  accepted the replacement yet. In that case the old one keeps working until the
+  replacement is accepted, and for one day at most. The
   access is checked again first, so a credential the stack's tenant settings no
   longer allow (an Admin credential after tenant isolation was turned on, say)
   cannot be rotated and has to be replaced with one that fits.
 - **Revoke.** Refused from the next request, even while one of its tokens is still
   valid; its app client is deleted and its secret scheduled for deletion ("Default
-  (stack-created)" keeps both; see below).
+  (stack-created)" keeps both; see below). A revoke on the page returns once the
+  credential is refused. It is taken off the gateway and its client and secret are
+  deleted straight afterwards, and if that does not finish, the daily sweep
+  finishes it. `idp-cli` and the SDK do every step before they return.
 - **Expiry.** A daily sweep revokes expired credentials and sends the Admin who
   created one an Inbox message two weeks before it expires.
 - **Audit.** Every change is logged with the acting Admin, the credential's id,
@@ -710,8 +806,8 @@ the functions' IAM roles bound what the server as a whole can reach:
 
 - The MCP handler reads the tracking and configuration tables, reads and writes the
   Input, Output, Reporting and MCP content buckets (processing copies documents into
-  the Input bucket), and may delete only in the Output bucket (reprocessing replaces
-  a document's earlier section results). It runs the analytics agent for `search`
+  the Input bucket), and may invoke the stack's reprocess function, which does the
+  clearing and queueing of a reprocess; the handler itself deletes nothing. It runs the analytics agent for `search`
   against the reporting database.
 - The caller interceptor reads the user pool (`AdminGetUser`), the Users table, the
   credential registry and its signing key, and nothing else.

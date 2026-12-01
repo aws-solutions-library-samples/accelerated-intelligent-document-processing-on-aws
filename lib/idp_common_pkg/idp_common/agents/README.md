@@ -401,28 +401,35 @@ surface (below), and the opt-in ones below.
 
 ### Opt-in agents per session
 
-`idp_common.chat_session_agents` decides which agents a chat orchestrator is built
-with. An agent registered with `opt_in` (`register_agent(..., opt_in=...)`, reported
-by `list_available_agents()`) sends its query to a service outside the deployment:
-the Code Intelligence Agent (`opt_in="code_intelligence"`) and every External MCP
-agent (`opt_in="external_mcp"`). Each is included only when the request opts in to
-its kind (`enableCodeIntelligence`, `enableExternalMcpAgents`, both literal `true`,
-both off by default).
+`idp_common.chat_session_agents` decides which agents an orchestrator is built
+with, on every route that builds one: each calls `orchestrator_selection`, which
+returns the agent ids (`select_orchestrator_agent_ids`) and the `SessionAgentGate`
+for them. An agent registered with `opt_in` (`register_agent(..., opt_in=...)`,
+reported by `list_available_agents()`) sends its query to a service outside the
+deployment: the Code Intelligence Agent (`opt_in="code_intelligence"`) and every
+External MCP agent (`opt_in="external_mcp"`). Each is included only when the request
+opts in to its kind, and how a request opts in depends on the route:
+
+| Route | Opt-in | Gate lifetime |
+|---|---|---|
+| Agent Chat processors (`agent_chat_processor`, `chat_stream_processor`) | `enableCodeIntelligence`, `enableExternalMcpAgents` (literal `true`, off by default) | one turn; the session flag below carries it to later turns |
+| `submitAgentQuery` processor (`agent_processor`) | naming the agent in `agentIds` (`requested_agents`) | one job, which has no memory; a job naming one agent runs it directly with no gate |
+| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process |
 
 The data agents (`DATA_AGENT_IDS`: Analytics, Error Analyzer) read the deployment's
 own data, and their results reach later turns through memory. The two never share a
 session:
 
-- The processor hands the orchestrator a per-turn `SessionAgentGate` as
+- The route hands the orchestrator its `SessionAgentGate` as
   `session_gate` (popped by `create_orchestrator_agent`, never forwarded to a
   sub-agent). A data agent's tool calls `note_data_result` before it yields its
   result — also when its stream ends without a `result` event — and the first call
   in a session records `dataResultsAt` on the owner row
   (`chat_session_owner.record_data_results`, conditional on `#owner = :owner`,
-  first time kept). If the record cannot be written, the tool yields an error in
-  place of the result. From then on an opt-in agent's tool answers
+  first time kept; only the Agent Chat processors record). If the record cannot be
+  written, the tool yields an error in place of the result. From then on an opt-in agent's tool answers
   `UNAVAILABLE_MESSAGE` without building its sub-agent.
-- On every later turn the processor reads the flag
+- On every later turn an Agent Chat processor reads the flag
   (`chat_session_owner.holds_data_results`; a failed read counts as set) and
   `select_orchestrator_agent_ids` leaves every opt-in agent out.
 - A turn that opts in on a flagged session (`needs_new_session`) runs in a new
@@ -507,6 +514,68 @@ either chat route forwards (`_QUICK_START_ROLES`). On a stack deployed with
 template passes the parameter to the resolver and to both processors as
 `QUICK_START_ENABLED`, and an unset variable reads as the parameter's default,
 `true`.
+
+Quick Start's own profile writes (`create_config_version`), `idp-cli bootstrap` and
+the Test Set Generator's processor all go through
+`synthesis.bootstrap.merge_class_into_version`. It calls `refuse_protected_profile`
+first, which raises `ProtectedProfileError` for `default` and for any profile
+`list_config_versions` reports as `managed`: a stack update records a new revision of
+a managed profile from its preset, so a class written there would be lost, and a
+class in `default` applies to every document. The listing is read with
+`raise_errors=True`, so a listing that cannot be read refuses the write rather than
+reading as "nothing is managed". `request_document_generation` calls
+`refuse_protected_profile` itself before it enqueues a generation job, so a job
+aimed at a protected profile is refused in the chat rather than failing later in the
+processor, and `set_processing_options` calls it before it reads the profile. `create_config_version` returns a refusal as an
+`error` rather than raising, and the processor fails the job without asking SQS to
+retry it. Generating a test set from a class that already exists
+(`generate_from_existing_config`, or the generator's own generate-from-configuration)
+sends `fromExistingConfig`, and the processor writes nothing back to that profile.
+
+`set_processing_options` writes three settings into a profile; the prompt has the
+agent pass only a profile it saved in the conversation, and the code refuses `default`
+and stack-managed ones. It writes them through
+`synthesis.bootstrap.set_processing_options` and the same guard: section splitting
+(`classification.document_shape.sectionSplitting`, from `documents_per_file` "one",
+"several" or "one_per_page", see `DOCUMENTS_PER_FILE`), `extraction.mode`
+(`long_tables` picks "advanced" or "simple") and `summarization.enabled`. `mode` is
+the setting to write rather than `extraction.agentic.enabled`, because the config
+model derives `agentic.enabled` from `mode` and `default` sets `mode: simple`. Only
+those keys change; the profile is saved as a full copy of its configuration, as every
+profile save is, so a later change to `default` does not reach it. A pre-0.9 flat
+`classification.sectionSplitting` needs no special case, because reading the profile
+migrates it into `classification.document_shape`; `long_tables` is refused when the
+extraction model the profile runs with, its own or the one it inherits from `default`,
+is an OpenAI GPT-5.x Responses model, which the advanced engine cannot call. The prompt has
+the agent choose them from the description and examples rather than ask, ask one plain
+question only when it cannot tell, and fix a wrongly split document, or rows missing
+from a long table, itself instead of sending the user to Agent Chat. Other extraction
+settings are deliberately not offered. Agent Chat's orchestrator prompt points
+processing-settings requests at the Configuration page's sections and names Quick
+Start only for the settings it can write.
+
+Documents attached in the panel are written by Discovery through the discovery upload
+resolver, which does not call that guard: the Discovery page saves into a profile the
+user picks, stack-managed ones included. For Quick Start the target is chosen in the
+browser, in `AgentChatLayout.tsx`: a new `quickstart-<date>-<time>-<code>` profile,
+one per conversation. The panel decides activation when Discovery finishes, from the
+profile list `fetchVersions` reads from the server at that moment, before the hook's
+own scope filter, and a failed read means it asks. It activates without asking only
+when that profile is already active or the stack has no profile of its own yet:
+`default` active and every other profile stack-managed, as a stack is deployed.
+Otherwise it leaves the agent to ask. The agent is told the profile is active only
+after the activation has succeeded.
+
+The panel adds instructions for the agent to the messages it sends, such as that
+attached documents are being analysed, or what Discovery found and how to present it.
+These travel inside `<panel-context>...</panel-context>` blocks. The agent reads them,
+and the prompt tells it never to quote them. The user does not see them:
+`panelContext.ts` strips them before a user message is rendered, live or loaded from
+history, and a message with nothing left is not shown. The session title and the
+session list's last-message preview strip them too, through
+`agents.common.chat_text.visible_chat_text` in both chat processors and a local copy
+of the same pattern in the `agent_chat_resolver`, which carries no `idp_common`.
+`tests/unit/agents/common/test_chat_text.py` holds the copies to one pattern.
 
 Its system prompt names screens and navigation paths (Upload Documents,
 Configuration › View/Edit Configuration, Test Studio › Test Sets, Agent Chat), so a

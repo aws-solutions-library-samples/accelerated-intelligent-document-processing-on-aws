@@ -153,7 +153,9 @@ stages:
   # Fail the build if any first-party package came from an index, not source.
   - python3 scripts/check_first_party_deps.py
 
-# Node 22.14.0, pinned. Only the jobs that need it install it — the four
+# Node 26.13.1, pinned, with the npm its tarball bundles (11.20.0) — the same
+# npm GitHub's setup-node and the UI CodeBuild project use, so every CI resolves
+# the lockfiles with one npm. Do not upgrade npm separately. Only the jobs that need it install it — the four
 # `fast_checks` gate jobs, and the five AWS-facing ones below do not. Only
 # `ui_tests` needs it for a reason its own `script:` block shows. The two that
 # run `scripts/tests` — `unit_tests` and `package_tests` — need it for three
@@ -168,8 +170,8 @@ stages:
 .node_setup: &node_setup
   - NODE_ARCH=$(case "$(uname -m)" in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) echo x64;; esac)
   - echo "Runner arch $(uname -m) -> node $NODE_ARCH"
-  - curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-$NODE_ARCH.tar.xz | tar -xJ -C /usr/local --strip-components=1
-  - npm install -g npm@11.1.0 || { echo "npm upgrade failed"; exit 1; }
+  - curl -fsSL https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz | tar -xJ -C /usr/local --strip-components=1
+  - node --version && npm --version
 
 # Paths whose change can actually affect a real stack deploy / its behavior.
 #
@@ -1491,7 +1493,7 @@ dep_audit:
     expire_in: 1 week
 
 # Advisory AI code review. Runs Claude Code (via Amazon Bedrock) over the MR diff
-# with .claude/skills/pr-review.md and posts the result as an MR note.
+# with .claude/skills/pr-review/SKILL.md and posts the result as an MR note.
 #
 # ⚠️ NOT A GATE, and `allow_failure: true` says so in the one place a reader will
 # look. A model's opinion must not decide whether code merges — the fast_checks
@@ -1608,7 +1610,8 @@ ai_mr_review:
   before_script:
     - apt-get update -y
     - apt-get install curl git -y
-    # Node 22: @anthropic-ai/claude-code declares `engines: {node: ">=22.0.0"}`, and
+    # Node 26, the major .node_setup pins (the floor check below stays at 22, the
+    # minimum @anthropic-ai/claude-code declares: `engines: {node: ">=22.0.0"}`), and
     # an older major fails in the quietest way available — npm's EBADENGINE is only a
     # warning, `npm install` and `claude --version` both succeed on 20, and the CLI
     # then exits 1 with an empty stderr on the first real session.
@@ -1621,7 +1624,7 @@ ai_mr_review:
     # and this image ships no Node, so the install stays — but the RUNTIME is now
     # asserted rather than the intent, because a check on the pattern stays green
     # in exactly that scenario.
-    - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    - curl -fsSL https://deb.nodesource.com/setup_26.x | bash -
     - apt-get install -y nodejs
     - node --version
     - >-
@@ -1696,7 +1699,7 @@ ai_mr_review:
 # the ai_mr_review note for the same head. NOT A GATE: `allow_failure: true` on
 # both jobs, and neither is in test_ci_gate_parity.py's SHARED_GATES. See
 # footnote ³ in scripts/sdlc/docs/CI_TEST_COVERAGE.md and
-# .claude/skills/ux-test-ci.md.
+# .claude/skills/ux-test-ci/SKILL.md.
 #
 # ⚠️ TWO JOBS, because the browser job must not run MR code. Chrome's DevTools
 # port is unauthenticated, so the MR's build (npm ci with its lifecycle scripts,
@@ -1756,8 +1759,8 @@ ai_mr_review:
 # which runs as root beside the job's shell and could read its /proc/<pid>/environ
 # and the checkout's .git/config. The one step outside it is ux_test_build's
 # .node_setup, the anchor every job that builds the UI shares: it unpacks the
-# Node.js release from nodejs.org, which nothing checks against a digest, and has
-# that release's npm upgrade itself, both with the job's environment.
+# Node.js release from nodejs.org, which nothing checks against a digest, with the
+# job's environment, and uses the npm that release bundles.
 # before_script and script share one shell, so a job includes the definition
 # once, ahead of its first use.
 .without_job_secrets: &without_job_secrets
@@ -1887,7 +1890,7 @@ ai_ux_test:
     # whatever the variables say. A merge request whose .gitlab-ci.yml predates
     # this setup runs this job as it was then, naming the harness in its own script
     # where no variable reaches it and setting neither; ai_ux_test.py runs for it.
-    UX_HARNESS: "scripts/sdlc/ai_ux_test.py scripts/sdlc/ai_mr_review.py scripts/hooks/check_commit_text.py scripts/ux_runner scripts/ux_test_proxy.py scripts/ux_recorder.py scripts/ux_recorder_cdp.py scripts/ux_recorder_render.py scripts/ux_recorder_mcp.py scripts/check_markdown_links.py scripts/ux_flows.yaml .claude/skills/ux-test.md .claude/skills/ux-test-ci.md"
+    UX_HARNESS: "scripts/sdlc/ai_ux_test.py scripts/sdlc/ai_mr_review.py scripts/hooks/check_commit_text.py scripts/ux_runner scripts/ux_test_proxy.py scripts/ux_recorder.py scripts/ux_recorder_cdp.py scripts/ux_recorder_render.py scripts/ux_recorder_mcp.py scripts/check_markdown_links.py scripts/ux_flows.yaml .claude/skills/ux-test/SKILL.md .claude/skills/ux-test-ci/SKILL.md"
     UX_ENTRY: "scripts/sdlc/ai_ux_test.py"
     UX_MODE_ARGS: "--mr $CI_MERGE_REQUEST_IID"
     UX_ARTIFACTS: "ux-tests"
@@ -1981,7 +1984,7 @@ ai_ux_test:
 # ai_ux_test_stories_digest at the end of this file, are all
 # `allow_failure: true`, GitLab-only, and absent from test_ci_gate_parity.py's
 # SHARED_GATES. See footnote ⁴ in scripts/sdlc/docs/CI_TEST_COVERAGE.md and
-# .claude/skills/ux-test-stories-ci.md; test_ux_test_stories_ci_jobs.py pins
+# .claude/skills/ux-test-stories-ci/SKILL.md; test_ux_test_stories_ci_jobs.py pins
 # the three jobs' shape.
 #
 # UX_TEST_STORIES switches them: unset or empty runs all three, `mr` keeps only
@@ -2054,7 +2057,7 @@ ai_ux_test_stories:
     # The MR's story inputs diff against its merge base with develop.
     GIT_DEPTH: 0
     UX_HARNESS_DIR: "/tmp/ux-harness"
-    UX_HARNESS: &ux_story_harness "scripts/sdlc/ai_ux_test_stories.py scripts/sdlc/ai_mr_review.py scripts/hooks/check_commit_text.py scripts/ux_runner scripts/ux_test_proxy.py scripts/ux_recorder.py scripts/ux_recorder_cdp.py scripts/ux_recorder_render.py scripts/ux_recorder_mcp.py scripts/ux_story_mcp.py scripts/ux_stories.toml scripts/check_markdown_links.py docs-site/setup.sh .claude/skills/ux-test-stories.md .claude/skills/ux-test-stories-ci.md"
+    UX_HARNESS: &ux_story_harness "scripts/sdlc/ai_ux_test_stories.py scripts/sdlc/ai_mr_review.py scripts/hooks/check_commit_text.py scripts/ux_runner scripts/ux_test_proxy.py scripts/ux_recorder.py scripts/ux_recorder_cdp.py scripts/ux_recorder_render.py scripts/ux_recorder_mcp.py scripts/ux_story_mcp.py scripts/ux_stories.toml scripts/check_markdown_links.py docs-site/setup.sh .claude/skills/ux-test-stories/SKILL.md .claude/skills/ux-test-stories-ci/SKILL.md"
     UX_ENTRY: "scripts/sdlc/ai_ux_test_stories.py"
     # Posting is opt-in: this flag is what lets the precheck's one-line replies
     # and the run's reply reach the MR, and no other story job carries it.

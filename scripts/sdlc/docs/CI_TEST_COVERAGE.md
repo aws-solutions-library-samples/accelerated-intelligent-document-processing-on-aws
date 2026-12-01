@@ -15,27 +15,28 @@ its `make` target and the skill that documents how to run it.
 | Test / suite | Make target | Skill |
 |---|---|---|
 | Primary functional suite (Steps 3–14) | *(runs in CI; deploy a stack then use the individual targets below)* | — |
-| API RBAC / authorization (Step 12) | `make api-test STACK_NAME=…` (alias `make stacktest-rbac`) · static-only: `make api-test-static` | `.claude/skills/api-rbac-test.md` |
-| ZAP DAST scan | `make stacktest-zap STACK_NAME=…` | `.claude/skills/run-stack-tests.md` |
-| UX review in a real browser (functional pass/fail per flow **plus** usability findings; optionally recorded as a narrated mp4 via `scripts/ux_recorder.py`) | `make ux-test STACK_NAME=…` | `.claude/skills/ux-test.md` |
-| First-time-user stories in a confined browser (one intent-only story as one persona, judged from the journal of its tool calls; unattended, watched or paired) | `make ai-ux-test-stories-local STORY=…` · `make ai-ux-test-stories-pair STORY=… AS=…` | `.claude/skills/ux-test-stories.md` |
-| APIGateway GLOBAL hosting | `make stacktest-hosting-global` | `.claude/skills/run-stack-tests.md` |
-| WAF-enabled hosting | `make stacktest-waf` | `.claude/skills/run-stack-tests.md` |
-| APIGateway PRIVATE (VPC) hosting | `make stacktest-hosting-private VPC_ID=…` | `.claude/skills/run-stack-tests.md` |
-| Jobs API (VPC) | `make stacktest-jobsapi VPC_ID=…` | `.claude/skills/run-stack-tests.md` |
-| Tenant isolation (`TenantIsolationMode=Strict`) | `make stacktest-tenancy` · against an existing Strict stack: `make verify-tenant-isolation STACK_NAME=…` | `.claude/skills/run-stack-tests.md` |
-| Load probe: a few dozen packets at once against an existing stack (also on its own weekly schedule, while it is active) | `make stacktest-load STACK_NAME=…` (`DRY_RUN=1` touches nothing) | `.claude/skills/run-stack-tests.md` |
-| Decision-model window: the callers' largest requests against a deployed decider (on demand only) | `make stacktest-decision-window STACK_NAME=…` (`DRY_RUN=1` touches nothing) | `.claude/skills/run-stack-tests.md` |
-| List deploy-variant stack-tests | `make stacktest-list` | `.claude/skills/run-stack-tests.md` |
-| Release-vs-release benchmark | `make benchmark-release …` (alias `make stacktest-benchmark`) | `.claude/skills/run-benchmarks.md` |
-| In-place upgrade (X→Y) test | `make stacktest-upgrade` (pointer) | `.claude/skills/test-upgrade.md` |
-| Full offline test battery (no AWS) | `make test` | `.claude/skills/full-test-battery.md` |
+| API RBAC / authorization (Step 12) | `make api-test STACK_NAME=…` (alias `make stacktest-rbac`) · static-only: `make api-test-static` | `.claude/skills/api-rbac-test/SKILL.md` |
+| ZAP DAST scan | `make stacktest-zap STACK_NAME=…` | `.claude/skills/run-stack-tests/SKILL.md` |
+| UX review in a real browser (functional pass/fail per flow **plus** usability findings; optionally recorded as a narrated mp4 via `scripts/ux_recorder.py`) | `make ux-test STACK_NAME=…` | `.claude/skills/ux-test/SKILL.md` |
+| First-time-user stories in a confined browser (one intent-only story as one persona, judged from the journal of its tool calls; unattended, watched or paired) | `make ai-ux-test-stories-local STORY=…` · `make ai-ux-test-stories-pair STORY=… AS=…` | `.claude/skills/ux-test-stories/SKILL.md` |
+| APIGateway GLOBAL hosting | `make stacktest-hosting-global` | `.claude/skills/run-stack-tests/SKILL.md` |
+| WAF-enabled hosting | `make stacktest-waf` | `.claude/skills/run-stack-tests/SKILL.md` |
+| APIGateway PRIVATE (VPC) hosting | `make stacktest-hosting-private VPC_ID=…` | `.claude/skills/run-stack-tests/SKILL.md` |
+| Jobs API (VPC) | `make stacktest-jobsapi VPC_ID=…` | `.claude/skills/run-stack-tests/SKILL.md` |
+| Tenant isolation (`TenantIsolationMode=Strict`) | `make stacktest-tenancy` · against an existing Strict stack: `make verify-tenant-isolation STACK_NAME=…` | `.claude/skills/run-stack-tests/SKILL.md` |
+| Load probe: a few dozen packets at once against an existing stack (also on its own weekly schedule, while it is active) | `make stacktest-load STACK_NAME=…` (`DRY_RUN=1` touches nothing) | `.claude/skills/run-stack-tests/SKILL.md` |
+| Decision-model window: the callers' largest requests against a deployed decider (on demand only) | `make stacktest-decision-window STACK_NAME=…` (`DRY_RUN=1` touches nothing) | `.claude/skills/run-stack-tests/SKILL.md` |
+| List deploy-variant stack-tests | `make stacktest-list` | `.claude/skills/run-stack-tests/SKILL.md` |
+| Release-vs-release benchmark | `make benchmark-release …` (alias `make stacktest-benchmark`) | `.claude/skills/run-benchmarks/SKILL.md` |
+| AWS Continuum penetration test of a throwaway stack: manual, once per release, **no CI schedule runs it** (a run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS`) | `make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=… ADMIN_EMAIL=…` (`DRY_RUN=1` touches nothing; `CONFIRM=1` starts the job; `ACTION=teardown RUN_ID=…` cleans up) | `.claude/skills/run-stack-tests/SKILL.md` |
+| In-place upgrade (X→Y) test | `make stacktest-upgrade` (pointer) | `.claude/skills/test-upgrade/SKILL.md` |
+| Full offline test battery (no AWS) | `make test` | `.claude/skills/full-test-battery/SKILL.md` |
 | Package/Lambda offline suites (idp_cli, idp_sdk, idp_feature_sdk, feature-platform, seller-entitlement-service) | `make coverage-all-cicd` for every suite a coverage tree measures; `make test-packages-cicd` for the rest | — *(runs per commit in the GitHub `developer-tests` workflow)* |
 | Seller-service ownership preflight (read-only) | `make seller-entitlement-service-preflight PRODUCT_REGISTRY='{…}'` | `feature-platform/seller-entitlement-service/README.md` |
-| Seller-service **e2e** (deploy → live probe → teardown) | `make stacktest-seller` | `.claude/skills/run-stack-tests.md` |
+| Seller-service **e2e** (deploy → live probe → teardown) | `make stacktest-seller` | `.claude/skills/run-stack-tests/SKILL.md` |
 | Seller-service live activation + payload probe | `python feature-platform/seller-entitlement-service/tests/dynamic_activation_test.py --endpoint … --product-id …` | `feature-platform/seller-entitlement-service/README.md` |
 | Seller-service test-stack teardown (incl. retained KMS key + table) | `feature-platform/seller-entitlement-service/tests/teardown_test_stack.sh --stack-name …-citest` | `feature-platform/seller-entitlement-service/README.md` |
-| Run security tests + curate a public-safe snapshot | `make security-results [STACK_NAME=… REGION=…]` (offline-only if no stack) | `.claude/skills/curate-security-results.md` |
+| Run security tests + curate a public-safe snapshot | `make security-results [STACK_NAME=… REGION=…]` (offline-only if no stack) | `.claude/skills/curate-security-results/SKILL.md` |
 
 The user-facing version of this map — every layer, including the ones that *do* run
 in CI — is [`docs/testing.md`](../../../docs/testing.md). This file stays the
@@ -73,7 +74,7 @@ already-run reports without re-running:
 Raw reports carry environment-specific identifiers (account IDs, Cognito pool
 IDs, API hostnames) and stay in gitignored `scratch/`/`.srt/` — only the curated
 summaries are committed. See
-[`.claude/skills/curate-security-results.md`](../../../.claude/skills/curate-security-results.md)
+[`.claude/skills/curate-security-results/SKILL.md`](../../../.claude/skills/curate-security-results/SKILL.md)
 for the runbook and [`security/test-results/README.md`](../../../security/test-results/README.md)
 for the process.
 
@@ -95,6 +96,43 @@ active scan would report a clean 403 wall and prove nothing about the parser. Th
 payload-robustness corpus covers that goal directly. See
 [`security/README.md`](../../../security/README.md) and
 [the service README](../../../feature-platform/seller-entitlement-service/README.md).
+
+## Web UI internationalization (i18n) and localization (L10N)
+
+The web UI's text goes through react-intl, with the English catalog in
+`src/ui/src/i18n/en.json` and one catalog per further locale beside it (`fr-CA.json`
+today); see [`src/ui/src/i18n/README.md`](../../../src/ui/src/i18n/README.md). What CI
+checks about that is static and unit-level. Nothing that deploys a stack or drives a
+browser runs in a language other than English.
+
+| Check | What it fails on | Where it runs |
+|-------|------------------|---------------|
+| `make check-ui-i18n-catalog` | `en.json` differs from a fresh extraction of the messages declared in `src/ui/src`; a translation catalog the UI build would reject (an argument, plural, select or tag that does not match the English, a malformed entry, an id `en.json` no longer has) | `make lint-cicd`: `static_checks` on GitLab, "Static Checks (lint, types, scans)" on GitHub |
+| `make check-ui-string-debt` | A UI file gains a user-facing string written straight into the code instead of a message, or a file not listed in `scripts/ui_string_debt.json` carries any | `make lint-cicd`, as above |
+| UI unit tests (vitest) | Screen tests that render in `fr-CA` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
+| Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `unit_tests` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
+
+Three things are deliberately **not** gated, and nothing else covers them:
+
+- **Stale translations.** A translation whose English has changed since it was
+  written still passes `check-ui-i18n-catalog`, so the old wording ships to that
+  locale. `make ui-i18n-coverage` lists stale and missing entries; it is advisory and
+  no CI job runs it. Gating stale entries is proposed in
+  [#2080](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2080).
+- **Missing translations.** An English message with no translation never fails a
+  job: users of that locale see the English until it is translated.
+- **The translated UI against a live stack.** `integration_tests` deploys and
+  processes documents but never opens the web UI, and `ai_ux_test`, the
+  first-time-user stories and `ux_nightly` all run in English; no flow in
+  `scripts/ux_flows.yaml` and no story in `scripts/ux_stories.toml` sets a locale.
+
+The translation tools are developer-only and run with the developer's own AWS
+credentials; no CI job calls any of them. `make ui-i18n-translate` drafts missing and
+stale entries with Amazon Translate, `make ui-i18n-review` and `make ui-i18n-revise`
+review, correct and refresh a catalog with a Bedrock model, and `make ai-ux-translation-review`
+looks at the signed-in UI in `fr-CA` and `en-XA` in the UX runner's confined browser.
+Run them before a release, or after a batch of English changes, rather than expecting
+CI to report what they find.
 
 ## Pipeline stages & triggers
 
@@ -158,7 +196,7 @@ is not enough, so a project-level CI/CD variable or the "Run pipeline" form cann
 add the probe stacks to a deploy somebody clicked to check a merge request. To run
 the probes on demand, use **Run** on the weekly schedule in **Build › Pipeline
 schedules** (GitLab starts that as a scheduled pipeline), or `make stacktest-*` for
-one probe at a time (see `.claude/skills/run-stack-tests.md`).
+one probe at a time (see `.claude/skills/run-stack-tests/SKILL.md`).
 
 ⚠️ `IDP_TEST_ZAP` defaults to `true` but only filters *within* `run_variant_probes`,
 which is never called unless the outer `IDP_RUN_PROBES` gate is on. Reading that
@@ -402,15 +440,17 @@ What fails the row is the tool's own verdict against
 
 | Outcome | Row |
 |---|---|
-| no difference beyond what the baseline explains, and every baseline entry explained something | passes; the build log gives the counts, including how many differences the baseline explained and how many resources Cloud Control cannot read (listed by the tool, not compared) |
-| a property difference the baseline does not explain, a resource on one side only, or a baseline entry that explained nothing (stale) | fails, beginning `differs:` with the four counts, then each finding by resource and property path (at most `TERRAFORM_PARITY_LISTED_DIFFERENCES`, then a count) |
+| no difference beyond what the baseline explains, and every baseline entry explained something | passes; the build log gives the counts, including how many differences the baseline explained, how many resources Cloud Control cannot read (listed by the tool, not compared), how many queues were compared without their policy because the SQS read of it failed, and how many per-target policies (`AWS::SQS::QueuePolicy`, `AWS::IAM::Policy`, which Terraform writes once per target and lists nowhere) were compared through their queues' and roles' policies instead |
+| a property difference the baseline does not explain, a resource on one side only (other than a per-target policy compared through its targets), a resource whose Cloud Control identifier Cloud Control refused (one the tool cannot build from the template is listed with the unreadable types instead), or a baseline entry that explained nothing (stale) | fails, beginning `differs:` with the five counts, then each finding by resource and property path (at most `TERRAFORM_PARITY_LISTED_DIFFERENCES`, then a count) |
 | the twin did not deploy, had not finished `TERRAFORM_PARITY_TWIN_WAIT_SECONDS` after the Terraform deployment, or the comparison raised | fails, beginning `not compared:` with the reason, so it is not read as a difference |
 
 A difference the baseline should explain is fixed by adding one entry to the
 baseline, with its reason, which `scripts/tests/gate_exemptions.json` already
 registers; a real difference is fixed in the translator. ⚠️ The baseline was measured
-on one nested stack of the prototype and the tool has not been run against the full
-stack, so expect the first parity runs to fail on differences nobody has triaged yet.
+on one nested stack of the prototype. The normaliser now covers the representation
+differences a full-stack comparison of 0.6.16 showed (generated queue names, key ARNs,
+empty `VpcConfig`, CloudFormation's own tags), but that run also showed differences
+nobody has triaged yet, so expect the first parity runs to fail on some.
 
 The findings name a resource and a property path, never a value. The tool's
 per-property text carries both sides' values, and some resources return a secret
@@ -618,7 +658,7 @@ implementation at one of the releases it pins, seeds it, migrates it in place on
 Terraform module the build just published with every phase of `idp-cli terraform
 migrate-from-genai-idp-terraform`, verifies, and destroys both deployments. What it
 proves is in [docs/testing.md](../../../docs/testing.md) (the live-stack tiers) and in
-tier J of `.claude/skills/release-validation.md`.
+tier J of `.claude/skills/release-validation/SKILL.md`.
 
 The release rotates. The build passes `--upstream-tag rotate`
 (`TERRAFORM_MIGRATION_UPSTREAM_TAG` in `codebuild_deployment.py`), and the driver takes
@@ -809,7 +849,7 @@ A weekly schedule carrying `IDP_RUN_TERRAFORM_UPGRADE=true` runs
 seeds it, upgrades the same deployment in place with `idp-cli deploy --terraform` to
 the module the build just published, verifies that nothing was lost, and destroys it.
 What it proves is in [docs/testing.md](../../../docs/testing.md) (the live-stack
-tiers) and in tier K of `.claude/skills/release-validation.md`.
+tiers) and in tier K of `.claude/skills/release-validation/SKILL.md`.
 
 **FROM is the newest published release.** `resolve_terraform_upgrade_from` in
 `codebuild_deployment.py` reads the public release bucket's
@@ -1230,7 +1270,7 @@ catches it.
 
 ² **`ai_mr_review` is advisory, is not a gate, and does not run on its own.** It
 runs Claude Code (via Bedrock) over the MR diff with
-`.claude/skills/pr-review.md` and posts the review as an MR note; it is
+`.claude/skills/pr-review/SKILL.md` and posts the review as an MR note; it is
 `allow_failure: true`, has `needs: []` so it does not wait for `static_checks`, and
 it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES` — a
 model's opinion must not decide whether code merges, and a Bedrock throttle must
@@ -1313,6 +1353,22 @@ cases, with and without the flags, are in the script's docstring. The worktree a
 has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
 `AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
 
+**The CI failure agent's session is scoped the same way.** `failure_agent.py`'s
+argv carries the same two flags plus `--strict-mcp-config` and
+`--permission-mode manual`, names `Bash` in `--tools` because `--restricted`
+removes it otherwise, denies the `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
+`WebSearch`, `WebFetch` and `Task` tools, and denies `git ... --output`,
+`git ... --no-index`, `git ... --contents`, and `aws ... --endpoint-url`, `--debug`,
+`file://` and `fileb://`.
+It runs only on its read-only role (unset or a failed assume skips it), in an
+allowlisted environment, and its report is redacted before it is published. Its
+CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
+measures what the argv admits and refuses against a scripted model, and skips
+in both CIs for the same reason as the review's probe, so no CI lane runs these
+flags against the real CLI. A flag the pinned CLI rejects would show up as the
+agent's analysis missing from the summary, not as a red build; run that file with
+`FAILURE_AGENT_CLAUDE_BIN` pointing at a pinned install before moving the pin.
+
 **A review is checked before it is posted.** `posting_refusals` withholds a review
 whose text contains a value of one of the job's credential variables, a credential
 shape the redactor in `scripts/ux_runner/redact.py` knows, a GitHub token, an AWS
@@ -1351,7 +1407,7 @@ Run it by hand with `make ai-mr-review`, `make ai-mr-review-dry MR=<iid>` to see
 review without posting it, or `make ai-mr-review-local MR=<iid>` from a laptop,
 which takes the MR head from git over SSH because this instance's REST API sits
 behind federated sign-in and a token alone cannot reach it. The unattended
-contract is `.claude/skills/pr-review-ci.md`.
+contract is `.claude/skills/pr-review-ci/SKILL.md`.
 
 ³ **`ux_test_build` and `ai_ux_test` are advisory, are not gates, and run
 automatically.** On a non-Draft MR to `develop` that changes `src/ui/`, the pair tests
@@ -1362,7 +1418,7 @@ note for the same head. Both jobs are `allow_failure: true`, absent from
 cancels the run. `ai_ux_test` is idempotent per head SHA, and
 `resource_group: ux_test_stack` runs one at a time against the shared stack. The entry
 point is `scripts/sdlc/ai_ux_test.py`, the unattended contract is
-`.claude/skills/ux-test-ci.md`, and `scripts/tests/test_ux_test_ci_jobs.py` pins the
+`.claude/skills/ux-test-ci/SKILL.md`, and `scripts/tests/test_ux_test_ci_jobs.py` pins the
 two jobs' shape.
 
 **Why two jobs.** Chrome's DevTools port is unauthenticated, so no MR code may run in
@@ -1447,8 +1503,8 @@ treats that file as diagnostics only.
   persona's password is not scoped (see **CI variables** below). The exception is
   `ux_test_build`'s `.node_setup`, the anchor every job that builds the UI shares,
   which runs with the job's environment: it unpacks the Node.js release from
-  nodejs.org, which nothing checks against a digest, and has that release's npm
-  upgrade itself. What guards against a hostile package in `ai_ux_test` is
+  nodejs.org, which nothing checks against a digest, and uses the npm that
+  release bundles. What guards against a hostile package in `ai_ux_test` is
   that each download is checked before it is used: `install.sh` checks the Chrome
   for Testing zip and the Node tarball against the sha256 it records for each
   architecture, installs the Python packages with `pip --require-hashes` from the
@@ -1793,8 +1849,8 @@ persona, in the same confined headless browser, egress proxy and socket audit as
 the persona's expectation, never from its prose. All three are `allow_failure: true`
 and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
 `scripts/sdlc/ai_ux_test_stories.py`, the unattended contract is
-`.claude/skills/ux-test-stories-ci.md`, the operator procedure is
-`.claude/skills/ux-test-stories.md`, and
+`.claude/skills/ux-test-stories-ci/SKILL.md`, the operator procedure is
+`.claude/skills/ux-test-stories/SKILL.md`, and
 `scripts/tests/test_ux_test_stories_ci_jobs.py` pins the jobs' shape.
 
 - **On a merge request.** `ai_ux_test_stories` runs in `ux_review` on a non-Draft MR
@@ -1893,7 +1949,7 @@ without `GITLAB_REVIEW_TOKEN` still writes the night's digest and compares nothi
 | `UX_TEST_STORIES_RUN` | the nightly pair's rules | `all`, on a pipeline run by hand for `develop`, runs the nightly pair. At All (`*`) scope, for the same reason |
 | `UX_TEST_STORIES_SLACK_WEBHOOK_URL` | the digest, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `ux-stories-digest`, which only the digest declares, so no other job receives it, and protect that environment where `develop` is a protected branch. The digest never posts through `SLACK_WEBHOOK_URL`: that variable reaches every job, so a test running the digest in a scheduled pipeline would post through it, and its workflow's message names the integration deploy |
 | `UX_TEST_UI_ENV` | the MR job and the shards | `ai_ux_test`'s, plus a `UX_TEST_WEB_URL=<the stack's ApplicationWebURL>` line, which every run against the deployed UI needs (an MR that changes the docs but not `src/ui`, and every nightly flow), because nothing else in the variable names the web host |
-| `UX_TEST_PERSONAS` | the MR job and the shards | `ai_ux_test`'s, with an entry for each Cognito group the stories sign in as, and one for each persona that names its own `credentials` (the profile-limited Annotator's `Annotator-scoped`); a flow whose entry is missing is not run |
+| `UX_TEST_PERSONAS` | the MR job and the shards | `ai_ux_test`'s, with an entry for each Cognito group the stories sign in as, and one for each persona that names its own `credentials` (the profile-limited Annotator's `Annotator-scoped` and the profile-limited Reviewer's `Reviewer-scoped`); a flow whose entry is missing is not run |
 | `UX_TEST_AWS_ACCOUNT_ID` | the MR job and the shards | `ai_ux_test`'s |
 | `GITLAB_REVIEW_TOKEN` | the MR job and the digest | `ai_ux_test`'s: the MR job reads the MR and its notes and replies; the scheduled digest only reads `develop`'s earlier scheduled pipelines and each one's `digest.json` |
 
@@ -2028,7 +2084,7 @@ commands.
   - **Coverage**: beyond the role permission matrix, Step 12 runs the mandatory
     AppSec API security checklist — IDOR (2.1), token expiry/logout (2.3/2.4),
     deleted-resource (2.5), input validation (3), and TLS (4). See the mapping
-    table in `.claude/skills/api-rbac-test.md`. Input validation runs in
+    table in `.claude/skills/api-rbac-test/SKILL.md`. Input validation runs in
     **tolerant** mode here (a 5xx on malformed input is WARNed, not failed) until
     central schema validation lands; set `IDP_SECTEST_STRICT_INPUT=true` to gate
     on a clean 4xx.
@@ -2373,14 +2429,25 @@ without an upload tag.
   - `reject`: a tagged upload is written `FAILED` with a reason on the row, and no
     workflow starts
 - **Cost**: reads the tracking row rather than waiting for extraction, since
-  resolution happens in `queue_sender` when the object lands. That is what keeps
-  it cheap enough for the parallel pool.
+  resolution happens in `queue_sender` when the object lands. Its documents are
+  then aborted through the stack's `abortWorkflow` resolver, so they do not run
+  the pipeline; the step waits for them to settle for at most
+  `_CPM_SETTLE_TIMEOUT_SECONDS` before cleaning up, and reports any still in
+  flight rather than failing.
 - **Isolation**: creates its own run-scoped Configuration Profile and three
-  run-scoped prefixes, and removes the mappings **before** the profile in its
-  `finally` — `deleteConfigVersion` refuses while a mapping still names the
-  profile, which is a guard the feature adds and this cleanup respects rather than
-  fights. Dropping the mappings first also stops a `reject` rule catching an
-  unrelated upload while the rest of the cleanup runs.
+  run-scoped prefixes. Its `finally` aborts its documents, then removes the
+  mappings at once (the prefixes are run-scoped, so no other step's upload can
+  match them meanwhile), and removes the mappings **before** the profile —
+  `deleteConfigVersion` refuses while a mapping still names the profile, which is
+  a guard the feature adds and this cleanup respects rather than fights. Objects
+  and rows are deleted only after the abort has settled, so no execution of its
+  own fails on a missing object. The row of a document aborted before any
+  execution started is kept: it is what refuses the scan verdict's admission of a
+  document held at the malware gate (the integration deploy's default) or, with
+  scanning off, the queued message. **What it can leave on a stack:** those
+  `ABORTED` rows, and — only when a document did not settle in time — that
+  document's object and row and the run's profile. All of it goes with the
+  stack; the mappings, the one cross-step hazard, are always deleted.
 
 
 ### Step 16: Quick Start Bootstrap ⚡ *Parallel*
@@ -2534,7 +2601,7 @@ not change nightly. Run it for a release check or after changing the gate.
 > (`IDP_PROBE_MAX_CONCURRENCY`) and retried once, and each deploys **without** a
 > permissions boundary (only the primary suite creates + tests one — Step 13). To
 > run one probe by hand, one stack at a time, use `make stacktest-*` (see
-> `.claude/skills/run-stack-tests.md` and `scripts/sdlc/run_stacktest.py`).
+> `.claude/skills/run-stack-tests/SKILL.md` and `scripts/sdlc/run_stacktest.py`).
 
 Separate from the shared-stack suite above (Steps 3–14, which run against ONE
 stack deployed with default hosting — CloudFront), a **deployment-variant probe
@@ -3230,7 +3297,7 @@ additions.
       structural promises, and process a real sample document. Deliberately
       not wired into CI (~1h+ per variant); the validators and result shape
       already match the probe framework so wiring in is additive. See
-      `.claude/skills/transform-deploy-test.md`. ⚠️ A COMMERCIAL `govcloud`
+      `.claude/skills/transform-deploy-test/SKILL.md`. ⚠️ A COMMERCIAL `govcloud`
       run does NOT prove GovCloud behaviour (partition ARNs, model
       availability, the BDA project rejection) — that needs
       `REGION=us-gov-west-1` against a GovCloud account, which the runner

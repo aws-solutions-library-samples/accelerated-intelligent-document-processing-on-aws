@@ -129,17 +129,23 @@ calls of the failed attempt are not counted; only the attempt that finishes is.
 **A classification or summarization attempt that fails transiently records what it
 spent.** The step is retried, so the document keeps its `CLASSIFYING` or `SUMMARIZING`
 status rather than being shown as failed, and the usage of the calls the attempt
-completed is written to the document's tracking record. If the execution then ends
-unsuccessfully, that usage is in what it reports, but only for the **most recent**
-failed attempt: each attempt starts by writing the document it was given, which
-replaces the record's usage, so a step that failed transiently several times reports
-the last failed attempt's calls and not the earlier ones'. At page-level
-classification the pages earlier attempts classified are restored from the page
-cache on every attempt, so they stay counted. If a retry succeeds, the reported
-usage is the succeeding attempt's: at page-level classification that includes the
-pages the failed attempt classified, because the retry reuses them from the page cache,
-but under summarization, split-then-classify or packet granularity the failed
-attempt's calls are not in it.
+completed is kept on the document's tracking record, under the execution and the
+attempt. Every failed attempt is kept, so a step that failed transiently several times
+counts all of them, each once. The workflow tracker adds them to the execution's usage
+when the execution ends, whether it then fails or a retry succeeds, so the usage
+reported for the execution and the document's **Estimated Cost** both include them.
+Page-level classification works differently: the pages each attempt classified are
+cached, and every later attempt restores them with their usage, so their usage is
+already in the attempt that finishes and is not kept apart. While a retry is in
+progress, the **Estimated Cost** does not yet include the failed attempts' usage.
+
+**Pages an OCR retry recovers are counted.** When the OCR step is retried, for
+example after Textract or Bedrock throttling, the retry reuses the pages the failed
+attempt had finished instead of processing them again. This happens only for PDFs,
+the one input whose pages a retry skips. Each page of a PDF stores the usage it was
+billed for next to its OCR output, and the retry adds that usage back, so the
+document's OCR usage counts every page once however many attempts it took. See
+[the OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#pages-recovered-by-a-retry-are-still-metered).
 
 **A workflow that fails still reports what it spent.** A workflow execution that
 ends `FAILED`, `TIMED_OUT` or `ABORTED` writes its usage to the reporting `metering`
@@ -345,18 +351,25 @@ your filter actually returns your spend before you trust a budget built on it.
 
 There is no single recommended amount, because per-document cost across the
 configurations this solution supports spans roughly two orders of magnitude.
-Measured figures from the v0.6.14 benchmark bracket it. The OCR benchmark corpus
-(20 real documents, extracted with Claude Sonnet 4.6) cost **$0.02–0.04 per
-document** in simple mode, as the mean of each configuration (single documents
-reached $0.07). On the synthetic grid
-of seven synthetic bank statements (from a one-page, 5-row form to 17 pages
-and 800 rows), advanced (agentic)
-mode averaged **$0.60 per document** with the shipped default (Claude Sonnet 5),
-**$0.92** with Claude Opus 5.5 and **$1.17** with Claude Opus 5; GPT-6 Astra
-cost at least $2.22, a lower bound because its long-context pricing band is not
-modelled. A 66-page, 3,200-row statement cost $3.76–4.20 in advanced mode with
-the shipped default. See
-[the configuration guidance](benchmarking/config-guidance.md) for the full
+Measured figures from the v0.6.16 benchmark bracket it. The OCR benchmark corpus
+(20 real documents, extracted with Claude Sonnet 4.6) cost **$0.02–0.03 per
+document** in simple mode, as the mean of each configuration
+(`benchmarks/results/v0.6.16/core/summary.json`, rendered with
+`benchmarks/harness/aggregate.py --reference-tables`). With the shipped default
+(Claude Sonnet 5) on synthetic bank statements, a one-page form cost about $0.035
+per document, 100-row statements $0.13–0.21 and 400-row statements $0.47–0.67,
+as means over the nineteen configurations of the grid
+([§5.5](benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
+The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
+17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
+default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5;
+GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
+band is not modelled
+([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A
+66-page, 3,200-row statement cost $1.67–2.15 in advanced mode with the shipped
+default
+([§5.2](benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)).
+See [the configuration guidance](benchmarking/config-guidance.md) for the full
 matrix. Pick from your own arm of that range rather than averaging it.
 
 The method, in order:

@@ -290,7 +290,7 @@ def test_the_sidecar_route_reads_a_typed_set():
         ("s3://" + BUCKET + "/in/doc.json", b"{}", "does not end in"),
         ("https://example.invalid/x" + da.SIDECAR_SUFFIX, None, "not an s3://"),
         (
-            "s3://" + BUCKET + "/in/missing" + da.SIDECAR_SUFFIX,
+            "s3://" + BUCKET + "/in/doc.pdf" + da.SIDECAR_SUFFIX,
             None,
             "could not be read",
         ),
@@ -479,6 +479,67 @@ def test_a_document_without_attributes_writes_no_attribute():
     assert service.get_document("a/y.pdf").attributes == {}
 
 
+def _schema_fields(type_name, field_name=None):
+    """``{field: type}`` of a type in the UI API schema, or of one field's args.
+
+    Parsed for syntax only: the file declares AWS scalars and directives that a
+    full ``build_schema`` does not know, and only declarations are asserted here.
+    """
+    import pathlib
+
+    from graphql import parse, print_ast
+
+    schema = (
+        pathlib.Path(__file__).resolve().parents[4]
+        / "nested/api-resolvers/src/api/schema.graphql"
+    )
+    for definition in parse(schema.read_text()).definitions:
+        name = getattr(definition, "name", None)
+        if name is None or name.value != type_name:
+            continue
+        fields = definition.fields or []
+        if field_name is None:
+            return {f.name.value: print_ast(f.type) for f in fields}
+        for f in fields:
+            if f.name.value == field_name:
+                return {a.name.value: print_ast(a.type) for a in f.arguments}
+    return {}
+
+
+@pytest.mark.unit
+@mock_aws
+def test_the_tracking_items_attribute_field_is_declared_in_the_schema():
+    """#1851: typed clients read ``Document`` from ``schema.graphql``, so every
+    key the tracking writer adds for attributes must be declared there. The keys
+    are derived from the writer (a document with attributes against one without),
+    not typed here, and the derived set must not be empty."""
+    service = _service()
+    for key, attrs in (("a/with.pdf", {"account_id": "A"}), ("a/without.pdf", {})):
+        service.create_document(
+            Document(
+                id=key,
+                input_key=key,
+                status=Status.QUEUED,
+                queued_time="2026-11-20T00:00:00+00:00",
+                attributes=attrs,
+            )
+        )
+    added = set(_raw_item("a/with.pdf")) - set(_raw_item("a/without.pdf"))
+    assert added, "the writer stored no attribute-only key"
+
+    declared = _schema_fields("Document")
+    assert declared, "Document type not found in schema.graphql"
+    for key in added:
+        assert declared.get(key) == "AWSJSON", key
+
+
+@pytest.mark.unit
+def test_upload_document_declares_the_attributes_argument():
+    # The dispatcher validates arguments against this schema (its generated
+    # api_validation_spec.json), so an undeclared argument is refused there.
+    assert _schema_fields("Mutation", "uploadDocument").get("attributes") == "AWSJSON"
+
+
 @pytest.mark.unit
 @mock_aws
 def test_a_whole_document_update_keeps_the_stored_attributes():
@@ -568,7 +629,9 @@ def test_an_unexpected_failure_reading_attributes_is_reported_not_raised():
         def get(self, *args, **kwargs):
             raise RuntimeError("boom")
 
-    intake = da.read_object_attributes(Exploding(), BUCKET, s3_client=None)
+    intake = da.read_object_attributes(
+        Exploding(), BUCKET, s3_client=None, document_key="k"
+    )
     assert intake.attributes == {}
     assert intake.dropped and "RuntimeError" in intake.dropped[0][1]
 
@@ -686,6 +749,7 @@ def test_the_sidecar_read_is_bounded_at_the_request_and_the_read():
         {da.SIDECAR_URI_METADATA_KEY: f"s3://{BUCKET}/k" + da.SIDECAR_SUFFIX},
         BUCKET,
         client,
+        document_key="k",
     )
     assert intake.attributes == {"a": "b"}
     (call,) = client.calls
@@ -767,3 +831,43 @@ def test_the_configuration_pin_survives_an_attribute_read_that_raises(monkeypatc
     doc = Document.from_s3_event(_event("in/doc.pdf"), "out")
     assert doc.config_version == "v7"
     assert doc.attributes == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "sidecar_key",
+    [
+        "other/doc.pdf" + da.SIDECAR_SUFFIX,  # another prefix
+        "in/other.pdf" + da.SIDECAR_SUFFIX,  # another document beside it
+        "in/doc" + da.SIDECAR_SUFFIX,  # a near miss on the name
+        "in/doc.pdf/x" + da.SIDECAR_SUFFIX,  # below the document's key
+    ],
+)
+def test_a_sidecar_that_is_not_the_documents_own_is_never_read(sidecar_key):
+    """Intake reads the sidecar with the stack's role, so it must accept only the
+    one key beside the document; any other key is refused before any read."""
+    client = _RecordingS3(b'{"account_id": "someone-else"}')
+    intake = da.read_object_attributes(
+        {da.SIDECAR_URI_METADATA_KEY: f"s3://{BUCKET}/{sidecar_key}"},
+        BUCKET,
+        client,
+        document_key="in/doc.pdf",
+    )
+    assert intake.attributes == {}
+    assert client.calls == []
+    ((what, reason),) = intake.dropped
+    assert what == "(sidecar)"
+    assert "not the document's key" in reason
+
+
+@pytest.mark.unit
+def test_the_documents_own_sidecar_is_read():
+    client = _RecordingS3(b'{"account_id": "mine"}')
+    intake = da.read_object_attributes(
+        {da.SIDECAR_URI_METADATA_KEY: f"s3://{BUCKET}/in/doc.pdf" + da.SIDECAR_SUFFIX},
+        BUCKET,
+        client,
+        document_key="in/doc.pdf",
+    )
+    assert intake.attributes == {"account_id": "mine"}
+    assert da.sidecar_key_for("in/doc.pdf") == "in/doc.pdf" + da.SIDECAR_SUFFIX

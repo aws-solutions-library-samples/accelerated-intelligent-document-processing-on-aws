@@ -19,7 +19,12 @@ from idp_common.config.class_names import (
     with_uri_safe_schema_ids,
 )
 from idp_common.config.class_settings import carry_forward_authored_settings
-from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.configuration_manager import (
+    DISCOVERY_SAVE_ATTEMPTS,
+    ConfigurationConflictError,
+    ConfigurationManager,
+    sleep_before_conflict_retry,
+)
 from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
@@ -155,8 +160,9 @@ class ClassesDiscovery:
                     ),
                 )
             except ValueError:
-                # The target version doesn't exist yet (e.g. a fresh "quickstart"
-                # version that will be created when we save the discovered class).
+                # The target version doesn't exist yet (e.g. the fresh
+                # quickstart-<date>-<time>-<code> profile Quick Start names, created
+                # when we save the discovered class).
                 # Discovery only needs the discovery settings, which come from the
                 # active/default config, so load that for settings while keeping
                 # self.version as the write target.
@@ -615,6 +621,41 @@ class ClassesDiscovery:
         new_class_id = new_class.get("$id") or new_class.get("x-aws-idp-document-type")
         logger.info(f"Merging discovered class: {new_class_id}")
 
+        # The save is conditional on the profile this merge read, so a concurrent
+        # save -- another section's job, or a person editing the profile -- is
+        # never overwritten with the configuration read before it. The merge is
+        # then redone against the newer configuration, after a jittered backoff so
+        # jobs that collided do not collide again. Each attempt merges a copy,
+        # because carrying settings forward writes into the class.
+        from copy import deepcopy
+
+        original = deepcopy(new_class)
+        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
+            candidate = deepcopy(original)
+            token = self.config_manager.read_profile_token(self.version)
+            try:
+                self._merge_class_once(candidate, new_class_id, synthesized, token)
+            except ConfigurationConflictError:
+                if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                    raise
+                logger.info(
+                    f"Profile '{self.version}' changed during the merge "
+                    f"(attempt {attempt}); merging into the newer configuration"
+                )
+                sleep_before_conflict_retry(attempt)
+                continue
+            new_class.clear()
+            new_class.update(candidate)
+            return
+
+    def _merge_class_once(
+        self,
+        new_class: Dict[str, Any],
+        new_class_id: Optional[str],
+        synthesized: Set[str],
+        token: Any,
+    ) -> None:
+        """One attempt of ``_merge_and_save_class``, saved conditionally on ``token``."""
         # Read existing config for the target version (raw, no Pydantic defaults)
         existing_custom = (
             self.config_manager.get_raw_configuration("Config", version=self.version)
@@ -690,7 +731,7 @@ class ClassesDiscovery:
         # Save to version config
         existing_custom["classes"] = merged_classes
         self.config_manager.save_raw_configuration(
-            "Config", existing_custom, version=self.version
+            "Config", existing_custom, version=self.version, expected_head=token
         )
 
     @staticmethod

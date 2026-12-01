@@ -51,7 +51,8 @@ VALID_PATTERNS = ["pattern-1", "pattern-2"]
 # so every setting written is reset there (``summarization`` and ``evaluation``
 # switch back on where a preset turned them off). ``all`` leaves
 # out ``hitl``, ``chat`` and ``rule_validation`` on purpose so that reset does not
-# also switch those features on or off (issue #1691).
+# also switch those features on or off (issue #1691), and ``routing`` so that it
+# does not replace a profile's routing rules with the built-in table.
 FEATURE_SETS = {
     "min": ["classification", "extraction", "classes"],
     "core": ["ocr", "classification", "extraction", "classes"],
@@ -744,6 +745,22 @@ def _template_header(
     return "\n".join(lines) + "\n\n"
 
 
+def _without_empty_lists(value: Any) -> Any:
+    """``value`` with every dictionary key that holds an empty list left out.
+
+    Applied at any depth, inside dictionaries and inside the items of a list.
+    A template must not carry an empty list: an uploaded file is merged over a
+    profile's configuration, and a list there is replaced rather than merged.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _without_empty_lists(item) for key, item in value.items() if item != []
+        }
+    if isinstance(value, list):
+        return [_without_empty_lists(item) for item in value]
+    return value
+
+
 def generate_config_template(
     features: Union[str, List[str]] = "min",
     pattern: str = "pattern-2",
@@ -788,7 +805,10 @@ def generate_config_template(
             if defaults[section] == []:
                 empty.append(section)
                 continue
-            section_data = deepcopy(defaults[section])
+            # The same holds for a list the defaults leave empty inside a
+            # section (a routing table's default outcome has ``actions: []``):
+            # the key is left out, and the reader's default is that empty list.
+            section_data = _without_empty_lists(deepcopy(defaults[section]))
 
             # Optionally strip prompts for cleaner output
             if not include_prompts:
@@ -1000,11 +1020,13 @@ def validate_config(
     # only inside a comment must not count. The stored text is not changed.
     sent_prompts = strip_prompt_comments_in_config(merged)
     _validate_task_prompt_placeholders(sent_prompts, result)
+    _validate_class_extraction_prompt_placeholders(sent_prompts, result)
     _validate_confidence_prompt_as_sent(validated, merged, result)
     _validate_document_image_placeholders(validated, sent_prompts, result)
     _validate_schema_fields(config.get("classes", []), result)
     _validate_fallback_class(validated, result)
     _validate_page_order(validated, result)
+    _validate_agentic_flag_against_mode(config, validated, result)
     # The extraction path is decided by the validated model, never by re-reading the
     # merged dict: `reconcile_mode_and_agentic` makes `extraction.mode` authoritative,
     # and the runtime reads `config.extraction.agentic.enabled` off this same model.
@@ -1256,7 +1278,7 @@ def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -
       or account. It is also, by construction, a model with no
       ``config_library/pricing.yaml`` entry — so cost reporting would be broken
       for it regardless. To use a model newer than this release, add it to
-      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model.md``,
+      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model/SKILL.md``,
       which requires that entry anyway).
     - **ARN whose resolved resource is opaque** (an application-inference-profile
       UUID, a provisioned-model name — no ``.``, or UUID-shaped) **→ warning.**
@@ -1932,7 +1954,9 @@ def _validate_task_prompt_placeholders(
     Required placeholders by prompt:
     - ocr.task_prompt: {DOCUMENT_IMAGE}
     - classification: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
-    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
+    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}, and the same of
+      every class's x-aws-idp-extraction-task-prompt
+      (``_validate_class_extraction_prompt_placeholders``)
     - extraction.confidence.task_prompt: {EXTRACTION_RESULTS}, and at least one of
       {DOCUMENT_TEXT}, {OCR_TEXT_CONFIDENCE} or {DOCUMENT_IMAGE}
     - summarization.task_prompt: {DOCUMENT_TEXT}, {EXTRACTION_RESULTS}
@@ -2046,6 +2070,58 @@ def _validate_task_prompt_placeholders(
                 result["errors"].append(error_message.replace("{path}", path))
 
 
+def _validate_class_extraction_prompt_placeholders(
+    merged_config: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """Apply the ``extraction.task_prompt`` placeholder rule to every class prompt.
+
+    A class's ``x-aws-idp-extraction-task-prompt`` replaces the configured
+    extraction prompt for that class on every extraction path (Simple, single-pass
+    Advanced and both sharded Advanced routes), so it needs the same
+    ``{DOCUMENT_TEXT}`` or ``{DOCUMENT_IMAGE}`` placeholder: without one, the
+    class's extraction requests carry no document content. The error names the
+    class.
+
+    An error, like the configured-prompt rule it mirrors, and for the same reason
+    it is safe to raise: ``validate_config`` runs in ``idp-cli config-validate``,
+    the SDK's validate operation and the validation ``config-upload`` performs
+    before storing. Loading a configuration that is already stored does not run it,
+    so a stored configuration keeps loading.
+
+    ``merged_config`` is the comment-stripped configuration, so a placeholder
+    written only inside a ``{# ... #}`` comment does not count, exactly as for the
+    configured prompt. An empty class prompt (including one that was only a
+    comment) is skipped, because the runtime then falls back to the configured
+    prompt, which the rule above already judges.
+    """
+    from idp_common.config.schema_constants import (
+        ID_FIELD,
+        X_AWS_IDP_DOCUMENT_TYPE,
+        X_AWS_IDP_EXTRACTION_TASK_PROMPT,
+    )
+
+    required_any = ("{DOCUMENT_TEXT}", "{DOCUMENT_IMAGE}")
+    for cls in merged_config.get("classes") or []:
+        if not isinstance(cls, dict):
+            continue
+        prompt = cls.get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if not isinstance(prompt, str) or not prompt:
+            continue
+        if any(p in prompt for p in required_any):
+            continue
+        cid = cls.get(ID_FIELD) or cls.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+        result["valid"] = False
+        result["errors"].append(
+            f"class {cid} {X_AWS_IDP_EXTRACTION_TASK_PROMPT} must include "
+            "{DOCUMENT_TEXT} or {DOCUMENT_IMAGE} placeholder. This prompt replaces "
+            "extraction.task_prompt for the class, so without these placeholders "
+            "the LLM will not receive document content for this class, resulting "
+            "in silent extraction failures. Either add at least one required "
+            f"placeholder or remove {X_AWS_IDP_EXTRACTION_TASK_PROMPT} to use the "
+            "configured extraction prompt."
+        )
+
+
 def _validate_fallback_class(validated: Any, result: Dict[str, Any]) -> None:
     """Warn when ``classification.fallback_class`` names no configured class.
 
@@ -2128,6 +2204,39 @@ def _validate_page_order(validated: Any, result: Dict[str, Any]) -> None:
             "from: every multi-page document keeps its scan order and carries a "
             "classification_page_order_not_applied warning."
         )
+
+
+def _validate_agentic_flag_against_mode(
+    config: Dict[str, Any], validated: Any, result: Dict[str, Any]
+) -> None:
+    """Warn when ``agentic.enabled: true`` is overridden by ``extraction.mode``.
+
+    ``extraction.mode`` decides the extraction path whenever it is set, and
+    ``agentic.enabled`` is derived from it (``reconcile_mode_and_agentic``). A
+    configuration downloaded in full carries ``mode: simple``, so adding
+    ``agentic.enabled: true`` to it runs simple extraction, and nothing in a result
+    says so except ``extraction_method: traditional``.
+
+    Only that direction is reported. The same full download also carries
+    ``agentic.enabled: false``, so following the documented fix, setting
+    ``mode: advanced``, submits a false flag beside an advanced mode, and a warning
+    there would tell the author to undo a correct edit. The flag is read with the
+    migration's ``_coerce_bool``, which agrees with how Pydantic parses it.
+    """
+    from idp_common.config.migrations.v05_to_v06 import _coerce_bool
+
+    extraction = config.get("extraction")
+    agentic = extraction.get("agentic") if isinstance(extraction, dict) else None
+    if not isinstance(agentic, dict) or agentic.get("enabled") is None:
+        return
+    if not _coerce_bool(agentic["enabled"]) or validated.extraction.agentic.enabled:
+        return
+    result["warnings"].append(
+        "extraction.agentic.enabled is true, but extraction.mode is "
+        f"'{validated.extraction.mode}', and the mode decides the extraction path, so "
+        "extraction will run in simple mode. Set extraction.mode: advanced to run "
+        "advanced extraction."
+    )
 
 
 def _validate_schema_fields(

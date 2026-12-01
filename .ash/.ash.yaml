@@ -113,6 +113,13 @@ global_settings:
         writeFiles/listFiles/executeCode). The fix (1.18.1) also requires
         boto3>=1.43.31 against a deliberate boto3<1.43.0 pin. See the [agents]
         extra in lib/idp_common_pkg/pyproject.toml.
+    - rule_id: 'GHSA-ghv9-86vm-4v8m'
+      path: 'src/ui/**'
+      reason: >-
+        cross-spawn: Windows-only, and a development-time dependency of eslint that
+        is not in the built Web UI bundle. Every fixed version was published on
+        2026-11-28/29, inside src/ui/.npmrc's min-release-age=7 window; remove this
+        and override cross-spawn to ^7.1.2 after 2026-12-06.
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-
@@ -125,13 +132,14 @@ global_settings:
         SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
         cdn.sheetjs.com — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
-    - rule_id: 'GHSA-c4qx-w738-7hr3'
+    - rule_id: 'GHSA-x8j4-g9rr-8j87'
       path: 'src/ui/**'
       reason: >-
-        @graphql-tools/utils: not reachable at runtime. It reaches src/ui only
-        through the @graphql-codegen dev tooling and nothing under src/ui/src
-        imports it. The fixed releases need Node 22.15, newer than the Node 22.14
-        the UI build pins under engine-strict. Revisit when the Node pin moves.
+        react-router route-matching ReDoS. The web UI routes with HashRouter in
+        the browser, so the worst case is one browser tab stalled (including a
+        signed-in user's, from a crafted link); no service-side or cross-user
+        impact. The fix is a major-version migration (7.18.3 or 8.3.1); re-triage
+        by 2027-03-01, or sooner if routing moves server-side.
 
 # NOT suppressed, deliberately:
 #

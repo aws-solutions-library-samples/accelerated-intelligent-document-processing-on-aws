@@ -8,6 +8,8 @@ import { MALWARE_REFUSED_STATUSES } from './malware-scan';
 
 /** Statuses the abort resolver accepts (abort_workflow_resolver ABORTABLE_STATUSES). */
 export const ABORTABLE_STATUSES: readonly string[] = [
+  // Held at the malware-scanning ingest gate; a later clean verdict does not start it.
+  'MALWARE_SCANNING',
   'QUEUED',
   'RUNNING',
   'PREPROCESSING',
@@ -16,6 +18,10 @@ export const ABORTABLE_STATUSES: readonly string[] = [
   'EXTRACTING',
   'ASSESSING',
   'POSTPROCESSING',
+  // Policy rule validation runs between the assembly step and review routing.
+  'RULE_VALIDATION_POLICY_CLASSIFICATION',
+  'RULE_VALIDATION',
+  'RULE_VALIDATION_ORCHESTRATOR',
   'HITL_IN_PROGRESS',
   'SUMMARIZING',
   'EVALUATING',
