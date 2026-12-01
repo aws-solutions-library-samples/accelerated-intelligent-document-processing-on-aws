@@ -32,6 +32,7 @@ from idp_common.utils.log_sanitizer import (
 )
 from idp_common.utils.metering import (  # type: ignore[import-untyped]
     cumulative_metering,
+    merge_metering_data,
     subtract_metering,
 )
 
@@ -254,10 +255,52 @@ def _record_metering_reported(execution_arn: Optional[str]) -> None:
         )
 
 
+def _failed_attempt_usage(object_key: str, execution_arn: Optional[str]) -> Any:
+    """The usage of this execution's step attempts that failed and were retried.
+
+    A step that fails transiently records the usage of the calls it completed in
+    the tracking row's ``FailedAttemptMetering``, because every attempt starts by
+    writing the document it was given and that write replaces ``Metering``
+    (#2155). Returns ``FailedAttemptUsage`` or None when it cannot be read; a read
+    failure is logged and the execution is reported without it.
+    """
+    if not execution_arn:
+        return None
+    try:
+        return document_service.get_failed_attempt_usage(object_key, execution_arn)
+    except Exception as e:
+        logger.error(
+            f"Could not read the failed-attempt usage of {object_key}: {e}",
+            exc_info=True,
+        )
+        return None
+
+
+def _drop_other_executions_attempts(object_key: str, failed: Any) -> None:
+    """Remove failed-attempt entries other executions of the document left.
+
+    Each execution's entries are read by its own tracker invocation. Those of an
+    execution that has already been tracked are not needed again, so the map does
+    not grow with every run of a document that is reprocessed. The current
+    execution's entries stay, so a redelivered SUCCEEDED event reports the same
+    usage again.
+    """
+    if failed is None or not failed.other_keys:
+        return
+    try:
+        document_service.remove_failed_attempt_usage(object_key, failed.other_keys)
+    except Exception as e:
+        logger.warning(
+            f"Could not remove earlier executions' failed-attempt usage of "
+            f"{object_key}: {e}"
+        )
+
+
 def _unsuccessful_run_document(
     object_key: str,
     input_data: Optional[Dict[str, Any]],
     doc_status: Status,
+    execution_arn: Optional[str] = None,
 ) -> Optional[Document]:
     """The usage an execution that did not succeed had incurred, for reporting.
 
@@ -273,9 +316,14 @@ def _unsuccessful_run_document(
     document the baseline is unknown, and subtracting nothing would report every
     earlier run's usage again, so nothing is reported.
 
-    Usage incurred after the last write of the row is not in it: the step that
-    failed, and shards of a section map that completed before another failed, are
-    not counted.
+    The step attempts that failed transiently and were retried are added from
+    ``FailedAttemptMetering`` (#2155), and folded into the row's ``Metering`` in
+    the same write that removes them, so the row keeps the cumulative total and a
+    redelivered event, finding them gone, does not add them twice.
+
+    Other usage incurred after the last write of the row is not in it: a step's
+    final attempt when it failed without writing (a timeout), and shards of a
+    section map that completed before another failed, are not counted.
     """
     start_data = (input_data or {}).get("document")
     if not start_data:
@@ -299,6 +347,25 @@ def _unsuccessful_run_document(
     if row is None:
         return None
     own = subtract_metering(row.metering or {}, baseline)
+    failed = _failed_attempt_usage(object_key, execution_arn)
+    if failed is not None and failed.metering:
+        own = merge_metering_data(own, copy.deepcopy(failed.metering))
+        try:
+            document_service.remove_failed_attempt_usage(
+                object_key,
+                failed.keys,
+                cumulative_metering_total=merge_metering_data(
+                    copy.deepcopy(row.metering or {}), copy.deepcopy(failed.metering)
+                ),
+                only_if_present=failed.keys[0],
+            )
+        except Exception as e:
+            logger.error(
+                f"Could not fold the failed attempts' usage into the tracking row "
+                f"of {object_key}: {e}",
+                exc_info=True,
+            )
+    _drop_other_executions_attempts(object_key, failed)
     if not own:
         logger.info(f"The unsuccessful run of {object_key} recorded no usage")
         return None
@@ -359,7 +426,7 @@ def update_document_completion(
     unsuccessful_usage = None
     if workflow_status != "SUCCEEDED":
         unsuccessful_usage = _unsuccessful_run_document(
-            object_key, input_data, doc_status
+            object_key, input_data, doc_status, execution_arn
         )
 
     # Get sections, pages, and metering data if workflow succeeded
@@ -434,6 +501,19 @@ def update_document_completion(
                 processed_doc.status = Status.REDACTED_SUPERSEDED
                 processed_doc.completion_time = datetime.now(timezone.utc).isoformat()
                 return processed_doc
+
+            # A step attempt that failed and was retried before the run succeeded
+            # was billed, and its calls are not in the output document: the retry
+            # started again from the document the step was given (#2155). Kept on
+            # the row rather than removed, so a redelivered event adds them again
+            # to the same output rather than reporting less.
+            failed = _failed_attempt_usage(object_key, execution_arn)
+            if failed is not None and failed.metering:
+                processed_doc.metering = merge_metering_data(
+                    copy.deepcopy(processed_doc.metering or {}),
+                    copy.deepcopy(failed.metering),
+                )
+            _drop_other_executions_attempts(object_key, failed)
 
             # Use the processed document directly and update status. This is
             # safer than copying fields and ensures we don't miss any data.

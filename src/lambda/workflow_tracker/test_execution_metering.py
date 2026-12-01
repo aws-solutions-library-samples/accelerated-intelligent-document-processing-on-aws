@@ -427,6 +427,127 @@ class TestSucceededExecution:
         assert {r["execution_arn"] for r in rows} == {ARN_1}
 
 
+#: The usage of two step attempts that failed transiently and were retried (#2155).
+ATTEMPT_1 = {"Summarization/bedrock/model-a": {"inputTokens": 300}}
+ATTEMPT_2 = {"Summarization/bedrock/model-a": {"inputTokens": 200, "outputTokens": 5}}
+
+
+def _failed_attempts(arn, *attempts):
+    """Each failed attempt records its usage, as the step handlers do."""
+    from idp_common.docs_service import create_document_service
+
+    service = create_document_service()
+    for n, usage in enumerate(attempts):
+        service.record_failed_attempt_usage(DOC_ID, arn, f"request-{n}", usage)
+
+
+def _sum(*meterings):
+    from idp_common.utils import merge_metering_data
+
+    total = {}
+    for metering in meterings:
+        total = merge_metering_data(total, copy.deepcopy(metering))
+    return total
+
+
+def _remaining_attempts(arn):
+    from idp_common.docs_service import create_document_service
+
+    return create_document_service().get_failed_attempt_usage(DOC_ID, arn)
+
+
+def _forget_reported(env, arn):
+    """Delete the once-per-execution marker, so a redelivery reports again and
+    what it would report is visible."""
+    env["ddb"].delete_item(
+        TableName=CONCURRENCY, Key={"counter_id": {"S": f"meter#{arn}"}}
+    )
+
+
+@pytest.mark.unit
+class TestFailedAttemptsAreReported:
+    """Every failed attempt's usage, not the latest one's, on failure and success."""
+
+    def _failed_run(self):
+        stored = _document(metering=copy.deepcopy(EARLIER))
+        _create_row(stored)
+        start_doc, input_data = _start_run(stored)
+        _stage_writes(start_doc, THIS_RUN)
+        _failed_attempts(ARN_1, ATTEMPT_1, ATTEMPT_2)
+        # The step's next attempt starts by writing the document it was given,
+        # which replaces Metering and must leave the failed attempts alone.
+        _stage_writes(start_doc, THIS_RUN)
+        return _event(ARN_1, "FAILED", input_data)
+
+    def test_a_failed_run_reports_every_failed_attempt(self, env):
+        env["tracker"].handler(self._failed_run(), None)
+
+        (key,) = _metering_objects(env["s3"])
+        assert _usage(_rows(env["s3"], key)) == _as_floats(
+            _sum(THIS_RUN, ATTEMPT_1, ATTEMPT_2)
+        )
+
+    def test_the_row_keeps_them_in_its_cumulative_total_once(self, env):
+        event = self._failed_run()
+
+        env["tracker"].handler(event, None)
+        _forget_reported(env, ARN_1)
+        env["tracker"].handler(event, None)
+
+        expected = _sum(EARLIER, THIS_RUN, ATTEMPT_1, ATTEMPT_2)
+        assert _as_floats(_stored_metering()) == _as_floats(expected)
+        assert _remaining_attempts(ARN_1).keys == []
+        # The redelivery reported the same usage, not the attempts a second time.
+        (key,) = _metering_objects(env["s3"])
+        assert _usage(_rows(env["s3"], key)) == _as_floats(
+            _sum(THIS_RUN, ATTEMPT_1, ATTEMPT_2)
+        )
+
+    def test_a_run_that_succeeds_after_failed_attempts_reports_them(self, env):
+        from idp_common.models import Status
+
+        stored = _document(metering=copy.deepcopy(EARLIER))
+        _create_row(stored)
+        start_doc, input_data = _start_run(stored)
+        _failed_attempts(ARN_1, ATTEMPT_1, ATTEMPT_2)
+        done = copy.deepcopy(start_doc)
+        done.metering = copy.deepcopy(THIS_RUN)
+        done.status = Status.COMPLETED
+        event = _event(ARN_1, "SUCCEEDED", input_data, {"document": done.to_dict()})
+
+        env["tracker"].handler(event, None)
+        _forget_reported(env, ARN_1)
+        env["tracker"].handler(event, None)
+
+        (key,) = _metering_objects(env["s3"])
+        assert _usage(_rows(env["s3"], key)) == _as_floats(
+            _sum(THIS_RUN, ATTEMPT_1, ATTEMPT_2)
+        )
+        assert _as_floats(_stored_metering()) == _as_floats(
+            _sum(EARLIER, THIS_RUN, ATTEMPT_1, ATTEMPT_2)
+        )
+
+    def test_another_executions_attempts_are_neither_reported_nor_kept(self, env):
+        from idp_common.models import Status
+
+        stored = _document(metering=copy.deepcopy(EARLIER))
+        _create_row(stored)
+        start_doc, input_data = _start_run(stored)
+        _failed_attempts(ARN_2, ATTEMPT_1)
+        done = copy.deepcopy(start_doc)
+        done.metering = copy.deepcopy(THIS_RUN)
+        done.status = Status.COMPLETED
+
+        env["tracker"].handler(
+            _event(ARN_1, "SUCCEEDED", input_data, {"document": done.to_dict()}),
+            None,
+        )
+
+        (key,) = _metering_objects(env["s3"])
+        assert _usage(_rows(env["s3"], key)) == _as_floats(THIS_RUN)
+        assert _remaining_attempts(ARN_2).keys == []
+
+
 def _template_metering_columns():
     """The ``metering`` Glue table's columns, read from ``template.yaml``."""
     import yaml
