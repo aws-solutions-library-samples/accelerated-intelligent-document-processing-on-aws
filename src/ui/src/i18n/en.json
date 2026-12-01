@@ -1027,6 +1027,10 @@
     "defaultMessage": "Failed to {action}: {error}",
     "description": "Error shown when a call to the server failed. {action} is an infinitive verb phrase from another message, such as \"load jobs\"; {error} is the text the server sent, shown as it is."
   },
+  "common.apiError.pageTokenRefused": {
+    "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
+    "description": "Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
+  },
   "common.apiError.permissionDenied": {
     "defaultMessage": "You do not have permission to {action}. If your account is new, ask an administrator to assign it a role.",
     "description": "Error shown when the server refused a call because the user lacks permission. {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "defaultMessage": "Learn more",
     "description": "Heading of the footer of an info (help) panel, above a list of links into the product documentation."
+  },
+  "common.listRestartAlert.body": {
+    "defaultMessage": "The rest of this list can no longer be loaded, because your place in it has expired. The items shown are unchanged. Loading the list from the start replaces them with its first page.",
+    "description": "Warning above a list whose next page was refused (its continuation token was issued before an upgrade, more than an hour ago, or for another list). The items already shown stay."
+  },
+  "common.listRestartAlert.restart": {
+    "defaultMessage": "Load from the start",
+    "description": "Button on that warning: clears the list and loads its first page again."
   },
   "common.loadState.retry": {
     "defaultMessage": "Retry",
@@ -5962,6 +5974,18 @@
   "documents.troubleshoot.title": {
     "defaultMessage": "Troubleshoot Document",
     "description": "Title of the Troubleshoot dialog, which asks an agent why a document failed."
+  },
+  "documents.upload.attributes.description": {
+    "defaultMessage": "A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.",
+    "description": "Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is."
+  },
+  "documents.upload.attributes.invalid": {
+    "defaultMessage": "Document attributes must be a JSON object, such as {example}.",
+    "description": "Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is."
+  },
+  "documents.upload.attributes.label": {
+    "defaultMessage": "Document attributes (optional)",
+    "description": "Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file."
   },
   "documents.upload.autoImport.alreadyImported": {
     "defaultMessage": "This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",

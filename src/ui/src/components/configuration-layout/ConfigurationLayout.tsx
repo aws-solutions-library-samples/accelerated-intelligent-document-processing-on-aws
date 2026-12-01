@@ -2156,6 +2156,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       {historyProfile && (
         <ConfigRevisionHistoryPanel
           profileName={historyProfile}
+          adminOnly={historyProfile === 'default' || versions.find((v) => v.versionName === historyProfile)?.managed === true}
           visible={historyProfile !== null}
           onDismiss={() => setHistoryProfile(null)}
           onRestored={() => {

@@ -520,6 +520,35 @@ rather than re-running with the override. One measured shape: turning a feature'
 parameter back off deletes the resources that feature created, which CloudFormation
 would also do — the finding is then the parameter, not the module.
 
+### L. AWS Continuum penetration test (a throwaway stack of `VERSION`, behind a proxy)
+
+The one tier in which an outside attacker, not this repository's own checks, probes the
+deployed web UI and REST API as a signed-in Admin, Author and Viewer. It is manual and
+**costs money**: a run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS`
+(at least 20), and no CI schedule runs it. State that cap to the user and get an explicit
+go-ahead before `CONFIRM=1`; check the plan first.
+
+```bash
+make stacktest-continuum DRY_RUN=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main_<VERSION>.yaml> ADMIN_EMAIL=<you>@example.com REGION=<region>
+make stacktest-continuum CONFIRM=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main_<VERSION>.yaml> ADMIN_EMAIL=<you>@example.com REGION=<region>
+```
+
+The driver (`scripts/sdlc/continuum_pentest.py`) deploys its own proxy and stack, so it
+needs neither the tier B stack nor a VPC. Run it detached and poll, like the other long
+tiers; a job runs for hours. It exports `jobstate.json`, `findings-list.json` and
+`findings-detail.json` to `scratch/continuum/<run id>/` with credential-shaped strings
+masked, then tears down (stacks, secrets, role, buckets). `ACTION=teardown RUN_ID=<id>`
+cleans up after an interrupted run, and the agent space (with its findings) is kept
+unless `KEEP_AGENT_SPACE=0`.
+
+**Pass:** exit 0, which means the job completed and was exported; it does not mean the
+findings are empty. Triage every finding against `docs/rbac.md`: a confirmed one is a
+release finding, and one with exploitable detail goes through the private channel in
+`SECURITY.md`, not into the validation record or an issue. Record the job status, the
+finding counts by risk level and by validation status, and what each confirmed finding
+was triaged to. If `MAX_TASK_HOURS` ended the job (`errorInformation` says so), say that
+coverage was cut off by the cap rather than reporting a clean run.
+
 ## Operating a multi-hour run — what actually goes wrong
 
 The tiers above are the easy part. A full battery is **two days of wall clock** with
@@ -599,7 +628,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 
 | Deliverable | Path | Notes |
 |---|---|---|
-| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier A–I gets a row, including the ones that were NOT RUN, with the reason |
+| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–L) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results`; eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |

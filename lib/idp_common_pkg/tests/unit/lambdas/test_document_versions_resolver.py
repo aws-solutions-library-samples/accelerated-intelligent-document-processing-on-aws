@@ -26,6 +26,7 @@ LAMBDA_DIR = os.path.abspath(
 @pytest.fixture()
 def mod(monkeypatch):
     monkeypatch.setenv("OUTPUT_BUCKET", "out-bucket")
+    monkeypatch.setenv("INPUT_BUCKET", "in-bucket")
     monkeypatch.setenv("TRACKING_TABLE", "tracking")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     sys.path.insert(0, LAMBDA_DIR)
@@ -264,12 +265,35 @@ class TestDelete:
             {"RunId": "r2", "SK": "run#r2"},
             {"RunId": "r1", "SK": "run#r1"},
         ]
-        monkeypatch.setattr(mod, "delete_run_artifacts", lambda *a, **k: 3)
+        seen = {}
+        monkeypatch.setattr(
+            mod, "delete_run_artifacts", lambda *a, **k: seen.update(k) or 3
+        )
         out = mod.handler(
             _event("deleteDocumentVersion", objectKey="k", runId="r1"), None
         )
         assert out is True
         mod.document_service.delete_document_run.assert_called_once_with("k", "r1")
+        # The input bucket is what keeps a nested document's versions out of it.
+        assert seen == {"input_bucket": "in-bucket"}
+
+    def test_delete_without_an_input_bucket_deletes_nothing(self, mod, monkeypatch):
+        mod.document_service = MagicMock()
+        mod.document_service.get_document_run.return_value = {"RunId": "r1"}
+        mod.document_service.list_document_runs.return_value = [
+            {"RunId": "r2"},
+            {"RunId": "r1"},
+        ]
+        deleted = MagicMock()
+        monkeypatch.setattr(mod, "delete_run_artifacts", deleted)
+        monkeypatch.setattr(mod, "input_bucket", None)
+
+        with pytest.raises(RuntimeError, match="INPUT_BUCKET"):
+            mod.handler(
+                _event("deleteDocumentVersion", objectKey="k", runId="r1"), None
+            )
+        deleted.assert_not_called()
+        mod.document_service.delete_document_run.assert_not_called()
 
     def test_cannot_delete_current_version(self, mod, monkeypatch):
         """Deleting the newest run would destroy the live document's outputs."""
