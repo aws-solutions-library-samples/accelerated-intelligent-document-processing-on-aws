@@ -295,6 +295,9 @@ TEXT_SOURCES: tuple[tuple[str, str], ...] = (
     ("*/pytest.ini", r"^(norecursedirs|ignore)\b"),
     (".pre-commit-config.yaml", r"^\s*(exclude|exclude_types)\s*:"),
     (".ash/.ash.yaml", r"^\s*(ignore-findings|suppressions|ignore_findings)\s*:"),
+    # A cross-feature edge's own reason for having no UX coverage turns
+    # test_feature_edge_ux_coverage.py's requirement off for that edge.
+    ("scripts/tests/feature_edges.yaml", r"^\s*(ux_gap)\s*:"),
 )
 
 #: TOML files whose exemption surfaces are keys, and the keys that are one.

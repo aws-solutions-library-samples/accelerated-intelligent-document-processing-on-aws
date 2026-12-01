@@ -19,6 +19,8 @@
 #     tests       test files that exercise it
 #     stories     first-time-user stories (scripts/ux_stories.toml) that cover it
 #     flows       MR UX flows (scripts/ux_flows.yaml) that cover it
+#     ux_gap      why no story or flow exercises an edge a user can see
+#                 (test_feature_edge_ux_coverage.py; only on an uncovered UI edge)
 #
 # An edge with no `sites` is one the derivation cannot see; its `sides` are what
 # keeps it honest, since each path has to keep resolving. Sites are derived only for
@@ -31,6 +33,11 @@
 #
 # Reviewing a change that touches a path under an edge's `sides`: read the other
 # participants' sides and check that the contract still holds on both.
+#
+# The nightly edge sweep, scripts/sdlc/edge_sweep.py, does that unattended: it
+# selects the edges the day's merges to develop touched, by these `sides` and
+# `grant` sites, and runs one advisory review of each following
+# .claude/skills/edge-sweep/SKILL.md (edge_sweep in .gitlab-ci.yml).
 
 participants:
   quick-start:
@@ -226,6 +233,10 @@ edges:
     tests:
       - feature-platform/idp-data-generator/feature-api/tests/test_test_set_reservation.py
       - src/ui/src/components/test-studio/__tests__/useGenerateSyntheticForm.destination.test.tsx
+    ux_gap: >-
+      No story or flow generates a test set. Flow RR.1 lists ConfigBuilder.tsx, which
+      offers Generate test set when the generator is installed, but it walks the
+      routing rules and never opens Test Studio's generate dialog.
 
   auto-optimizer-runs-test-sets:
     between: [idp-auto-optimizer, test-studio, configuration]
@@ -288,6 +299,9 @@ edges:
       - hostop:pii-anonymizer:updateConfiguration
     docs:
       - docs/extensions/pii-anonymizer.md#enabling-it--the-config-pairing-wizard
+    ux_gap: >-
+      No story or flow opens the anonymizer's Config Pairing wizard; the extension's
+      pages are not part of the story catalogue or the MR UX flows.
 
   health-review-uses-discovery:
     between: [sample-health-insurance-review, discovery, configuration]
@@ -310,6 +324,9 @@ edges:
       - hostop:sample-health-insurance-review:uploadDiscoveryDocument
     docs:
       - docs/extensions/sample-health-insurance-review.md#how-it-works
+    ux_gap: >-
+      No story or flow opens the health insurance review sample's pages, which upload
+      to Discovery and read the profile it writes.
 
   anonymizer-reads-profile-scope:
     between: [pii-anonymizer, profile-scoping]
