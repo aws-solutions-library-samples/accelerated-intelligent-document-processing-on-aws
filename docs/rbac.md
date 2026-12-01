@@ -273,8 +273,8 @@ For a caller without Test Studio:
 - **Listings leave them out.** `listDocuments` and `getDocumentCount` return an
   empty Test Studio view (`view: TEST`), and the production view leaves out a row
   under a test run's folder that the GSI backfill has not yet moved to the
-  test-document partition. `listDocumentsByDateRange` leaves them out of every
-  page. `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that
+  test-document partition. `listDocumentsByDateRange` and
+  `lookupDocumentsByAttribute` leave them out of every page. `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that
   carry nothing to filter on, so they are declared for Admin, Author and Annotator
   and refuse everyone else. One gap remains in the production view's count:
   `getDocumentCount` does not apply the key rule, so it still counts a run's row
@@ -1207,6 +1207,8 @@ enforcement itself is Layer 2.
 | Query | Allowed Roles |
 |-------|---------------|
 | `getDocument`, `listDocuments`, `listDocumentsByDateRange` | Any assigned group (`ANY_GROUP`); configuration-profile scope applied server-side on top (see [Scope Enforcement Points](#scope-enforcement-points)) |
+| `lookupDocumentsByAttribute` | Admin, Author, Viewer. Each hit is filtered by the caller's `allowedConfigVersions`, and for a Viewer who holds neither Admin nor Author a Test Studio run's document is left out (see [Test Studio run documents](#test-studio-run-documents)); the `nextToken` is sealed, because its resume point can be a document either filter left out |
+| `listIndexedAttributeKeys` | Any assigned group (`ANY_GROUP`). Returns the indexed attribute key names only, no document |
 | `getDocumentVersion`, `compareDocumentVersions` | Any assigned group (`ANY_GROUP`) |
 | `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input, Output and Evaluation Baseline buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
 | `listDocumentsDateHour`, `listDocumentsDateShard` | Admin, Author, Annotator. Raw index rows carrying object keys, Test Studio run documents included, with nothing on the row to filter those on; also refused to any caller with a configuration scope |

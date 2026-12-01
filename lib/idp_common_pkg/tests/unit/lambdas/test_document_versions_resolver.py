@@ -621,6 +621,65 @@ class TestAttributeLookup:
                 nextToken=first["nextToken"],
             )
 
+    @staticmethod
+    def _add_run_documents(stack):
+        """Two Test Studio run documents holding the looked-up value: one marked by
+        its row, one known only by its key's folder naming a run with a record."""
+        from idp_common import attribute_lookup as al
+
+        tracking = stack._dynamodb.Table("lookup-tracking")
+        tracking.put_item(Item={"PK": "testrun#run-1", "SK": "metadata"})
+        for key, extra in (
+            ("x/marked.pdf", {"SubmissionSource": "test-studio"}),
+            ("run-1/legacy.pdf", {}),
+        ):
+            attrs = {"account_id": "ACME-0042"}
+            tracking.put_item(
+                Item={
+                    "PK": f"doc#{key}",
+                    "SK": "none",
+                    "ObjectKey": key,
+                    "ConfigVersion": "acme-invoices",
+                    "DocumentAttributes": attrs,
+                    **extra,
+                }
+            )
+            al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+
+    def test_a_viewer_is_not_shown_test_run_documents(self, stack):
+        self._add_run_documents(stack)
+        out = self._lookup(stack, st.OPEN_EMAIL, "Viewer")
+        assert sorted(d["ObjectKey"] for d in out["documents"]) == [
+            "doc0.pdf",
+            "doc1.pdf",
+            "doc2.pdf",
+            "doc3.pdf",
+        ]
+        # The markers are read for the filter, not returned.
+        assert all("SubmissionSource" not in d for d in out["documents"])
+
+    @pytest.mark.parametrize("groups", [("Admin",), ("Author",), ("Viewer", "Author")])
+    def test_a_role_with_test_studio_is_shown_them(self, stack, groups):
+        self._add_run_documents(stack)
+        out = self._lookup(stack, st.OPEN_EMAIL, *groups)
+        keys = {d["ObjectKey"] for d in out["documents"]}
+        assert {"x/marked.pdf", "run-1/legacy.pdf"} <= keys
+
+    def test_a_viewers_token_still_resumes_past_a_hidden_document(self, stack):
+        """The page's resume point can be a document the filter left out; the
+        token is sealed, so it does not name it, and paging still reaches the end."""
+        self._add_run_documents(stack)
+        seen, token = [], None
+        for _ in range(10):
+            args = {"limit": 1, **({"nextToken": token} if token else {})}
+            page = self._lookup(stack, st.OPEN_EMAIL, "Viewer", **args)
+            seen += [d["ObjectKey"] for d in page["documents"]]
+            token = page["nextToken"]
+            if not token:
+                break
+            assert token.startswith("pt1.") and "run-1" not in token
+        assert sorted(seen) == ["doc0.pdf", "doc1.pdf", "doc2.pdf", "doc3.pdf"]
+
     @pytest.mark.parametrize("groups", [("Reviewer",), ("Annotator",), ()])
     def test_groups_outside_the_document_list_are_refused(self, stack, groups):
         with pytest.raises(PermissionError, match="^Unauthorized"):
