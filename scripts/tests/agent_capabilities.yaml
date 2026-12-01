@@ -39,6 +39,14 @@ vocabulary:
     document_content:
       origin: document
       note: Text or page images of a processed or uploaded document.
+    document_attributes:
+      origin: document
+      note: >-
+        Caller-supplied document attributes (#1851), sent only for the keys a
+        profile lists in classification.prompt_attributes or
+        extraction.prompt_attributes, inside escaped <document-attributes> data
+        tags (document_attributes.prompt_block). Set by whoever wrote the
+        document, often copied from sources that producer does not control.
     reporting_rows:
       origin: document
       note: Rows from the reporting tables, which hold values extracted from documents.
@@ -768,7 +776,7 @@ entries:
       the knowledge base and the MCP get_results tool read later.
     roles: [ExtractionFunction, ShardRuntimeFunction]
     reads: [this_document, configuration_profiles]
-    inputs: [document_content, configuration]
+    inputs: [document_content, document_attributes, configuration]
     outputs: [processing_results]
 
   document-summary-and-rule-validation:
