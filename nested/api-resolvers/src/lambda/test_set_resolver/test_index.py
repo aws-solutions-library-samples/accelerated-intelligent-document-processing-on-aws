@@ -16,7 +16,8 @@ import pytest
 import yaml
 from moto import mock_aws
 
-from idp_common import testset_scope
+from idp_common import page_tokens, testset_scope
+from idp_common.api_arguments import encode_opaque_token
 from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS
 
 TEST_SET_BUCKET = "test-set-bucket"
@@ -56,6 +57,12 @@ def resolver(monkeypatch):
     monkeypatch.setenv("TEST_SET_COPY_QUEUE_URL", "https://sqs/queue")
     monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
     with mock_aws():
+        # The key getTestSetDocuments seals its page tokens with.
+        key_arn = boto3.client("kms", region_name="us-east-1").create_key()[
+            "KeyMetadata"
+        ]["Arn"]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, key_arn)
+        page_tokens.clear_client_cache()
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket=TEST_SET_BUCKET)
         ddb = boto3.client("dynamodb", region_name="us-east-1")
@@ -89,6 +96,7 @@ def resolver(monkeypatch):
 
         importlib.reload(index)
         yield index, s3
+    page_tokens.clear_client_cache()
 
 
 @pytest.mark.unit
@@ -1098,7 +1106,16 @@ def test_naming_a_profile_other_than_the_sets_own_is_still_refused(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("token", ["not-a-token", "1abc-raw-s3-continuation-token"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "not-a-token",
+        "1abc-raw-s3-continuation-token",
+        "match:50",
+        # The encoded format this listing issued before its tokens were sealed.
+        encode_opaque_token("1abc-raw-s3-continuation-token", listing="my-set/input/"),
+    ],
+)
 def test_a_page_token_this_listing_did_not_issue_is_a_client_error(resolver, token):
     """Handed to S3 as is, a made-up token came back as InvalidArgument: a 500."""
     index, s3 = resolver
@@ -1254,3 +1271,95 @@ def test_cognito_account_returns_the_stored_email():
     assert account["email"] == MIXED
     assert account["sub"] == "sub-1"
     assert account["groups"] == frozenset({"Annotator"})
+
+
+def _pages(index, arguments, identity_claims=None, limit=10):
+    tokens, names, token = [], [], None
+    for _ in range(limit):
+        args = dict(arguments, **({"nextToken": token} if token else {}))
+        event = _event("getTestSetDocuments", args)
+        if identity_claims is not None:
+            event["identity"]["claims"].update(identity_claims)
+        page = index.handler(event, None)
+        names += [d["objectKey"] for d in page["documents"]]
+        token = page["nextToken"]
+        if not token:
+            break
+        tokens.append(token)
+    return names, tokens
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("search", [None, "doc"])
+def test_the_page_token_is_sealed_and_pages_the_whole_set(resolver, search):
+    """Listing and search pages both: every document once, through sealed tokens."""
+    index, s3 = resolver
+    for i in range(5):
+        _seed_document(s3, f"doc-{i}.pdf")
+    args = {"testSetId": TEST_SET_ID, "limit": 2}
+    if search:
+        args["search"] = search
+
+    names, tokens = _pages(index, args)
+
+    assert sorted(names) == [f"doc-{i}.pdf" for i in range(5)]
+    assert len(tokens) == 2
+    for token in tokens:
+        assert token.startswith(page_tokens.SEALED_PREFIX)
+        for revealing in ("match:", TEST_SET_ID, "doc-"):
+            assert revealing not in token
+
+
+@pytest.mark.unit
+def test_a_page_token_from_another_caller_is_refused(resolver):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1}, {"sub": "a"})
+    assert tokens
+
+    event = _event(
+        "getTestSetDocuments", {"testSetId": TEST_SET_ID, "nextToken": tokens[0]}
+    )
+    event["identity"]["claims"]["sub"] = "b"
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(event, None)
+
+
+@pytest.mark.unit
+def test_a_search_page_token_is_refused_for_another_search(resolver):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1, "search": "doc"})
+    assert tokens
+
+    for other in ({"search": "doc-1"}, {}):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+            index.handler(
+                _event(
+                    "getTestSetDocuments",
+                    {"testSetId": TEST_SET_ID, "nextToken": tokens[0], **other},
+                ),
+                None,
+            )
+
+
+@pytest.mark.unit
+def test_an_expired_page_token_is_refused(resolver, monkeypatch):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1})
+    assert tokens
+    later = page_tokens.time.time() + page_tokens.TOKEN_TTL_SECONDS + 3600
+    monkeypatch.setattr(page_tokens.time, "time", lambda: later)
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments",
+                {"testSetId": TEST_SET_ID, "nextToken": tokens[0]},
+            ),
+            None,
+        )
