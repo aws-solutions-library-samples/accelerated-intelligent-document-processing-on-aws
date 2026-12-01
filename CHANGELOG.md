@@ -27,6 +27,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **The web UI build no longer carries a vulnerable `ws`.** A HIGH advisory against `ws` 8.21.3, a development-time dependency of the GraphQL code generator, failed the dependency audit for every change; `src/ui` now overrides it to 8.23.0.
+
 - **Copying a document to the evaluation baseline, deleting or reprocessing it, and deleting one of its versions act only on that document's own objects.** These operations no longer reach other documents stored beneath the document's key. Copy-to-baseline in the web UI and the API refuses a key with no document, a document still processing and a Test Studio run's document, and changes only the document's evaluation status. See [Save as Evaluation Baseline](docs/creating-custom-test-sets.md#save-as-evaluation-baseline) and [How it works](docs/document-versions.md#how-it-works) ([#2308](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2308)).
 
 - **Presigned uploads are limited to the buckets and keys each operation is for, and Evaluation Baseline reads are scoped to the owning document's configuration profile.** `uploadDocument` writes only to the Input, Output and Evaluation Baseline buckets, and an Output or Baseline key must belong to a tracked document in the caller's scope. Upload file names must be plain names, without a path. The test-set archive extractor acts only on `<test_set_id>/<name>.zip` for a set waiting for an upload. See [Scope Enforcement Points](docs/rbac.md#scope-enforcement-points) ([#2310](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2310)).
