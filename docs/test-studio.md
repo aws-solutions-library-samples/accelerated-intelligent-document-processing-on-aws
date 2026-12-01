@@ -686,6 +686,15 @@ an error; delete it again to finish. The record is kept on purpose: a folder wit
 no record is picked up as a [direct upload](#creating-test-sets) and would come
 back as a new set.
 
+A delete names registered sets only. An id that is not a single top-level folder
+(such as `my-set/input`) or that has no record is refused, and nothing under it is
+deleted. A folder in the test-set bucket that never became a set (one without an
+`input/` folder, for example) is therefore not deletable from Test Studio; remove it
+in the S3 console. **Remove** on a set's documents likewise removes only documents that are
+in the set: a name that is not one, such as a folder that holds documents, is
+reported as not in the set and removes nothing, and removing a document never
+removes the ground truth of another document stored beneath its name.
+
 When only some of the selected sets go, the Test Sets list reloads at once, so the
 deleted ones disappear, and the error reads **Deleted N of M test sets** followed
 by the reason for each set that was refused or could not be finished. If the

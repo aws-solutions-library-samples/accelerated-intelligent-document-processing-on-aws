@@ -13,15 +13,18 @@ Routes
 ------
 POST /generate
     Body (one of):
-      - { prompt: str, className?: str, docCount?: int, threshold?: int,
-          augment?: bool } — the processor authors a schema from the prompt.
-      - { schema: <json-schema obj>, configVersion: str, docCount?: int,
-          threshold?: int, augment?: bool } — preauthored schema.
+      - { prompt: str, className?: str, scenario?: str, docCount?: int,
+          threshold?: int, augment?: bool } — the processor authors a schema
+          from the prompt.
+      - { schema: <json-schema obj>, configVersion: str, scenario?: str,
+          docCount?: int, threshold?: int, augment?: bool } — preauthored schema.
+    Either shape also names its destination: testSetName: str (a new set) or
+    testSetId: str (append to an existing one).
     Enqueues a generation job. Returns { jobId }.
 
 POST /generate-from-config
-    Body: { versionName: str, className: str, docCount?: int, threshold?: int,
-            augment?: bool }
+    Body: { versionName: str, className: str, scenario?: str, docCount?: int,
+            threshold?: int, augment?: bool } plus testSetName or testSetId
     Reads the class schema from an existing config version and enqueues. Returns
     { jobId }. (The processor resolves the class -> generator schema; see
     bootstrap-processor.)
@@ -53,7 +56,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -263,9 +266,42 @@ def _enqueue_job(message: Dict[str, Any]) -> str:
         raise
 
 
+_TEST_SET_FIELDS = ("testSetId", "testSetName")
+_GENERATE_TEXT_FIELDS = ("prompt", "className", "configVersion", "scenario")
+_FROM_CONFIG_TEXT_FIELDS = ("versionName", "className", "scenario")
+_SUGGEST_TEXT_FIELDS = ("className", "versionName", "prompt")
+
+
+def _require_body_shape(
+    body: Dict[str, Any],
+    text_fields: Tuple[str, ...],
+    object_fields: Tuple[str, ...] = (),
+) -> None:
+    """Refuse a body whose named fields are present with the wrong JSON type.
+
+    The generate routes call this before the destination test set is reserved, so
+    a refused body leaves nothing behind. The fields it guards become the job
+    fields that ``contracts/generation-job.schema.json`` declares: an object for
+    ``preauthoredSchema``, strings for the rest.
+    """
+    if not isinstance(body, dict):
+        raise _BadRequest("the request body must be a JSON object")
+    for name in object_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, dict):
+            raise _BadRequest(f"{name} must be a JSON object")
+    for name in text_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, str):
+            raise _BadRequest(f"{name} must be a string")
+
+
 def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
     # Two shapes: a natural-language prompt (the processor authors a schema), or
     # a preauthored schema + target version. Require one or the other.
+    _require_body_shape(
+        body, _GENERATE_TEXT_FIELDS + _TEST_SET_FIELDS, object_fields=("schema",)
+    )
     prompt = (body.get("prompt") or "").strip()
     schema = body.get("schema")
     if not prompt and not schema:
@@ -291,6 +327,7 @@ def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _FROM_CONFIG_TEXT_FIELDS + _TEST_SET_FIELDS)
     version_name = body.get("versionName")
     class_name = body.get("className")
     if not version_name or not class_name:
@@ -334,6 +371,7 @@ def _handle_estimate_cost(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _handle_suggest_scenario(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _SUGGEST_TEXT_FIELDS)
     class_name = (body.get("className") or "").strip()
     version_name = (body.get("versionName") or "").strip()
     prompt = (body.get("prompt") or "").strip()

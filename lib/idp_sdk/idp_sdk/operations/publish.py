@@ -635,6 +635,91 @@ class PublishOperation:
                 error=str(e),
             )
 
+    def upload_variant_template(
+        self,
+        template_path: str,
+        variant: str,
+        *,
+        region: Optional[str] = None,
+    ) -> str:
+        """Upload a transformed template variant to the per-account artifacts bucket.
+
+        Used by a ``--headless`` / ``--govcloud`` deploy with no ``--from-code``:
+        the published template is transformed locally and has to be served from
+        an S3 URL CloudFormation can read. The bucket is
+        ``idp-accelerator-artifacts-<account>-<region>``, the one ``publish``
+        uses, and it is created if it does not exist yet, by the same routine
+        ``publish`` runs (versioning on, ``EnforceSSLOnly`` policy). An existing
+        bucket of that name is used only if the caller's account owns it.
+
+        Args:
+            template_path: Local path of the transformed template.
+            variant: ``"headless"`` or ``"govcloud"``; the object key is
+                ``idp-cli/idp-<variant>.yaml``.
+            region: AWS region. Falls back to the client region or boto3 default.
+
+        Returns:
+            The HTTPS S3 URL of the uploaded template.
+
+        Raises:
+            IDPConfigurationError: If no region can be resolved or ``variant`` is
+                not one of the two variants.
+            IDPStackError: If the bucket cannot be used or created, or the upload
+                fails.
+        """
+        from idp_sdk._core.publish import IDPPublisher
+        from idp_sdk._core.region import resolve_region
+
+        if variant not in ("headless", "govcloud"):
+            raise IDPConfigurationError(
+                f"Unknown template variant {variant!r}; expected headless or govcloud"
+            )
+        region = resolve_region(region or self._client._region)
+        if not region:
+            raise IDPConfigurationError(
+                "Region is required to upload a template. Specify via --region, "
+                "client region, AWS_DEFAULT_REGION, AWS_REGION or a region in "
+                "your AWS profile."
+            )
+
+        account_id = boto3.client("sts", region_name=region).get_caller_identity()[
+            "Account"
+        ]
+        bucket = f"idp-accelerator-artifacts-{account_id}-{region}"
+        s3_client = boto3.client("s3", region_name=region)
+
+        publisher = IDPPublisher()
+        publisher.region = region
+        publisher.bucket = bucket
+        publisher.s3_client = s3_client
+        try:
+            publisher.setup_artifacts_bucket(expected_owner=account_id)
+        except SystemExit as e:
+            raise IDPStackError(
+                f"Cannot use or create the artifacts bucket {bucket} in account "
+                f"{account_id} (see the message above). A bucket of that name "
+                "owned by another account, or a missing s3:ListBucket, "
+                "s3:CreateBucket, s3:PutBucketVersioning or s3:PutBucketPolicy "
+                "permission, stops it here"
+            ) from e
+
+        key = f"idp-cli/idp-{variant}.yaml"
+        try:
+            s3_client.upload_file(
+                template_path,
+                bucket,
+                key,
+                ExtraArgs={
+                    "ContentType": "text/yaml",
+                    "ExpectedBucketOwner": account_id,
+                },
+            )
+        except Exception as e:
+            raise IDPStackError(
+                f"Uploading the {variant} template to s3://{bucket}/{key} failed: {e}"
+            ) from e
+        return f"https://s3.{region}.amazonaws.com/{bucket}/{key}"
+
     def print_deployment_urls(
         self,
         template_url: str,

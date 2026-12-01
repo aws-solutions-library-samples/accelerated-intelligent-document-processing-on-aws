@@ -156,6 +156,29 @@ def test_the_block_is_not_logged(handler, caplog):
     assert block["sig"] not in caplog.text
 
 
+def test_attribute_values_are_not_logged(handler, caplog):
+    """#1851: the `process` tool's attributes are caller data and never logged.
+    The handler logs the whole event twice; both lines must redact them."""
+    caplog.set_level("DEBUG")
+    block = ma.sign_caller(caller(roles=["Author"]), key=KEY, request_id=REQUEST)
+    secret = "ACME-SENTINEL-0042"
+    result = call(
+        handler,
+        "process",
+        {
+            "content": "eA==",
+            "name": "x.pdf",
+            "attributes": {"account_id": secret},
+            "_caller": block,
+        },
+    )
+    assert result["statusCode"] == 200
+    # The tool still receives the attributes; only the log lines lose them.
+    assert handler[1].execute.call_args.kwargs["attributes"] == {"account_id": secret}
+    assert "attributes" in caplog.text
+    assert secret not in caplog.text
+
+
 # --- the tools ------------------------------------------------------------------
 
 PROFILES = {"a.pdf": "acme-invoices", "b.pdf": "acme-w2", "g.pdf": "globex-w2"}

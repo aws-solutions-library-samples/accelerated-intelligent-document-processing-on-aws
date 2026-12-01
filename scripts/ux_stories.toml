@@ -42,6 +42,11 @@ background = "You review documents for one team, and you were told you can only 
 group = "Reviewer"
 background = "You check documents the system was unsure about before they go back to the business. You were told the production review work is yours to pick up, and test sets are someone else's job."
 
+[personas.scoped-reviewer]
+group = "Reviewer"
+credentials = "Reviewer-scoped"
+background = "You check documents the system was unsure about for one team before they go back to the business, and you were told you can only work on that team's documents. Test sets are someone else's job."
+
 [fixtures.complete-document]
 description = "a shipped sample (samples/lending_package.pdf) processed to COMPLETE"
 
@@ -71,6 +76,12 @@ description = "a shipped sample waiting in the Default queue under a HITL profil
 
 [fixtures.test-set-review-queue]
 description = "a labelled test set with at least one unassigned document, its queue listing the review stack's Annotator in Eligible Annotators"
+
+[fixtures.recent-review-items]
+description = "a shipped sample waiting unassigned for review under each HITL fixture profile, submitted within the seven days before the run"
+
+[fixtures.reviewer-bulk-job]
+description = "a Skip All Reviews job the Reviewer persona started within the last 30 days, listed in Home › Jobs with one document skipped and one left alone"
 
 # ---- p0 ----------------------------------------------------------------------------
 
@@ -680,3 +691,63 @@ origin = "changelog"
 [stories.match]
 docs = ["web-ui.md#reprocessing-a-document", "document-versions.md#reprocessing"]
 terms = ["reprocess", "start at"]
+
+[[stories]]
+id = "skip-a-week-of-reviews"
+title = "Clear a week of reviews nobody needs to check"
+intent = "A trial batch processed last week with one configuration left reviews waiting that nobody needs to check. Clear all of that configuration's reviews still waiting from last week in one go, and record why they were cleared."
+kind = "commit_point"
+documented_steps = 4
+as = { reviewer = "allowed", scoped-reviewer = "allowed", queue-annotator = "not_offered" }
+needs = ["recent-review-items"]
+tier = "p1"
+since = "0.6.15"
+origin = "changelog"
+rbac = "Bulk Skip All Reviews, Jobs"
+
+[stories.match]
+docs = ["human-review.md#skip-all-reviews-for-many-documents"]
+terms = ["Skip All Reviews by profile", "bulk Skip All Reviews"]
+ui_paths = [
+    "src/ui/src/components/review-bulk/**",
+    "src/ui/src/components/review-queues/ReviewQueuePage.tsx",
+]
+
+[[stories]]
+id = "follow-a-review-clean-up"
+title = "Check on a review clean-up you started"
+intent = "Earlier you set off a clean-up that finishes waiting reviews without anyone checking them, and now you think you chose the wrong documents for it. Find out how far it got, and which documents it left alone and why."
+kind = "read"
+documented_steps = 3
+as = { reviewer = "allowed", queue-annotator = "not_offered" }
+needs = ["reviewer-bulk-job"]
+tier = "p1"
+since = "0.6.15"
+origin = "changelog"
+rbac = "Bulk Skip All Reviews, Jobs"
+
+[stories.match]
+docs = ["human-review.md#skip-all-reviews-for-many-documents"]
+terms = ["Home › Jobs", "per-document results"]
+ui_paths = ["src/ui/src/components/review-bulk/Job*"]
+
+[[stories]]
+id = "take-over-a-held-review"
+title = "Take over a review a colleague is holding"
+intent = "A colleague is holding a document that is waiting for review, and is away for the rest of the week. Take it over so that you can finish it yourself, or give it to someone else on the review team instead."
+kind = "commit_point"
+documented_steps = 3
+as = { platform-admin = "allowed", reviewer = "not_offered" }
+needs = ["assigned-review-item"]
+tier = "p1"
+since = "0.6.13"
+origin = "smoke"
+rbac = "Manage queues and assign work"
+
+[stories.match]
+docs = ["review-queues.md#working-an-item-as-an-admin", "review-queues.md#admin-guide-review-management"]
+terms = ["take over", "reassign"]
+ui_paths = [
+    "src/ui/src/components/review-queues/**",
+    "src/ui/src/components/edit-screen/production-item-edit-model.tsx",
+]

@@ -5975,6 +5975,18 @@
     "message": "Dépanner le document",
     "sourceHash": "f197fc6e507f92c2"
   },
+  "documents.upload.attributes.description": {
+    "message": "Un objet JSON de paires clé-valeur stocké avec chaque document et renvoyé avec ses résultats, par exemple {example}. Les clés utilisent des lettres minuscules, des chiffres, _ et -.",
+    "sourceHash": "4fa6f7cdeeb92b5b"
+  },
+  "documents.upload.attributes.invalid": {
+    "message": "Les attributs du document doivent être un objet JSON, par exemple {example}.",
+    "sourceHash": "ddc7f05ea1797fe1"
+  },
+  "documents.upload.attributes.label": {
+    "message": "Attributs du document (facultatif)",
+    "sourceHash": "29a9dfc22c07c3b6"
+  },
   "documents.upload.autoImport.alreadyImported": {
     "message": "Cet exemple est réglé pour le profil de configuration « {configId} » déjà importé, qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
     "sourceHash": "5b3b37a981aed2e8"

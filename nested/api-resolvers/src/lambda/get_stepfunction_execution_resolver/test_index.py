@@ -404,6 +404,24 @@ class TestExecutionBelongsToThisStack:
         sfn.describe_execution.assert_not_called()
         sfn.get_execution_history.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "owner",
+        [
+            "arn:aws:states:us-west-2:210987654321",  # another account
+            "arn:aws:states:eu-west-1:123456789012",  # another Region
+            "arn:aws-us-gov:states:us-west-2:123456789012",  # another partition
+            "arn:aws:lambda:us-west-2:123456789012",  # another service
+        ],
+    )
+    def test_rejects_this_state_machine_name_under_another_owner(self, sfn, owner):
+        """Only the name segment used to be compared, so these reached Step Functions."""
+        arn = f"{owner}:execution:{THIS_SM}:11111111-2222-3333-4444-555555555555"
+
+        with pytest.raises(PermissionError):
+            index.lambda_handler(_event(arn), None)
+
+        sfn.describe_execution.assert_not_called()
+
     def test_rejects_when_state_machine_arn_is_unset(self, sfn, monkeypatch):
         """With nothing to compare against, deny rather than fall back to IAM."""
         monkeypatch.setattr(index, "_STATE_MACHINE_ARN", "")
@@ -610,6 +628,36 @@ class TestDenialShape:
 
         assert result["status"] == "ERROR"
         assert "Failed to retrieve execution details" in result["error"]
+
+    def test_an_aws_error_is_not_reported_verbatim(self, sfn, monkeypatch, caplog):
+        """The result carries a request id, not the SDK text naming the role."""
+        from botocore.exceptions import ClientError
+
+        monkeypatch.delenv("USERS_TABLE_NAME", raising=False)
+        role = "arn:aws:sts::123456789012:assumed-role/IDP-GetStepFunctionRole/fn"
+        sfn.describe_execution.side_effect = ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDeniedException",
+                    "Message": f"User: {role} is not authorized",
+                }
+            },
+            "DescribeExecution",
+        )
+        context = MagicMock(aws_request_id="req-1234")
+
+        with caplog.at_level("ERROR"):
+            result = index.lambda_handler(_event(_execution_arn()), context)
+
+        assert result["status"] == "ERROR"
+        assert role not in result["error"]
+        assert "AccessDenied" not in result["error"]
+        assert "req-1234" in result["error"]
+        # The detail is kept for the operator, under the id the caller was given.
+        assert any(
+            role in r.getMessage() and "req-1234" in r.getMessage()
+            for r in caplog.records
+        )
 
 
 # ============================================================================

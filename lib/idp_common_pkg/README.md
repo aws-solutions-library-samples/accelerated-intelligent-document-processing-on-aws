@@ -238,8 +238,10 @@ pipeline reads it. The user-facing description, with the input routes and limits
 is [docs/document-attributes.md](../../docs/document-attributes.md).
 
 `idp_common.document_attributes` is the one implementation of the rules; the SDK,
-the queue sender (through `Document.from_s3_event`) and the reprocess service
-(`idp_common.run_plan.reprocess`, which the reprocess resolver runs) all call it.
+the queue sender (through `Document.from_s3_event`), the reprocess service
+(`idp_common.run_plan.reprocess`, which the reprocess resolver runs), the upload
+API's resolver (`uploadDocument`), the MCP `process` tool and the document deleter
+(`idp_common.delete_documents`) all call it.
 
 - `validate_attributes(candidate)` returns the set or raises
   `AttributeValidationError` naming every violation. Use it on any route with a
@@ -257,8 +259,14 @@ the queue sender (through `Document.from_s3_event`) and the reprocess service
   `ingest_attributes_dropped` warning, naming keys and reasons but never values.
   It is in `models` so that `document_attributes` imports nothing from it.
 - `encode_for_upload(attributes, base_metadata)` picks the transport for an
-  upload: inline when that reproduces the set exactly, otherwise a sidecar body the
-  caller uploads first.
+  upload: inline when that reproduces the set exactly and the whole metadata block,
+  `base_metadata` included, fits S3's 2 KB limit; otherwise a sidecar body the
+  caller uploads first. The SDK and the upload API's resolver both use it, so the
+  two routes choose alike; the resolver writes the sidecar itself and signs only
+  its URI into the presigned POST.
+- `sidecar_key_for(document_key)` is the one key a document's sidecar may have.
+  Intake reads only that key, and `delete_single_document` purges only that key
+  with the document, never the object an `idp-attributes-uri` value names.
 - `loggable_metadata(metadata)` replaces attribute values with `<redacted>`.
   `from_s3_event` logs metadata only through it, because a value can be personal
   data.
