@@ -649,7 +649,8 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     unparseable one) counts as current. ``LastModified`` has whole-second
     precision and the stamps have microseconds, so a cache written in the same
     second its run started can read as stale; that costs one rebuild, whose
-    conditional put then loses to the copy already there.
+    conditional put (``IfMatch`` on the copy it read) then succeeds and replaces
+    that copy with the turn's own assembly of the same run's text.
     """
     started = _current_run_started(document)
     if not isinstance(last_modified, datetime) or started is None:

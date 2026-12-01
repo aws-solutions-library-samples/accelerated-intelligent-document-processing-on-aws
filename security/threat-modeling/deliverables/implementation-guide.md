@@ -47,7 +47,7 @@ and mapped to the specific threats they address.
 | Role | Group Name | Allowed Operations |
 |------|-----------|-------------------|
 | **Admin** | `{StackName}-Admin` | All operations including user management, KB management, BDA project config |
-| **Author** | `{StackName}-Author` | Config CRUD, document upload, processing, agent access, test studio |
+| **Author** | `{StackName}-Author` | Edit existing configuration profiles other than `default` and stack-managed ones, document upload, processing, agent access, test studio |
 | **Reviewer** | `{StackName}-Reviewer` | Legacy document review (`claimReview`, `completeSectionReview`), view results |
 | **Annotator** | `{StackName}-Annotator` | Test-set annotation within `allowedTestSets`, and production **review-queue** items in the queues that list them as eligible (v0.6.13) |
 | **Viewer** | `{StackName}-Viewer` | Read-only access to results and dashboards |
@@ -128,14 +128,16 @@ and mapped to the specific threats they address.
 | **Response headers** | CSP (see caveat), X-Frame-Options, X-Content-Type-Options, HSTS, Referrer-Policy |
 | **S3 bucket policy** | Only CloudFront OAC can read UI bucket |
 
-> **CSP caveat (UI.T01/UI.T07).** The shipped CSP retains `'unsafe-inline'` and
-> `'unsafe-eval'` in `script-src` (pending Monaco editor work), so it does **not**
-> block injected inline script — treat React escaping as the control of record for
-> XSS. The blanket `https:` script source is gone as of v0.6.x; `script-src` is now
-> `'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/`, the last entry
-> being the CDN `@monaco-editor/react` loads Monaco from at runtime. The same
-> policy is emitted in `WebUIHosting=APIGateway` mode (§3.2a), where it is a static
-> header on the two SPA methods rather than a CloudFront policy.
+> **CSP caveat (UI.T01/UI.T07).** `script-src` is
+> `'self' https://cdn.jsdelivr.net/npm/`, with neither `'unsafe-inline'` nor
+> `'unsafe-eval'`, so inline script and string evaluation do not run. The last
+> entry is the CDN `@monaco-editor/react` loads Monaco from at runtime, and it
+> admits any package jsDelivr serves from npm. Same-origin script, including
+> installed feature bundles, is admitted by `'self'`, and `style-src` keeps
+> `'unsafe-inline'` for Monaco's runtime styles, so the CSP is defence in depth and
+> React escaping remains the control of record for XSS. The same policy is emitted
+> in `WebUIHosting=APIGateway` mode (§3.2a), where it is a static header on the two
+> SPA methods rather than a CloudFront policy.
 
 ### 3.2a API Gateway Web UI Hosting (`WebUIHosting=APIGateway`)
 

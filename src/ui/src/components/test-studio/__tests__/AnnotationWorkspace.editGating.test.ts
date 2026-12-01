@@ -20,14 +20,20 @@
  *   save fields (review)  -> completeSectionReview      -> Admin, Annotator (on a test-set document)
  *   save fields (direct)  -> saveTestSetDocumentSection -> Admin, Author, Annotator
  *
+ * The Author entries in the first and third rows hold for authored ground truth only.
+ * On a document with a review copy the server refuses an Author every write to the
+ * labels (section save, page grouping, re-extract and draft), so there all three
+ * are open to Admin and Annotator.
+ *
  * `completeSectionReview` also lists Reviewer, for Production documents; the server
  * refuses a Reviewer-only caller on a test-set document, so the client copy drops it.
  *
  * The direct save is the edit screen's (TestSetItemEdit, via the test-set
  * adapter). The ground-truth editor's own fallback, used by the document view, writes
  * through `uploadDocument` (Admin, Author). So `Author` is refused the review save, a
- * Reviewer works no test set, and the class is open to Admin, Author and Annotator. Gating everything on `canAnnotate` would have invited
- * an Annotator to edit fields and lose them to an authorization error at save;
+ * Reviewer works no test set, and the class is open to Admin, Author and Annotator, except
+ * on a document with a review copy, where it is open to Admin and Annotator. Gating
+ * everything on `canAnnotate` would have invited an Annotator to edit fields and lose them to an authorization error at save;
  * gating the class on the field-save flag denied it to roles the server accepts.
  * Hence a separate `canChangeClass`, and a read-only flag chosen per save path.
  *
