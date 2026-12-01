@@ -470,7 +470,16 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                           <ResponsiveContainer width="100%" height="100%">
                             <LineChart data={chartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
                               <CartesianGrid strokeDasharray="3 3" />
-                              <XAxis dataKey="docs" label={{ value: 'documents reviewed', position: 'insideBottom', offset: -10 }} />
+                              {/* Numeric, not categorical: past MAX_BURNDOWN_POINTS the server sends evenly spaced
+                                  review depths plus the target depth, so a category axis would draw unequal gaps
+                                  as equal ones and could not place the target line between two categories. */}
+                              <XAxis
+                                dataKey="docs"
+                                type="number"
+                                domain={[0, 'dataMax']}
+                                allowDecimals={false}
+                                label={{ value: 'documents reviewed', position: 'insideBottom', offset: -10 }}
+                              />
                               <YAxis
                                 label={{ value: 'est. error %', angle: -90, position: 'insideLeft', style: { textAnchor: 'middle' } }}
                               />
