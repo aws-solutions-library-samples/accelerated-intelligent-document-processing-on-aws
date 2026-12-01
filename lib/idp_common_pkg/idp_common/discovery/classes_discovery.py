@@ -29,6 +29,7 @@ from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
 from idp_common.discovery.discovered_text import clean_schema_text
+from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
@@ -621,32 +622,37 @@ class ClassesDiscovery:
         new_class_id = new_class.get("$id") or new_class.get("x-aws-idp-document-type")
         logger.info(f"Merging discovered class: {new_class_id}")
 
-        # The save is conditional on the profile this merge read, so a concurrent
-        # save -- another section's job, or a person editing the profile -- is
-        # never overwritten with the configuration read before it. The merge is
-        # then redone against the newer configuration, after a jittered backoff so
-        # jobs that collided do not collide again. Each attempt merges a copy,
+        # Discovery jobs saving into one profile take its discovery save lease,
+        # the one rules discovery takes too, so their merges run one at a time
+        # instead of colliding on the conditional write. A person editing the
+        # profile does not take the lease, so the save is still conditional on
+        # the profile this merge read: a concurrent save is never overwritten with
+        # the configuration read before it, and the merge is redone against the
+        # newer configuration after a jittered backoff. Each attempt merges a copy,
         # because carrying settings forward writes into the class.
         from copy import deepcopy
 
         original = deepcopy(new_class)
-        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
-            candidate = deepcopy(original)
-            token = self.config_manager.read_profile_token(self.version)
-            try:
-                self._merge_class_once(candidate, new_class_id, synthesized, token)
-            except ConfigurationConflictError:
-                if attempt == DISCOVERY_SAVE_ATTEMPTS:
-                    raise
-                logger.info(
-                    f"Profile '{self.version}' changed during the merge "
-                    f"(attempt {attempt}); merging into the newer configuration"
-                )
-                sleep_before_conflict_retry(attempt)
-                continue
-            new_class.clear()
-            new_class.update(candidate)
-            return
+        with discovery_save_lease(
+            self.config_manager.table, str(self.version), "Class Discovery"
+        ):
+            for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
+                candidate = deepcopy(original)
+                token = self.config_manager.read_profile_token(self.version)
+                try:
+                    self._merge_class_once(candidate, new_class_id, synthesized, token)
+                except ConfigurationConflictError:
+                    if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                        raise
+                    logger.info(
+                        f"Profile '{self.version}' changed during the merge "
+                        f"(attempt {attempt}); merging into the newer configuration"
+                    )
+                    sleep_before_conflict_retry(attempt)
+                    continue
+                new_class.clear()
+                new_class.update(candidate)
+                return
 
     def _merge_class_once(
         self,

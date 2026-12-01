@@ -54,6 +54,9 @@ import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
 import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
+import { useIntl } from 'react-intl';
+import useUserRole from '../../hooks/use-user-role';
+import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
 
@@ -158,6 +161,11 @@ const MultiDocDiscoveryPanel = () => {
   // Settings & configuration profiles
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
+  const intl = useIntl();
+  // Only the profiles this user may save into; the server refuses the others.
+  const profileOptions = writableProfileOptions(getVersionOptions(), versions, isAdmin);
+  const noWritableProfile = !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed } = useFormatters();
   const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
   // Save mode: 'augment' (default) adds to the profile's existing schema;
@@ -750,16 +758,27 @@ const MultiDocDiscoveryPanel = () => {
               <Select
                 selectedOption={selectedVersion}
                 onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-                options={getVersionOptions()}
-                placeholder="Select a configuration profile"
+                options={profileOptions}
+                placeholder={
+                  noWritableProfile ? intl.formatMessage(writableProfileMessages.noneWritablePlaceholder) : 'Select a configuration profile'
+                }
+                disabled={noWritableProfile}
                 loadingText="Loading profiles..."
                 statusType={versionsLoading ? 'loading' : 'finished'}
               />
-              <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={starting}>
-                Create profile
-              </Button>
+              {isAdmin && (
+                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={starting}>
+                  Create profile
+                </Button>
+              )}
             </SpaceBetween>
           </FormField>
+
+          {noWritableProfile && (
+            <Alert type="info" header={intl.formatMessage(writableProfileMessages.noneWritableHeader)}>
+              {intl.formatMessage(writableProfileMessages.noneWritable)}
+            </Alert>
+          )}
 
           {selectedVersion?.value === 'default' && (
             <Alert type="warning">

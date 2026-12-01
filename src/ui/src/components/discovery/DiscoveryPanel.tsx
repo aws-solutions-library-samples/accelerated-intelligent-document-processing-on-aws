@@ -53,6 +53,8 @@ import { isGroupWithReplace, normalizePolicyGroup, policyGroupMessages, policyGr
 import PolicyGroupField from './PolicyGroupField';
 import PolicyGroupChangeField from './PolicyGroupChangeField';
 import usePolicyGroupChange from '../../hooks/use-policy-group-change';
+import useUserRole from '../../hooks/use-user-role';
+import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
 
@@ -121,6 +123,10 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const navigate = useNavigate();
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
+  // Only the profiles this user may save into; the server refuses the others.
+  const profileOptions = writableProfileOptions(getVersionOptions(), versions, isAdmin);
+  const noWritableProfile = !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed } = useFormatters();
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [groundTruthFile, setGroundTruthFile] = useState<File | null>(null);
@@ -172,10 +178,17 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     visibleContent: ['documentKey', 'version', 'status', 'createdAt', 'elapsed', 'result'],
   });
 
-  // Set default to active version (or first scoped version) when versions load
+  // Set default to the active version (or the first writable one) when versions load.
+  // A user who is not an Admin loses a selection they may not write (one made before
+  // the role was known); an Admin's is kept, since a profile they just created is
+  // selected before the list holding it has re-rendered.
   useEffect(() => {
+    if (!isAdmin && selectedVersion && !profileOptions.some((option) => option.value === selectedVersion.value)) {
+      setSelectedVersion(null);
+      return;
+    }
     if (versions.length > 0 && !selectedVersion) {
-      const versionOptions = getVersionOptions();
+      const versionOptions = profileOptions;
       const activeVersion = versions.find((version) => version.isActive);
       if (activeVersion) {
         const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
@@ -189,7 +202,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         setSelectedVersion(versionOptions[0]);
       }
     }
-  }, [versions, selectedVersion, getVersionOptions]);
+  }, [versions, selectedVersion, profileOptions, isAdmin]);
 
   // Debounced status update to prevent rapid DOM changes
   const debouncedSetUploadStatus = useCallback((statusArray: UploadStatusItem[]) => {
@@ -826,16 +839,30 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
               <Select
                 selectedOption={selectedVersion}
                 onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-                options={getVersionOptions()}
-                placeholder={versions.length === 0 ? 'Loading profiles...' : 'Select configuration profile'}
-                disabled={isUploading || versionsLoading || versions.length === 0}
+                options={profileOptions}
+                placeholder={
+                  noWritableProfile
+                    ? intl.formatMessage(writableProfileMessages.noneWritablePlaceholder)
+                    : versions.length === 0
+                      ? 'Loading profiles...'
+                      : 'Select configuration profile'
+                }
+                disabled={isUploading || versionsLoading || profileOptions.length === 0}
                 loadingText="Loading profiles..."
               />
-              <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
-                Create profile
-              </Button>
+              {isAdmin && (
+                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
+                  Create profile
+                </Button>
+              )}
             </SpaceBetween>
           </FormField>
+
+          {noWritableProfile && (
+            <Alert type="info" header={intl.formatMessage(writableProfileMessages.noneWritableHeader)}>
+              {intl.formatMessage(writableProfileMessages.noneWritable)}
+            </Alert>
+          )}
 
           {selectedVersion?.value === 'default' && (
             <Alert type="warning">

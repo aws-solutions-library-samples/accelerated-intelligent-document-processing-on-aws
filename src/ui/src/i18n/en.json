@@ -2051,6 +2051,18 @@
     "defaultMessage": "For a rider: the rules you choose are removed and this upload's rules are added. A new rule with a superseded rule's name takes its place; the rest are added alongside.",
     "description": "Explanation of the Supersede chosen rules option."
   },
+  "discovery.writableProfiles.noneWritable": {
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "defaultMessage": "No configuration profile you can save to",
+    "description": "Header of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles."
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "defaultMessage": "No profile you can save to",
+    "description": "Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles."
+  },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
     "description": "Option of the document page's view switch: shows the document's details, sections and pages."

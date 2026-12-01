@@ -369,6 +369,11 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   updatedAt: AWSDateTime
   description: String
   managed: Boolean
+  # True when only an Admin may write this profile: `default` and stack-managed
+  # profiles. The rule the write routes enforce
+  # (ConfigurationManager.profile_write_refusal), reported so profile pickers can
+  # offer an Author only the profiles they may write.
+  adminOnlyWrite: Boolean
   bdaProjectArn: String
   bdaSyncStatus: String
   bdaLastSyncedAt: String

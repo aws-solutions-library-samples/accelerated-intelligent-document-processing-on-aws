@@ -122,6 +122,27 @@ them by `$id` (falling back to `x-aws-idp-document-type`), and inserts each newl
 discovered class — overwriting only a class with the same identifier. It never
 deletes classes the user curated.
 
+### Discovery saves into one profile run one at a time
+
+Both discovery merges, `ClassesDiscovery._merge_and_save_class()` and
+`RulesDiscovery._save_rules_to_config()`, hold the profile's discovery save lease
+(`save_lease.discovery_save_lease`) around their read-modify-write. The lease is one
+item in the configuration table, `DiscoverySaveLease#<profile>`, created with a
+conditional put that succeeds only when no unexpired lease exists and deleted on
+exit only by its holder. Class and rules discovery take the same item, so
+concurrent discovery jobs saving into one profile, such as one per uploaded
+document or one per cluster of a multi-document run, save one at a time instead of
+colliding. A save that cannot take the lease within
+`DISCOVERY_SAVE_LEASE_WAIT_SECONDS` fails the job rather than writing unguarded,
+and a lease whose holder stopped is taken over once it is older than
+`DISCOVERY_SAVE_LEASE_SECONDS`.
+
+The lease coordinates discovery jobs only. A person saving the profile, the CLI and
+the upload resolver's Replace clear do not take it, so each save under the lease is
+still conditional on the profile it read, and is redone after a jittered backoff
+when another save landed first (see the configuration README's
+[Profile writes are conditional on what was read](../config/README.md#profile-writes-are-conditional-on-what-was-read)).
+
 ### Discovered text is kept to plain text
 
 `discovered_text` cleans what a model wrote before it is saved or shown:
@@ -184,12 +205,10 @@ into the one policy class whose `x-aws-idp-policy-group` matches by
 **appends**: only `rule_properties` gains entries, a rule name already present is
 added as `<name>_2` and reported in the save warnings, and nothing is superseded.
 Two classes carrying one group raise `ValueError` before anything is written. With
-no group the save is unchanged. Every rules-discovery save holds a per-profile lease
-(`PolicyDiscoverySaveLease#<profile>` in the configuration table, a conditional put
-with a `POLICY_SAVE_LEASE_SECONDS` expiry) around its read-modify-write, so
-concurrent saves into one profile do not lose each other's rules; other writers of
-the profile (Policy Schema edits, classes discovery, the resolver's Replace clear) do
-not take it. The upload resolver refuses a group with `saveMode: replace`, which
+no group the save is unchanged. Every rules-discovery save holds the profile's
+discovery save lease around its read-modify-write (see
+[Discovery saves into one profile run one at a time](#discovery-saves-into-one-profile-run-one-at-a-time)).
+The upload resolver refuses a group with `saveMode: replace`, which
 would clear the group's class before the job runs, and with `pageRanges`.
 
 ### A grouped upload can replace or supersede the group's rules (#608)

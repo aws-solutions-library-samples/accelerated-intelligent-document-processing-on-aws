@@ -136,6 +136,7 @@ settings,paramètres,Noun (settings page and panels).
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
+stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.
 status,statut,Noun; alternative: état.
 summarization,synthèse,Noun; alternative: résumé automatique.
