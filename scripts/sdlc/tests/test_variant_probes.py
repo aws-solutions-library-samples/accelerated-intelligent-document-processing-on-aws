@@ -1,6 +1,6 @@
 """Unit tests for the deployment-variant probe framework.
 
-These exercise the probe launcher / quota cap / fail-fast isolation added to
+These exercise the probe launcher / quota cap / abort isolation added to
 `scripts/sdlc/codebuild_deployment.py` WITHOUT any AWS or subprocess calls:
 boto3, run_command, and the deploy/cleanup helpers are all monkeypatched. They
 verify the behaviors the harness is easy to regress on:
@@ -8,8 +8,8 @@ verify the behaviors the harness is easy to regress on:
   * the per-variant concurrency/quota budget (resolve_probe_concurrency),
   * the deploy → validate → ALWAYS-cleanup lifecycle of a single probe,
   * CF-event capture before teardown on failure,
-  * each probe thread opting out of the primary suite's fail-fast machinery
-    (_thread_local.never_abort) so a primary failure can't kill a probe deploy,
+  * each probe thread opting out of the primary suite's abort machinery
+    (_thread_local.never_abort) so the suite's deadline abort can't kill a probe deploy,
   * the launcher folding independent per-probe results without one failure
     affecting the others, and honoring the concurrency cap.
 """
@@ -558,15 +558,15 @@ def test_probe_skips_before_any_attempt_when_vpc_missing(cbd, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# fail-fast isolation — a primary-suite abort must not kill a probe's commands
+# abort isolation — a primary-suite abort must not kill a probe's commands
 # --------------------------------------------------------------------------- #
 
 
 def test_never_abort_thread_ignores_abort_tests(cbd, monkeypatch):
     """A run_command on a never_abort thread must run even when ABORT_TESTS is set.
 
-    This is the core isolation guarantee: the primary suite fails fast and sets
-    ABORT_TESTS, but a probe thread (never_abort=True) must keep going so its
+    This is the core isolation guarantee: the primary suite passes its deadline and
+    sets ABORT_TESTS, but a probe thread (never_abort=True) must keep going so its
     independent-stack deploy isn't killed mid-flight. We stub Popen so no real
     process starts and assert the command was NOT refused.
     """
@@ -630,7 +630,7 @@ def test_abortable_thread_is_refused_when_abort_set(cbd, monkeypatch):
     t.join(timeout=10)
 
     assert "error" in result_box
-    assert "failed fast" in result_box["error"]
+    assert "passed its deadline" in result_box["error"]
 
 
 # --------------------------------------------------------------------------- #
