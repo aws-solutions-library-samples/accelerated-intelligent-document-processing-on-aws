@@ -35,6 +35,7 @@ import PromptPreview, {
   classPromptConfidenceFallback,
   EXTRACTION_TOOL_NAME,
   expectedSchemaBlockFor,
+  extractionModelFor,
   extractionModeOf,
   formatToolSpecForPreview,
   getAttributeNamesForClass,
@@ -45,6 +46,7 @@ import PromptPreview, {
   simpleIntegratedDowngraded,
   toolInputSchemaFor,
   toolSpecWireText,
+  usesBuiltInSystemPrompt,
 } from '../PromptPreview';
 
 /**
@@ -519,6 +521,23 @@ const promptBody = async (tabLabel: RegExp): Promise<string> => {
 };
 
 /**
+ * As `promptBody`, for a tab that may legitimately render no prompt body: the
+ * Advanced System tab with no restated schema has nothing the preview can show.
+ */
+const promptBodyOrEmpty = async (tabLabel: RegExp): Promise<string> => {
+  await userEvent.setup().click(screen.getByText(tabLabel));
+  // Scoped to the open tab: the Substitution Details panel below the tabs has a
+  // prompt-preview-content block of its own, which an unscoped query would return.
+  const controls = screen.getByRole('tab', { selected: true }).getAttribute('aria-controls');
+  const panel = controls ? document.getElementById(controls) : null;
+  if (!panel) throw new Error('no open tab panel');
+  return panel.querySelector('.prompt-preview-content')?.textContent ?? '';
+};
+
+/** The System tab's label in either mode: a token count in Simple, "(built-in)" in Advanced. */
+const SYSTEM_TAB = /^System Prompt \(/;
+
+/**
  * End-to-end on the two things a user actually reads: whether a Tool Schema tab
  * exists, and whether the token total moves when they flip the knob. Both were
  * silently wrong before — turning Schema Enforcement on changed the previewed
@@ -584,7 +603,7 @@ describe('PromptPreview token accounting', () => {
     const first = render(<PromptPreview formValues={configWith({ mode: 'advanced' })} />);
     await showExtractionStep();
     const withRestatement = totalTokens();
-    const restated = await promptBody(/^System Prompt \(~/);
+    const restated = await promptBody(SYSTEM_TAB);
     expect(restated).toContain('Expected Schema:');
     // ...and it is the class schema, cleaned, not a stub.
     expect(restated).toContain('"Invoice Number"');
@@ -593,7 +612,7 @@ describe('PromptPreview token accounting', () => {
 
     render(<PromptPreview formValues={configWith({ mode: 'advanced', agentic: { restate_schema_in_system_prompt: false } })} />);
     await showExtractionStep();
-    expect(await promptBody(/^System Prompt \(~/)).not.toContain('Expected Schema:');
+    expect(await promptBodyOrEmpty(SYSTEM_TAB)).not.toContain('Expected Schema:');
     expect(totalTokens()).toBeLessThan(withRestatement);
   });
 
@@ -620,7 +639,7 @@ describe('PromptPreview token accounting', () => {
     render(<PromptPreview formValues={configWith({ mode: 'advanced' })} />);
     await showExtractionStep();
     // The rendered System tab holds the appended block...
-    expect(await promptBody(/^System Prompt \(~/)).toContain('Expected Schema:');
+    expect(await promptBody(SYSTEM_TAB)).toContain('Expected Schema:');
     // ...but the RAW template tab must show only what the user typed, since that
     // is the text they edit. A block appended by the runtime is not part of it.
     expect(await promptBody(/^Raw System Template$/)).toBe('You are a document extraction expert.');
@@ -1144,7 +1163,7 @@ describe('PromptPreview class extraction prompts', () => {
 
   it('Advanced: the class system prompt is not sent, and the note says so', async () => {
     await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-system-prompt': CLASS_SYSTEM }), { mode: 'advanced' }));
-    expect(await promptBody(/^System Prompt \(~/)).not.toContain(CLASS_SYSTEM);
+    expect(await promptBody(SYSTEM_TAB)).not.toContain(CLASS_SYSTEM);
     expect(screen.getByText(/which only Simple extraction mode sends/)).toBeTruthy();
     // ...and says the configured system prompt the tab shows is not sent either.
     expect(screen.getByText(/neither this class key nor/)).toBeTruthy();
@@ -1160,5 +1179,195 @@ describe('PromptPreview class extraction prompts', () => {
     expect(screen.getByText(/This class sets its own extraction system prompt/)).toBeTruthy();
     expect(await promptBody(/^System Prompt \(~/)).toContain(CLASS_SYSTEM);
     expect(await promptBody(/^Task Prompt \(~/)).toContain('CLASS TASK for Invoice');
+  });
+});
+
+/**
+ * Advanced (agentic) extraction sends the agent its built-in
+ * `agentic_idp.SYSTEM_PROMPT`, never `extraction.system_prompt` — the structured_output
+ * calls in `ExtractionService` pass no system prompt, and `_prompt_overhead_tokens`
+ * counts the built-in prompt for agentic and the configured one only for Simple. The
+ * preview does not copy that constant, so in Advanced mode it must neither show the
+ * configured prompt as sent nor count it. It used to do both.
+ */
+describe('PromptPreview Advanced extraction system prompt', () => {
+  const CLASS = { $id: 'Invoice', type: 'object', properties: { total: { type: 'number', description: 'Amount due' } } };
+  const SHORT_SYSTEM = 'CONFIGURED SYSTEM prompt';
+  // ~1,000 estimated tokens: far above any rounding in the total.
+  const LONG_SYSTEM = `CONFIGURED SYSTEM ${'x'.repeat(4000)}`;
+
+  const configWith = (extraction: Record<string, unknown>) => ({
+    classes: [CLASS],
+    extraction: {
+      model: 'us.anthropic.claude-sonnet-5',
+      task_prompt: 'Extract {DOCUMENT_CLASS} from {DOCUMENT_TEXT}',
+      confidence: { system_prompt: 'CONFIDENCE SYSTEM prompt', task_prompt: 'Assess {DOCUMENT_TEXT}' },
+      ...extraction,
+    },
+  });
+
+  const totalTokens = (): number => {
+    const row = screen.getByText('Total (est.)').closest('.prompt-stat-item');
+    const match = /~([\d,]+) tokens/.exec(row?.textContent ?? '');
+    if (!match) throw new Error(`no total in ${row?.textContent}`);
+    return Number(match[1].replace(/,/g, ''));
+  };
+
+  /** The total for one extraction config, rendered and torn down. */
+  const totalFor = async (extraction: Record<string, unknown>): Promise<number> => {
+    const view = render(<PromptPreview formValues={configWith(extraction)} />);
+    await showStep('Extraction');
+    const total = totalTokens();
+    view.unmount();
+    return total;
+  };
+
+  it('usesBuiltInSystemPrompt is the Extraction step in Advanced mode only', () => {
+    expect(usesBuiltInSystemPrompt({ extraction: { mode: 'advanced' } }, 'extraction')).toBe(true);
+    // Legacy config: the mode is inferred from agentic.enabled, as the backend does.
+    expect(usesBuiltInSystemPrompt({ extraction: { agentic: { enabled: true } } }, 'extraction')).toBe(true);
+    expect(usesBuiltInSystemPrompt({ extraction: { mode: 'simple' } }, 'extraction')).toBe(false);
+    expect(usesBuiltInSystemPrompt({ extraction: { mode: 'advanced' } }, 'confidence')).toBe(false);
+  });
+
+  it('Advanced: the configured system prompt is not in the total, however long it is', async () => {
+    const restateOff = { mode: 'advanced', agentic: { restate_schema_in_system_prompt: false } };
+    expect(await totalFor({ ...restateOff, system_prompt: LONG_SYSTEM })).toBe(
+      await totalFor({ ...restateOff, system_prompt: SHORT_SYSTEM }),
+    );
+    // With the restatement on, the total moves with the schema and still not with the prompt.
+    expect(await totalFor({ mode: 'advanced', system_prompt: LONG_SYSTEM })).toBe(
+      await totalFor({ mode: 'advanced', system_prompt: SHORT_SYSTEM }),
+    );
+  });
+
+  it('Simple is unchanged: the configured system prompt is shown and counted', async () => {
+    expect(await totalFor({ mode: 'simple', system_prompt: LONG_SYSTEM })).toBeGreaterThan(
+      (await totalFor({ mode: 'simple', system_prompt: SHORT_SYSTEM })) + 900,
+    );
+    render(<PromptPreview formValues={configWith({ mode: 'simple', system_prompt: SHORT_SYSTEM })} />);
+    await showStep('Extraction');
+    expect(await promptBody(/^System Prompt \(~\d+ tokens\)$/)).toContain(SHORT_SYSTEM);
+    expect(screen.queryByText(/built-in system prompt/)).toBeNull();
+  });
+
+  it('Advanced: the System tab says the agent uses a built-in prompt and shows only the restated schema', async () => {
+    render(<PromptPreview formValues={configWith({ mode: 'advanced', system_prompt: SHORT_SYSTEM })} />);
+    await showStep('Extraction');
+    // The total says what it leaves out.
+    expect(screen.getByText(/Excludes the agent's built-in system prompt/)).toBeTruthy();
+    expect(screen.getByText('Restated schema')).toBeTruthy();
+    const body = await promptBody(/^System Prompt \(built-in\)$/);
+    expect(body).not.toContain(SHORT_SYSTEM);
+    expect(body.startsWith('Expected Schema:')).toBe(true);
+    expect(screen.getByText(/the agent receives its own built-in system prompt, which this preview does not display/)).toBeTruthy();
+    // The Raw tab is still the user's text, labelled as not sent.
+    expect(await promptBody(/^Raw System Template$/)).toBe(SHORT_SYSTEM);
+    expect(screen.getByText(/Not sent in Advanced extraction mode/)).toBeTruthy();
+  });
+
+  it('Advanced with no restatement: the System tab renders the note and no prompt, not an empty-template message', async () => {
+    render(
+      <PromptPreview
+        formValues={configWith({ mode: 'advanced', system_prompt: SHORT_SYSTEM, agentic: { restate_schema_in_system_prompt: false } })}
+      />,
+    );
+    await showStep('Extraction');
+    expect(await promptBodyOrEmpty(/^System Prompt \(built-in\)$/)).toBe('');
+    expect(screen.getByText(/which this preview does not display/)).toBeTruthy();
+    expect(screen.queryByText('No prompt template configured for this step.')).toBeNull();
+    expect(screen.queryByText('Restated schema')).toBeNull();
+  });
+
+  it('Advanced does not change the Confidence Assessment step, which sends its configured system prompt', async () => {
+    render(<PromptPreview formValues={configWith({ mode: 'advanced', system_prompt: SHORT_SYSTEM })} />);
+    await showStep('Confidence Assessment');
+    expect(await promptBody(/^System Prompt \(~\d+ tokens\)$/)).toContain('CONFIDENCE SYSTEM prompt');
+    expect(screen.queryByText(/built-in system prompt/)).toBeNull();
+  });
+});
+
+/**
+ * A class's `x-aws-idp-extraction-model` wins over `extraction.model` on every
+ * extraction path (`_invoke_extraction_model`, the shard plan), and the forced-tool
+ * gate `should_force_tool` is fed that resolved model. The preview showed and gated on
+ * `extraction.model` for every class. The Confidence Assessment step has no per-class
+ * model (`x-aws-idp-confidence-escalation-model` is escalation-only), so it keeps
+ * `extraction.confidence.model`.
+ */
+describe('PromptPreview per-class extraction model', () => {
+  const GLOBAL = 'us.anthropic.claude-sonnet-5';
+  const CLASS_MODEL = 'us.amazon.nova-2-lite-v1:0';
+  const classWith = (extra: Record<string, unknown>) => ({
+    $id: 'Invoice',
+    type: 'object',
+    properties: { total: { type: 'number', description: 'Amount due' } },
+    ...extra,
+  });
+  const configWith = (cls: Record<string, unknown>, extraction: Record<string, unknown> = {}) => ({
+    classes: [cls],
+    extraction: {
+      model: GLOBAL,
+      mode: 'simple',
+      system_prompt: 'sys',
+      task_prompt: 'Extract {DOCUMENT_CLASS} from {DOCUMENT_TEXT}',
+      confidence: { model: 'us.amazon.nova-pro-v1:0', system_prompt: 's', task_prompt: 't' },
+      ...extraction,
+    },
+  });
+  const modelRow = (): string => screen.getByText('Model').closest('.prompt-stat-item')?.textContent ?? '';
+
+  it('extractionModelFor takes the class key ahead of extraction.model, with an empty key falling back', () => {
+    expect(extractionModelFor({ extraction: { model: GLOBAL } }, classWith({ 'x-aws-idp-extraction-model': CLASS_MODEL }))).toEqual({
+      model: CLASS_MODEL,
+      fromClass: true,
+    });
+    expect(extractionModelFor({ extraction: { model: GLOBAL } }, classWith({ 'x-aws-idp-extraction-model': '' }))).toEqual({
+      model: GLOBAL,
+      fromClass: false,
+    });
+    expect(extractionModelFor({ extraction: { model: GLOBAL } }, null)).toEqual({ model: GLOBAL, fromClass: false });
+  });
+
+  it('the Extraction step shows the class model and says it is the class’s own', async () => {
+    render(<PromptPreview formValues={configWith(classWith({ 'x-aws-idp-extraction-model': CLASS_MODEL }))} />);
+    await showStep('Extraction');
+    expect(modelRow()).toContain(CLASS_MODEL);
+    expect(modelRow()).not.toContain(GLOBAL);
+    expect(modelRow()).toContain("(this class's x-aws-idp-extraction-model)");
+  });
+
+  it('a class without its own model shows extraction.model with no note', async () => {
+    render(<PromptPreview formValues={configWith(classWith({}))} />);
+    await showStep('Extraction');
+    expect(modelRow()).toContain(GLOBAL);
+    expect(modelRow()).not.toContain('this class');
+  });
+
+  it('the Confidence Assessment step keeps the confidence model for a class with its own extraction model', async () => {
+    render(<PromptPreview formValues={configWith(classWith({ 'x-aws-idp-extraction-model': CLASS_MODEL }))} />);
+    await showStep('Confidence Assessment');
+    expect(modelRow()).toContain('us.amazon.nova-pro-v1:0');
+    expect(modelRow()).not.toContain(CLASS_MODEL);
+    expect(modelRow()).not.toContain('this class');
+  });
+
+  it('Schema Enforcement follows the class model: no Tool Schema for a class whose model rejects forcing, and the reverse', async () => {
+    const forced = { forced_tool: { enabled: true } };
+    // Sonnet 5.5 rejects a forced toolChoice (FORCED_TOOL_CHOICE_UNSUPPORTED); Sonnet 5 accepts it.
+    const rejects = classWith({ 'x-aws-idp-extraction-model': 'us.anthropic.claude-sonnet-5-5' });
+    expect(schemaDivergenceFor(configWith(rejects, forced), rejects, 'extraction').forcedTool).toBe(false);
+    const accepts = classWith({ 'x-aws-idp-extraction-model': GLOBAL });
+    const globalRejects = configWith(accepts, { ...forced, model: 'us.anthropic.claude-sonnet-5-5' });
+    expect(schemaDivergenceFor(globalRejects, accepts, 'extraction').forcedTool).toBe(true);
+
+    const view = render(<PromptPreview formValues={configWith(rejects, forced)} />);
+    await showStep('Extraction');
+    expect(screen.queryByText(/^Tool Schema/)).toBeNull();
+    view.unmount();
+
+    render(<PromptPreview formValues={globalRejects} />);
+    await showStep('Extraction');
+    expect(screen.getByText(/^Tool Schema \(~\d+ tokens\)$/)).toBeTruthy();
   });
 });
