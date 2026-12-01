@@ -33,6 +33,11 @@
 #
 # Reviewing a change that touches a path under an edge's `sides`: read the other
 # participants' sides and check that the contract still holds on both.
+#
+# The nightly edge sweep, scripts/sdlc/edge_sweep.py, does that unattended: it
+# selects the edges the day's merges to develop touched, by these `sides` and
+# `grant` sites, and runs one advisory review of each following
+# .claude/skills/edge-sweep/SKILL.md (edge_sweep in .gitlab-ci.yml).
 
 participants:
   quick-start:
