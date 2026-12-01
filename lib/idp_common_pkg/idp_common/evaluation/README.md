@@ -258,6 +258,17 @@ because either would let the estimator certify an inaccurate set:
 
 Either sets `estimateConfidence="unreliable"` and `recommendReviewAll=True`.
 
+**Cost does not grow with the set.** The worst-first ordering is held as
+`(confidence, count)` runs, so a caller that extrapolates a bounded sample across a
+large set passes the sample with `doc_counts` (one multiplicity per confidence)
+instead of a list as long as the set; the test-set resolver does this. Review
+depth is found by binary search over the runs, and `burndown` holds every depth
+`0..N` while that is at most `MAX_BURNDOWN_POINTS` (500) points, and otherwise 500
+evenly spaced depths that always include 0, `N` and `docs_to_review`. Each plotted
+point is exact for its depth, and every total (`docs_to_review`, `residual_error`,
+`baseline_error`, effort, audit sample) is computed over the whole ordering, so the
+work is proportional to the distinct confidences plus 500, independent of `N`.
+
 **Quality tiers.** `quality_tier()` derives a `QualityTier` (`gold` / `silver` /
 `bronze` / `unrated`) from the estimated accuracy *and* how it was obtained: 99%
 computed from a cross-set prior says nothing about these labels, so only a curve

@@ -199,11 +199,12 @@ def handler(event, context):
         }
         
     except ClientError as e:
-        error_msg = f"DynamoDB error: {str(e)}"
-        logger.error(error_msg)
+        logger.error(f"DynamoDB error: {e}", exc_info=True)
+        # The code only: the message of an AWS error names this function's role.
+        code = e.response.get("Error", {}).get("Code") or "ClientError"
         return {
             "statusCode": 500,
-            "body": error_msg
+            "body": f"The agent request could not be recorded ({code})"
         }
     except PermissionError:
         # RBAC denial — must propagate so the dispatcher maps it to 403 (not a
@@ -220,10 +221,11 @@ def handler(event, context):
             # Re-raise validation errors so they become GraphQL errors
             raise e
         
-        # Handle other unexpected errors
-        error_msg = f"Error processing request: {error_str}"
-        logger.error(error_msg)
+        # Handle other unexpected errors. Logged in full; the caller is told the
+        # class only, since the text of an unexpected exception is not written
+        # for them.
+        logger.error(f"Error processing request: {error_str}", exc_info=True)
         return {
             "statusCode": 500,
-            "body": error_msg
+            "body": f"Error processing request: an unexpected {type(e).__name__}"
         }

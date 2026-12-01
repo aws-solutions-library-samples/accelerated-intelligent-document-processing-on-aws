@@ -104,6 +104,23 @@ THROTTLING_ERROR_CODES = frozenset(
 )
 
 
+def caller_safe_detail(error):
+    """What of an exception may be shown on the plan the caller reads.
+
+    A ``ValueError`` here is a message written for the operator (a missing setting,
+    no processed documents, a document type with no page data), so its text is kept.
+    For an AWS error only the error code is kept: the message of a refusal names
+    this function's assumed role and the account. Anything else is a fault in this
+    code, reported by its class name. The full text is logged by the caller.
+    """
+    if isinstance(error, ValueError):
+        return str(error)
+    if isinstance(error, ClientError):
+        code = error.response.get("Error", {}).get("Code") or "ClientError"
+        return f"an AWS call returned {code}"
+    return f"an unexpected {type(error).__name__}"
+
+
 def retry_with_backoff(func, max_retries=3, base_delay=1):
     """Retry function with exponential backoff for API rate limiting."""
     for attempt in range(max_retries):
@@ -512,7 +529,10 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise ValueError(f"Cannot calculate capacity planning without processed documents: {e}")
+        raise ValueError(
+            "Cannot calculate capacity planning without processed documents: "
+            f"{caller_safe_detail(e)}"
+        ) from e
 
 
 def generate_adaptive_recommendations(
@@ -777,9 +797,13 @@ def _read_quota(quotas_client, quota_code):
         error = e.response.get("Error", {})
         if error.get("Code") in THROTTLING_ERROR_CODES:
             raise
-        return None, f"{error.get('Code', 'ClientError')}: {error.get('Message', '')}".rstrip(": ")
+        # The code only: this reason is shown on the plan, and the message of a
+        # refusal names this function's role. The message goes to the log.
+        print(f"⚠️ Quota {quota_code} could not be read: {e}")
+        return None, error.get("Code", "ClientError")
     except BotoCoreError as e:
-        return None, f"{type(e).__name__}: {e}"
+        print(f"⚠️ Quota {quota_code} could not be read: {e}")
+        return None, type(e).__name__
     if not response:
         return None, "no response from Service Quotas"
     return int(response["Quota"]["Value"]), None
@@ -836,7 +860,8 @@ def get_simple_quotas(model_ids=None):
         available_quotas = test_response.get("Quotas", [])
         print(f"✅ Service Quotas API accessible, found {len(available_quotas)} bedrock quotas")
     except Exception as e:
-        raise ValueError(f"Cannot access Service Quotas API: {type(e).__name__} - {str(e)}. Check IAM permissions for servicequotas:GetServiceQuota.")
+        print(f"❌ Service Quotas API not accessible: {e}")
+        raise ValueError(f"Cannot access Service Quotas API: {caller_safe_detail(e)}. Check IAM permissions for servicequotas:GetServiceQuota.") from e
 
     retrieved_count = 0
 
@@ -959,7 +984,10 @@ def calculate_document_complexity_factor(document_configs):
 
         return total_complexity / total_docs
     except Exception as e:
-        raise ValueError(f"Error calculating complexity factor: {e}")
+        print(f"❌ Error calculating complexity factor: {e}")
+        raise ValueError(
+            f"Error calculating complexity factor: {caller_safe_detail(e)}"
+        ) from e
 
 
 # Which `model_config` key supplies each Bedrock inference step's model, and which
@@ -1298,7 +1326,10 @@ def calculate_latency_distribution(
         if processing_percentiles:
             print(f"📊 Processing time percentiles: P50={processing_percentiles.get('p50', 0):.1f}s, P99={processing_percentiles.get('p99', 0):.1f}s")
     except Exception as e:
-        raise ValueError(f"Unable to get processing time metrics: {e}")
+        print(f"❌ Unable to get processing time metrics: {e}")
+        raise ValueError(
+            f"Unable to get processing time metrics: {caller_safe_detail(e)}"
+        ) from e
 
     # Get processing time percentiles from actual documents (for latency distribution variation)
     if processing_percentiles and processing_percentiles.get("count", 0) > 0:
@@ -2422,6 +2453,13 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 "documentType": "No processing scheduled",
             }
 
+        # Each slot names its document type, so the configs are indexed once rather
+        # than scanned per slot, which made the work the product of the two lists.
+        # The first config of a type wins, as the scan's did.
+        configs_by_type = {}
+        for dc in document_configs:
+            configs_by_type.setdefault(dc.get("type"), dc)
+
         # Process each time slot
         for slot in time_slots:
             hour = int(slot.get("hour", 0))
@@ -2430,9 +2468,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
             if docs_per_hour > 0:
                 # Find document config for this type
-                doc_config = next(
-                    (dc for dc in document_configs if dc.get("type") == doc_type), {}
-                )
+                doc_config = configs_by_type.get(doc_type, {})
                 avg_pages = doc_config.get("avgPages", 0)
                 if avg_pages == 0:
                     raise ValueError(f"No page data for document type '{doc_type}'. Populate tokens from processed documents or enter avgPages manually.")
@@ -2636,20 +2672,24 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             return result
 
     except Exception as e:
-        print(f"❌ Error in lambda_handler: {str(e)}")
+        request_id = getattr(context, "aws_request_id", None) or "unknown"
+        print(f"❌ Error in lambda_handler (request {request_id}): {type(e).__name__}: {e}")
         import traceback
 
         traceback.print_exc()
+        # Not the exception text, which for an AWS error names this function's role
+        # and for a fault in this code is interpreter detail: see caller_safe_detail.
+        detail = f"{caller_safe_detail(e)}. Request ID: {request_id}"
 
         # Return complete error response with all expected GraphQL fields
         # to prevent AppSync from returning null
         # Note: Must match GraphQL CapacityResult schema exactly
         error_result = {
             "success": False,
-            "errorMessage": f"Capacity calculation failed: {str(e)}",
+            "errorMessage": f"Capacity calculation failed: {detail}",
             "metrics": [
                 {"label": "Status", "value": "Error"},
-                {"label": "Details", "value": str(e)[:100]},  # Truncate long errors
+                {"label": "Details", "value": detail[:100]},  # Truncate long errors
             ],
             "quotaRequirements": [],
             "latencyDistribution": {
@@ -2669,7 +2709,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                     "bedrock_models": {}
                 }
             },
-            "recommendations": [f"❌ Error: {str(e)}"],
+            "recommendations": [f"❌ Error: {detail}"],
         }
 
         if "body" in event:

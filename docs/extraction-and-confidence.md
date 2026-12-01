@@ -654,6 +654,10 @@ By default every class uses the global `extraction.system_prompt` and
 - **`x-aws-idp-extraction-system-prompt`** — overrides the system prompt for that class.
 - **`x-aws-idp-extraction-task-prompt`** — overrides the task prompt for that class.
 
+The system-prompt override applies in **Simple** extraction only. In Advanced mode the
+agent uses its own built-in system prompt, so neither `x-aws-idp-extraction-system-prompt`
+nor `extraction.system_prompt` is sent; the task-prompt override applies in both modes.
+
 This is useful when individual classes were independently optimized (e.g. via
 separate AutoTune runs). Because the pipeline classifies first and extracts
 per-class, the extraction step always knows which class it is processing. Classes
@@ -687,10 +691,24 @@ classes:
         description: "Employee name"
 ```
 
+A class's `x-aws-idp-extraction-task-prompt` must contain `{DOCUMENT_TEXT}` or
+`{DOCUMENT_IMAGE}`, the same rule `extraction.task_prompt` follows, because it
+replaces that prompt for the class and without one the class's requests carry no
+document content. A placeholder written only inside a `{# ... #}` comment does not
+count. `idp-cli config-validate`, the SDK's validate operation and `config-upload`
+refuse a configuration that breaks the rule, with an error naming the class. A
+configuration that is already stored is not re-validated when it is loaded.
+
 > **Note:** These overrides also compose with
 > `extraction.custom_prompt_lambda_arn`. When a custom prompt Lambda is
 > configured, the per-class prompts are resolved first and passed to the Lambda
-> as defaults; any prompts the Lambda returns still take final precedence.
+> as defaults. The task content the Lambda returns takes final precedence on
+> Simple extraction and on single-pass Advanced sections; the system prompt it
+> returns is sent on Simple extraction only, because Advanced uses the agent's
+> built-in system prompt. Neither is applied to a sharded Advanced section: the
+> Lambda returns content for the whole section, and each shard is built from the
+> class prompt (or the configured prompt) and that shard's pages. See
+> [Custom prompt generator Lambda](#custom-prompt-generator-lambda).
 
 **Extracting one class from text only.** Page images are attached to an extraction
 request only when its task prompt contains `{DOCUMENT_IMAGE}`. A class whose
@@ -767,11 +785,11 @@ extraction:
     }
 ```
 
-**How prompts apply in each mode.** Both modes use the same `system_prompt` and
-`task_prompt` configuration; they are applied differently under the hood:
+**How prompts apply in each mode.** Both modes read the same `task_prompt`
+configuration; `system_prompt` is read in Simple mode only:
 
 - **Simple:** `system_prompt` is the Bedrock system message; `task_prompt` is the user message with document content; the model responds with JSON/YAML text that is parsed. No validation or retry.
-- **Advanced (agentic):** `system_prompt` is passed via `custom_instruction` and appended to the agentic system prompt; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
+- **Advanced (agentic):** the agent's system prompt is its own built-in one, and `system_prompt` (like a class's `x-aws-idp-extraction-system-prompt`) is not sent; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
 
 You do not need separate prompts for agentic extraction — the better you define
 your classes and attributes, the more accurate agentic extraction becomes.
@@ -2540,6 +2558,19 @@ extraction:
 - Function name must start with `GENAIIDP-` (required for IAM permissions).
 - Must return valid JSON with `system_prompt` and `task_prompt_content` fields.
 - Available in Pipeline mode (Patterns 2 and 3 historically).
+- **Not applied to sharded Advanced sections.** The Lambda returns the content for
+  a whole section, so when Advanced extraction splits a section into shards
+  (`extraction.agentic.max_concurrent_batches` above 1 and a section large enough to
+  shard), each shard is built from the class's `x-aws-idp-extraction-task-prompt` or
+  the configured extraction prompt instead, and neither the content nor the system
+  prompt the Lambda returns is used. The Lambda is still invoked for such a section,
+  once in each step that prepares it (the Step Functions route's plan step, each
+  shard and the merge step; the in-process route once), and what it returns is
+  discarded. Its fail-fast rules still apply there, so a Lambda that fails or returns
+  an invalid response still fails the section. Each such section logs one warning
+  naming it and its class. To apply the Lambda to every section, run Advanced sections
+  single-pass (`extraction.agentic.max_concurrent_batches: 1`) or use Simple
+  extraction.
 
 **Input payload** provides `config`, `prompt_placeholders` (DOCUMENT_TEXT,
 DOCUMENT_CLASS, ATTRIBUTE_NAMES_AND_DESCRIPTIONS, DOCUMENT_IMAGE as S3 URIs),

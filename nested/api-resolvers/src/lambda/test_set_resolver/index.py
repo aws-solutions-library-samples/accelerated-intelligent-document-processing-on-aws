@@ -11,10 +11,16 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from idp_common import page_tokens, s3_targets  # type: ignore
 from idp_common.api_adapter import (  # type: ignore
     ReportedServerError,
     ResourceAccessDenied,
     ResourceNotFound,
+    caller_safe_error_summary,
+)
+from idp_common.api_arguments import (  # type: ignore
+    PAGE_CURSOR_REFUSAL,
+    require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
     ScopeLookupError,
@@ -505,7 +511,7 @@ def _dispatch(event, context):
     elif field_name == "getTestSetDocuments":
         # Annotator-reachable: group membership alone would expose other sets.
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
-        return get_test_set_documents(event["arguments"])
+        return get_test_set_documents_page(event)
     elif field_name == "publishTestSetVersion":
         return publish_test_set_version(event["arguments"], event)
     elif field_name == "getTestSetVersions":
@@ -599,6 +605,11 @@ def add_test_set_from_upload(args):
     document_class_type = input_data.get("documentClassType")  # Optional field
     requested_name = (input_data.get("name") or "").strip()
 
+    # One key segment: the archive lands at `<test_set_id>/<fileName>`, the one
+    # depth the zip extractor acts on, and a path here would choose a different key
+    # inside the set (its baseline, or a published version's snapshot).
+    s3_targets.assert_object_name(zip_filename)
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -634,6 +645,9 @@ def add_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -689,8 +703,15 @@ def add_test_set_from_upload(args):
     }
 
 
+#: The buckets a test set's files are copied from; the copier reads the same two.
+TEST_SET_SOURCE_BUCKET_TYPES = ("input", "testset")
+
+
 def add_test_set(args):
     logger.info(f"Adding test set: {args}")
+    # Before anything is written: the copier refuses any other value, which would
+    # otherwise leave a queued set that fails with no files.
+    require_choice("bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES)
 
     test_set_name = args["name"]
     description = args.get("description", "")  # Optional field
@@ -977,7 +998,9 @@ def add_documents_to_test_set(args):
 
     test_set_id = args["testSetId"]
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
 
     # Before the set is claimed for the append, so a cutoff the copier cannot
     # read is a 400 here rather than a set marked UPDATING and then failed.
@@ -1175,6 +1198,10 @@ def add_documents_to_test_set_from_upload(args):
     test_set_id = input_data["testSetId"]
     zip_filename = input_data["fileName"]
 
+    # Same rule as add_test_set_from_upload: the archive is named, not placed.
+    s3_targets.assert_object_name(zip_filename)
+    s3_targets.assert_object_name(test_set_id, what="testSetId")
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -1201,6 +1228,9 @@ def add_documents_to_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -4124,8 +4154,8 @@ def estimate_review_effort(args):
     # When the listing was read to its end, what it found *is* the set, and the
     # stored counter is not consulted: it can also run ahead of the set (a count
     # supplied when the set was created, before the copy found what it matched), and
-    # the estimate builds one burndown point per document, so its work must be sized
-    # by the documents stored rather than by a number nobody reconciled.
+    # every total the estimate reports must be sized by the documents stored rather
+    # than by a number nobody reconciled.
     if whole_set_inspected:
         set_size = inspected_docs
     else:
@@ -4134,11 +4164,16 @@ def estimate_review_effort(args):
     sampled_docs = len(doc_confidences)
 
     # A sample is treated as representative and repeated across the whole set, so the
-    # ordering the estimator walks has one entry per real document. Repetition
-    # preserves the distribution's shape, which is what the estimate depends on.
+    # ordering the estimator walks stands for every real document. Repetition
+    # preserves the distribution's shape, which is what the estimate depends on. It
+    # is passed as a multiplicity per sampled confidence rather than as a list one
+    # entry per document, so the estimate's work does not grow with the set: the
+    # first total_docs entries of the sample repeated end to end, which is what
+    # these counts describe, hold sample entry i this many times.
+    doc_counts = None
     if doc_confidences and sampled_docs < total_docs:
-        repeats = -(-total_docs // sampled_docs)  # ceil
-        doc_confidences = (doc_confidences * repeats)[:total_docs]
+        per_entry, extra = divmod(total_docs, sampled_docs)
+        doc_counts = [per_entry + (1 if i < extra else 0) for i in range(sampled_docs)]
         logger.info(
             f"estimateReviewEffort({test_set_id}): extrapolating {sampled_docs} "
             f"sampled confidences across {total_docs} documents"
@@ -4153,6 +4188,7 @@ def estimate_review_effort(args):
         fields_per_doc=fields_per_doc,
         pages_per_doc=pages_per_doc,
         alerts_per_doc=alerts_per_doc,
+        doc_counts=doc_counts,
     )
 
     result = estimate.to_dict()
@@ -6611,14 +6647,81 @@ def _is_orphan_to_remove(test_set_id, item):
         return False
 
 
+#: The operation getTestSetDocuments' page tokens are sealed for (idp_common.page_tokens).
+_DOCUMENTS_PAGING_OPERATION = "getTestSetDocuments"
+#: The principal a token is bound to when the event carries no verified claims.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+
+
+def _documents_token_listing(args):
+    """The arguments that select the listing a getTestSetDocuments token pages.
+
+    Normalised the way ``get_test_set_documents`` reads them: `search` is stripped,
+    and ignored when `objectKey` is given.
+    """
+    object_key = args.get("objectKey") or ""
+    search = "" if object_key else (args.get("search") or "").strip()
+    return {
+        "testSetId": args.get("testSetId") or "",
+        "objectKey": object_key,
+        "search": search,
+    }
+
+
+def get_test_set_documents_page(event):
+    """``getTestSetDocuments`` for an API caller, with its page token sealed.
+
+    The position a page ends at (an S3 continuation token, or an offset into a
+    search's matches) is sealed with :mod:`idp_common.page_tokens` and bound to the
+    caller, the test set, the `objectKey` and the search, for one hour. A token that
+    is not one of these, including the encoded format this listing issued before,
+    is refused with ``BAD_CURSOR`` before S3 is called.
+    """
+    args = dict(event.get("arguments") or {})
+    claims = (event.get("identity") or {}).get("claims") or {}
+    principal = page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+    listing = _documents_token_listing(args)
+    token = args.get("nextToken")
+    position = None
+    if token:
+        try:
+            sealed = page_tokens.unseal(
+                token,
+                operation=_DOCUMENTS_PAGING_OPERATION,
+                principal=principal,
+                listing=listing,
+            )
+        except page_tokens.PageTokenRefused:
+            raise ValueError(PAGE_CURSOR_REFUSAL) from None
+        position = sealed.get("t")
+        if not isinstance(position, str) or not position:
+            logger.warning(
+                "Rejecting page token: operation=%s reason=unreadable",
+                _DOCUMENTS_PAGING_OPERATION,
+            )
+            raise ValueError(PAGE_CURSOR_REFUSAL)
+    args["nextToken"] = position
+    result = get_test_set_documents(args)
+    if result.get("nextToken"):
+        result["nextToken"] = page_tokens.seal(
+            {"t": result["nextToken"]},
+            operation=_DOCUMENTS_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return result
+
+
 def get_test_set_documents(args, deadline=None):
     """List the documents in a test set with their baseline (ground truth) sections.
 
-    Paginated over the set's `input/` prefix; the S3 continuation token is
-    passed through opaquely as `nextToken`. For each page of input files, the
-    whole `baseline/` prefix is listed once (bulk) and section result.json
-    keys are matched to their document in memory — one extra LIST per page
-    regardless of page size, and it handles nested input file names.
+    Paginated over the set's `input/` prefix. `nextToken` here is the raw position:
+    the S3 continuation token, or an offset into a search's matches. Callers inside
+    this resolver pass back what the previous page returned; an API caller only
+    ever sees it sealed, through ``get_test_set_documents_page``. For each page of
+    input files, the whole `baseline/` prefix is listed once (bulk) and section
+    result.json keys are matched to their document in memory — one extra LIST per
+    page regardless of page size, and it handles nested input file names.
 
     `search` is matched against every document in the set rather than against the
     page, because the page is the thing the caller cannot see past: a table that
@@ -6680,13 +6783,17 @@ def get_test_set_documents(args, deadline=None):
         # "Failed to load test set documents" with no indication of why.
         if next_token and next_token.startswith(_SEARCH_OFFSET_PREFIX):
             raise ValueError("Invalid pagination token without a search")
+        list_prefix = f"{input_prefix}{object_key}" if object_key else input_prefix
         list_kwargs = {
             "Bucket": test_set_bucket,
             # The objectKey equality check below drops same-prefix siblings.
-            "Prefix": f"{input_prefix}{object_key}" if object_key else input_prefix,
+            "Prefix": list_prefix,
             "MaxKeys": limit,
         }
         if next_token:
+            # S3's continuation token, as this listing returned it. An API caller's
+            # token was sealed for this listing and opened by
+            # get_test_set_documents_page, so it is never one the caller wrote.
             list_kwargs["ContinuationToken"] = next_token
         response = s3_client.list_objects_v2(**list_kwargs)
 
@@ -7327,10 +7434,11 @@ def _validate_test_set_files(s3_client, bucket, prefix, allow_unlabeled=False):
         # ``valid=False`` and no ``labeled`` key, and reconcile would happily
         # write that over a valid COMPLETED/labeled/N-file row, destroying its
         # state until the next successful call.
+        error_text = caller_safe_error_summary(e)
         return {
             "valid": False,
             "validation_failed": True,
-            "error": f"Validation error: {str(e)}",
+            "error": f"Validation error: {error_text}",
             "input_count": 0,
             "labeled": False,
             "signature": "",
@@ -7920,16 +8028,18 @@ def list_bucket_files(args):
     )
 
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    # A 400 for a value the operation does not know, not the 500 a bare Exception
+    # was answered with.
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
     modified_after = args.get("modifiedAfter")
 
     # Determine which bucket to use based on bucket type
     if bucket_type == "input":
         bucket = os.environ["INPUT_BUCKET"]
-    elif bucket_type == "testset":
-        bucket = os.environ["TEST_SET_BUCKET"]
     else:
-        raise Exception(f"Invalid bucket type: {bucket_type}")
+        bucket = os.environ["TEST_SET_BUCKET"]
 
     files = find_matching_files(bucket, file_pattern, modified_after=modified_after)
     logger.info(f"Found {len(files)} matching files in {bucket_type} bucket")

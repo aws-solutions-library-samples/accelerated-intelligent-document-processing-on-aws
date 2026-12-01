@@ -311,9 +311,9 @@ The solution creates various IAM roles to run different components of the system
   * `kms:Decrypt`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key, and `kms:Encrypt` on it only with the encryption context `purpose = idp-page-token` (sealing `listFinetuningJobs` page tokens)
 
 * **Upload Resolver Role** (API resolver Lambda for `uploadDocument`, `listSampleDocuments` and `uploadSampleDocument`):
-  * SAM `S3WritePolicy` on the Input, Configuration, Output, Evaluation Baseline and Test Set buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples)
+  * SAM `S3WritePolicy` on the Input, Output and Evaluation Baseline buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples). No write on the Configuration or Test Set bucket
   * SAM `DynamoDBReadPolicy` on the Configuration table (the config prefix mappings)
-  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused
+  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused, and the document that owns an Output- or Evaluation-Baseline-bucket upload
   * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's configuration scope)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
@@ -357,6 +357,8 @@ The solution creates various IAM roles to run different components of the system
 
 * **API Dispatcher, Document Versions, Delete Document, Abort Workflow, Copy-to-Baseline and Test Results resolver roles**, scope additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to resolve the caller's configuration scope before acting on one document or test run.
 * **Document Versions and Copy-to-Baseline resolver roles**: `s3:ListBucket` on the Input bucket (list only, no object access), to find the documents stored beneath a document's key, whose outputs share its output prefix and which a version delete or a baseline copy must leave alone.
+* **Document Versions Resolver Role**, attribute-lookup additions (`lookupDocumentsByAttribute`, `listIndexedAttributeKeys`; see [Document Attributes](./document-attributes.md#looking-documents-up-by-attribute)): `dynamodb:GetItem` on the Configuration table, conditioned on `dynamodb:LeadingKeys` so it reads only the one item holding the indexed attribute keys; the lookup index itself is reached through the role's existing SAM `DynamoDBCrudPolicy` on the Tracking table, and its page tokens are sealed under the customer-managed key it already holds.
+* **AgentCore MCP Handler Role**, the `lookup_documents` tool: `dynamodb:Query` on the Tracking table's `AttributeLookupIndex` only, and `dynamodb:BatchGetItem` on the Tracking table, to read the matching document items.
 
 * **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers`, `setUserTenant` and `selectActiveTenant`, with which a user chooses their active tenant when [`TenantSelection`](./multi-tenancy.md#letting-a-user-choose-among-their-tenants) is `UserSelect`):
   * `dynamodb` CRUD on the UsersTable

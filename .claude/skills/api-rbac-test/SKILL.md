@@ -89,6 +89,16 @@ Notes:
   placeholder ARN in the expectations file is (correctly) refused now, and every one
   of the four roles the matrix drives is an allowed role for that op (it is
   `ANY_GROUP`), so the matrix reads any refusal as a failure.
+- **A live run creates and removes a Configuration Profile,
+  `sectest-rbac-author-profile`.** Writing `default`, a stack-managed profile or a
+  profile that does not exist yet is Admin-only, so `apply_dynamic_args` creates
+  that profile as Admin (removing one an earlier run left, if any) and points
+  `updateConfiguration`, `restoreConfigProfileRevision`, `syncBdaIdp` and
+  `uploadMultiDocDiscoveryZip` at it, with the arguments the expectations file
+  gives them and `__resolved-at-runtime__` replaced. Each call then passes every
+  authorization check and changes nothing. Teardown deletes the profile; a run
+  that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
+  and the profile can then be deleted by hand from the Configuration page.
 - The Cognito pre-token IdP group-mapping trigger is NOT covered here — it is not
   an API operation. See `.claude/skills/live-auth-checks/SKILL.md`.
 
@@ -123,7 +133,7 @@ Notes:
   `ANY_GROUP` and to reject a group name no `AWS::Cognito::UserPoolGroup` creates.
   `make api-test`'s live matrix drives every one of them (`ROLES` in
   `scripts/test_api_rbac.py` is read from the template by `template_group_names`) and a
-  user in no group (`NO_GROUP`, so `MATRIX_PRINCIPALS`). 28 operations are declared
+  user in no group (`NO_GROUP`, so `MATRIX_PRINCIPALS`). 29 operations are declared
   `ANY_GROUP` today, and "denied to a caller in no group" — the whole point of that
   policy — is also asserted offline, in
   `test_http_api_dispatcher_authz.py`. The *mechanism* is live-proven: step 4 of the
@@ -203,7 +213,7 @@ regenerate the manifest.
 
 ## Files
 
-- `scripts/api_rbac_expectations.yaml` — single source of truth (189 ops + gap
+- `scripts/api_rbac_expectations.yaml` — single source of truth (191 ops + gap
   register). Entry schema is documented at the top of the file.
 - `scripts/sdlc/scan_api_rbac.py` — static scanner (`--strict` fails on known
   gaps, use to confirm a gap was fixed; `--json PATH` for machine output).
@@ -475,7 +485,7 @@ on an operation, so it declares `assigned_by:` in the register; the static scann
 > widening this warns against: `ANY` means the dispatcher checks authentication
 > only, so a forgotten resolver check on an `ANY` operation is still reachable by
 > any authenticated caller — including one in no group, which self-signup produces.
-> 8 of the 189 declared operations are `ANY`, each with a note in the expectations file
+> 8 of the 191 declared operations are `ANY`, each with a note in the expectations file
 > saying why that is the intended answer for **that operation**, not for the section
 > it sits in. In full: `getMyProfile`, `listChatSessions`,
 > `getLatestPublishedVersion`, `listFinetuningJobs`, `getFinetuningJob`,

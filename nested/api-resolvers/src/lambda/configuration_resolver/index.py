@@ -10,6 +10,7 @@ import re
 import boto3
 from pydantic import ValidationError
 
+from idp_common.api_adapter import caller_error_text
 from idp_common.config.configuration_manager import (
     ConfigurationConflictError,
     ConfigurationManager,
@@ -806,11 +807,14 @@ def handler(event, context):
     except Exception as e:
         # Catch all other exceptions to prevent lambda failures
         logger.error(f"Unexpected error in {operation}: {str(e)}", exc_info=True)
+        error_text = caller_error_text(
+            e, operation=str(operation), context=context, event=event
+        )
         return {
             "success": False,
             "error": {
                 "type": "UnexpectedError",
-                "message": f"An unexpected error occurred: {str(e)}",
+                "message": f"An unexpected error occurred: {error_text}",
             },
         }
 
@@ -1052,17 +1056,19 @@ def handle_list_config_library(args):
 
     except ClientError as e:
         logger.error(f"S3 error listing config library: {e}")
+        error_text = caller_error_text(e, operation="handle_list_config_library")
         return {
             "success": False,
             "items": [],
-            "error": f"Failed to list configurations: {str(e)}",
+            "error": f"Failed to list configurations: {error_text}",
         }
     except Exception as e:
         logger.error(f"Error listing config library: {e}")
+        error_text = caller_error_text(e, operation="handle_list_config_library")
         return {
             "success": False,
             "items": [],
-            "error": f"Unexpected error: {str(e)}",
+            "error": f"Unexpected error: {error_text}",
         }
 
 
@@ -1128,7 +1134,7 @@ def handle_get_config_library_file(args):
         if e.response["Error"]["Code"] == "NoSuchKey":
             error_msg = f"File not found: {file_name}"
         else:
-            error_msg = f"S3 error: {str(e)}"
+            error_msg = f"S3 error: {caller_error_text(e, operation='handle_get_config_library_file')}"
 
         logger.error(f"Error getting config library file: {error_msg}")
         return {
@@ -1139,11 +1145,12 @@ def handle_get_config_library_file(args):
         }
     except Exception as e:
         logger.error(f"Error getting config library file: {e}")
+        error_text = caller_error_text(e, operation="handle_get_config_library_file")
         return {
             "success": False,
             "content": "",
             "contentType": "",
-            "error": f"Unexpected error: {str(e)}",
+            "error": f"Unexpected error: {error_text}",
         }
 
 
@@ -1246,11 +1253,12 @@ def handle_get_pricing(manager):
 
     except Exception as e:
         logger.error(f"Error in getPricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get pricing: {str(e)}",
+                "message": f"Failed to get pricing: {error_text}",
             },
         }
 
@@ -1327,11 +1335,12 @@ def handle_update_pricing(manager, pricing_config_json):
 
     except Exception as e:
         logger.error(f"Error in updatePricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_update_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to update pricing: {str(e)}",
+                "message": f"Failed to update pricing: {error_text}",
             },
         }
 
@@ -1368,11 +1377,12 @@ def handle_restore_default_pricing(manager):
 
     except Exception as e:
         logger.error(f"Error in restoreDefaultPricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_restore_default_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore default pricing: {str(e)}",
+                "message": f"Failed to restore default pricing: {error_text}",
             },
         }
 
@@ -1431,11 +1441,12 @@ def handle_get_model_config_limits(manager):
 
     except Exception as e:
         logger.error(f"Error in getModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_model_config_limits")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get model config limits: {str(e)}",
+                "message": f"Failed to get model config limits: {error_text}",
             },
         }
 
@@ -1515,11 +1526,12 @@ def handle_update_model_config_limits(manager, model_config_limits_json):
 
     except Exception as e:
         logger.error(f"Error in updateModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_update_model_config_limits")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to update model config limits: {str(e)}",
+                "message": f"Failed to update model config limits: {error_text}",
             },
         }
 
@@ -1557,11 +1569,14 @@ def handle_restore_default_model_config_limits(manager):
 
     except Exception as e:
         logger.error(f"Error in restoreDefaultModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(
+            e, operation="handle_restore_default_model_config_limits"
+        )
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore default model config limits: {str(e)}",
+                "message": f"Failed to restore default model config limits: {error_text}",
             },
         }
 
@@ -1589,11 +1604,12 @@ def handle_get_config_versions(manager, allowed_versions=None):
 
     except Exception as e:
         logger.error(f"Error in getConfigVersions: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_config_versions")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get configuration versions: {str(e)}",
+                "message": f"Failed to get configuration versions: {error_text}",
             },
         }
 
@@ -1625,11 +1641,12 @@ def handle_list_profile_revisions(manager, profile):
         }
     except Exception as e:
         logger.error(f"Error listing revisions for '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_list_profile_revisions")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to list revisions: {str(e)}",
+                "message": f"Failed to list revisions: {error_text}",
             },
         }
 
@@ -1663,9 +1680,13 @@ def handle_get_profile_revision(manager, profile, revision):
         return {"success": True, "config": json.dumps(config, default=str)}
     except Exception as e:
         logger.error(f"Error reading r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_get_profile_revision")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to read revision: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to read revision: {error_text}",
+            },
         }
 
 
@@ -1708,11 +1729,12 @@ def handle_restore_profile_revision(
         }
     except Exception as e:
         logger.error(f"Error restoring r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_restore_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore revision: {str(e)}",
+                "message": f"Failed to restore revision: {error_text}",
             },
         }
 
@@ -1748,11 +1770,12 @@ def handle_label_profile_revision(manager, profile, revision, label, notes):
         return {"success": True, "message": f"Updated r{revision}"}
     except Exception as e:
         logger.error(f"Error labeling r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_label_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to label revision: {str(e)}",
+                "message": f"Failed to label revision: {error_text}",
             },
         }
 
@@ -1777,11 +1800,12 @@ def handle_delete_profile_revision(manager, profile, revision):
         }
     except Exception as e:
         logger.error(f"Error deleting r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_delete_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete revision: {str(e)}",
+                "message": f"Failed to delete revision: {error_text}",
             },
         }
 
@@ -1818,9 +1842,13 @@ def handle_list_prefix_mappings(manager):
         return {"success": True, "mappings": _prefix_mapping_store(manager).list()}
     except Exception as e:
         logger.error(f"Error listing configuration prefix mappings: {e}")
+        error_text = caller_error_text(e, operation="handle_list_prefix_mappings")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to list mappings: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list mappings: {error_text}",
+            },
         }
 
 
@@ -1962,9 +1990,13 @@ def handle_put_prefix_mapping(manager, args, actor):
         }
     except Exception as e:
         logger.error(f"Error saving configuration prefix mapping {prefix!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_put_prefix_mapping")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to save mapping: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save mapping: {error_text}",
+            },
         }
 
 
@@ -1989,11 +2021,12 @@ def handle_delete_prefix_mapping(manager, prefix, actor=None):
         return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
     except Exception as e:
         logger.error(f"Error deleting configuration prefix mapping {prefix!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_delete_prefix_mapping")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete mapping: {str(e)}",
+                "message": f"Failed to delete mapping: {error_text}",
             },
         }
 
@@ -2071,9 +2104,13 @@ def handle_list_tenants(manager):
         }
     except Exception as e:
         logger.error(f"Error listing tenants: {e}")
+        error_text = caller_error_text(e, operation="handle_list_tenants")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to list tenants: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list tenants: {error_text}",
+            },
         }
 
 
@@ -2128,9 +2165,13 @@ def handle_put_tenant(manager, args, actor):
         }
     except Exception as e:
         logger.error(f"Error saving tenant {tenant_id!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_put_tenant")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to save tenant: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save tenant: {error_text}",
+            },
         }
 
 
@@ -2151,9 +2192,13 @@ def handle_delete_tenant(manager, tenant_id):
         return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
     except Exception as e:
         logger.error(f"Error deleting tenant {tenant_id!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_delete_tenant")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to delete tenant: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to delete tenant: {error_text}",
+            },
         }
 
 
@@ -2195,11 +2240,12 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
         )
     except Exception as e:
         logger.error(f"Error resolving the configuration for {key!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_resolve_prefix_mapping")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to resolve a configuration: {str(e)}",
+                "message": f"Failed to resolve a configuration: {error_text}",
             },
         }
 
@@ -2378,11 +2424,12 @@ def handle_set_active_version(manager, version):
 
     except Exception as e:
         logger.error(f"Error in setActiveVersion: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_set_active_version")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to set active version: {str(e)}",
+                "message": f"Failed to set active version: {error_text}",
             },
         }
 
@@ -2514,11 +2561,12 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
 
     except Exception as e:
         logger.error(f"Error in deleteConfigVersion: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_delete_config_version")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete configuration version: {str(e)}",
+                "message": f"Failed to delete configuration version: {error_text}",
             },
         }
 
@@ -2583,10 +2631,11 @@ def handle_generate_rule_json(rule_description: str):
 
     except Exception as e:
         logger.error(f"Error generating RuleJSON: {str(e)}", exc_info=True)
+        error_text = caller_error_text(e, operation="handle_generate_rule_json")
         return {
             "success": False,
             "error": {
                 "type": "TranslationError",
-                "message": f"Failed to generate RuleJSON: {str(e)}",
+                "message": f"Failed to generate RuleJSON: {error_text}",
             },
         }

@@ -2137,6 +2137,9 @@ Resources:
           # bucket prefixes through the configuration prefix mappings. Not named
           # INPUT_BUCKET, which s3_targets reads into the upload allow-list.
           SCOPED_SOURCE_INPUT_BUCKET: !Ref InputBucketName
+          # The other bucket the multi-document panel offers as a source, alongside
+          # the two above. Read into the source allow-list only, for the same reason.
+          MULTI_DOC_SOURCE_TEST_SET_BUCKET: !Ref TestSetBucketName
           DISCOVERY_TRACKING_TABLE: !Ref DiscoveryTrackingTableName
           DISCOVERY_QUEUE_URL: !Ref DiscoveryQueueUrl
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
@@ -2369,11 +2372,12 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          # RBAC: per-DOCUMENT scope on the Input and Output buckets. INPUT_BUCKET
-          # and OUTPUT_BUCKET above are likewise not only allow-list entries — they
-          # name the two buckets whose objects belong to a document, and
-          # `document_scope` needs them to decide which requests carry a document
-          # question. This table is where the answer comes from: the row for
+          # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
+          # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
+          # are likewise not only allow-list entries — they name the three buckets
+          # whose objects belong to a document, and `document_scope` needs them to
+          # decide which requests carry a document question (`READ_SCOPE_RULES` in
+          # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
           # `PK=doc#<ObjectKey>` carries the document's `ConfigVersion`, which is
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that
@@ -2643,6 +2647,10 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
+          # Seals and opens listChatSessions page tokens (the vendored copy of
+          # idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           CHAT_SESSIONS_TABLE: !Ref ChatSessionsTableName
       LoggingConfig:
@@ -3234,7 +3242,7 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: ./src/lambda/document_versions_resolver
-      Description: Lambda function serving document version-history API fields
+      Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
@@ -3256,9 +3264,26 @@ Resources:
           # version delete leaves alone.
           INPUT_BUCKET: !Ref InputBucketName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Attribute lookups (#1851): the stack's indexed attribute keys are one
+          # item in the Configuration table (grant below, that item only).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          # Seals and opens the attribute lookup's page tokens
+          # (idp_common.page_tokens), under the key granted below.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
       Policies:
+        # Attribute lookups read ONE Configuration-table item, the indexed
+        # attribute keys (idp_common.attribute_lookup.SETTINGS_CONFIGURATION_KEY),
+        # and nothing else in that table: no profile, mapping or tenant record.
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - "AttributeIndex#__settings"
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.
@@ -3750,6 +3775,10 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens getTestSetDocuments page tokens
+          # (idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE: !Ref TrackingTableName
           INPUT_BUCKET: !Ref InputBucketName
@@ -3922,19 +3951,15 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          # These five name the buckets an upload may target, and they must match the
-          # S3WritePolicy grants below one-for-one: the grants are the statement of
-          # which buckets are intended write targets, and the resolver's allow-list is
-          # derived from these variables. A bucket that is granted but not named here
-          # is refused with a 403 even though the deployment intends it — which is how
-          # the document, page, section, evaluation-baseline and ground-truth save
-          # paths in the UI would break. `upload_resolver/test_index.py` drives those
-          # call sites directly so the two lists cannot drift apart again.
+          # INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET are the
+          # buckets `uploadDocument` writes (`UPLOAD_DOCUMENT_DESTINATIONS` in the
+          # resolver), and they match the S3WritePolicy grants below one-for-one.
+          # CONFIGURATION_BUCKET is read only: uploadSampleDocument copies bundled
+          # samples out of it, and no operation here writes to it.
           INPUT_BUCKET: !Ref InputBucketName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
           EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
-          TEST_SET_BUCKET: !Ref TestSetBucketName
           # The config prefix mappings live in the ConfigurationTable, keyed
           # ConfigPrefixMap#__index. Read here so the resolver can tell which
           # Configuration Profile a destination prefix implies BEFORE it mints a
@@ -3950,7 +3975,9 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           # The in-review check on section-result uploads: a document in a review
           # queue is edited only through its queue item, so an upload of one of its
-          # section results to the Output bucket is refused (QUEUE_MANAGED).
+          # section results to the Output bucket is refused (QUEUE_MANAGED). Also
+          # the owner lookup for an Output- or Evaluation-Baseline-bucket upload,
+          # which must land under a tracked document inside the caller's scope.
           TRACKING_TABLE: !Ref TrackingTableName
           # Namespace for ``PrefixMappingLookupFailed``. This is the THIRD emitter
           # of that metric, and it is the one that matters most for authorization:
@@ -3973,8 +4000,6 @@ Resources:
       Policies:
         - S3WritePolicy:
             BucketName: !Ref InputBucketName
-        - S3WritePolicy:
-            BucketName: !Ref ConfigurationBucketName
         # Read access so uploadSampleDocument can copy bundled samples (and read
         # the samples manifest) from the ConfigurationBucket into the InputBucket.
         - S3ReadPolicy:
@@ -3986,18 +4011,18 @@ Resources:
               - ShouldCreateEvaluationBaselineBucket
               - !Ref EvaluationBaselineBucketName
               - !Ref EvaluationBaselineBucketName
-        # Test Studio's ground-truth editor saves edited baseline result.json
-        # back to the TestSetBucket via uploadDocument's presigned POST.
-        - S3WritePolicy:
-            BucketName: !Ref TestSetBucketName
+        # No write on the Configuration or Test Set bucket: neither is a destination
+        # of any operation this function serves. Test-set ground truth is saved by
+        # the test-set operations, which write it server-side.
         # Read-only on both tables. This resolver only ever READS the prefix
         # mappings and the caller's scope — mapping CRUD is Admin-only and lives in
         # the configuration resolver — so a write grant here would be a way to edit
         # the deployment's routing policy from the upload path.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
-        # One read on the tracking table: the document's HITLStatus, for the
-        # in-review check on section-result uploads (see TRACKING_TABLE above).
+        # Reads on the tracking table: the document's HITLStatus, for the in-review
+        # check on section-result uploads, and the owning document of an Output- or
+        # Evaluation-Baseline-bucket upload (see TRACKING_TABLE above).
         - Statement:
             - Effect: Allow
               Action:
@@ -4364,6 +4389,9 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # Seals and opens listAgentJobs page tokens (idp_common.page_tokens),
+          # an operation this function serves itself (ddb_direct.py).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           # field -> resolver function ARN. Fields absent here are served by
           # ddb_direct.py (discovery/agent jobs, getDocument, date queries).
           # field -> resolver function ARN map is large (~60 ARNs > 4KB env
@@ -4415,13 +4443,23 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         # The TrackingTable/DiscoveryTable/AgentTable are KMS-encrypted; the
         # DDB-direct operations (getDocument, date queries, discovery/agent jobs)
-        # need kms:Decrypt/GenerateDataKey on the customer-managed key.
+        # need kms:Decrypt/GenerateDataKey on the customer-managed key. Decrypt
+        # also opens listAgentJobs page tokens.
         - Statement:
             - Effect: Allow
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Seals listAgentJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and

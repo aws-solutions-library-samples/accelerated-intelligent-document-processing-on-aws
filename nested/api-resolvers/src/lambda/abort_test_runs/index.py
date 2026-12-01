@@ -24,6 +24,21 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+
+def _caller_safe(error):
+    """What of an unexpected exception the caller's result may carry.
+
+    The result is returned with HTTP 200, so the dispatcher's own handling of
+    unexpected errors never sees it. An AWS error is reported by its code only,
+    because its message names this function's role and the account; anything else
+    by its class. The full text is logged where it is caught.
+    """
+    if isinstance(error, ClientError):
+        code = error.response.get("Error", {}).get("Code") or "ClientError"
+        return f"an AWS call returned {code}"
+    return f"an unexpected {type(error).__name__}"
+
+
 # Configure logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -275,7 +290,7 @@ def lambda_handler(event, context):
                     f"Exception aborting test run {test_run_id}: {str(e)}",
                     exc_info=True
                 )
-                object_keys, error_msg = None, str(e)
+                object_keys, error_msg = None, _caller_safe(e)
             if error_msg is not None:
                 record_failure(test_run_id, error_msg)
             else:
@@ -401,12 +416,14 @@ def lambda_handler(event, context):
         logger.error(f"Error in abort test runs handler: {str(e)}", exc_info=True)
         # Extract test_run_ids if available from event
         test_run_ids = event.get('arguments', {}).get('testRunIds', []) if 'event' in locals() else []
+        request_id = getattr(context, "aws_request_id", None) or "unknown"
+        summary = f"{_caller_safe(e)}. Request ID: {request_id}"
         return {
             "success": False,
-            "message": f"Error: {str(e)}",
+            "message": f"Error: {summary}",
             "abortedCount": 0,
             "failedCount": len(test_run_ids),
-            "errors": [str(e)]
+            "errors": [summary]
         }
 
 
@@ -429,7 +446,7 @@ def _read_abortable_run(test_run_id, tracking_table):
         )
     except ClientError as e:
         logger.error(f"DynamoDB error for test run {test_run_id}: {str(e)}")
-        return None, f"Database error: {str(e)}"
+        return None, f"Database error: {_caller_safe(e)}"
 
     if 'Item' not in response:
         return None, "Test run not found"
@@ -630,7 +647,7 @@ def _stop_batch(abort_workflow_function_name, batch, identity, confirm_by):
         logger.warning(
             f"Abort workflow invoke for {len(batch)} document(s) failed: {e}"
         )
-        return [f"no result from the abort workflow: {e}"], list(batch), 0, []
+        return [f"no result from the abort workflow: {_caller_safe(e)}"], list(batch), 0, []
 
     if response.get('FunctionError'):
         detail = result if isinstance(result, dict) else {}
@@ -745,7 +762,7 @@ def _mark_test_run_aborted(test_run_id, tracking_table):
         return None
     except Exception as e:
         logger.error(f"Failed to update test run status: {str(e)}")
-        return f"Failed to update status: {str(e)}"
+        return f"Failed to update status: {_caller_safe(e)}"
 
 
 def _batch_get_document_items(tracking_table, object_keys, deadline=None):

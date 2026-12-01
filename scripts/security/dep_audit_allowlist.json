@@ -19,5 +19,19 @@
     "severity": "HIGH",
     "reason": "Already remediated; OSV cannot express it. SheetJS ReDoS, affected range '< 0.20.2' per last_known_affected_version_range. src/ui pins exactly 0.20.2 from cdn.sheetjs.com, i.e. the version the advisory names as the fix. Same open-ended-range artifact as GHSA-4r6h-8v6p-xvw6. Raise the pin if SheetJS publishes a newer CDN build with further fixes.",
     "triagedOn": "2026-08-25"
+  },
+  {
+    "id": "GHSA-ghv9-86vm-4v8m",
+    "package": "cross-spawn",
+    "severity": "CRITICAL",
+    "reason": "Not reachable in the shipped product, and the fixed releases are inside the repository's release-age window. The advisory affects Windows only: cross-spawn spawning a non-shim batch file with crafted arguments. Here cross-spawn is a development-time dependency of eslint in src/ui (npm ls: eslint -> cross-spawn); it is not part of the built Web UI bundle, and lint runs on Linux CI runners and developer machines. Every fixed version (7.1.0 through 8.0.0) was published on 2026-11-28/29, and src/ui/.npmrc sets min-release-age=7, so none can be installed before 2026-12-06. Remove this entry and add an override to cross-spawn ^7.1.2 in src/ui/package.json once that date has passed.",
+    "triagedOn": "2026-12-01"
+  },
+  {
+    "id": "GHSA-x8j4-g9rr-8j87",
+    "package": "react-router",
+    "severity": "HIGH",
+    "reason": "Not reachable as a denial of service against the service, and no cross-user impact. The advisory is polynomial-time route matching on a crafted path. The web UI is a client-side single-page app that routes with HashRouter (src/ui/src/App.tsx): the path matched is the URL fragment in the browser, which is never sent to a server and is not rendered server-side, so the worst case is one browser tab stalled, including the tab of a signed-in user who opens a crafted link. The fix is react-router 7.18.3 or 8.3.1, a major-version migration of every route. Re-triage by 2027-03-01, with that migration, or sooner if any route matching moves server-side.",
+    "triagedOn": "2026-12-01"
   }
 ]

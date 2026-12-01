@@ -1955,6 +1955,38 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.promptPreview.classSystemPrompt": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, so neither this class key nor <code>{setting}</code> is sent, and the System Prompt tab below does not show what the agent receives.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes. 'System Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "defaultMessage": "This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.",
+    "description": "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "defaultMessage": "This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "defaultMessage": "Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "defaultMessage": "Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.",
+    "description": "Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence)."
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "defaultMessage": "Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "defaultMessage": "Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps."
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."

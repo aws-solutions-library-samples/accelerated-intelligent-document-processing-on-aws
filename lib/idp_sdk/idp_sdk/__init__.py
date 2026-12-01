@@ -47,6 +47,9 @@ from .models import (
     AssessmentFieldGeometry,
     AssessmentGeometryResult,
     AssessmentMetrics,
+    AttributeIndexBackfillResult,
+    AttributeLookupDocument,
+    AttributeLookupResult,
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
@@ -253,6 +256,9 @@ __all__ = [
     "AssessmentGeometryResult",
     "AssessmentFieldGeometry",
     "AssessmentMetrics",
+    "AttributeIndexBackfillResult",
+    "AttributeLookupDocument",
+    "AttributeLookupResult",
     # Search models
     "SearchResult",
     "SearchCitation",

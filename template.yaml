@@ -2834,6 +2834,14 @@ Resources:
                 - !GetAtt TrackingTable.Arn
                 - !GetAtt ConfigurationTable.Arn
                 - !GetAtt AgentTable.Arn
+            # The lookup_documents tool (#1851): query the attribute lookup index
+            # and read the matching document items in batches.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${TrackingTable.Arn}/index/AttributeLookupIndex"
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -3014,7 +3022,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-12-01-process-attributes"
+      ToolSchemaVersion: "2026-12-01-lookup-documents"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -8084,6 +8092,8 @@ Resources:
           AttributeType: S
         - AttributeName: ItemType
           AttributeType: S
+        - AttributeName: AttributeLookup
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -8168,6 +8178,25 @@ Resources:
               - ConfigRevision
               - MissingRequiredFieldCount
               - ProcessingIssueCount
+        # AttributeLookupIndex: the one generic index behind document-attribute
+        # lookups (#1851, idp_common.attribute_lookup). Only lookup items carry
+        # AttributeLookup ("attr#<key>#<normalised value>"), so the index is sparse
+        # and holds nothing else; its range key is the base PK ("doc#<key>"), so an
+        # entry is (attr#<key>#<value>, doc#<document key>). One index for every
+        # indexed attribute key: adding a key needs a backfill, never an index.
+        # KEYS_ONLY on purpose: a projection cannot be changed once the index
+        # exists, and the document key is all a lookup needs from it.
+        # ⚠️ CloudFormation adds at most ONE GSI per table update. This one is the
+        # only GSI added since the previous release; a further one must ship in a
+        # later release.
+        - IndexName: AttributeLookupIndex
+          KeySchema:
+            - AttributeName: AttributeLookup
+              KeyType: HASH
+            - AttributeName: PK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
       TimeToLiveSpecification:
         AttributeName: ExpiresAfter
         Enabled: true
@@ -15658,6 +15687,10 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
+      # For idp_common.s3_targets: the archive key and every entry path are checked
+      # with the same key rule the upload operations apply to their arguments.
+      Layers:
+        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC

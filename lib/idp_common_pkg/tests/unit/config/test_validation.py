@@ -440,6 +440,75 @@ class TestValidateTaskPromptPlaceholders:
         assert result["valid"] is False
 
 
+class TestValidateClassExtractionPromptPlaceholders:
+    """A class's x-aws-idp-extraction-task-prompt gets the extraction.task_prompt
+    placeholder rule, judged on the prompt as sent (comments removed), through
+    ``validate_config`` so the comment stripping is the real one (#2311)."""
+
+    @staticmethod
+    def _config(class_prompt):
+        cls = {
+            "$id": "Invoice",
+            "x-aws-idp-document-type": "Invoice",
+            "type": "object",
+            "properties": {"total": {"type": "string", "description": "Total"}},
+        }
+        if class_prompt is not None:
+            cls["x-aws-idp-extraction-task-prompt"] = class_prompt
+        return {"classes": [cls]}
+
+    @staticmethod
+    def _class_errors(result):
+        return [e for e in result["errors"] if "x-aws-idp-extraction-task-prompt" in e]
+
+    def test_a_class_prompt_without_a_document_placeholder_is_an_error(self):
+        result = validate_config(self._config("Extract the invoice fields."))
+        errors = self._class_errors(result)
+        assert result["valid"] is False
+        assert len(errors) == 1, result["errors"]
+        assert "class Invoice" in errors[0]
+        assert "{DOCUMENT_TEXT}" in errors[0]
+
+    @pytest.mark.parametrize(
+        "prompt",
+        ["Extract from {DOCUMENT_TEXT}", "Extract from {DOCUMENT_IMAGE}"],
+    )
+    def test_a_class_prompt_with_either_placeholder_passes(self, prompt):
+        result = validate_config(self._config(prompt))
+        assert self._class_errors(result) == []
+        assert result["valid"] is True, result["errors"]
+
+    def test_a_placeholder_only_inside_a_comment_does_not_count(self):
+        result = validate_config(
+            self._config("{# put {DOCUMENT_TEXT} here #}\nExtract the fields.")
+        )
+        errors = self._class_errors(result)
+        assert len(errors) == 1, result["errors"]
+        assert "class Invoice" in errors[0]
+
+    def test_a_class_prompt_that_is_only_a_comment_falls_back_and_passes(self):
+        # Stripped to empty, the runtime uses the configured prompt instead, which
+        # the configured-prompt rule judges.
+        result = validate_config(self._config("{# TODO: class prompt #}"))
+        assert self._class_errors(result) == []
+
+    def test_a_class_without_a_prompt_is_not_judged(self):
+        result = validate_config(self._config(None))
+        assert self._class_errors(result) == []
+        assert result["valid"] is True, result["errors"]
+
+    def test_each_failing_class_is_named(self):
+        config = self._config("No placeholder")
+        second = dict(config["classes"][0])
+        second["$id"] = "Receipt"
+        second["x-aws-idp-document-type"] = "Receipt"
+        config["classes"].append(second)
+        errors = self._class_errors(validate_config(config))
+        assert len(errors) == 2, errors
+        assert any("class Invoice" in e for e in errors)
+        assert any("class Receipt" in e for e in errors)
+
+
 class TestValidateSchemaFields:
     """Test _validate_schema_fields function."""
 

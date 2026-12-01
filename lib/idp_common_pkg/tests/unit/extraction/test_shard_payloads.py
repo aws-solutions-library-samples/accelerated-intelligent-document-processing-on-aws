@@ -849,3 +849,169 @@ class TestAnalyzeSchemaMinItems:
         schema = {"properties": {"rows": {"type": "array", "minItems": "abc"}}}
         result = svc._analyze_schema_for_table_requirements(schema)
         assert result["tool_usage_recommended"] is False
+
+
+LAMBDA_ARN = "arn:aws:lambda:us-west-2:111122223333:function:custom-prompt"
+LAMBDA_WARNING = "custom prompt Lambda is not applied to sharded Advanced sections"
+
+
+def _lambda_warnings(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelname == "WARNING" and LAMBDA_WARNING in r.getMessage()
+    ]
+
+
+class TestCustomPromptLambdaOnShardedSections:
+    """``extraction.custom_prompt_lambda_arn`` returns content for the whole
+    section, so it cannot shape a sharded Advanced section, whose shards are each
+    built from ``_agentic_task_prompt`` and their own pages. The Lambda is not
+    called per shard (its contract is the whole document), so each sharded route
+    warns once per section, naming it (#2311).
+
+    The Step Functions route warns at plan time: ``_build_agentic_shard_plan`` is
+    rebuilt by every shard Lambda and by the merge step, so a warning there would
+    repeat once per shard.
+    """
+
+    @staticmethod
+    def _sfn_service(monkeypatch, arn: str | None) -> ExtractionService:
+        cfg = {
+            "extraction": {
+                "task_prompt": PROMPT,
+                "custom_prompt_lambda_arn": arn,
+                "agentic": {
+                    "enabled": True,
+                    "runtime": "step_functions",
+                    "max_concurrent_batches": 4,
+                    "shard_token_budget": 5000,  # nosec B105 - a token budget
+                },
+            },
+            "classes": [
+                {
+                    "$id": "statement",
+                    "type": "object",
+                    "properties": {"Total": {"type": "string"}},
+                }
+            ],
+        }
+        svc = ExtractionService(region="us-west-2", config=cfg)
+        # The I/O edges: page text and images would be read from S3, and the
+        # custom prompt Lambda would be invoked. Count the Lambda calls.
+        monkeypatch.setattr(
+            svc,
+            "_load_page_texts",
+            lambda document, page_ids: {
+                pid: f"PAGE{pid} " + "w" * 12000 for pid in page_ids
+            },
+        )
+        monkeypatch.setattr(svc, "_load_document_images", lambda *a, **kw: [])
+        svc.lambda_calls = []  # type: ignore[attr-defined]
+        monkeypatch.setattr(
+            svc,
+            "_invoke_custom_prompt_lambda",
+            lambda arn, payload: svc.lambda_calls.append(arn) or {},  # type: ignore[attr-defined]
+        )
+        return svc
+
+    @staticmethod
+    def _document():
+        from idp_common.models import Document, Page, Section
+
+        page_ids = [str(i) for i in range(1, 7)]
+        return Document(
+            id="doc.pdf",
+            input_bucket="in",
+            input_key="doc.pdf",
+            output_bucket="out",
+            num_pages=len(page_ids),
+            pages={pid: Page(page_id=pid) for pid in page_ids},
+            sections=[
+                Section(section_id="7", classification="statement", page_ids=page_ids)
+            ],
+        )
+
+    def test_step_functions_plan_warns_once_naming_the_section(
+        self, monkeypatch, caplog
+    ):
+        svc = self._sfn_service(monkeypatch, LAMBDA_ARN)
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            plan = svc.plan_section_shards(self._document(), "7")
+        assert plan["shard_mode"] is True and plan["num_shards"] > 1
+        warnings = _lambda_warnings(caplog)
+        assert len(warnings) == 1, warnings
+        assert "section 7 (pages 1-6)" in warnings[0]
+        assert "class 'statement'" in warnings[0]
+        assert f"in {plan['num_shards']} shards" in warnings[0]
+        # The plan step still invokes the Lambda once, while preparing the
+        # section, and discards the result; the documentation says so.
+        assert svc.lambda_calls == [LAMBDA_ARN]  # type: ignore[attr-defined]
+
+    def test_step_functions_plan_is_silent_without_a_lambda(self, monkeypatch, caplog):
+        svc = self._sfn_service(monkeypatch, None)
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            plan = svc.plan_section_shards(self._document(), "7")
+        assert plan["shard_mode"] is True
+        assert _lambda_warnings(caplog) == []
+
+    def test_the_per_shard_plan_rebuild_does_not_warn(self, caplog):
+        # What every shard Lambda and the merge step call; the warning belongs
+        # to the plan step only, so it is logged once per section.
+        svc = _table_doc_service(lazy_images=False)
+        svc.config.extraction.custom_prompt_lambda_arn = LAMBDA_ARN
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            _shard_plan(svc)
+        assert _lambda_warnings(caplog) == []
+
+    @staticmethod
+    def _run_in_process(svc: ExtractionService, *, sharded: bool) -> dict:
+        from unittest.mock import patch
+
+        from pydantic import BaseModel
+
+        class M(BaseModel):
+            x: str | None = None
+
+        if not sharded:
+            svc.config.extraction.agentic.max_concurrent_batches = 1
+        content = svc._build_prompt_content(PROMPT_WITH_IMAGE, svc._page_images)
+        captured: dict = {}
+
+        def fake(**kwargs):
+            captured.update(kwargs)
+            return M(x="a"), {"metering": {}}
+
+        target = (
+            "concurrent_structured_output_async" if sharded else "structured_output"
+        )
+        with patch(f"idp_common.extraction.service.{target}", side_effect=fake):
+            svc._invoke_extraction_model(content, "system", _section_6p())
+        assert captured, f"the {target} branch was never reached"
+        return captured
+
+    def test_in_process_sharded_section_warns_once(self, caplog):
+        svc = _table_doc_service(lazy_images=False)
+        svc.config.extraction.custom_prompt_lambda_arn = LAMBDA_ARN
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            captured = self._run_in_process(svc, sharded=True)
+        warnings = _lambda_warnings(caplog)
+        assert len(warnings) == 1, warnings
+        assert "pages 1-6" in warnings[0]
+        assert "class 'Doc'" in warnings[0]
+        assert f"in {len(captured['shard_payloads'])} shards" in warnings[0]
+
+    def test_in_process_sharded_section_is_silent_without_a_lambda(self, caplog):
+        svc = _table_doc_service(lazy_images=False)
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            self._run_in_process(svc, sharded=True)
+        assert _lambda_warnings(caplog) == []
+
+    def test_single_pass_section_does_not_warn(self, caplog):
+        # Single-pass content is built by _build_extraction_content, which does
+        # apply the Lambda.
+        svc = _table_doc_service(lazy_images=False)
+        svc.config.extraction.custom_prompt_lambda_arn = LAMBDA_ARN
+        with caplog.at_level("WARNING", logger="idp_common.extraction.service"):
+            self._run_in_process(svc, sharded=False)
+        assert _lambda_warnings(caplog) == []
