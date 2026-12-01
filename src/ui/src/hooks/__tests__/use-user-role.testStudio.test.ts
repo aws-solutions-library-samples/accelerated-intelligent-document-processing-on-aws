@@ -84,7 +84,10 @@ describe('useUserRole Test Studio flags', () => {
   it('names the groups the server serves Test Studio run documents to', () => {
     // TEST_STUDIO_GROUPS in idp_common/testrun_documents.py, read from the source so
     // the two lists cannot drift apart.
-    const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../lib/idp_common_pkg/idp_common/testrun_documents.py'), 'utf8');
+    const source = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../lib/idp_common_pkg/idp_common/testrun_documents.py'),
+      'utf8',
+    );
     const match = /^TEST_STUDIO_GROUPS = \(([^)]*)\)/m.exec(source);
     expect(match).not.toBeNull();
     const serverGroups = [...(match?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);

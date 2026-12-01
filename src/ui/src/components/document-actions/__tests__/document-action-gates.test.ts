@@ -298,6 +298,7 @@ describe('Use As Evaluation Baseline on a Test Studio run document', () => {
 
   it('leaves the other actions offered on such a document', () => {
     const gates = gatesFor({ doc: { isTestRunDocument: true } });
-    for (const action of ['reprocess', 'delete', 'download', 'evaluation'] as DocumentActionId[]) expect(gates[action].shown, action).toBe(true);
+    for (const action of ['reprocess', 'delete', 'download', 'evaluation'] as DocumentActionId[])
+      expect(gates[action].shown, action).toBe(true);
   });
 });
