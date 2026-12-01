@@ -935,7 +935,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1" }
     note: >-
-      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); the label is stamped reviewed-human with the token's identity.
+      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); an Author is refused a document with a review copy, whose completion excludes Authors; the label is stamped reviewed-human with the token's identity, and any _editHistory in the request is discarded.
   saveTestSetDocumentSectionDraft:
     groups: [Admin, Author, Annotator]
     kind: mutation
@@ -1018,8 +1018,10 @@ operations:
     # Annotator corrects a wrong packet split in their own set — the same kind of
     # annotation work as reextractTestSetDocument, and the correction most
     # often needed in practice. The resolver additionally enforces allowedTestSets per set,
-    # and writes only the grouping and class: field values, labelSource and edit
-    # history are preserved.
+    # refuses an Author a document with a review copy (as for every ground-truth write,
+    # GROUND_TRUTH_WRITE_FIELDS), and writes only the grouping and class: field values,
+    # labelSource and edit history are preserved, and a changed section's trail gains
+    # an entry naming the caller.
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
@@ -1028,7 +1030,8 @@ operations:
 
   reextractTestSetDocument:
     # Annotator corrects a misclassified document in their own set; the resolver
-    # additionally enforces allowedTestSets per set.
+    # additionally enforces allowedTestSets per set and refuses an Author a document
+    # with a review copy, since the re-extract replaces its reviewed field values.
     groups: [Admin, Author, Annotator]
     kind: mutation
     scope_checked: true
@@ -1181,7 +1184,9 @@ operations:
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
-    # requires the document's test set to be in their allowedTestSets.
+    # requires the document's test set to be in their allowedTestSets. On a
+    # production document it refuses a finished review (REVIEW_FINISHED) and, for a
+    # caller who is not an Admin, a review the caller does not own.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
     scope_checked: true

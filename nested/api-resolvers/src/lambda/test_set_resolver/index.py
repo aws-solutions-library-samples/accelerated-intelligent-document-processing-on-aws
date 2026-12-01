@@ -78,6 +78,7 @@ from idp_common.review_queues.testset_labels import (  # type: ignore
     LabelEditor,
     SectionDraft,
     TestSetLabels,
+    append_edit_history,
 )
 from idp_common.review_queues.testset_summaries import (  # type: ignore
     LABEL_SOURCE_DRAFT,
@@ -364,6 +365,20 @@ ADMIN_ONLY_FIELDS = (
 )
 
 
+# Operations that write one test-set document's ground truth (its field values, its
+# class or its page grouping) or the label's provenance. A document with a review
+# copy is completed by Admins and Annotators, so every one of these applies the same
+# rule to an Author (`_assert_author_may_edit`), and the rule is about the document
+# rather than about one operation. A new operation that writes a document's labels
+# belongs here; the resolver tests assert each branch listed here calls the check.
+GROUND_TRUTH_WRITE_FIELDS = (
+    "saveTestSetDocumentSection",
+    "saveTestSetDocumentSectionDraft",
+    "updateTestSetDocumentSections",
+    "reextractTestSetDocument",
+)
+
+
 # Admin and Annotator, not Author: the Test Studio queues (Admins see every set, an
 # Annotator only the sets whose queue lists them: My Work › Queues).
 ADMIN_AND_ANNOTATOR_FIELDS = ("listTestSetQueues",)
@@ -477,6 +492,7 @@ def _dispatch(event, context):
     elif field_name == "saveTestSetDocumentSection":
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
         _assert_assignee(event, event["arguments"])
+        _assert_author_may_edit(event, event["arguments"])
         return save_test_set_document_section(event["arguments"], event)
     elif field_name == "saveTestSetDocumentSectionDraft":
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
@@ -512,6 +528,7 @@ def _dispatch(event, context):
         input_data = event["arguments"].get("input", event["arguments"])
         _assert_set_access(event, input_data.get("testSetId") or "")
         _assert_assignee(event, input_data)
+        _assert_author_may_edit(event, input_data)
         result = update_test_set_document_sections(event["arguments"], event)
         _refresh_summary(input_data.get("testSetId"), input_data.get("objectKey"))
         return result
@@ -520,6 +537,7 @@ def _dispatch(event, context):
         input_data = event["arguments"].get("input", event["arguments"])
         _assert_set_access(event, input_data.get("testSetId") or "")
         _assert_assignee(event, input_data)
+        _assert_author_may_edit(event, input_data)
         _assert_named_profile_in_scope(
             event, input_data.get("configVersion"), input_data.get("testSetId")
         )
@@ -687,6 +705,16 @@ def add_test_set(args):
     description = args.get("description", "")  # Optional field
     file_count = args["fileCount"]
     document_class_type = args.get("documentClassType")  # Optional field
+
+    # The caller's count of the files the pattern matched, shown until the copy
+    # recounts the set from storage. It is a count, so a negative or non-integer
+    # value is a malformed request.
+    if (
+        isinstance(file_count, bool)
+        or not isinstance(file_count, int)
+        or file_count < 0
+    ):
+        raise ValueError("fileCount must be a non-negative integer")
 
     # Validate test set name
     if not validate_test_set_name(test_set_name):
@@ -2500,7 +2528,12 @@ def reextract_test_set_document(args, event=None):
             test_set_bucket, test_set_id, object_key
         )
         _set_baseline_document_class(
-            test_set_bucket, test_set_id, object_key, document_class, section_keys
+            test_set_bucket,
+            test_set_id,
+            object_key,
+            document_class,
+            section_keys,
+            editor=_caller_editor(event),
         )
 
     # Reuse the config that drafted the set's labels, so one document is not
@@ -2605,7 +2638,12 @@ def _reextract_one_section(
     target_key, target = existing[section_id]
     target_pages = [int(i) for i in target["split_document"]["page_indices"]]
     _set_baseline_document_class(
-        test_set_bucket, test_set_id, object_key, document_class, [target_key]
+        test_set_bucket,
+        test_set_id,
+        object_key,
+        document_class,
+        [target_key],
+        editor=_caller_editor(event),
     )
 
     config_version, _ = _resolve_set_config_version(test_set_id, meta, config_version)
@@ -2735,9 +2773,11 @@ def update_test_set_document_sections(args, event=None):
 
     So this writes the grouping and the class and **nothing else**. Each surviving
     section keeps its ``inference_result``, its ``labelSource`` and its
-    ``_editHistory`` — a reviewer's corrections are not touched. The fields may no
-    longer match their pages afterwards, which is true and is why the UI says so and
-    offers an opt-in re-extract rather than doing it here.
+    ``_editHistory`` — a reviewer's corrections are not touched — and a section whose
+    pages or class changed gets one ``_editHistory`` entry naming the caller (source
+    ``test-set-regroup``). The fields may no longer match their pages afterwards,
+    which is true and is why the UI says so and offers an opt-in re-extract rather
+    than doing it here.
 
     ## Sections are renumbered to agree with page order
 
@@ -2840,6 +2880,8 @@ def update_test_set_document_sections(args, event=None):
                 "field values"
             )
         content = dict(content)
+        before_pages = (content.get("split_document") or {}).get("page_indices")
+        before_class = _section_class_type(content)
 
         split = dict(content.get("split_document") or {})
         # Order-preserving, deliberately. ``page_indices`` records the section's reading
@@ -2857,6 +2899,16 @@ def update_test_set_document_sections(args, event=None):
             doc_class = dict(content.get("document_class") or {})
             doc_class["type"] = document_class
             content["document_class"] = doc_class
+
+        # The trail names who changed a section's pages or class; a section the
+        # renumbering merely moves keeps its trail as it is.
+        if (
+            split["page_indices"] != before_pages
+            or _section_class_type(content) != before_class
+        ):
+            append_edit_history(
+                content, content, _caller_editor(event), "test-set-regroup"
+            )
 
         key = f"{prefix}{position}/result.json"
         s3_client.put_object(
@@ -2917,6 +2969,12 @@ def update_test_set_document_sections(args, event=None):
             for position, section in enumerate(ordered, start=1)
         ],
     }
+
+
+def _section_class_type(content):
+    """A baseline section's ``document_class.type``, or None."""
+    doc_class = content.get("document_class")
+    return doc_class.get("type") if isinstance(doc_class, dict) else None
 
 
 def _restamp_extracted_as(content, new_class):
@@ -3040,7 +3098,7 @@ def _baseline_section_keys(test_set_bucket, test_set_id, object_key):
 
 
 def _set_baseline_document_class(
-    test_set_bucket, test_set_id, object_key, class_type, keys
+    test_set_bucket, test_set_id, object_key, class_type, keys, *, editor
 ):
     """Stamp a corrected class onto every section of a document's baseline.
 
@@ -3063,6 +3121,11 @@ def _set_baseline_document_class(
     :data:`EXTRACTED_AS_CLASS_KEY`: no write-back will. A draft or reviewed section
     keeps it until the write-back replaces its fields, so a run that never finishes
     still says they reflect the previous class.
+
+    A section whose class changes, or which is demoted, gets an ``_editHistory`` entry
+    naming ``editor`` (source ``test-set-reextract``), so the trail shows who replaced
+    a reviewed label and when. The harvest that writes the run's labels back keeps the
+    stored trail, so the entry outlives the write-back.
     """
     prefix = f"{test_set_id}/baseline/{object_key}/sections/"
     demoted = 0
@@ -3076,15 +3139,19 @@ def _set_baseline_document_class(
         doc_class = result.get("document_class")
         if not isinstance(doc_class, dict):
             doc_class = {}
+        previous_class = doc_class.get("type")
         doc_class["type"] = class_type
         result["document_class"] = doc_class
-        if result.get("labelSource") == LABEL_SOURCE_HUMAN:
+        was_reviewed = result.get("labelSource") == LABEL_SOURCE_HUMAN
+        if was_reviewed:
             result["labelSource"] = LABEL_SOURCE_DRAFT
             demoted += 1
         elif result.get("labelSource") != LABEL_SOURCE_DRAFT:
             result.pop(EXTRACTED_AS_CLASS_KEY, None)
             section_id = key[len(prefix) :].split("/")[0]
             _clear_draft_extracted_as(test_set_id, object_key, section_id)
+        if was_reviewed or previous_class != class_type:
+            append_edit_history(result, result, editor, "test-set-reextract")
         s3_client.put_object(
             Bucket=test_set_bucket,
             Key=key,
@@ -3235,8 +3302,11 @@ def _assert_author_may_edit(event, args):
     """An Author edits authored ground truth only.
 
     A document with a review copy is completed through completeSectionReview, which
-    excludes Authors, so its draft is refused to them too: an Author could save edits
-    no Author can apply.
+    excludes Authors, so every other write to its labels is refused to them too: the
+    draft (an Author could save edits no Author can apply), the section save, the page
+    grouping and class save, and the re-extract after a class correction, which
+    replaces the reviewed field values. Called by every operation in
+    ``GROUND_TRUTH_WRITE_FIELDS``.
     """
     if not _caller_in_groups(event, ("Author",)) or _caller_in_groups(
         event, ("Admin", "Annotator")
@@ -4066,7 +4136,16 @@ def estimate_review_effort(args):
     # total understates the work, the effort and the audit pool by however far the
     # set exceeds MAX_DOCS_FOR_ESTIMATE. The stored counter can lag the set, and
     # the set holds at least what was just read, so it never sizes below that.
-    set_size = max(int(meta.get("fileCount", 0) or 0), inspected_docs)
+    #
+    # When the listing was read to its end, what it found *is* the set, and the
+    # stored counter is not consulted: it can also run ahead of the set (a count
+    # supplied when the set was created, before the copy found what it matched), and
+    # the estimate builds one burndown point per document, so its work must be sized
+    # by the documents stored rather than by a number nobody reconciled.
+    if whole_set_inspected:
+        set_size = inspected_docs
+    else:
+        set_size = max(int(meta.get("fileCount", 0) or 0), inspected_docs)
     total_docs = _reviewable_docs(set_size, inspected_docs, ground_truth_docs)
     sampled_docs = len(doc_confidences)
 
@@ -4819,7 +4898,8 @@ def _write_draft_labels_for_doc(
         baseline_key = (
             f"{test_set_id}/baseline/{file_name}/sections/{section_id}/result.json"
         )
-        if _existing_label_is_human(test_set_bucket, baseline_key):
+        protected, existing_label = _read_existing_label(test_set_bucket, baseline_key)
+        if protected:
             logger.info(f"Draft labeling: keeping reviewed label at {baseline_key}")
             continue
 
@@ -4891,6 +4971,12 @@ def _write_draft_labels_for_doc(
             threshold = _confidence_threshold(explainability, inference)
             if threshold is not None:
                 result["confidenceThreshold"] = threshold
+        # The trail belongs to the label, not to one revision of its values: a
+        # re-extract replacing a reviewed label records who asked for it there, and
+        # that entry, with every earlier one, must outlive the write-back.
+        history = (existing_label or {}).get("_editHistory")
+        if isinstance(history, list) and history:
+            result["_editHistory"] = history
 
         s3_client.put_object(
             Bucket=test_set_bucket,
@@ -5007,15 +5093,27 @@ def _existing_label_is_human(bucket, key):
     An uploaded baseline carries no labelSource at all, so absence of the tag is
     protective, not permissive: only a prior draft-machine label is replaceable.
     """
+    return _read_existing_label(bucket, key)[0]
+
+
+def _read_existing_label(bucket, key):
+    """``(protected, label)`` for an existing baseline label, read once.
+
+    ``protected`` is :func:`_existing_label_is_human`'s answer; ``label`` is the
+    parsed label when it is a JSON object, else None.
+    """
     try:
         body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
     except Exception:
-        return False  # No existing label (or unreadable) — safe to write.
+        return False, None  # No existing label (or unreadable) — safe to write.
     try:
-        return json.loads(body).get("labelSource") != LABEL_SOURCE_DRAFT
+        label = json.loads(body)
     except Exception:
         # Present but unparseable: not safe to clobber.
-        return True
+        return True, None
+    if not isinstance(label, dict):
+        return True, None
+    return label.get("labelSource") != LABEL_SOURCE_DRAFT, label
 
 
 def _fail_label_job(job, message):
