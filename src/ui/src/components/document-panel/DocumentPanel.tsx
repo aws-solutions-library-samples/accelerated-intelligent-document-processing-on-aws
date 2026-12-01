@@ -139,7 +139,8 @@ const configSourceMessages = defineMessages<Record<ConfigSourceValue, NoMessageV
   'attribute-mapping': {
     id: 'documents.configSource.attributeMapping',
     defaultMessage: 'Assigned by attribute mapping',
-    description: 'Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it.',
+    description:
+      'Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it.',
   },
   'prefix-mapping': {
     id: 'documents.configSource.prefixMapping',
