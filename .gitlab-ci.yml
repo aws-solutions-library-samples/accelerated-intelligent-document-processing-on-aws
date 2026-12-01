@@ -618,9 +618,11 @@ deployment_validation:
   # posts their causes beside the deploy's own result.
   needs: []
   interruptible: true
-  # Pre-deploy IAM sanity check, on the same trigger as the deploy it validates:
-  # the nightly schedule, or a manual click. There is no point validating a role
-  # for a deploy that is not about to happen.
+  # IAM sanity check, on the same trigger as the deploy it validates: the
+  # nightly schedule, or a manual click. There is no point validating a role for
+  # a deploy that is not about to happen. It starts alongside the deploy rather
+  # than gating it (see the `needs` note below): a red check here is reported,
+  # and the deploy's own failure is the more specific evidence.
   #
   # ⚠️ This job going nightly does NOT take the check off merge requests. The same
   # script runs as the last step of `static_checks` above, where it costs seconds and
@@ -2392,6 +2394,8 @@ nightly_notification:
                   "❌ NO DEPLOY RESULT" + status_suffix(names),
                   no_result + " These jobs also failed:\n\n" + causes,
               )
+          if names == []:
+              return "❌ NO DEPLOY RESULT", no_result + " No other job failed."
           return (
               "❌ NO DEPLOY RESULT",
               no_result + "\n\nWhether any other job failed could not be read from "
@@ -2419,12 +2423,21 @@ nightly_notification:
               # what it cannot see.
               names, causes = read_causes(exclude=("integration_tests",))
               if names is None:
-                  print(f"⚠️ Could not read the failed jobs ({causes}); posting nothing")
-                  return
-              if not names:
+                  # The deploy's post may read as the run's verdict, and the
+                  # pipeline can be red for another reason. Say it could not
+                  # tell rather than leaving that reading unchallenged.
+                  print(f"⚠️ Could not read the failed jobs ({causes})")
+                  status = "⚠️ OTHER CHECKS NOT READ"
+                  body = (
+                      "The deploy's result is posted separately. Whether any other "
+                      "job in this pipeline failed could not be read from the GitLab "
+                      f"API ({causes}); open the pipeline to see."
+                  )
+              elif not names:
                   print("✅ integration_tests posted this run's result and no other job failed")
                   return
-              status, body = other_failures_message(names, causes)
+              else:
+                  status, body = other_failures_message(names, causes)
           elif summary_path.is_file():
               names, causes = read_causes(exclude=("integration_tests",))
               status = "⚠️ RESULT NOT DELIVERED"

@@ -1227,8 +1227,9 @@ catches it.
     and `deployment_summary.txt`.
     - **Deploy posted:** it lists the pipeline's other failed blocking jobs and,
       if there are any, posts **❌ OTHER CHECKS FAILED (<jobs>)** with their
-      causes. With none, or when the API cannot be read, it stays quiet, so a
-      green nightly gets one message.
+      causes. With none it stays quiet, so a green nightly gets one message.
+      When the API cannot be read it posts **⚠️ OTHER CHECKS NOT READ**, so the
+      deploy's post never stands unchallenged as the run's verdict.
     - **Summary present, post failed:** it sends the summary as
       **⚠️ RESULT NOT DELIVERED**, with any other failed jobs ahead of it so the
       body cap trims the summary rather than them.
@@ -2009,7 +2010,7 @@ Notes:
   set: Step 13, the read-only permissions-boundary check, Step 14, the
   pipeline-hook test, Step 15, the config-prefix-mapping routing check, and Step
   16, the Quick Start bootstrap, join Steps 3–11 there
-- **Every step runs**: a failing step does not cancel the others, and the sequential steps (12 and 17) run whatever the pool's verdict was. A failing run keeps its stack (below), so there is no cleanup for the remaining steps to race
+- **Every step runs**: a failing step does not cancel the others, and the sequential steps (12 and 17) run whatever the pool's verdict was. Every step finishes before cleanup starts, so none can race it. The pool's one bound is a 75-minute deadline (`SUITE_POOL_DEADLINE_SECONDS`): a step still running then is reported as failed, the suite's abort kills its commands, and the sequential steps do not run
 - **Expected runtime**: ~25-35 minutes (vs 60+ minutes sequential)
 
 ### On failure: evidence is copied out, and the stack is kept
@@ -2102,7 +2103,7 @@ commands.
   PRIVATE APIGW, Jobs API, ZAP DAST, tenant isolation), **concurrently with the primary suite
   AND with each other** on their own threads, so their ~30-min deploys overlap the
   primary deploy instead of running back-to-back. Each opts out of the primary
-  suite's fail-fast abort machinery, so a primary failure never kills a probe's
+  suite's abort machinery, so the suite's deadline abort never kills a probe's
   in-flight deploy. VPC-requiring probes share one persistent pipeline-owned
   test VPC (so VPCs don't bound concurrency); fan-out is capped by
   `IDP_PROBE_MAX_CONCURRENCY` (default 8) to bound simultaneous stack/IAM usage.
@@ -2757,8 +2758,8 @@ is always restored.
 probes) injects the persistent-test-VPC params → deploys with the probe's extra
 CFN params → validates → captures CF failure events before teardown →
 **always** tears down the IDP stack (in a `finally`). Each probe runs on its own
-thread and opts that thread out of the shared suite's fail-fast abort machinery
-(`_thread_local.never_abort`), so a shared-suite failure's kill sweep can never
+thread and opts that thread out of the shared suite's abort machinery
+(`_thread_local.never_abort`), so the shared suite's deadline kill sweep can never
 terminate a probe's in-flight deploy, and one probe failing never affects the
 others or the already-completed shared-suite result.
 
@@ -2817,7 +2818,7 @@ injection + skip), `run_variant_probes()` (the concurrent launcher),
 params). Launched from `main()` on its own supervisor thread concurrently with
 the shared-stack suite. Mock-based unit coverage:
 `scripts/sdlc/tests/test_variant_probes.py` (quota cap, single-probe
-lifecycle, fail-fast isolation, VPC-param injection + skip, the hosting-variant
+lifecycle, abort isolation, VPC-param injection + skip, the hosting-variant
 validators, consolidated summary) and `scripts/sdlc/tests/test_zap_dast_probe.py`
 (ZAP probe registration, IDP_TEST_ZAP gate, OpenAPI seed, alert parsing,
 WARN-only + always-restore).
@@ -2952,7 +2953,7 @@ run_command("idp-cli test-result --stack-name {stack} --test-run-id {id} --wait"
 ## Test Cleanup
 
 ### Bedrock Ingestion Job Cleanup
-**Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If fail-fast triggers early, cleanup runs while jobs are `IN_PROGRESS`, blocking stack deletion.
+**Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If the suite aborts at its deadline, or a failing run is torn down, cleanup can run while jobs are `IN_PROGRESS`, blocking stack deletion.
 
 **Solution**: `cancel_bedrock_ingestion_jobs()` function:
 1. Scans all stack resources for `AWS::Bedrock::DataSource`

@@ -198,7 +198,7 @@ class TestStepOutcome:
 
         def aborted(cmd, check=True, timeout=None):
             calls.append(cmd)
-            raise Exception(f"Command aborted (test suite failed fast): {cmd}")
+            raise Exception(f"Command aborted (test suite passed its deadline): {cmd}")
 
         monkeypatch.setattr(cbd, "run_command", aborted)
         cbd.ABORT_TESTS.set()

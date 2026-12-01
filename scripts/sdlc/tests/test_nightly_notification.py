@@ -545,14 +545,66 @@ def test_a_posted_deploy_with_nothing_else_red_stays_quiet(
     assert payload is None
 
 
-def test_an_unreadable_api_beside_a_posted_deploy_stays_quiet(
+def test_an_unreadable_api_beside_a_posted_deploy_says_so(
     notifier, monkeypatch, tmp_path
 ):
-    """Without the token every green nightly would otherwise get a second post."""
+    """The deploy's post must not stand as the run's verdict unchallenged."""
     payload, _ = _run_main(
         notifier, monkeypatch, tmp_path, posted=True, summary="ok", failed=None
     )
-    assert payload is None
+    assert payload["status"].endswith("⚠️ OTHER CHECKS NOT READ")
+    assert "GITLAB_REVIEW_TOKEN is not set" in payload["summary"]
+
+
+def test_no_summary_and_nothing_else_failed_does_not_claim_an_unread_api(notifier):
+    status, body = notifier["no_summary_message"](
+        [], "the API listed no failed blocking job"
+    )
+    assert status == "❌ NO DEPLOY RESULT"
+    assert "could not be read" not in body
+    assert body.endswith("No other job failed.")
+
+
+def test_read_causes_leaves_out_the_excluded_job(notifier, monkeypatch):
+    """The real filter, through the real API reader, not a stand-in."""
+    monkeypatch.setenv("GITLAB_REVIEW_TOKEN", "t")
+    monkeypatch.setenv("CI_PROJECT_ID", "1")
+    monkeypatch.setenv("CI_PIPELINE_ID", "2")
+    jobs = [
+        {
+            "id": 1,
+            "name": "integration_tests",
+            "stage": "integration_tests",
+            "status": "failed",
+            "allow_failure": False,
+            "web_url": "https://j/1",
+        },
+        {
+            "id": 2,
+            "name": "dep_audit",
+            "stage": "fast_checks",
+            "status": "failed",
+            "allow_failure": False,
+            "web_url": "https://j/2",
+        },
+    ]
+
+    def fake_get(path, token):
+        if path.endswith("/trace"):
+            return _trace("something broke")
+        return __import__("json").dumps(jobs)
+
+    monkeypatch.setitem(notifier, "api_get", fake_get)
+    names, causes = notifier["read_causes"](exclude=("integration_tests",))
+    assert names == ["dep_audit"]
+    assert "• dep_audit (fast_checks) failed" in causes
+    assert "integration_tests" not in causes
+    # Nothing left once the only failure is excluded: read, and empty.
+    jobs.pop()
+    assert notifier["read_causes"](exclude=("integration_tests",)) == (
+        [],
+        "the API listed no failed blocking job",
+    )
 
 
 def test_an_undelivered_result_carries_the_other_failures_ahead_of_it(

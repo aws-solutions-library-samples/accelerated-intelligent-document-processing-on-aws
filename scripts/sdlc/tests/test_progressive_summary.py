@@ -48,7 +48,7 @@ def _stub_suite(
         return _Completed(stdout="")
 
     monkeypatch.setattr(cbd, "run_command", fake_run_command)
-    # Avoid the fail-fast kill machinery touching anything real.
+    # Keep the deadline kill sweep from touching anything real.
     monkeypatch.setattr(cbd, "_kill_running_commands", lambda: None)
 
     def mk(ok, err="boom"):
@@ -141,8 +141,7 @@ def test_progress_cb_fires_after_parallel_failure(cbd, monkeypatch):
 def test_a_parallel_failure_does_not_stop_the_other_steps(cbd, monkeypatch):
     # A nightly reports what is broken. One failing step used to kill the rest
     # of the pool and skip the sequential steps, so every later answer was lost.
-    order = []
-    _stub_suite(cbd, monkeypatch, order=order)
+    _stub_suite(cbd, monkeypatch)
     monkeypatch.setattr(
         cbd,
         "PARALLEL_TEST_STEPS",
@@ -344,3 +343,55 @@ def test_primary_deploy_no_retry_on_non_transient_failure(cbd, monkeypatch):
     assert result["success"] is False
     assert calls["deploy"] == 1  # no retry
     assert result["failure_type"] == "deploy"
+
+
+def test_a_wedged_step_is_failed_at_the_deadline_and_the_suite_aborts(
+    cbd, monkeypatch
+):
+    """Joining every step must not let one that never returns hold the build."""
+    import threading
+
+    _stub_suite(cbd, monkeypatch)
+    release = threading.Event()
+    killed = []
+    monkeypatch.setattr(cbd, "_kill_running_commands", lambda: killed.append(True))
+    monkeypatch.setattr(cbd, "SUITE_POOL_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(
+        cbd,
+        "PARALLEL_TEST_STEPS",
+        [
+            (lambda s: {"success": True}, "Step 3", "Default config", "d"),
+            (
+                lambda s: release.wait(30) or {"success": True},
+                "Step 4",
+                "BDA mode",
+                "b",
+            ),
+        ],
+    )
+    sequential_ran = []
+    monkeypatch.setattr(
+        cbd,
+        "SEQUENTIAL_TEST_STEPS",
+        [
+            (
+                lambda s: sequential_ran.append(s) or {"success": True},
+                "Step 12",
+                "API RBAC",
+                "r",
+            )
+        ],
+    )
+    try:
+        result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+        statuses = {k: v["status"] for k, v in result["step_results"].items()}
+        assert result["success"] is False
+        assert statuses["Step 3: Default config"] == "passed"
+        assert statuses["Step 4: BDA mode"] == "failed"
+        assert "deadline" in result["step_results"]["Step 4: BDA mode"]["error"]
+        assert cbd.ABORT_TESTS.is_set() and killed
+        # The pool's abandoned thread may still be on the stack.
+        assert sequential_ran == []
+        assert statuses["Step 12: API RBAC"] == "cancelled"
+    finally:
+        release.set()

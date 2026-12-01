@@ -142,17 +142,25 @@ KEEP_FAILED_STACK = os.environ.get(
     "off",
 )
 
-# Set when the test suite fails fast: newly started commands abort
-# immediately, and _kill_running_commands() terminates in-flight ones so
-# abandoned test threads cannot keep mutating the stack during cleanup.
+#: How long the parallel steps may run before the suite gives up on the ones
+#: still running. A passing pool takes about half an hour, and a failing step
+#: runs to its own verdict rather than stopping the others, so this bounds only a
+#: wedged step: one whose commands are each inside DEFAULT_COMMAND_TIMEOUT but
+#: which never returns.
+SUITE_POOL_DEADLINE_SECONDS = 75 * 60
+
+# Set when the parallel pool passes SUITE_POOL_DEADLINE_SECONDS: newly started
+# commands abort immediately, and _kill_running_commands() terminates in-flight
+# ones so abandoned test threads cannot keep mutating the stack during cleanup.
+# A failing step does not set it; every step runs to its own verdict.
 ABORT_TESTS = threading.Event()
 _RUNNING_PROCS = set()
 _RUNNING_PROCS_LOCK = threading.Lock()
 
-# Per-thread opt-out of the fail-fast abort machinery. The APIGW hosting test
+# Per-thread opt-out of the suite's abort machinery (ABORT_TESTS). The APIGW hosting test
 # runs on its OWN thread concurrently with the primary suite (to overlap the
 # two ~30m stack deploys), but it operates on an independent stack — a primary-
-# suite fail-fast must NOT kill its in-flight deploy. Threads that set
+# suite abort must NOT kill its in-flight deploy. Threads that set
 # _thread_local.never_abort mark their run_command subprocesses non-abortable:
 # they are neither registered in _RUNNING_PROCS nor refused when ABORT_TESTS is
 # set, so the kill sweep can't touch them.
@@ -272,14 +280,14 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
     stack while cleanup deletes it.
     """
     # Abortable = runs on a test-pool thread AND has not opted out. The APIGW
-    # hosting thread opts out (never_abort) so a primary-suite fail-fast kill
+    # hosting thread opts out (never_abort) so the primary suite's deadline kill
     # sweep leaves its independent-stack deploy untouched.
     abortable = (
         threading.current_thread() is not threading.main_thread()
         and not getattr(_thread_local, "never_abort", False)
     )
     if abortable and ABORT_TESTS.is_set():
-        raise Exception(f"Command aborted (test suite failed fast): {cmd}")
+        raise Exception(f"Command aborted (test suite passed its deadline): {cmd}")
     print(f"Running: {cmd}")
     # start_new_session puts the shell and everything it spawns (idp-cli,
     # docker, sam) in its own process group so timeout/abort can kill the
@@ -295,7 +303,7 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
     if abortable:
         with _RUNNING_PROCS_LOCK:
             _RUNNING_PROCS.add(proc)
-        # Close the race with the fail-fast kill sweep: if ABORT_TESTS was set
+        # Close the race with the deadline kill sweep: if ABORT_TESTS was set
         # between the check above and registration, the sweep may have already
         # run and missed this proc — kill it ourselves.
         if ABORT_TESTS.is_set():
@@ -2514,10 +2522,10 @@ def quick_start_profile_problem(config_data):
 def run_quick_start_bootstrap(stack_name):
     """Run `idp-cli bootstrap`, once more if it fails; return the last problem.
 
-    Authoring is one model call that must return a valid schema, and a failure in
-    the parallel pool fails the whole suite, so one retry keeps a single bad
-    response from costing the run. A suite that has already failed fast is not
-    retried. Returns None once a run reports saving the profile.
+    Authoring is one model call that must return a valid schema, and a failed
+    step fails the run, so one retry keeps a single bad response from costing it.
+    A suite that has passed its deadline (ABORT_TESTS) is not retried. Returns
+    None once a run reports saving the profile.
     """
     saved = f"Config profile: {QUICK_START_PROFILE}"
     problem = None
@@ -6185,7 +6193,7 @@ class TerraformParityTwin:
     and returns its findings. The teardown sits in the thread's `finally`, so a
     failed deploy, a failed comparison and a run that never calls compare() all
     reach it, and main() calls release() and join() on every path out of the
-    primary suite. The thread opts out of the suite's fail-fast abort, as a
+    primary suite. The thread opts out of the suite's deadline abort, as a
     probe's does: the twin is an independent stack.
     """
 
@@ -7176,9 +7184,13 @@ def deploy_and_test_stack(
         # the others. A nightly exists to report what is broken, and stopping at
         # the first failure hid every later answer: the rest of the pool was
         # SIGKILLed and reported as not run, and the sequential steps never
-        # started. A failing run keeps its stack for diagnosis rather than
-        # deleting it at once, so there is no cleanup for the remaining steps to
-        # race, and running them costs no more wall clock than a passing run.
+        # started. What makes it safe to let them finish is that every step is
+        # joined before this function returns, so none is still mutating the
+        # stack when the caller cleans up. The pool's one bound is its deadline
+        # (SUITE_POOL_DEADLINE_SECONDS): a step still running then is reported as
+        # failed and the suite aborts (ABORT_TESTS), so a wedged step costs its
+        # own verdict rather than holding the build to its timeout with no
+        # summary and the stack standing.
         print(f"\n{'=' * 80}")
         print("Running the parallel steps (every step runs to its own verdict)...")
         print(f"{'=' * 80}\n")
@@ -7214,16 +7226,38 @@ def deploy_and_test_stack(
             step_results[test_name] = {"status": "failed", "error": err}
             failures.append((test_name, err))
 
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            futures = {
-                executor.submit(func, stack_name): name for func, name in parallel_tests
-            }
-            for future in as_completed(futures):
+        # No `with` block: its shutdown(wait=True) would join a wedged step on
+        # the deadline path below, which is the wait the deadline exists to end.
+        executor = ThreadPoolExecutor(max_workers=8)
+        futures = {
+            executor.submit(func, stack_name): name for func, name in parallel_tests
+        }
+        timed_out = False
+        try:
+            for future in as_completed(futures, timeout=SUITE_POOL_DEADLINE_SECONDS):
                 test_name = futures[future]
                 try:
                     _record(test_name, future.result())
                 except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
                     _record(test_name, exc=e)
+        except FuturesTimeoutError:
+            timed_out = True
+            minutes = SUITE_POOL_DEADLINE_SECONDS // 60
+            for future, test_name in futures.items():
+                if not future.done():
+                    _record(
+                        test_name,
+                        {
+                            "success": False,
+                            "error": f"still running at the suite's {minutes}-minute "
+                            "deadline; aborted",
+                        },
+                    )
+            # Stop the abandoned threads mutating the stack while it is cleaned
+            # up: new commands refuse to start and in-flight ones are killed.
+            ABORT_TESTS.set()
+            _kill_running_commands()
+        executor.shutdown(wait=not timed_out, cancel_futures=True)
 
         # Publish a snapshot now that the parallel pool has drained — this is
         # well before the ~45-min handoff even when the sequential steps below
@@ -7232,8 +7266,9 @@ def deploy_and_test_stack(
 
         # The sequential steps run whatever the pool's verdict was. They are
         # sequential because of what they do to the stack while they run, not
-        # because they depend on the pool passing.
-        for func, step, name, _ in SEQUENTIAL_TEST_STEPS:
+        # because they depend on the pool passing. After a deadline abort they
+        # do not run: the pool's abandoned threads may still be on the stack.
+        for func, step, name, _ in [] if timed_out else SEQUENTIAL_TEST_STEPS:
             print(f"\n{'=' * 80}")
             print(f"Running {step} ({name}) sequentially...")
             print(f"{'=' * 80}\n")
@@ -12132,8 +12167,8 @@ def deploy_and_test_probe(probe, admin_email, template_url):
     Stands up a throwaway IDP stack with the probe's extra CFN params (plus, for
     requires_vpc probes, the persistent-test-VPC params from env), runs its
     validator, and ALWAYS tears the stack down (finally). Runs on its own pool
-    thread and opts that thread out of the primary suite's fail-fast abort
-    machinery (_thread_local.never_abort) so a primary failure's kill sweep
+    thread and opts that thread out of the primary suite's abort
+    machinery (_thread_local.never_abort) so the primary suite's deadline kill sweep
     cannot terminate this independent-stack deploy mid-flight. CF failure events
     are captured before teardown so the AI summary can name the root cause.
 
@@ -12221,8 +12256,8 @@ def run_variant_probes(admin_email, template_url, probes=None, results=None):
     probes share one persistent pipeline-owned test VPC read-only).
 
     Each probe deploys/validates/tears-down its own throwaway stack and opts out
-    of fail-fast independently, so one probe failing (or the primary suite
-    failing) never affects the others. Returns a list of per-probe result dicts
+    of the suite's abort independently, so one probe failing (or the primary suite
+    failing or passing its deadline) never affects the others. Returns a list of per-probe result dicts
     (order not significant; each carries its own "probe" label; VPC-requiring
     probes with no test VPC configured come back skipped=True).
 
@@ -12449,8 +12484,8 @@ def update_ux_nightly_stack(template_url: str, stack_name: str | None = None) ->
     stack is long-lived and shared, so two rules shape everything here: it only
     ever moves the stack forward, and nothing it does can reach the run's verdict.
 
-    So it opts its thread out of the fail-fast kill sweep, because a primary-suite
-    failure must not kill an update of a different stack mid-flight. It deletes
+    So it opts its thread out of the deadline kill sweep, because the primary
+    suite's abort must not kill an update of a different stack mid-flight. It deletes
     nothing and calls none of this module's teardown paths, because the stack has
     to outlive every run, and it never disables the stack's CloudFront
     distribution, which the stack serves its web UI from. Its result is a counts-only outcome for
@@ -14492,7 +14527,7 @@ def main():
         # Step 2: Launch the deployment-variant probes on their OWN supervisor
         # thread FIRST so their ~30m stack deploys overlap the primary suite's
         # ~30m deploy instead of running after it. Each probe uses an independent
-        # throwaway stack and opts out of the fail-fast abort machinery, so
+        # throwaway stack and opts out of the suite's abort machinery, so
         # probes and the primary suite are fully isolated. The supervisor
         # internally caps concurrent probes at the quota budget
         # (IDP_PROBE_MAX_CONCURRENCY).
