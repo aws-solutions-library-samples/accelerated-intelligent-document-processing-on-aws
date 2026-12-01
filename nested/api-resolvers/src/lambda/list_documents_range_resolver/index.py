@@ -153,7 +153,10 @@ MAX_RANGE_DAYS = 365
 # own Timeout: stopping after the dispatcher has stopped listening would answer
 # nobody.
 _SHARD_LOOP_BUDGET_SECONDS = 15.0
-# Leave enough of the invocation to BatchGetItem the page and serialize it.
+# Leave enough of the invocation to BatchGetItem the page and serialize it, and,
+# for a caller without Test Studio, to read the testrun# record of each distinct
+# first folder among the page's unmarked documents (one GetItem per folder, at most
+# one per row of a page of MAX_PAGE_SIZE).
 _SHARD_LOOP_TIME_RESERVE_MS = 5_000
 
 

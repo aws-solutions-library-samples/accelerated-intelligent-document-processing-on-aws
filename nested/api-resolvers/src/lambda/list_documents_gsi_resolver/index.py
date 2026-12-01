@@ -345,9 +345,9 @@ def _hidden_test_run_row(item, test_runs):
     neither TestSetId nor SubmissionSource (a document that has either is written to
     the ``test-document`` partition instead), so in the production view it is the
     key that decides: a row under a test run's folder that the GSI backfill has not
-    yet moved. Applied by listDocuments and the scoped getDocumentCount tally,
-    beside ``_item_in_config_scope``; an unscoped count is a COUNT and does not
-    apply it (see get_document_count).
+    yet moved. Applied by listDocuments, beside ``_item_in_config_scope``, at one
+    run-record read per distinct first folder on a page of at most
+    ``MAX_PAGE_SIZE`` rows. getDocumentCount does not apply it (see there).
     """
     if test_runs is None:
         return False
@@ -706,14 +706,15 @@ def get_document_count(event, context=None):
     if _view_hidden_from(caller, item_type):
         return {"count": 0}
     # A scoped caller needs the projected ConfigVersion of each row to decide
-    # whether it counts, so only an unscoped caller can use COUNT. The Test Studio
-    # rule is applied to the rows a scoped caller's tally reads; an unscoped
-    # Viewer's or Reviewer's COUNT is not switched to a tally for it, because in the
-    # production view it would change only a row under a test run's folder that the
-    # GSI backfill has not yet moved to the test-document partition, and a tally
-    # makes every such caller's header figure a bounded, possibly approximate one.
+    # whether it counts, so only an unscoped caller can use COUNT. The count does
+    # not apply the Test Studio key rule (`_hidden_test_run_row`), scoped or not.
+    # With the Test Studio view answered above, all it would change is a row under
+    # a test run's folder that the GSI backfill has not yet moved to the
+    # test-document partition, and applying it costs a run-record read per distinct
+    # folder: a COUNT would become a bounded, possibly approximate tally for every
+    # such caller, and a scoped tally of up to `_COUNT_MAX_PAGES` pages would make
+    # reads its budget was never sized for.
     tally = bool(allowed_versions)
-    test_runs = _test_run_filter(caller, table) if tally else None
     query_kwargs = {
         "IndexName": TYPE_DATE_INDEX,
         "Select": "ALL_PROJECTED_ATTRIBUTES" if tally else "COUNT",
@@ -756,7 +757,6 @@ def get_document_count(event, context=None):
                 1
                 for item in response.get("Items") or []
                 if _item_in_config_scope(item, allowed_versions)
-                and not _hidden_test_run_row(item, test_runs)
             )
         else:
             total_count += response.get("Count", 0)

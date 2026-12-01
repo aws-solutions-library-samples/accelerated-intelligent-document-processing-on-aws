@@ -276,10 +276,12 @@ For a caller without Test Studio:
   test-document partition. `listDocumentsByDateRange` leaves them out of every
   page. `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that
   carry nothing to filter on, so they are declared for Admin, Author and Annotator
-  and refuse everyone else. One gap remains in the production view's count: an
-  unscoped caller's `getDocumentCount` is a DynamoDB `COUNT`, so it still counts a
-  run's row that the backfill has not moved, although the list beside it does not
-  show that row.
+  and refuse everyone else. One gap remains in the production view's count:
+  `getDocumentCount` does not apply the key rule, so it still counts a run's row
+  that the backfill has not moved, although the list beside it does not show that
+  row. Applying it would cost a run-record read per distinct folder on every page
+  the count reads, and would turn an unscoped caller's DynamoDB `COUNT` into a
+  bounded, possibly approximate tally.
 - **Reads refuse them**, with the refusal an out-of-scope document gets:
   `getDocument`, `listDocumentVersions`, `getDocumentVersion`,
   `compareDocumentVersions`, `getStepFunctionExecution`, chat with the document

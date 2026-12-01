@@ -321,6 +321,7 @@ class TestTestRunDocuments:
                 "PK": "doc#invoices/a.pdf",
                 "SK": "none",
                 "ObjectKey": "invoices/a.pdf",
+                "ConfigVersion": "default",
                 "ItemType": "document",
                 "InitialEventTime": "2026-10-01T00:00:01Z",
             }
@@ -330,6 +331,7 @@ class TestTestRunDocuments:
                 "PK": "doc#run-1/b.pdf",
                 "SK": "none",
                 "ObjectKey": "run-1/b.pdf",
+                "ConfigVersion": "default",
                 "ItemType": "document",
                 "InitialEventTime": "2026-10-01T00:00:02Z",
             }
@@ -364,6 +366,18 @@ class TestTestRunDocuments:
         assert self._call(seeded, "getDocumentCount", groups, view="TEST") == {
             "count": 0
         }
+
+    def test_a_scoped_count_reads_no_run_records(self, seeded, monkeypatch):
+        """The count tally reads up to _COUNT_MAX_PAGES pages, a budget sized for
+        transferring rows, so it must not add a run-record read per folder."""
+        seeded._get_user_allowed_config_versions = lambda *a, **k: ["default"]
+
+        def _no_lookup(*_a, **_k):
+            raise AssertionError("getDocumentCount read a test-run record")
+
+        monkeypatch.setattr(seeded.testrun_documents, "RunRecordLookup", _no_lookup)
+        # The un-moved run row is counted: the gap docs/rbac.md states.
+        assert self._call(seeded, "getDocumentCount", ["Viewer"])["count"] == 2
 
     @pytest.mark.parametrize("groups", [["Admin"], ["Author"], ["Annotator"]])
     def test_a_role_with_test_studio_is_shown_them(self, seeded, groups):
