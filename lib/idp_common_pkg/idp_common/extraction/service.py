@@ -8845,6 +8845,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             f"'{self._class_label}' declares list field(s) {list_fields}, so "
             "confidence for this section is scored in a separate pass instead."
         )
+        # Already the reset value; written beside the reason so every writer of
+        # _integrated_downgrade_reason states its own Processing Flow label.
+        self._integrated_downgrade_label = "list fields"
         logger.warning(
             "Downgrading integrated confidence to a separate pass for section "
             f"class '{self._class_label}': list fields {list_fields}"
@@ -9167,10 +9170,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         lives in the configured ``task_prompt_extraction_with_confidence``, and a
         class prompt replaces that prompt wholesale, as it does in Simple mode
         (where a user-controlled prompt is never half-applied). A class prompt
-        that carries no confidence-reporting instruction therefore yields no
-        inline confidence for that class. The section is not left unscored: with
-        no ``explainability_info`` in the result, the standalone Assessment step
-        runs as the fallback, as it does for a flat 1S-TopK response. What is
+        that carries no confidence-reporting instruction therefore asks the agent
+        for no inline confidence. Unless the agent calls the offered
+        ``provide_field_assessment`` on its own, the section has no
+        ``explainability_info`` and the standalone Assessment step runs as the
+        fallback, as it does for a flat 1S-TopK response. What is
         lost is integrated mode's single inference, so that case is logged as a
         warning naming the class.
         """
@@ -9199,8 +9203,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "Class '%s' sets its own extraction task prompt under "
                 "confidence.mode: integrated, and that prompt carries no "
                 "confidence-reporting instruction (none of %s), so the agent is "
-                "not asked to report confidence inline; the standalone Assessment "
-                "step will score this class instead, at the cost of a second "
+                "not asked to report confidence inline; unless it calls "
+                "provide_field_assessment on its own, the standalone Assessment "
+                "step scores this class instead, at the cost of a second "
                 "inference. To keep the single inference, add the "
                 "<confidence-assessment> block from "
                 "extraction.task_prompt_extraction_with_confidence to the class "

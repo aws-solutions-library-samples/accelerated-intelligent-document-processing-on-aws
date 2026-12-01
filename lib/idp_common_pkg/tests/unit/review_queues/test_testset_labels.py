@@ -210,6 +210,29 @@ class TestEditHistory:
         history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
         assert [e["editedBy"] for e in history] == ["a", "b", "c"]
 
+    def test_a_longer_trail_the_client_sent_is_discarded(self, env):
+        """The trail is server-owned: a list longer than the stored one, naming
+        other people, does not replace it."""
+        labels, s3, _, _ = env
+        put_label(s3, {"_editHistory": [{"editedBy": "a"}]})
+        labels.write_reviewed(
+            SET,
+            DOC,
+            "1",
+            {"_editHistory": [{"editedBy": "x"}, {"editedBy": "y"}]},
+            editor=LabelEditor(name="c"),
+            source="x",
+            require_existing=True,
+            skip_if_reviewed=False,
+        )
+        history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
+        assert [e["editedBy"] for e in history] == ["a", "c"]
+
+    def test_a_trail_the_client_sent_for_a_new_label_is_discarded(self):
+        saved = {"_editHistory": [{"editedBy": "x"}], "inference_result": {}}
+        append_edit_history(None, saved, ALICE, "x")
+        assert [e["editedBy"] for e in saved["_editHistory"]] == ["alice"]
+
 
 # ---------------------------------------------------------- confidence curve
 
