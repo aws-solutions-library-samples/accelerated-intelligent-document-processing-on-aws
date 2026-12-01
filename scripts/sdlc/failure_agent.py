@@ -586,9 +586,12 @@ Evidence available to you:
 Method:
   1. Establish WHICH step failed and what it asserts. The suite orchestration is
      in scripts/sdlc/codebuild_deployment.py.
-  2. Separate the real failure from collateral. When one parallel test fails the
-     suite kills the rest, so `exit code -9` / SIGKILL lines are fail-fast
-     collateral, NOT independent failures. Never report them as causes.
+  2. Separate the real failures from shared causes. Every step runs to its own
+     verdict, so each failed step is a reported failure, but the steps share one
+     stack: one cause (a broken Lambda, a throttled model) can fail several of
+     them. Find what the failed steps have in common before reporting each as an
+     independent cause. A `exit code -9` line is a command killed on its own
+     timeout, not a step killed because another one failed.
   3. Follow the evidence to where the cause actually lives. If the build log
      dead-ends, go to the Lambda logs or the Step Functions `cause` field.
   4. Distinguish a product regression from a harness/timeout/environment

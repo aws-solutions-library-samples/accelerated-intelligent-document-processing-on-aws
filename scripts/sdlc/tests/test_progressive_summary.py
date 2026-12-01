@@ -131,10 +131,68 @@ def test_progress_cb_fires_after_parallel_failure(cbd, monkeypatch):
     result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t", progress_cb=cb)
 
     assert result["success"] is False
-    # Even on fail-fast, the post-parallel snapshot was published.
-    assert len(snapshots) >= 1
+    # The post-parallel snapshot was published, and so was one per sequential
+    # step, because a parallel failure no longer stops the suite.
+    assert len(snapshots) >= 3
     statuses = snapshots[-1]
     assert "failed" in statuses.values()
+
+
+def test_a_parallel_failure_does_not_stop_the_other_steps(cbd, monkeypatch):
+    # A nightly reports what is broken. One failing step used to kill the rest
+    # of the pool and skip the sequential steps, so every later answer was lost.
+    order = []
+    _stub_suite(cbd, monkeypatch, order=order)
+    monkeypatch.setattr(
+        cbd,
+        "PARALLEL_TEST_STEPS",
+        [
+            (lambda s: {"success": False, "error": "boom"}, "Step 3", "Default config", "d"),
+            (lambda s: {"success": True}, "Step 4", "BDA mode", "b"),
+        ],
+    )
+
+    result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+
+    statuses = {k: v["status"] for k, v in result["step_results"].items()}
+    assert result["success"] is False
+    assert result["failure_type"] == "test"
+    assert statuses["Step 3: Default config"] == "failed"
+    assert statuses["Step 4: BDA mode"] == "passed"
+    assert statuses["Step 11: test-compare"] == "passed"
+    assert statuses["Step 12: API RBAC"] == "passed"
+    assert not cbd.ABORT_TESTS.is_set()
+
+
+def test_every_failure_is_named_in_the_error(cbd, monkeypatch):
+    _stub_suite(cbd, monkeypatch, parallel_ok=False, seq_ok=False)
+
+    def crash(stack_name):
+        raise RuntimeError("step crashed")
+
+    monkeypatch.setattr(
+        cbd,
+        "SEQUENTIAL_TEST_STEPS",
+        [
+            (crash, "Step 11", "test-compare", "c"),
+            (lambda s: {"success": False, "error": "denied"}, "Step 12", "API RBAC", "r"),
+        ],
+    )
+
+    result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+
+    statuses = {k: v["status"] for k, v in result["step_results"].items()}
+    for key in (
+        "Step 3: Default config",
+        "Step 4: BDA mode",
+        "Step 11: test-compare",
+        "Step 12: API RBAC",
+    ):
+        assert statuses[key] == "failed", key
+    for step in ("Step 3", "Step 4", "Step 11", "Step 12"):
+        assert f"{step}: " in result["error"], result["error"]
+    assert "step crashed" in result["error"]
+    assert "Step 12: API RBAC failed: denied" in result["error"]
 
 
 def test_progress_cb_exception_does_not_fail_suite(cbd, monkeypatch):

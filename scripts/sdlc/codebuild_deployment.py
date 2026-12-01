@@ -4551,8 +4551,8 @@ _EICAR_TAIL = "ANTIVIRUS-TEST-FILE!$H+H*"
 _EICAR = _EICAR_HEAD + _EICAR_TAIL
 
 
-def test_step15_malware_gate(stack_name):
-    """Step 15: the malware-scanning ingest gate refuses a known-bad upload.
+def test_step17_malware_gate(stack_name):
+    """Step 17: the malware-scanning ingest gate refuses a known-bad upload.
 
     Uses EICAR — the industry-standard harmless probe every scanner recognises,
     and the one GuardDuty's own documentation uses in its THREATS_FOUND example.
@@ -4580,7 +4580,7 @@ def test_step15_malware_gate(stack_name):
     """
     import time
 
-    print("Step 15: Testing the malware-scanning ingest gate (EICAR)...")
+    print("Step 17: Testing the malware-scanning ingest gate (EICAR)...")
 
     # The deploy's mode is overridable (IDP_INTEGRATION_MALWARE_MODE), so this
     # step has to agree with it rather than assume CREATE_PLAN. Reported as a
@@ -4857,14 +4857,14 @@ SEQUENTIAL_TEST_STEPS = [
         "API RBAC",
         "API RBAC authorization tests (static scan + dynamic matrix)",
     ),
-    # Step 15 is sequential for a different reason from Step 12: it is not a
+    # Step 17 is sequential for a different reason from Step 12: it is not a
     # stack-wide mutation, it is just slow and bursty. It waits on an external
     # scan for up to 15 minutes, and running it alongside the parallel pool would
-    # add its wait to the pool's wall clock for no benefit — the pool is
-    # fail-fast, and a document held at the gate is not a failure.
+    # add its wait to the pool's wall clock for no benefit, since a document
+    # held at the gate is not a failure.
     (
-        test_step15_malware_gate,
-        "Step 15",
+        test_step17_malware_gate,
+        "Step 17",
         "Malware gate",
         "Malware-scanning ingest gate refuses a known-bad (EICAR) upload",
     ),
@@ -4885,7 +4885,7 @@ def _integration_malware_mode():
 
     Defaults to ``CREATE_PLAN`` so the nightly suite exercises the gate. The
     override exists because the two ways `CREATE_PLAN` fails are both outside
-    this template and both fail the WHOLE suite rather than step 15: the
+    this template and both fail the WHOLE suite rather than step 17: the
     deployment role needs `guardduty:*` applied out of band, and the account
     needs a free slot against the 25-plan-per-Region quota. Either missing gives
     a stack ``CREATE_FAILED`` before any test runs, and with the mode hardcoded
@@ -7172,17 +7172,23 @@ def deploy_and_test_stack(
                 refused["iac"] = IAC_TERRAFORM
             return refused
 
-        # Run tests 3-10 in parallel (Step 4 BDA now uses config-sync-bda + --config-version, no activation race)
+        # Every step runs to its own verdict, and a failure in one does not stop
+        # the others. A nightly exists to report what is broken, and stopping at
+        # the first failure hid every later answer: the rest of the pool was
+        # SIGKILLed and reported as not run, and the sequential steps never
+        # started. A failing run keeps its stack for diagnosis rather than
+        # deleting it at once, so there is no cleanup for the remaining steps to
+        # race, and running them costs no more wall clock than a passing run.
         print(f"\n{'=' * 80}")
-        print("Running tests 3-10 in parallel (fail-fast enabled)...")
+        print("Running the parallel steps (every step runs to its own verdict)...")
         print(f"{'=' * 80}\n")
 
         parallel_tests = [
             (func, f"{step}: {name}") for func, step, name, _ in PARALLEL_TEST_STEPS
         ]
 
-        # Per-step status for the consolidated end-of-run summary table. Steps
-        # not reached (fail-fast cancels the rest) stay "cancelled".
+        # Per-step status for the consolidated end-of-run summary table. A step
+        # stays "cancelled" only if the suite never reached it.
         step_results = dict(convergence_rows)
         step_results.update(
             {
@@ -7191,85 +7197,64 @@ def deploy_and_test_stack(
             }
         )
 
-        failed_test = None
-        # No `with` block: its shutdown(wait=True) would join still-running
-        # test threads on failure, burning the CodeBuild job timeout before
-        # cleanup_stack can run (which is how stacks/IAM roles get leaked).
-        executor = ThreadPoolExecutor(max_workers=8)
-        futures = {
-            executor.submit(func, stack_name): name for func, name in parallel_tests
-        }
+        # (step name, error), in the order the failures were seen.
+        failures = []
 
-        # Process results as they complete (fail-fast)
-        for future in as_completed(futures):
-            test_name = futures[future]
-            try:
-                result = future.result()
-                if result["success"]:
-                    print(f"✅ {test_name} passed")
-                    step_results[test_name] = {"status": "passed", "error": ""}
-                else:
-                    err = result.get("error", "Unknown error")
-                    print(f"❌ {test_name} failed: {err}")
-                    step_results[test_name] = {"status": "failed", "error": err}
-                    failed_test = (test_name, result)
-                    break
-            except Exception as e:
-                print(f"❌ {test_name} exception: {e}")
-                step_results[test_name] = {"status": "failed", "error": str(e)}
-                failed_test = (test_name, {"success": False, "error": str(e)})
-                break
+        def _record(test_name, result=None, exc=None):
+            if exc is None and result.get("success"):
+                print(f"✅ {test_name} passed")
+                step_results[test_name] = {"status": "passed", "error": ""}
+                return
+            if exc is not None:
+                err = str(exc)
+                print(f"❌ {test_name} exception: {err}")
+            else:
+                err = result.get("error", "Unknown error")
+                print(f"❌ {test_name} failed: {err}")
+            step_results[test_name] = {"status": "failed", "error": err}
+            failures.append((test_name, err))
 
-        if failed_test:
-            # Fail fast: stop the other tests from mutating the stack while
-            # cleanup deletes it. New run_command calls in test threads abort
-            # immediately; in-flight subprocess trees are killed. The threads
-            # themselves then error out quickly against dead subprocesses.
-            ABORT_TESTS.set()
-            _kill_running_commands()
-        executor.shutdown(wait=failed_test is None, cancel_futures=True)
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = {
+                executor.submit(func, stack_name): name for func, name in parallel_tests
+            }
+            for future in as_completed(futures):
+                test_name = futures[future]
+                try:
+                    _record(test_name, future.result())
+                except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
+                    _record(test_name, exc=e)
 
         # Publish a snapshot now that the parallel pool has drained — this is
         # well before the ~45-min handoff even when the sequential steps below
         # (Step 12 API RBAC can be slow) push the suite past it.
         _emit(step_results)
 
-        # Check if any parallel test failed
-        if failed_test:
-            test_name, result = failed_test
-            print(f"\n❌ Test suite failed at {test_name}")
-            return {
-                "stack_name": stack_name,
-                "success": False,
-                "failure_type": "test",
-                "error": f"{test_name} failed: {result.get('error', 'Unknown error')}",
-                "step_results": step_results,
-            }
-
-        # Run the sequential steps (test-compare, API RBAC) after parallel tests
+        # The sequential steps run whatever the pool's verdict was. They are
+        # sequential because of what they do to the stack while they run, not
+        # because they depend on the pool passing.
         for func, step, name, _ in SEQUENTIAL_TEST_STEPS:
             print(f"\n{'=' * 80}")
             print(f"Running {step} ({name}) sequentially...")
             print(f"{'=' * 80}\n")
 
             key = f"{step}: {name}"
-            result = func(stack_name)
-            if result["success"]:
-                print(f"✅ {step}: {name} passed")
-                step_results[key] = {"status": "passed", "error": ""}
-            else:
-                err = result.get("error", "Unknown error")
-                print(f"❌ {step}: {name} failed: {err}")
-                step_results[key] = {"status": "failed", "error": err}
-                _emit(step_results)
-                return {
-                    "stack_name": stack_name,
-                    "success": False,
-                    "failure_type": "test",
-                    "error": f"{step}: {name} failed: {err}",
-                    "step_results": step_results,
-                }
+            try:
+                _record(key, func(stack_name))
+            except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
+                _record(key, exc=e)
             _emit(step_results)
+
+        if failures:
+            names = ", ".join(name for name, _ in failures)
+            print(f"\n❌ {len(failures)} step(s) failed: {names}")
+            return {
+                "stack_name": stack_name,
+                "success": False,
+                "failure_type": "test",
+                "error": "; ".join(f"{name} failed: {err}" for name, err in failures),
+                "step_results": step_results,
+            }
 
         if convergence_failed:
             # Every step passed and the run still fails: the module did not
@@ -8614,9 +8599,9 @@ def generate_deployment_summary(result, stack_name, template_url):
 
         Evidence brief — failure excerpts grepped from the FULL build log with
         surrounding context, noise classes (pip output, teardown inventory, table
-        borders) removed. Note that "exit code -9" / SIGKILL lines are fail-fast
-        collateral from OTHER parallel tests being killed after the first
-        failure, NOT independent failures; do not report them. Steps 3-10/13-14
+        borders) removed. Every step runs to its own verdict, so several failed
+        steps are several reported failures, but they share one stack: look for
+        one cause behind them before reporting each separately. Steps 3-10/13-14
         run concurrently against one shared stack and share one log stream, so
         their output interleaves — correlate by timestamp, not adjacency:
         {log_tail}
