@@ -31,7 +31,7 @@
     "id": "GHSA-x8j4-g9rr-8j87",
     "package": "react-router",
     "severity": "HIGH",
-    "reason": "Not reachable as a denial of service against the service or another user. The advisory is polynomial-time route matching on a crafted path. The web UI is a client-side single-page app that routes with HashRouter (src/ui/src/App.tsx): the path matched is the URL fragment in the signed-in user's own browser, which is never sent to a server and is not rendered server-side, so a crafted path can only stall the tab of the person who opened it. The fix is react-router 7.18.3 or 8.3.1, a major-version migration of every route; revisit with that migration, or sooner if any route matching moves server-side.",
+    "reason": "Not reachable as a denial of service against the service, and no cross-user impact. The advisory is polynomial-time route matching on a crafted path. The web UI is a client-side single-page app that routes with HashRouter (src/ui/src/App.tsx): the path matched is the URL fragment in the browser, which is never sent to a server and is not rendered server-side, so the worst case is one browser tab stalled, including the tab of a signed-in user who opens a crafted link. The fix is react-router 7.18.3 or 8.3.1, a major-version migration of every route. Re-triage by 2027-03-01, with that migration, or sooner if any route matching moves server-side.",
     "triagedOn": "2026-12-01"
   }
 ]
