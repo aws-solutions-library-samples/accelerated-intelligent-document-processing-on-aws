@@ -827,6 +827,12 @@ idp-feature-cli deploy \
 `--from-code` and `--template-url` are mutually exclusive (mirroring
 `idp-cli deploy`'s `--from-code` / `--template-url`); pass exactly one.
 
+The default `idp-accelerator-artifacts-<account>-<region>` bucket is used only if
+your account owns it. If a bucket of that name belongs to another account,
+`publish`, `publish-pack`, `deploy-pack` and `deploy --from-code` stop with an
+error naming the bucket and upload nothing; see
+the [feature SDK README](../lib/idp_feature_sdk/README.md).
+
 > The `--from-code` path requires the **AWS SAM CLI** (`sam`) on `PATH`: both
 > `publish` and `deploy --from-code` run `sam build` + `sam package` to rewrite
 > the template's Lambda `CodeUri:` paths to `s3://...` (CloudFormation runs the

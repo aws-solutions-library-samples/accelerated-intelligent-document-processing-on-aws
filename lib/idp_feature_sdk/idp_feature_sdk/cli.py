@@ -17,6 +17,12 @@ from rich.console import Console
 from .manifest import ManifestError, load_manifest
 from .parameters import parse_parameters
 from .publisher import FeaturePublisher
+from .s3_owner import (
+    BucketNotOwnedError,
+    bind_expected_bucket_owner,
+    confirm_bucket_owner,
+    default_bucket_owner,
+)
 from .scaffold import ScaffoldError, ScaffoldOptions, scaffold_feature
 from .seller_service import (
     DEFAULT_MARKETPLACE_REGION,
@@ -1521,8 +1527,18 @@ def seller_service_publish_endpoint_cmd(
         console.print()
         for artifact_region in targets:
             bucket = f"{bucket_basename}-{artifact_region}"
+            pointer_s3 = boto3.client("s3", region_name=artifact_region)
+            # This account's default artifacts bucket is written only if this
+            # account owns it; a named bucket is used as given.
+            pointer_owner = default_bucket_owner(bucket, artifact_region)
+            if pointer_owner:
+                bind_expected_bucket_owner(pointer_s3, bucket, pointer_owner)
+                try:
+                    confirm_bucket_owner(pointer_s3, bucket, pointer_owner)
+                except BucketNotOwnedError as exc:
+                    raise SellerServiceError(str(exc)) from exc
             written = publish_activation_pointer(
-                s3_client=boto3.client("s3", region_name=artifact_region),
+                s3_client=pointer_s3,
                 bucket=bucket,
                 feature_ids=list(feature_ids),
                 document=document,

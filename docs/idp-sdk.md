@@ -1632,7 +1632,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 
 **Parameters:**
 - `source_dir` (str, required): Path to the IDP project root directory
-- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically.
+- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically. That default bucket is used only if your account owns it; if a bucket of that name belongs to another account, the result has `success=False` and an `error` naming the bucket, and nothing is uploaded. A bucket you name is used as given.
 - `prefix` (str, optional): S3 key prefix for artifacts (default: `"idp-cli"`)
 - `region` (str, optional): AWS region. Falls back to the client's region, then `AWS_DEFAULT_REGION`.
 - `headless` (bool, optional): If `True`, also generate a **headless (no-UI) template variant**. For GovCloud regions (`us-gov-*`), GovCloud configuration defaults are applied automatically (ARN partition, GovCloud-compatible Bedrock models, `lending-package-sample-govcloud` preset). Default: `False`.

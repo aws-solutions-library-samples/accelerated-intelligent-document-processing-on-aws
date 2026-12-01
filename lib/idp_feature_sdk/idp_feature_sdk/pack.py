@@ -39,6 +39,11 @@ from rich.console import Console
 
 from .manifest import FeatureManifest, bake_marketplace_identity, load_manifest
 from .publisher import FeaturePublisher
+from .s3_owner import (
+    BucketNotOwnedError,
+    bind_expected_bucket_owner,
+    is_forbidden,
+)
 
 
 @dataclass(frozen=True)
@@ -227,6 +232,9 @@ class PackPublisher:
                 f"(feature.yaml -> pack.wrapperTemplatePath)."
             )
 
+        # FeaturePublisher, handed this client below, binds it to the bucket's
+        # owner when the bucket is this account's default artifacts bucket, so
+        # the wrapper written with it afterwards carries ExpectedBucketOwner too.
         s3 = boto3.client("s3", region_name=region)
         feature_id = manifest.featureId
         version = manifest.version
@@ -814,14 +822,20 @@ def ensure_artifacts_bucket(
     account_id = sts.get_caller_identity()["Account"]
     bucket = f"idp-accelerator-artifacts-{account_id}-{region}"
     s3 = boto3.client("s3", region_name=region)
+    # The name is this account's, but a bucket that already exists counts only
+    # if this account owns it: every request below carries ExpectedBucketOwner.
+    bind_expected_bucket_owner(s3, bucket, account_id)
     bucket_created = False
     try:
-        s3.head_bucket(Bucket=bucket)
+        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account_id)
         cons.log(
             f"[green]✓[/green] using existing artifacts bucket [bold]{bucket}[/bold]"
         )
     except Exception as exc:
         msg = str(exc)
+        if is_forbidden(exc):
+            # Never fall back to another bucket name: publishing stops here.
+            raise BucketNotOwnedError(bucket, account_id) from exc
         if "404" in msg or "NoSuchBucket" in msg or "Not Found" in msg:
             cons.log(f"[yellow]▸ creating artifacts bucket {bucket}[/yellow]")
             try:
