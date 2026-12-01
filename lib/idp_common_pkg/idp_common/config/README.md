@@ -697,7 +697,10 @@ so the change is re-applied to it and the `write_guard` judges the configuration
 actually replaced; after a bounded number of attempts the error propagates. The
 discovery merges (`ClassesDiscovery._merge_and_save_class`,
 `RulesDiscovery._save_rules_to_config`) and the discovery Replace clear do the
-same. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
+same, and because several discovery jobs routinely save into one profile at once,
+they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
+exponential backoff, capped per wait) and give up after `DISCOVERY_SAVE_ATTEMPTS`,
+failing the job with the conflict. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
 callers. A writer that passes no token keeps last-writer-wins on the body, though
 not on the copied attributes.
 

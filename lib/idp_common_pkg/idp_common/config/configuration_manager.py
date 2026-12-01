@@ -9,6 +9,8 @@ import gzip
 import hashlib
 import json
 import os
+import secrets
+import time
 from typing import Callable, Dict, Any, Optional, Tuple, Union, List
 from botocore.exceptions import ClientError
 import logging
@@ -141,6 +143,34 @@ _HEAD_GUARD_FIELDS = ("UpdatedAt", "IsActive") + _PRESERVED_HEAD_FIELDS
 # operation that can re-apply its change does so after a concurrent save.
 _HEAD_WRITE_ATTEMPTS = 5
 _PROFILE_WRITE_ATTEMPTS = 3
+
+#: How many times a discovery job saves into a profile that concurrent saves keep
+#: changing before it fails. Discovery of several documents at once is the normal
+#: workflow and its jobs merge into one profile, so contention is expected; the
+#: attempts are spaced by `sleep_before_conflict_retry` so writers that collided
+#: do not collide again on the next attempt.
+DISCOVERY_SAVE_ATTEMPTS = 6
+_CONFLICT_BACKOFF_BASE_SECONDS = 0.2
+_CONFLICT_BACKOFF_CAP_SECONDS = 5.0
+_backoff_random = secrets.SystemRandom()
+
+
+def conflict_backoff_seconds(attempt: int) -> float:
+    """The wait after failed attempt `attempt` (1-based): full-jitter exponential.
+
+    Uniform between zero and ``base * 2 ** (attempt - 1)``, the ceiling capped at
+    `_CONFLICT_BACKOFF_CAP_SECONDS`.
+    """
+    ceiling = min(
+        _CONFLICT_BACKOFF_CAP_SECONDS,
+        _CONFLICT_BACKOFF_BASE_SECONDS * (2 ** max(0, attempt - 1)),
+    )
+    return _backoff_random.uniform(0.0, ceiling)
+
+
+def sleep_before_conflict_retry(attempt: int) -> None:
+    """Wait before retrying a save that lost to a concurrent one (see above)."""
+    time.sleep(conflict_backoff_seconds(attempt))
 
 # DynamoDB item size limit (400KB) with safety margin
 _DYNAMODB_ITEM_SIZE_LIMIT = 400 * 1024

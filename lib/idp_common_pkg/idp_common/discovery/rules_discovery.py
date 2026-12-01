@@ -30,8 +30,10 @@ from idp_common import bedrock, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
 from idp_common.config.configuration_manager import (
+    DISCOVERY_SAVE_ATTEMPTS,
     ConfigurationConflictError,
     ConfigurationManager,
+    sleep_before_conflict_retry,
 )
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
@@ -43,10 +45,6 @@ from idp_common.utils import extract_json_from_text
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
-
-# How many times discovered rules are saved into a profile that a concurrent save
-# keeps changing before the save gives up.
-_SAVE_ATTEMPTS = 3
 
 # Conditional import for agentic rule discovery (requires Python 3.10+ dependencies).
 # If unavailable, the traditional (non-agentic) discovery path still works; the
@@ -1447,12 +1445,13 @@ class RulesDiscovery:
                         candidate, version, group, mode, superseded, upload
                     )
                 except ConfigurationConflictError:
-                    if attempt == _SAVE_ATTEMPTS:
+                    if attempt == DISCOVERY_SAVE_ATTEMPTS:
                         raise
                     logger.info(
                         f"Profile '{version}' changed while saving discovered rules "
                         f"(attempt {attempt}); saving into the newer configuration"
                     )
+                    sleep_before_conflict_retry(attempt)
                     continue
                 for rule, saved in zip(rules, candidate):
                     rule.clear()

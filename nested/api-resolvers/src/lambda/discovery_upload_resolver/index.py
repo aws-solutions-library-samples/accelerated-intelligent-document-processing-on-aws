@@ -48,10 +48,6 @@ sfn_client = boto3.client('stepfunctions')
 _user_scope_cache: dict = {}
 _USER_SCOPE_CACHE_TTL = 60  # seconds
 
-# How many times the Replace clear re-reads a profile that a concurrent save keeps
-# changing before it gives up.
-_CLEAR_ATTEMPTS = 3
-
 
 def _caller_config_scope(event):
     """The caller's ``allowedConfigVersions``, or None when unrestricted.
@@ -252,12 +248,14 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
     key = 'policy_classes' if discovery_type == 'rules' else 'classes'
     try:
         from idp_common.config.configuration_manager import (
+            DISCOVERY_SAVE_ATTEMPTS,
             ConfigurationConflictError,
             ConfigurationManager,
+            sleep_before_conflict_retry,
         )
 
         config_manager = ConfigurationManager()
-        for attempt in range(1, _CLEAR_ATTEMPTS + 1):
+        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
             token = config_manager.read_profile_token(version)
             existing = config_manager.get_raw_configuration("Config", version=version) or {}
             current = existing.get(key) or []
@@ -277,9 +275,10 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
                 )
                 return
             except ConfigurationConflictError:
-                if attempt == _CLEAR_ATTEMPTS:
+                if attempt == DISCOVERY_SAVE_ATTEMPTS:
                     raise
                 logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
+                sleep_before_conflict_retry(attempt)
     except Exception as e:
         # Surface the failure — silently augmenting when the user asked to
         # replace would be worse than failing the request.

@@ -20,8 +20,10 @@ from idp_common.config.class_names import (
 )
 from idp_common.config.class_settings import carry_forward_authored_settings
 from idp_common.config.configuration_manager import (
+    DISCOVERY_SAVE_ATTEMPTS,
     ConfigurationConflictError,
     ConfigurationManager,
+    sleep_before_conflict_retry,
 )
 from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
@@ -30,10 +32,6 @@ from idp_common.discovery.discovered_text import clean_schema_text
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
-
-# How many times a discovered class is merged into a profile that a concurrent
-# save keeps changing before the merge gives up.
-_MERGE_ATTEMPTS = 3
 
 
 def _reject_model_without_document_blocks(model_id: Optional[str]) -> None:
@@ -626,23 +624,25 @@ class ClassesDiscovery:
         # The save is conditional on the profile this merge read, so a concurrent
         # save -- another section's job, or a person editing the profile -- is
         # never overwritten with the configuration read before it. The merge is
-        # then redone against the newer configuration. Each attempt merges a copy,
+        # then redone against the newer configuration, after a jittered backoff so
+        # jobs that collided do not collide again. Each attempt merges a copy,
         # because carrying settings forward writes into the class.
         from copy import deepcopy
 
         original = deepcopy(new_class)
-        for attempt in range(1, _MERGE_ATTEMPTS + 1):
+        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
             candidate = deepcopy(original)
             token = self.config_manager.read_profile_token(self.version)
             try:
                 self._merge_class_once(candidate, new_class_id, synthesized, token)
             except ConfigurationConflictError:
-                if attempt == _MERGE_ATTEMPTS:
+                if attempt == DISCOVERY_SAVE_ATTEMPTS:
                     raise
                 logger.info(
                     f"Profile '{self.version}' changed during the merge "
                     f"(attempt {attempt}); merging into the newer configuration"
                 )
+                sleep_before_conflict_retry(attempt)
                 continue
             new_class.clear()
             new_class.update(candidate)
