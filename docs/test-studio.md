@@ -1095,7 +1095,7 @@ that curve it derives:
 | **Residual error** | Expected error remaining after that review |
 | **Effort** | Estimated review time, including the audit sample below |
 | **Audit sample** | Random spot-check of the *high-confidence* documents |
-| **Burndown** | Residual error by review depth: every depth on a set of up to 499 documents, and 500 evenly spaced depths on a larger one, always including no review, the whole set and the recommended depth. The other outputs are computed over every document either way |
+| **Burndown** | Residual error by review depth, charted at up to 500 depths |
 
 On a large set the estimate reads a bounded sample of documents rather than all of
 them, and scales what it finds to the whole set — both the confidences and the
@@ -1104,6 +1104,12 @@ sample is taken in listing order, so a set whose labelled files sort together ca
 be sized off. When a partial sample holds only ground truth, the dialog says how
 much of the set it read rather than reporting the set as fully labelled, and still
 lets you continue to the annotation queue, which lists every document.
+
+The burndown chart shows every review depth while there are up to 499 documents to
+review. Past that it shows 500 evenly spaced depths, always including no review,
+the whole set and the recommended depth, so the chart stays the same size however
+large the set is. The documents to review, residual error, effort and audit sample
+are always computed over every document, not over the charted points.
 
 ### How the curve is measured and refined
 

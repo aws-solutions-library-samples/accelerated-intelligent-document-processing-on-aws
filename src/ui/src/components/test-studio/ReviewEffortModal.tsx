@@ -33,7 +33,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { estimateReviewEffort } from '../../graphql/generated';
-import { formatFixed, formatPercent, useFormatters } from '../../i18n/format';
+import { formatFixed, formatNumber, formatPercent, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
@@ -472,12 +472,13 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                               <CartesianGrid strokeDasharray="3 3" />
                               {/* Numeric, not categorical: past MAX_BURNDOWN_POINTS the server sends evenly spaced
                                   review depths plus the target depth, so a category axis would draw unequal gaps
-                                  as equal ones and could not place the target line between two categories. */}
+                                  as equal ones. */}
                               <XAxis
                                 dataKey="docs"
                                 type="number"
                                 domain={[0, 'dataMax']}
                                 allowDecimals={false}
+                                tickFormatter={(value: number) => formatNumber(value, locale)}
                                 label={{ value: 'documents reviewed', position: 'insideBottom', offset: -10 }}
                               />
                               <YAxis
