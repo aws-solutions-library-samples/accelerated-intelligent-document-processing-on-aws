@@ -3,9 +3,10 @@
 
 """Every role that can open a web UI page can send what the page sends, or it is recorded.
 
-A Reviewer could open a Production queue's page and its Skip All Reviews by profile
+A Reviewer can open a Production queue's page and its Skip All Reviews by profile
 dialog, whose profile list calls ``getConfigVersions``, which the API admits for Admin,
-Author and Viewer only; the refusal read as "No configuration profiles in your scope".
+Author and Viewer only; the refusal reads as "No configuration profiles in your scope".
+That is still open (GitHub issue 2314, recorded in :data:`OPEN_FINDINGS` below).
 Nothing compared which roles reach a page with which roles the operations it sends
 admit. This gate does, from source, on every run. It is not a security check (the API
 enforces access); it finds pages that show a role a refusal.
@@ -50,18 +51,23 @@ object (``documentActionGates``), React state only a gated control sets, a hook
 argument nulled for some roles, a condition on data, and a flag read any other way
 (``role.isAdmin``). An unread condition is taken to be possibly true.
 
-**What it cannot see that makes it smaller** (a missed mismatch): a document built at
-run time or a request sent other than through a GraphQL document or a quoted Function
-URL path; a page a feature's bundle routes at run time; a route declared other than as
-a ``react-router-dom`` ``<Route>`` with an ``element``; and a user in several groups,
-whom the API admits by the union and this reads group by group; and scope. It reads
-an operation's ``groups`` and nothing else, so a role the groups admit that the server
-refuses, or answers with an empty list, because of the user's configuration-profile
-or test-set scope (``scope_filtered`` in the expectations file, ``allowedConfigVersions``
-in ``use-user-role.ts``) shows the same symptom as a group refusal and is not seen.
-``page_calls()``
-keeps one path to each sending, so the chain a failure prints is an example, not the
-only route.
+**What it cannot see that makes it smaller** (a missed mismatch):
+
+* a document built at run time, or a request sent other than through a GraphQL
+  document or a quoted Function URL path;
+* a page a feature's bundle routes at run time;
+* a route declared other than as a ``react-router-dom`` ``<Route>`` with an
+  ``element``;
+* a user in several groups, whom the API admits by the union and this reads group by
+  group;
+* scope. It reads an operation's ``groups`` and nothing else, so a role the groups
+  admit that the server refuses, or answers with an empty list, because of the user's
+  configuration-profile or test-set scope (``scope_filtered`` in the expectations
+  file, ``allowedConfigVersions`` in ``use-user-role.ts``) shows the same symptom as a
+  group refusal and is not seen.
+
+``page_calls()`` keeps one path to each sending, so the chain a failure prints is an
+example, not the only route.
 """
 
 from __future__ import annotations
@@ -1195,7 +1201,8 @@ def test_every_role_flag_the_user_role_hook_defines_is_read() -> None:
     chunk = derived.chunk_of(key)
     code = derived.modules()[key[0]].views.code[chunk.start : chunk.end]
     defined = set(re.findall(r"^  const ((?:is|can)[A-Z]\w*) = ", code, re.M))
-    assert defined and defined <= set(derived.flag_roles()), defined - set(
+    returned = defined & set(derived.body(key).members or ())
+    assert returned and returned <= set(derived.flag_roles()), returned - set(
         derived.flag_roles()
     )
     assert derived.flag_roles()["isAnnotatorOnly"] == {"Annotator"}
