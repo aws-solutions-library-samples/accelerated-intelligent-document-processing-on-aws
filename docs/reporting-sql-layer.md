@@ -432,6 +432,23 @@ don't touch either.
 resource — no custom tagging work required). No custom `idp:stack`
 tag is defined or maintained.
 
+**Component attribution for a Feature Platform extension** uses the
+`idp:feature-id` tag the feature's own template applies, read from the
+same `GetResources` response that discovers the Lambda. A tagged
+resource is attributed to `feature:<id>`; an untagged one falls through
+to `_COMPONENT_RULES` and then to `other-control`, so attribution
+degrades rather than failing. This is the same declared-tag model as
+`idp:plane=data` and for the same reason: `_COMPONENT_RULES` matches
+the function *name*, which a feature chooses, so a feature that names
+its Lambdas its own way is silently misattributed — the IDP Monitor's
+`<stack>-idp-monitor-dashboard-resolver` matches no rule even though
+its logical id would have. What this attributes is **Lambda compute**,
+which is the bulk of control-plane cost (measured at ~100% of it on a
+live stack, with Athena a rounding error and Bedrock bursty); compute
+can only be attributed at the resource, because `Duration` and
+`Invocations` are AWS-native metrics with no custom dimensions. The
+emitted `Component` remains the finer signal for Athena and Bedrock.
+
 **Untagged Lambda default at runtime:** treated as control plane —
 the safe default, since we track control plane cost. If a data-plane
 Lambda slips through without a tag, its cost is *misattributed* to

@@ -360,3 +360,141 @@ class TestTagFilterBatching:
         with patch.object(rollup, "tagging_client", client):
             rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: ["a", "b", "c"]})
         assert client.get_resources.call_count == 1
+
+
+@pytest.mark.unit
+class TestComponentFromDeclaredTag:
+    """A resource's component comes from what its template declared.
+
+    ⚠️ The rules match the function NAME, which a feature chooses. The IDP
+    Monitor names its resolver ``<stack>-idp-monitor-dashboard-resolver``,
+    matching no rule and landing in ``other-control`` — while its
+    CloudFormation logical id would have matched. Any feature can do that and
+    the failure is silent, which is why the declared tag outranks the rules,
+    exactly as ``idp:plane=data`` does for the plane.
+
+    What this attributes is LAMBDA COMPUTE, which is what control-plane cost
+    mostly is: measured at ~100% of it on a live stack. Compute cannot come
+    from the emitted ``Component`` at all, because ``Duration``/``Invocations``
+    are AWS-native metrics with no custom dimensions.
+    """
+
+    def test_the_feature_tag_wins_over_the_name_rules(self, rollup: Any) -> None:
+        # A name that WOULD match a host rule, so this cannot pass by accident.
+        assert (
+            rollup._component_for_function("idp-dev-qs1-DashboardResolverFunction-A")
+            == "monitor-dashboard"
+        )
+        assert (
+            rollup._component_for_lambda(
+                "idp-dev-qs1-DashboardResolverFunction-A",
+                {"idp:feature-id": "idp-auto-optimizer"},
+            )
+            == "feature:idp-auto-optimizer"
+        )
+
+    def test_the_monitors_real_resolver_is_attributed_once_tagged(
+        self, rollup: Any
+    ) -> None:
+        """The live case: unmatched by any rule, so the tag is the only signal."""
+        fn = "idp-dev-qs1-idp-monitor-dashboard-resolver"
+        assert rollup._component_for_lambda(fn, None) == "other-control"
+        assert (
+            rollup._component_for_lambda(fn, {"idp:feature-id": "idp-monitor"})
+            == "feature:idp-monitor"
+        )
+
+    def test_an_untagged_lambda_still_reaches_the_rules(self, rollup: Any) -> None:
+        """Non-vacuity: the tag must not become the only path.
+
+        Host Lambdas carry no feature tag and must keep their rule-derived
+        component, or this change would relabel the entire host fleet.
+        """
+        for fn, expected in [
+            ("idp-dev-qs1-DataMartRollupFunction-A", "rollup-lambda"),
+            ("idp-dev-qs1-TestResultsResolverFunction-A", "test-results"),
+            ("idp-dev-qs1-SomethingUnknown-A", "other-control"),
+        ]:
+            assert rollup._component_for_lambda(fn, {}) == expected
+            assert rollup._component_for_lambda(fn, None) == expected
+
+    def test_a_blank_or_whitespace_tag_is_not_a_feature(self, rollup: Any) -> None:
+        """An empty tag value must not produce ``feature:``.
+
+        A CloudFormation parameter left unset renders as an empty string, so
+        this is the shape a misconfigured template actually produces.
+        """
+        for value in ["", "   "]:
+            assert (
+                rollup._component_for_lambda(
+                    "idp-dev-qs1-DataMartRollupFunction-A",
+                    {"idp:feature-id": value},
+                )
+                == "rollup-lambda"
+            )
+
+    def test_the_prefix_keeps_a_feature_from_colliding_with_a_host_component(
+        self, rollup: Any
+    ) -> None:
+        """⚠️ ``feature:`` is load-bearing, not decoration.
+
+        A feature id may be anything, including an existing host component
+        name. Without the prefix, a feature called ``test-results`` would merge
+        into Test Studio's row silently.
+        """
+        assert (
+            rollup._component_for_lambda("fn", {"idp:feature-id": "test-results"})
+            == "feature:test-results"
+        )
+
+
+@pytest.mark.unit
+class TestDiscoveryRetainsTags:
+    """The tags arrive in the discovery response and must not be dropped.
+
+    They are in the same ``ResourceTagMappingList`` page as the ARN, so this
+    costs no extra call — the previous code read ``ResourceARN`` and discarded
+    the rest, which is why attribution had to be inferred from the name.
+    """
+
+    def test_tags_are_cached_per_arn(self, rollup: Any) -> None:
+        arn = "arn:aws:lambda:us-east-1:1:function:feature-fn"
+        client = MagicMock()
+        client.get_resources.return_value = {
+            "ResourceTagMappingList": [
+                {
+                    "ResourceARN": arn,
+                    "Tags": [
+                        {"Key": "aws:cloudformation:stack-name", "Value": "s"},
+                        {"Key": "idp:feature-id", "Value": "idp-monitor"},
+                    ],
+                }
+            ]
+        }
+        rollup._resource_tags_cache.clear()
+        with patch.object(rollup, "tagging_client", client):
+            arns = rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: ["s"]})
+
+        assert arns == [arn]
+        assert rollup._resource_tags_cache[arn]["idp:feature-id"] == "idp-monitor"
+        # And the component resolves from it end to end.
+        assert (
+            rollup._component_for_lambda("feature-fn", rollup._resource_tags_cache[arn])
+            == "feature:idp-monitor"
+        )
+        rollup._resource_tags_cache.clear()
+
+    def test_a_resource_with_no_tags_is_recorded_as_empty_not_absent(
+        self, rollup: Any
+    ) -> None:
+        """``Tags`` may be missing from a mapping; that must not raise."""
+        arn = "arn:aws:lambda:us-east-1:1:function:bare"
+        client = MagicMock()
+        client.get_resources.return_value = {
+            "ResourceTagMappingList": [{"ResourceARN": arn}]
+        }
+        rollup._resource_tags_cache.clear()
+        with patch.object(rollup, "tagging_client", client):
+            rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: ["s"]})
+        assert rollup._resource_tags_cache[arn] == {}
+        rollup._resource_tags_cache.clear()

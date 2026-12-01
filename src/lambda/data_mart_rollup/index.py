@@ -68,6 +68,13 @@ _STACK_NAME_TAG = (
 # stops any later pass re-filling it — so the under-count is permanent for that
 # hour. Keeping one list means a path added later cannot quietly disagree with
 # the others about what is retryable; two of them already did.
+# The tag a Feature Platform resource carries to declare which feature it
+# belongs to. Already applied by the in-repo feature templates
+# (``'idp:feature-id': !Ref FeatureId``) and already trusted for authorization
+# in ``template.yaml``, so this reads an existing convention rather than
+# inventing one.
+_FEATURE_ID_TAG = "idp:feature-id"
+
 # ``GetResources`` rejects a TagFilter carrying more than this many Values.
 _MAX_TAG_FILTER_VALUES = 25
 
@@ -195,6 +202,12 @@ _lambda_memory_cache: Dict[str, Tuple[int, str]] = {}
 # results that cannot change mid-invocation. Cleared alongside the other caches
 # in ``handler`` so a stack update between fires is still picked up.
 _stack_tree_cache: Optional[List[str]] = None
+
+# ARN -> its tags, populated as a side effect of the discovery queries that
+# already run. Lets a Lambda's component come from what its template DECLARED
+# rather than from a pattern match on its name. Cleared by ``handler`` with the
+# other per-invocation caches.
+_resource_tags_cache: Dict[str, Dict[str, str]] = {}
 _data_plane_arn_cache: Optional[List[str]] = None
 
 # Per-invocation cache of the ``document_sections_*`` table list. Both
@@ -270,6 +283,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     _stack_tree_cache = None
     _data_plane_arn_cache = None
     _document_sections_tables_cache = None
+    _resource_tags_cache.clear()
 
     mode = event.get("mode", "hourly")
     # Anchor the target hour/day to the EventBridge trigger time (`time`
@@ -1178,7 +1192,9 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
 
     def _fetch_one(function_arn: str) -> List[Dict[str, Any]]:
         function_name = function_arn.rsplit(":", 1)[-1]
-        component = _component_for_function(function_name)
+        component = _component_for_lambda(
+            function_name, _resource_tags_cache.get(function_arn)
+        )
         metrics = _get_cw_metrics_for_function(
             function_name=function_name,
             hour_start=hour_start,
@@ -1320,7 +1336,9 @@ def _rollup_data_plane_lambda_hourly(
 
     def _fetch_one_data(function_arn: str) -> Optional[Dict[str, Any]]:
         function_name = function_arn.rsplit(":", 1)[-1]
-        component = _component_for_function(function_name)
+        component = _component_for_lambda(
+            function_name, _resource_tags_cache.get(function_arn)
+        )
         # ONLY Duration + Invocations for data-plane — skip the Bedrock/
         # Athena metric fetches that control-plane needs. Bedrock spend
         # for data-plane is already captured in metering_hourly via
@@ -3475,6 +3493,7 @@ def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:
     # long, so the product stays at one request per batch.
     arns: List[str] = []
     seen: set = set()
+    tags_by_arn: Dict[str, Dict[str, str]] = {}
     if not tags:
         return arns
 
@@ -3517,9 +3536,19 @@ def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:
                 if arn not in seen:
                     seen.add(arn)
                     arns.append(arn)
+                    # ⚠️ The tags arrive in this same response and used to be
+                    # dropped, which is why attribution had to be inferred from
+                    # the function NAME. Keeping them costs nothing — no extra
+                    # call, no extra page — and lets a resource declare its own
+                    # component the way ``idp:plane=data`` already does.
+                    tags_by_arn[arn] = {
+                        t["Key"]: t.get("Value", "")
+                        for t in (mapping.get("Tags") or [])
+                    }
             next_page = response.get("PaginationToken") or None
             if not next_page:
                 break
+    _resource_tags_cache.update(tags_by_arn)
     return arns
 
 
@@ -4300,6 +4329,46 @@ _COMPONENT_RULES: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"postprocessingdecomp"), "post-processing"),
     (re.compile(r"completesectionreview"), "hitl-review"),
 ]
+
+
+def _component_for_lambda(
+    function_name: str, tags: Optional[Dict[str, str]] = None
+) -> str:
+    """The component a Lambda's cost belongs to, preferring what it DECLARED.
+
+    Resolution order, most authoritative first:
+
+    1. ``idp:feature-id`` on the resource — a Feature Platform extension saying
+       which feature it is. Returned as ``feature:<id>`` so it cannot collide
+       with a host component name and so a consumer can group every
+       ``feature:*`` without knowing the feature set in advance.
+    2. ``_COMPONENT_RULES`` against the function name — the host's own areas.
+    3. ``other-control``.
+
+    ⚠️ Why the tag outranks the rules. The rules match the function NAME, which
+    a feature chooses: the IDP Monitor names its resolver
+    ``<stack>-idp-monitor-dashboard-resolver``, which matches no rule and lands
+    in ``other-control``, while its CloudFormation logical id would have
+    matched. Any feature can do that, and the failure is silent. The tag is set
+    by the template that owns the resource — the same model
+    ``idp:plane=data`` uses, and for the same reason (§10.3).
+
+    ⚠️ This attributes LAMBDA COMPUTE, which is what control-plane cost mostly
+    is — measured at ~100% of it on a live stack, with Athena a rounding error
+    and Bedrock bursty. Compute can only be attributed at the resource, because
+    ``Duration``/``Invocations`` are AWS-native metrics with no custom
+    dimensions and a function cannot report its own billed duration. The
+    emitted ``Component`` stays the finer signal for Athena and Bedrock.
+
+    A feature that carries no tag still reaches rule 2 and then
+    ``other-control``, so attribution degrades rather than failing — and
+    ``other-control`` rising is the documented signal that something new was
+    deployed.
+    """
+    feature_id = (tags or {}).get(_FEATURE_ID_TAG, "").strip()
+    if feature_id:
+        return f"feature:{feature_id}"
+    return _component_for_function(function_name)
 
 
 def _component_for_function(function_name: str) -> str:
