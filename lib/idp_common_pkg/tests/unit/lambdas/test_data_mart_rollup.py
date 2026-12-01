@@ -818,8 +818,8 @@ class TestTagPaginatorsTerminateUnderTheFixture:
     This asserts the loader's PRECONDITION rather than the looping behaviour,
     deliberately. A test that called the paginator to prove it terminates would
     hang instead of failing if the default were removed, and a hanging test
-    reports nothing at all — which is how this reached a whole-file run in the
-    first place.
+    reports nothing at all — so the precondition is asserted instead of the
+    loop.
     """
 
     def test_the_tagging_client_answers_with_a_real_terminating_page(self, rollup):

@@ -29,6 +29,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 ROLLUP = (
     Path(__file__).resolve().parents[2]
@@ -74,6 +75,7 @@ def _tag_page(*stack_names: str, token: str | None = None) -> dict:
     }
 
 
+@pytest.mark.unit
 class TestFeatureStackNames:
     def test_finds_a_feature_stack(self, rollup: Any) -> None:
         client = MagicMock()
@@ -151,6 +153,41 @@ class TestFeatureStackNames:
         with patch.object(rollup, "tagging_client", client):
             assert rollup._feature_stack_names("idp-dev-qs1") == []
 
+    def test_a_throttle_is_re_raised_rather_than_degraded(self, rollup: Any) -> None:
+        """⚠️ A throttle must replay the rollup, not quietly drop the feature.
+
+        Degrading on one writes a SUCCESSFUL but incomplete hour, and the
+        partition-exists check then stops any later pass re-filling it — so the
+        under-count is permanent for that hour. Re-raising lets Lambda's async
+        retry replay after a back-off, which is what clears a throttle.
+
+        The sibling stack walker distinguishes the same codes for the same
+        reason, after an ``except Exception`` there silently dropped
+        nested-stack Lambdas from the discovery set.
+        """
+        for code in rollup._RETRYABLE_AWS_ERROR_CODES:
+            client = MagicMock()
+            client.get_resources.side_effect = ClientError(
+                {"Error": {"Code": code, "Message": "slow down"}}, "GetResources"
+            )
+            with patch.object(rollup, "tagging_client", client):
+                with pytest.raises(ClientError):
+                    rollup._feature_stack_names("idp-dev-qs1")
+
+    def test_a_non_retryable_client_error_still_degrades(self, rollup: Any) -> None:
+        """Non-vacuity: AccessDenied is the case the degradation is FOR.
+
+        A role without the tag grant must still price the core stack rather
+        than lose the hour for every component.
+        """
+        client = MagicMock()
+        client.get_resources.side_effect = ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "nope"}},
+            "GetResources",
+        )
+        with patch.object(rollup, "tagging_client", client):
+            assert rollup._feature_stack_names("idp-dev-qs1") == []
+
     def test_no_features_installed_is_empty_not_an_error(self, rollup: Any) -> None:
         client = MagicMock()
         client.get_resources.return_value = _tag_page("idp-dev-qs1")
@@ -167,10 +204,13 @@ class TestFeatureStackNames:
         outside this pattern and its Lambdas go unpriced — the same silence this
         function removes for a default install.
 
-        The name is the only signal available: a feature stack carries no tags
-        of its own, and its Lambdas carry only the CloudFormation-injected ones.
-        Closing this needs either a tag the feature platform does not yet write
-        or ``cloudformation:ListStacks``, which this role is not granted.
+        The name is the only signal this path can reach: a feature stack
+        carries no tags of its own, and its Lambdas carry only the
+        CloudFormation-injected ones. The authoritative source is the feature
+        platform's ``InstalledFeatures`` table, which records each install's
+        real ``stackName`` and needs only a DynamoDB read — two grants this
+        role lacks, plus a fallback for ``EnableFeaturePlatform=false``. That
+        registry, not a tag, is where this gap closes.
 
         If this test starts failing because such a stack IS found, the gap has
         been closed and this test should be replaced by one asserting the new
@@ -185,6 +225,7 @@ class TestFeatureStackNames:
             assert rollup._feature_stack_names("idp-dev-qs1") == []
 
 
+@pytest.mark.unit
 class TestStackTreeIncludesFeatures:
     def test_the_cached_tree_appends_feature_stacks(self, rollup: Any) -> None:
         rollup._stack_tree_cache = None
@@ -236,3 +277,86 @@ class TestStackTreeIncludesFeatures:
         rollup._stack_tree_cache = None
 
         assert tree.count("idp-dev-qs1-feature-idp-monitor") == 1
+
+
+@pytest.mark.unit
+class TestTagFilterBatching:
+    """``GetResources`` rejects a TagFilter with more than 25 Values.
+
+    ⚠️ Overflow used to be unreachable: the list was the root plus its nested
+    stacks, fixed by this repo's topology. Feature discovery makes it
+    operator-controlled — one entry per installed feature AND one per nested
+    stack inside each, since a feature's own nested stacks carry a tag value
+    that starts with the same prefix. Past the cap the API answers
+    ``ValidationException``, which nothing on this path catches, so the hour's
+    rollup fails to the DLQ — worse than the silence discovery removes.
+    """
+
+    @staticmethod
+    def _client(pages_per_call: int = 1) -> MagicMock:
+        client = MagicMock()
+        client.get_resources.side_effect = lambda **kw: {
+            "ResourceTagMappingList": [
+                {"ResourceARN": f"arn:aws:lambda:us-east-1:1:function:{v}-fn"}
+                for v in kw["TagFilters"][0]["Values"]
+            ]
+        }
+        return client
+
+    def test_a_long_value_list_is_split_into_capped_batches(self, rollup: Any) -> None:
+        names = [f"stack-{i}" for i in range(60)]
+        client = self._client()
+        with patch.object(rollup, "tagging_client", client):
+            arns = rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: names})
+
+        sent = [
+            c.kwargs["TagFilters"][0]["Values"]
+            for c in client.get_resources.call_args_list
+        ]
+        assert all(len(b) <= rollup._MAX_TAG_FILTER_VALUES for b in sent), (
+            f"a batch exceeded the cap: {[len(b) for b in sent]}"
+        )
+        # Every name was asked for, exactly once, and every ARN came back.
+        assert sorted(v for b in sent for v in b) == sorted(names)
+        assert len(arns) == len(names)
+
+    def test_results_are_unioned_without_duplicates(self, rollup: Any) -> None:
+        """Batching must not multiply a Lambda that matches in two batches."""
+        client = MagicMock()
+        client.get_resources.return_value = {
+            "ResourceTagMappingList": [
+                {"ResourceARN": "arn:aws:lambda:us-east-1:1:function:shared"}
+            ]
+        }
+        names = [f"stack-{i}" for i in range(30)]  # forces two batches
+        with patch.object(rollup, "tagging_client", client):
+            arns = rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: names})
+        assert arns == ["arn:aws:lambda:us-east-1:1:function:shared"]
+
+    def test_the_longest_key_is_the_one_batched(self, rollup: Any) -> None:
+        """⚠️ Not the first key dict iteration happens to yield.
+
+        The data-plane query sends ``{stack-name: [...many...], idp:plane:
+        ["data"]}``. Batching ``idp:plane`` and AND-ing the long stack list
+        sends exactly the over-cap filter the batching exists to prevent, while
+        looking fixed — so the choice of key is asserted, not assumed.
+        """
+        names = [f"stack-{i}" for i in range(40)]
+        client = self._client()
+        with patch.object(rollup, "tagging_client", client):
+            rollup._get_resources_by_tag(
+                {"idp:plane": ["data"], rollup._STACK_NAME_TAG: names}
+            )
+
+        for call in client.get_resources.call_args_list:
+            for f in call.kwargs["TagFilters"]:
+                assert len(f["Values"]) <= rollup._MAX_TAG_FILTER_VALUES, (
+                    f"key {f['Key']!r} was sent {len(f['Values'])} values"
+                )
+
+    def test_a_short_list_still_makes_exactly_one_request(self, rollup: Any) -> None:
+        """Non-vacuity: today's six-name tree must not become six requests."""
+        client = self._client()
+        with patch.object(rollup, "tagging_client", client):
+            rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: ["a", "b", "c"]})
+        assert client.get_resources.call_count == 1

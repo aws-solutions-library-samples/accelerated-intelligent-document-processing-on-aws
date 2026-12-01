@@ -301,16 +301,22 @@ pure overhead.
 **Population — same rollup Lambda that writes the metering rollups.**
 Every hour, for the sealed hour N-1:
 
-1. Discover control-plane Lambda ARNs via a two-stage walk:
+1. Discover control-plane Lambda ARNs via a three-stage walk:
    first `cloudformation:ListStackResources` on the root stack and
    its nested-stack children (`_enumerate_stack_tree` — needed
    because nested-stack Lambdas carry the nested stack's
    `aws:cloudformation:stack-name` tag, not the root's, and a
-   pure-tag query on the root name would miss most of the fleet),
-   then `resourcegroupstaggingapi:GetResources` filtered on the
-   discovered stack names (`_get_resources_by_tag`). Every Lambda
-   in the stack tree that does *not* carry `idp:plane=data` (see
-   §10.3) is treated as control-plane.
+   pure-tag query on the root name would miss most of the fleet);
+   then `resourcegroupstaggingapi:GetResources` on the
+   `aws:cloudformation:stack-name` key alone, keeping values that
+   start with `<root>-feature-`, to add the feature stacks
+   (`_feature_stack_names` — an installed feature is its own *root*
+   stack, so the walk above cannot reach it); then
+   `GetResources` again, filtered on all the discovered stack names
+   (`_get_resources_by_tag`, which batches the names because the
+   filter caps at 25 values). Every Lambda in that set that does
+   *not* carry `idp:plane=data` (see §10.3) is treated as
+   control-plane.
 2. For each ARN, call CloudWatch `GetMetricData`:
    - `AWS/Lambda/Duration` and `Invocations` (native, all Lambdas)
    - `IDPControlPlane/AthenaBytesScanned` (custom, emitted by
@@ -763,10 +769,13 @@ dependency-sensitive; tracks are independent.
   materially, deliver the swap via a custom resource that
   delete-then-recreates the function rather than an in-place
   configuration update.
-- **`GetResources` tag-filter chunking.** `TagFilters[].Values` caps at
-  25; the stack tree today is 6, but a deep future topology would
-  throw `ValidationException` rather than degrade. Trivial fix, low
-  urgency.
+- ~~**`GetResources` tag-filter chunking.**~~ Done. `TagFilters[].Values`
+  caps at 25, and `_get_resources_by_tag` now queries the stack-name list
+  in batches of that size and unions the results. The cap stopped being a
+  future-topology concern once feature stacks joined the list: it grows by
+  one per installed feature plus one per nested stack inside each, which an
+  operator controls, and overflow raises `ValidationException` on a path with
+  no handler — failing the hour to the DLQ.
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description
   doesn't match the actual `PartitionKeys` and `GROUP BY` in the SQL —
@@ -796,8 +805,10 @@ up; they aren't a commitment to ship in any particular window.
   their deploy contain data from that point forward only. Backfilling
   a lifecycle table for months of pre-Phase-2 tracking-DDB history is
   out of scope.
-- **Bring feature-platform extensions into the stack-tree walk.**
-  Extensions deployed as separate top-level stacks stay invisible to
-  `_discover_control_plane_lambdas` by design — an extension author who
-  wants cost visibility must register with the reporting pipeline
-  explicitly.
+- **Discover a feature installed under a non-default stack name.** A
+  feature stack named by the `idp-feature-cli` default,
+  `<host>-feature-<id>`, is found through the tag query described in
+  §10.2 and its Lambdas are priced like any other control-plane
+  Lambda; an extension author need not register with the reporting
+  pipeline. One installed with `--stack-name` is not found, because the
+  stack name is the only signal the rollup's grants can reach.

@@ -60,6 +60,27 @@ _STACK_NAME_TAG = (
     else "aws:cloudformation:stack-name"
 )
 
+# AWS error codes a discovery call should RE-RAISE rather than degrade on, so
+# Lambda's async retry replays the rollup after a back-off.
+#
+# ⚠️ Shared deliberately. Every discovery path that swallows one of these
+# writes a successful but incomplete hour, and the partition-exists check then
+# stops any later pass re-filling it — so the under-count is permanent for that
+# hour. Keeping one list means a path added later cannot quietly disagree with
+# the others about what is retryable; two of them already did.
+# ``GetResources`` rejects a TagFilter carrying more than this many Values.
+_MAX_TAG_FILTER_VALUES = 25
+
+_RETRYABLE_AWS_ERROR_CODES = (
+    "Throttling",
+    "ThrottlingException",
+    "TooManyRequestsException",
+    "RequestLimitExceeded",
+    "InternalError",
+    "InternalFailure",
+    "ServiceUnavailable",
+)
+
 # The STACK_NAME guard runs on first USE of the marker path
 # (``_require_stack_name`` below), NOT at import time. An import-time
 # raise broke unit tests that load this module via
@@ -3128,7 +3149,8 @@ def _require_hourly_matches_raw_metering(
 
 
 def _cached_stack_tree() -> List[str]:
-    """The CFN stack tree (root + nested), walked at most once per invocation.
+    """The CFN stack tree (root, nested, and feature stacks), walked at most
+    once per invocation.
 
     Both hourly plane rollups need it. The walk is a ``ListStackResources``
     paginate per stack in the tree, and the topology cannot change while a
@@ -3143,7 +3165,8 @@ def _cached_stack_tree() -> List[str]:
         # resource of anything. Without this its Lambdas are never priced and
         # the feature reads as costing nothing. See _feature_stack_names.
         features = _feature_stack_names(STACK_NAME)
-        _stack_tree_cache = nested + [s for s in features if s not in set(nested)]
+        nested_set = set(nested)
+        _stack_tree_cache = nested + [s for s in features if s not in nested_set]
         logger.info(
             f"Stack tree from root {STACK_NAME!r}: "
             f"{len(_stack_tree_cache)} stack(s) — {_stack_tree_cache} "
@@ -3175,7 +3198,8 @@ def _discover_control_plane_lambdas() -> List[str]:
     """Return control-plane Lambda ARNs (all IDP Lambdas minus data-plane).
 
     "IDP Lambdas" = anything CloudFormation created in this stack **tree**
-    (root + nested). CFN auto-tags every resource with
+    (root, nested, and the feature stacks added by ``_feature_stack_names``).
+    CFN auto-tags every resource with
     ``aws:cloudformation:stack-name`` set to the *immediate* stack that
     owns it — so a Lambda in a nested stack carries the nested stack's
     name, NOT the root. Filtering by root name alone misses everything
@@ -3297,15 +3321,7 @@ def _enumerate_stack_tree(root_stack_name: str) -> List[str]:
             # ~57 of 68 Lambdas.
             code = e.response.get("Error", {}).get("Code", "")
             msg = str(e).lower()
-            is_retryable = code in (
-                "Throttling",
-                "ThrottlingException",
-                "TooManyRequestsException",
-                "RequestLimitExceeded",
-                "InternalError",
-                "InternalFailure",
-                "ServiceUnavailable",
-            )
+            is_retryable = code in _RETRYABLE_AWS_ERROR_CODES
             is_stack_gone = code == "ValidationError" and "does not exist" in msg
             if is_stack_gone:
                 logger.info(
@@ -3356,21 +3372,26 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
     top-level stacks with this prefix, so nothing here widens what the role can
     reach; it widens only what it looks for.
 
-    ⚠️ **The name is the only signal available, and it is a default rather than
-    a rule.** ``idp-feature-cli`` computes the stack name as ``stack_name or
-    f"{host}-feature-{feature_id}"``, so ``--stack-name`` installs a feature
-    under any name and its Lambdas are then not priced — the same silence this
-    function exists to remove, for a differently-named install. Nothing better
-    exists to match on today: a feature stack carries **no tags of its own**
-    (verified on a live install: ``Tags: []``), and its Lambdas carry only the
-    CloudFormation-injected ``aws:cloudformation:*`` tags plus
-    ``lambda:createdBy``, none of which says "feature of this host". The
-    authoritative signal is the ``MainStackName`` parameter every feature
-    template takes, but reading it needs ``cloudformation:ListStacks`` plus
-    ``DescribeStacks`` over stacks this role is not granted, which is a larger
-    change than this one. The durable fix is for the feature platform to tag the
-    stacks it creates; until then a non-default stack name is a known gap rather
-    than a handled case.
+    ⚠️ **The name is the only signal THIS path can reach, and it is a default
+    rather than a rule.** ``idp-feature-cli`` computes the stack name as
+    ``stack_name or f"{host}-feature-{feature_id}"``, so ``--stack-name``
+    installs a feature under any name and its Lambdas are then not priced — the
+    same silence this function exists to remove, for a differently-named
+    install. Nothing in the *tags* can close that: a feature stack carries no
+    tags of its own (verified on a live install: ``Tags: []``) and its Lambdas
+    carry only the CloudFormation-injected ``aws:cloudformation:*`` tags plus
+    ``lambda:createdBy``, none of which says "feature of this host".
+
+    **An authoritative source does exist, and it is a DynamoDB read.** The
+    feature platform's ``register_feature`` writes each install's real
+    ``stackName`` — taken from the deployed stack rather than from the naming
+    convention — into the ``InstalledFeatures`` table, whose name is published
+    at ``/${MainStackName}/feature-platform/installed-features-table`` for
+    exactly this kind of runtime lookup. Reading it needs no CloudFormation
+    permission at all. It is not used here only because it needs two grants
+    this role lacks plus a fallback for ``EnableFeaturePlatform=false``, which
+    is a larger change than this one; the registry, not a tag, is where this
+    gap closes.
 
     Returns the extra stack names, which may be empty — no feature installed, a
     deployment with the feature platform switched off, or a tag API the role
@@ -3401,12 +3422,37 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
             next_page = response.get("PaginationToken") or None
             if not next_page:
                 break
-    except Exception as exc:  # noqa: BLE001
+    except ClientError as exc:
+        # ⚠️ A throttle must NOT be swallowed. The sibling walker above
+        # distinguishes the same set and re-raises, because an earlier
+        # ``except Exception`` there silently dropped nested-stack Lambdas from
+        # the discovery set — the identical failure shape, one tag query over.
+        # Swallowing it here is worse than it looks: the hour's
+        # control_plane_hourly is then written SUCCESSFULLY without the
+        # feature's rows, and the partition-exists check makes every later pass
+        # skip that partition, so the gap is permanent for that hour rather than
+        # retried. Re-raising lets Lambda's async retry replay the rollup after
+        # a back-off, which is what clears a throttle.
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in _RETRYABLE_AWS_ERROR_CODES:
+            raise
         logger.warning(
-            "Feature-stack discovery failed (%s); pricing the core stack tree "
-            "only. Any installed feature's control-plane cost will be absent "
-            "from control_plane_hourly for this hour.",
+            "Feature-stack discovery failed (%s: %s); pricing the core stack "
+            "tree only. Any installed feature's control-plane cost will be "
+            "absent from control_plane_hourly for this hour.",
+            code,
             exc,
+        )
+        return []
+    except Exception as exc:  # noqa: BLE001
+        # A genuine code defect in the loop above. Keep the rollup alive — the
+        # core stack is still priceable — but carry the traceback, or the only
+        # record is a one-line warning naming an exception with no site.
+        logger.warning(
+            "Feature-stack discovery failed unexpectedly (%s); pricing the core "
+            "stack tree only.",
+            exc,
+            exc_info=True,
         )
         return []
     return sorted(found)
@@ -3414,22 +3460,66 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
 
 def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:
     """Fetch all Lambda ARNs matching the given tag filter. Paginated."""
-    tag_filters = [{"Key": key, "Values": values} for key, values in tags.items()]
+    # ⚠️ ``TagFilters[].Values`` caps at 25, so the stack-name list is queried
+    # in batches and the results unioned. Overflow used to be unreachable —
+    # the list was the root plus its nested stacks, fixed by this repo's own
+    # topology — but it now also carries every installed feature stack AND the
+    # nested stacks inside them, which an operator controls by installing
+    # features. Past 25 the API answers ValidationException, which nothing on
+    # this path catches, so the hour's rollup would fail to the DLQ: a worse
+    # outcome than the silence feature discovery exists to remove.
+    #
+    # Batching is per KEY. Values within one key are OR-ed by the API, so
+    # splitting them and unioning is equivalent; splitting across keys would
+    # not be, because separate keys are AND-ed. Only the stack-name key is ever
+    # long, so the product stays at one request per batch.
     arns: List[str] = []
-    next_page: Optional[str] = None
-    while True:
-        kwargs: Dict[str, Any] = {
-            "TagFilters": tag_filters,
-            "ResourceTypeFilters": ["lambda:function"],
-        }
-        if next_page:
-            kwargs["PaginationToken"] = next_page
-        response = tagging_client.get_resources(**kwargs)
-        for mapping in response.get("ResourceTagMappingList", []):
-            arns.append(mapping["ResourceARN"])
-        next_page = response.get("PaginationToken") or None
-        if not next_page:
-            break
+    seen: set = set()
+    if not tags:
+        return arns
+
+    # Batch the LONGEST key, not an arbitrary one: dict order decides which key
+    # is seen first, and batching a one-value key while AND-ing a 40-value one
+    # overflows exactly as before while looking fixed.
+    batch_key = max(tags, key=lambda k: len(tags[k]))
+    values = list(tags[batch_key])
+    others = [{"Key": k, "Values": list(v)} for k, v in tags.items() if k != batch_key]
+    for other in others:
+        if len(other["Values"]) > _MAX_TAG_FILTER_VALUES:
+            # Two long keys would need a cartesian product of batches. No
+            # caller does this today — every key but the stack-name list is a
+            # single value — so say so rather than silently sending it.
+            logger.warning(
+                "Tag key %r carries %d values, over the %d cap, and is not the "
+                "batched key; the query will be rejected.",
+                other["Key"],
+                len(other["Values"]),
+                _MAX_TAG_FILTER_VALUES,
+            )
+
+    batches = [
+        values[i : i + _MAX_TAG_FILTER_VALUES]
+        for i in range(0, len(values), _MAX_TAG_FILTER_VALUES)
+    ] or [[]]
+    for batch in batches:
+        tag_filters = [{"Key": batch_key, "Values": batch}, *others]
+        next_page: Optional[str] = None
+        while True:
+            kwargs: Dict[str, Any] = {
+                "TagFilters": tag_filters,
+                "ResourceTypeFilters": ["lambda:function"],
+            }
+            if next_page:
+                kwargs["PaginationToken"] = next_page
+            response = tagging_client.get_resources(**kwargs)
+            for mapping in response.get("ResourceTagMappingList", []):
+                arn = mapping["ResourceARN"]
+                if arn not in seen:
+                    seen.add(arn)
+                    arns.append(arn)
+            next_page = response.get("PaginationToken") or None
+            if not next_page:
+                break
     return arns
 
 
