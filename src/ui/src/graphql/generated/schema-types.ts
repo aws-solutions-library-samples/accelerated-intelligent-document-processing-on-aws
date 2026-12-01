@@ -126,6 +126,20 @@ export type ApplyFeatureConfigPresetInput = {
   version: Scalars['String']['input'];
 };
 
+export type AttributeLookupConnection = {
+  documents?: Maybe<Array<Maybe<AttributeLookupDocument>>>;
+  nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type AttributeLookupDocument = {
+  CompletionTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  ConfigVersion?: Maybe<Scalars['String']['output']>;
+  DocumentAttributes?: Maybe<Scalars['AWSJSON']['output']>;
+  InitialEventTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  ObjectKey: Scalars['ID']['output'];
+  ObjectStatus?: Maybe<Scalars['String']['output']>;
+};
+
 export type AvailableModelsResult = {
   baseModels: Array<BaseModelInfo>;
   customModels: Array<CustomModelInfo>;
@@ -883,6 +897,10 @@ export type InboxPreferences = {
   mutedTypes: Array<Scalars['String']['output']>;
   types: Array<InboxMessageType>;
   updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+};
+
+export type IndexedAttributeKeys = {
+  keys?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
 };
 
 /**
@@ -2179,6 +2197,7 @@ export type Query = {
   listDocumentsDateShard?: Maybe<DocumentList>;
   listFinetuningJobs?: Maybe<FinetuningJobConnection>;
   listInboxMessages?: Maybe<InboxMessagePage>;
+  listIndexedAttributeKeys?: Maybe<IndexedAttributeKeys>;
   /**
    * List all features currently installed in this IDP stack.
    * Returns null when EnableFeaturePlatform=false (no resolver attached).
@@ -2195,6 +2214,7 @@ export type Query = {
   listTenants?: Maybe<TenantsResponse>;
   listTestSetQueues?: Maybe<Array<TestSetQueueSummary>>;
   listUsers?: Maybe<UserList>;
+  lookupDocumentsByAttribute?: Maybe<AttributeLookupConnection>;
   queryKnowledgeBase?: Maybe<Scalars['String']['output']>;
   resolveConfigPrefixMapping?: Maybe<ConfigAssignmentPreviewResponse>;
   submitAgentQuery?: Maybe<AgentJob>;
@@ -2529,6 +2549,14 @@ export type QueryListReviewQueueItemsArgs = {
 export type QueryListReviewQueuesArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   nextToken?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryLookupDocumentsByAttributeArgs = {
+  key: Scalars['String']['input'];
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+  value: Scalars['AWSJSON']['input'];
 };
 
 

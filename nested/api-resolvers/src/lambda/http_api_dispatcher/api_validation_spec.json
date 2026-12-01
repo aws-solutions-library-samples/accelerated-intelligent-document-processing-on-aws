@@ -1800,6 +1800,9 @@
         }
       ]
     },
+    "listIndexedAttributeKeys": {
+      "args": []
+    },
     "listInstalledFeatures": {
       "args": []
     },
@@ -1895,6 +1898,38 @@
     },
     "listUsers": {
       "args": []
+    },
+    "lookupDocumentsByAttribute": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "key",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "value",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "limit",
+          "non_null": false,
+          "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "nextToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
     },
     "markAllInboxMessagesRead": {
       "args": []

@@ -110,3 +110,18 @@ def test_the_credential_cells_read_the_operation_result(body):
 @pytest.mark.parametrize("body", ["", "not json", "[1, 2]"])
 def test_an_unreadable_operation_result_is_empty(body):
     assert api_rbac_mcp.operation_result(body, "createMcpCredential") == {}
+
+
+def test_every_declared_mcp_tool_has_inert_arguments():
+    """The live suite calls each declared tool with ``INERT_TOOL_ARGS[tool]``, so a
+    tool declared in the expectations file without an entry there makes
+    ``make api-test`` raise rather than test it (found adding lookup_documents,
+    #1851)."""
+    import yaml
+
+    spec = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "api_rbac_expectations.yaml").read_text()
+    )
+    declared = set(spec["mcp_tools"])
+    assert declared, "no MCP tools declared; the check reads nothing"
+    assert declared <= set(api_rbac_mcp.INERT_TOOL_ARGS)

@@ -505,3 +505,141 @@ class TestConfigurationScope:
                 ),
                 None,
             )
+
+
+@pytest.mark.unit
+class TestAttributeLookup:
+    """lookupDocumentsByAttribute and listIndexedAttributeKeys (#1851)."""
+
+    @pytest.fixture()
+    def stack(self, mod, monkeypatch):
+        from idp_common import attribute_lookup as al
+        from idp_common import page_tokens
+        from tests.unit.test_attribute_lookup import TRACKING as TEMPLATE_TRACKING
+
+        monkeypatch.setenv("USERS_TABLE_NAME", st.USERS)
+        monkeypatch.setenv("TRACKING_TABLE", "lookup-tracking")
+        monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "lookup-config")
+        monkeypatch.delenv("TENANT_ISOLATION_MODE", raising=False)
+        with mock_aws():
+            ddb = boto3.resource("dynamodb", region_name="us-east-1")
+            st.make_users_table(ddb)
+            tracking = ddb.create_table(
+                TableName="lookup-tracking",
+                KeySchema=TEMPLATE_TRACKING["KeySchema"],
+                AttributeDefinitions=TEMPLATE_TRACKING["AttributeDefinitions"],
+                GlobalSecondaryIndexes=[
+                    {k: g[k] for k in ("IndexName", "KeySchema", "Projection")}
+                    for g in TEMPLATE_TRACKING["GlobalSecondaryIndexes"]
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            config = ddb.create_table(
+                TableName="lookup-config",
+                KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+                AttributeDefinitions=[
+                    {"AttributeName": "Configuration", "AttributeType": "S"}
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            al.IndexedKeysStore(config).put(["account_id"])
+            for i, profile in enumerate(
+                ["acme-invoices", "globex-w2", "acme-invoices", "acme-invoices"]
+            ):
+                key = f"doc{i}.pdf"
+                attrs = {"account_id": "ACME-0042"}
+                tracking.put_item(
+                    Item={
+                        "PK": f"doc#{key}",
+                        "SK": "none",
+                        "ObjectKey": key,
+                        "ConfigVersion": profile,
+                        "DocumentAttributes": attrs,
+                    }
+                )
+                al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+            kms = boto3.client("kms", region_name="us-east-1")
+            monkeypatch.setenv(
+                "PAGE_TOKEN_KMS_KEY_ARN", kms.create_key()["KeyMetadata"]["Arn"]
+            )
+            page_tokens.clear_client_cache()
+            mod._dynamodb = ddb
+            mod._user_scope_cache.clear()
+            yield mod
+            page_tokens.clear_client_cache()
+
+    @staticmethod
+    def _ev(field, email, *groups, **args):
+        claims = st.claims(email, *groups)
+        claims["sub"] = f"sub-{email}"
+        return {
+            "info": {"fieldName": field},
+            "arguments": args,
+            "identity": {"claims": claims},
+        }
+
+    def _lookup(self, stack, email, *groups, **args):
+        args.setdefault("key", "account_id")
+        args.setdefault("value", json.dumps("ACME-0042"))
+        return stack.handler(
+            self._ev("lookupDocumentsByAttribute", email, *groups, **args), None
+        )
+
+    def test_a_scoped_caller_sees_only_documents_in_scope(self, stack):
+        out = self._lookup(stack, st.SCOPED_EMAIL, "Viewer")
+        assert sorted(d["ObjectKey"] for d in out["documents"]) == [
+            "doc0.pdf",
+            "doc2.pdf",
+            "doc3.pdf",
+        ]
+        admin = self._lookup(stack, "admin@example.com", "Admin")
+        assert len(admin["documents"]) == 4
+
+    def test_the_page_token_is_sealed_bound_to_the_caller_and_resumes(self, stack):
+        first = self._lookup(stack, st.SCOPED_EMAIL, "Viewer", limit=1)
+        token = first["nextToken"]
+        assert token and token.startswith("pt1.")
+        # Sealed: the token does not name the document it resumes after.
+        assert "doc" not in token
+        seen = [d["ObjectKey"] for d in first["documents"]]
+        while token:
+            page = self._lookup(
+                stack, st.SCOPED_EMAIL, "Viewer", limit=1, nextToken=token
+            )
+            seen += [d["ObjectKey"] for d in page["documents"]]
+            token = page["nextToken"]
+        assert sorted(seen) == ["doc0.pdf", "doc2.pdf", "doc3.pdf"]
+        # Another caller, or another value, cannot use it.
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            self._lookup(stack, st.OPEN_EMAIL, "Viewer", nextToken=first["nextToken"])
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            self._lookup(
+                stack,
+                st.SCOPED_EMAIL,
+                "Viewer",
+                value=json.dumps("ACME-9999"),
+                nextToken=first["nextToken"],
+            )
+
+    @pytest.mark.parametrize("groups", [("Reviewer",), ("Annotator",), ()])
+    def test_groups_outside_the_document_list_are_refused(self, stack, groups):
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            self._lookup(stack, "admin@example.com", *groups)
+
+    def test_a_key_that_is_not_indexed_is_a_bad_request(self, stack):
+        with pytest.raises(ValueError, match="not indexed"):
+            self._lookup(stack, "admin@example.com", "Admin", key="claim")
+
+    def test_the_value_keeps_its_json_type(self, stack):
+        out = self._lookup(stack, "admin@example.com", "Admin", value="42")
+        assert out["documents"] == []
+        with pytest.raises(ValueError):
+            self._lookup(stack, "admin@example.com", "Admin", value="not json")
+
+    def test_the_indexed_keys_are_readable_by_any_group_and_no_one_else(self, stack):
+        out = stack.handler(
+            self._ev("listIndexedAttributeKeys", st.SCOPED_EMAIL, "Reviewer"), None
+        )
+        assert out == {"keys": ["account_id"]}
+        with pytest.raises(PermissionError):
+            stack.handler(self._ev("listIndexedAttributeKeys", st.SCOPED_EMAIL), None)

@@ -91,8 +91,10 @@ logger = logging.getLogger(__name__)
 # Tool arguments redacted whole in the event log lines, on top of the sanitizer's
 # own denylist. `attributes` is the `process` tool's caller-supplied document
 # attributes, whose values are never logged (an account or claim number can be
-# personal data).
-_LOG_DENY_KEYS = ("attributes",)
+# personal data). `value` is the `lookup_documents` tool's attribute value, for
+# the same reason. Both are key substrings, so `attributes` also covers a result's
+# `attributes` objects.
+_LOG_DENY_KEYS = ("attributes", "value")
 
 # Version marker for deployment verification
 CODE_VERSION = "2024-01-SDK-INTEGRATION-v2"
@@ -193,7 +195,12 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             tool_name, tool.execute(caller=caller, **event)
         )
         logger.info(f"Tool execution completed successfully")
-        logger.info(f"Result: {json.dumps(result)[:500]}...")  # Log first 500 chars
+        # Redacted like the event: a result can carry document attributes, whose
+        # values are never logged (#1851).
+        logger.info(
+            f"Result: "
+            f"{json.dumps(sanitize_event_for_logging(result, extra_deny_keys=_LOG_DENY_KEYS))[:500]}..."
+        )
         
         return {
             'statusCode': 200,

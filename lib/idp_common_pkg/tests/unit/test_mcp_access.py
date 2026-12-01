@@ -53,10 +53,24 @@ def caller(roles=("Viewer",), scope=None, write=True, kind="user"):
 #: derived from MCP_TOOL_POLICY — a matrix read back from the table under test
 #: would agree with any table.
 ROLE_TOOL_MATRIX = {
-    "Admin": {"search", "status", "get_results", "process", "reprocess"},
-    "Author": {"search", "status", "get_results", "process", "reprocess"},
+    "Admin": {
+        "search",
+        "status",
+        "get_results",
+        "process",
+        "reprocess",
+        "lookup_documents",
+    },
+    "Author": {
+        "search",
+        "status",
+        "get_results",
+        "process",
+        "reprocess",
+        "lookup_documents",
+    },
     "Reviewer": {"status", "get_results"},
-    "Viewer": {"search", "status", "get_results"},
+    "Viewer": {"search", "status", "get_results", "lookup_documents"},
     "Annotator": set(),
 }
 
@@ -66,13 +80,14 @@ def test_each_role_may_call_exactly_its_tools(role):
     assert set(ma.allowed_tool_names(caller(roles=[role]))) == ROLE_TOOL_MATRIX[role]
 
 
-def test_the_policy_covers_exactly_the_five_tools():
+def test_the_policy_covers_exactly_the_gateway_tools():
     assert set(ma.MCP_TOOL_POLICY) == {
         "search",
         "status",
         "get_results",
         "process",
         "reprocess",
+        "lookup_documents",
     }
 
 

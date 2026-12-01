@@ -138,10 +138,17 @@ def _create_table(properties, index_names):
         g for g in properties["GlobalSecondaryIndexes"] if g["IndexName"] in index_names
     ]
     assert len(gsis) == len(index_names)
+    # DynamoDB refuses a definition no key uses, and the template defines the keys
+    # of indexes this table leaves out (AttributeLookupIndex, #1851).
+    used = {k["AttributeName"] for k in properties["KeySchema"]} | {
+        k["AttributeName"] for g in gsis for k in g["KeySchema"]
+    }
     table = dynamodb.create_table(
         TableName=TABLE,
         KeySchema=properties["KeySchema"],
-        AttributeDefinitions=properties["AttributeDefinitions"],
+        AttributeDefinitions=[
+            d for d in properties["AttributeDefinitions"] if d["AttributeName"] in used
+        ],
         BillingMode="PAY_PER_REQUEST",
         GlobalSecondaryIndexes=gsis,
     )

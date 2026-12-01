@@ -8,6 +8,7 @@ import os
 import boto3
 from pydantic import ValidationError
 
+from idp_common.attribute_lookup import load_indexed_keys
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config_scope import (
     ScopeLookupError,
@@ -275,7 +276,13 @@ def _service():
         review_service_factory=_review_service,
         metrics=_emit,
         retention_days=retentionDays,
+        indexed_keys_loader=_indexed_attribute_keys,
     )
+
+
+def _indexed_attribute_keys():
+    """The stack's indexed attribute keys (#1851), read once per call."""
+    return load_indexed_keys(os.environ.get("CONFIGURATION_TABLE_NAME"))
 
 
 #: The groups that may reprocess a document.
