@@ -478,7 +478,7 @@ schedule, not by the button.
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab, three things are left to describe here, and none is
+Of what runs only on GitLab, four things are left to describe here, and none is
 a gate, so the parity assertion is unaffected by them. `deployment_validation` is
 the pre-deploy IAM check, which belongs to the deploy path above and is
 nightly-only for the same reason — note the *check itself* still runs on every MR
@@ -490,7 +490,10 @@ first-time-user stories are the third: `ai_ux_test_stories`, on a non-Draft MR t
 `develop` that changes `CHANGELOG.md`, and `ai_ux_test_stories_nightly` and
 `ai_ux_test_stories_digest`, in the `ux_nightly` stage of the nightly `develop`
 pipeline (never the weekly variant-probe or region ones), are all `allow_failure: true` and
-absent from `SHARED_GATES` (footnote ⁴ in the same file).
+absent from `SHARED_GATES` (footnote ⁴ in the same file). The cross-feature edge
+sweep is the fourth: `edge_sweep`, in the same stage of the scheduled `develop`
+pipeline and only with `IDP_EDGE_SWEEP=true`, is `allow_failure: true` and absent
+from `SHARED_GATES` (footnote ⁵ in the same file).
 
 ### The advisory AI review runs on both platforms
 

@@ -35,7 +35,7 @@ The sweep has written your inputs under the directory the prompt names
 
 | File | Contents |
 |---|---|
-| `edge.json` | the edge's entry, with each participant's name and docs page and each contract kind's meaning |
+| `edge.json` | the edge's entry, with each host participant's name and docs page and each contract kind's meaning. A participant with only an `id` is an extension: its `feature-platform/<id>/feature.yaml`, or its entry in `config_library/extensions-marketplace.yaml` when its source is not in this repository, says what it is |
 | `metadata.json` | the base and head of the range, how the base was chosen, whether the range touched this edge, the changed paths per participant, and the changed grant resources |
 | `diff.patch` | the range's diff, restricted to the edge's changed side paths |
 | `commits.log` | the range's commits that changed those paths: short hash, date, subject |

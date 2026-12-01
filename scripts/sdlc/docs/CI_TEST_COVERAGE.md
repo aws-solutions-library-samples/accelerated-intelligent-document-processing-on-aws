@@ -1978,7 +1978,10 @@ artifact, `edge-sweep/`.
   template resource one of its `grant:` sites names. Touched edges are ranked by how
   many changed lines fell on them and capped; an edge that is touched but not
   reviewed (over the cap, out of budget, failed) leaves the recorded head where it
-  was, so the next night covers its changes again.
+  was, so the next night covers its changes again. That holds until the recorded
+  head is older than `--max-window-hours`: the sweep then refuses it and falls back
+  to the last day, and the summary line ends `NOT SWEPT:` naming the head it refused,
+  because what merged in between is not swept by any run.
 - **The weekly full sweep** reviews every edge, touched or not, on the UTC weekday
   `IDP_EDGE_SWEEP_FULL_WEEKDAY` names (`sun` by default; empty turns it off).
   `IDP_EDGE_SWEEP_SCOPE=all` on Run pipeline for `develop` does the same on demand.
