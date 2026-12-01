@@ -143,11 +143,18 @@ KEEP_FAILED_STACK = os.environ.get(
 )
 
 #: How long the parallel steps may run before the suite gives up on the ones
-#: still running (shorter on a Terraform run; see suite_pool_deadline_seconds). A passing pool takes about half an hour, and a failing step
+#: still running. A passing pool takes about half an hour, and a failing step
 #: runs to its own verdict rather than stopping the others, so this bounds only a
 #: wedged step: one whose commands are each inside DEFAULT_COMMAND_TIMEOUT but
-#: which never returns.
+#: which never returns. A Terraform run may cut it (suite_pool_deadline_seconds).
 SUITE_POOL_DEADLINE_SECONDS = 75 * 60
+#: The least a Terraform run's cut deadline may be: comfortably above a passing
+#: pool, so a slow but healthy pool is not failed at it.
+TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS = 45 * 60
+#: What the sequential steps after the pool are given when a Terraform run's
+#: pool deadline is sized: Step 12's RBAC matrix plus Step 17's wait of up to 15
+#: minutes for a GuardDuty verdict. An estimate, not a measurement.
+SEQUENTIAL_STEPS_ALLOWANCE_SECONDS = 25 * 60
 
 # Set when the parallel pool passes SUITE_POOL_DEADLINE_SECONDS: newly started
 # commands abort immediately, and _kill_running_commands() terminates in-flight
@@ -157,8 +164,9 @@ ABORT_TESTS = threading.Event()
 _RUNNING_PROCS = set()
 _RUNNING_PROCS_LOCK = threading.Lock()
 
-# Per-thread opt-out of the suite's abort machinery (ABORT_TESTS). The APIGW hosting test
-# runs on its OWN thread concurrently with the primary suite (to overlap the
+# Per-thread opt-out of the suite's abort machinery (ABORT_TESTS). The APIGW
+# hosting test runs on its OWN thread concurrently with the primary suite (to
+# overlap the
 # two ~30m stack deploys), but it operates on an independent stack — a primary-
 # suite abort must NOT kill its in-flight deploy. Threads that set
 # _thread_local.never_abort mark their run_command subprocesses non-abortable:
@@ -4996,12 +5004,15 @@ TERRAFORM_DEPLOY_ROLE_OUTPUT = "TerraformDeployRoleArn"
 
 #: What the build keeps back for the suite and the teardown, out of the
 #: CodeBuild project's timeout, before it starts the steps. Both are estimates,
-#: not measurements of this run: the primary suite has taken about an hour, and a
-#: Terraform destroy of the whole stack plus the retained-resource sweep is
-#: budgeted at 40 minutes. A Terraform run that does not have both left after
-#: publish and deploy is refused, and torn down, rather than killed mid-destroy by
-#: the project timeout with its resources standing.
-TERRAFORM_SUITE_ALLOWANCE_SECONDS = 60 * 60
+#: not measurements of this run. The suite's share is the least pool deadline a
+#: Terraform run may have plus the sequential steps' allowance, derived so the two
+#: cannot drift apart; a Terraform destroy of the whole stack plus the
+#: retained-resource sweep is budgeted at 40 minutes. A Terraform run that does
+#: not have both left after publish and deploy is refused, and torn down, rather
+#: than killed mid-destroy by the project timeout with its resources standing.
+TERRAFORM_SUITE_ALLOWANCE_SECONDS = (
+    TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS + SEQUENTIAL_STEPS_ALLOWANCE_SECONDS
+)
 TERRAFORM_TEARDOWN_RESERVE_SECONDS = 40 * 60
 
 #: Files in the run's Terraform directory holding each `idp-cli` command's
@@ -6325,12 +6336,6 @@ def terraform_parity_join_seconds(started, codebuild=None, now=None):
     return max(0.0, minutes * 60 - elapsed - TERRAFORM_TEARDOWN_RESERVE_SECONDS)
 
 
-#: What the sequential steps after the pool are given on a Terraform run when
-#: the pool's deadline is sized: Step 12's RBAC matrix plus Step 17's wait of up
-#: to 15 minutes for a GuardDuty verdict. An estimate, not a measurement.
-SEQUENTIAL_STEPS_ALLOWANCE_SECONDS = 25 * 60
-
-
 def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
     """The parallel pool's deadline for this run.
 
@@ -6340,8 +6345,10 @@ def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
     deadline would spend the reserve, and a Terraform deployment killed
     mid-destroy by the project timeout leaves its resources standing.
     terraform_suite_time_shortfall refuses a run with less than the suite
-    allowance left, so the cut pool still has more than a passing pool needs.
-    An unreadable build timeout keeps the full deadline.
+    allowance left, and that allowance is the floor plus the sequential steps',
+    so an admitted run's cut pool never drops below
+    TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS. An unreadable build timeout keeps the
+    full deadline.
     """
     if terraform is None:
         return SUITE_POOL_DEADLINE_SECONDS
@@ -6349,7 +6356,7 @@ def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
     if left is None:
         return SUITE_POOL_DEADLINE_SECONDS
     return max(
-        60.0,
+        TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS,
         min(SUITE_POOL_DEADLINE_SECONDS, left - SEQUENTIAL_STEPS_ALLOWANCE_SECONDS),
     )
 
@@ -7277,16 +7284,35 @@ def deploy_and_test_stack(
         except FuturesTimeoutError:
             timed_out = True
             minutes = int(pool_deadline // 60)
+            why = (
+                ""
+                if pool_deadline >= SUITE_POOL_DEADLINE_SECONDS
+                else ", cut from "
+                f"{SUITE_POOL_DEADLINE_SECONDS // 60} so the Terraform destroy keeps "
+                "its reserve of the build's remaining time"
+            )
+            recorded = {name for name, _ in failures} | {
+                name for name, row in step_results.items() if row["status"] == "passed"
+            }
             for future, test_name in futures.items():
-                if not future.done():
-                    _record(
-                        test_name,
-                        {
-                            "success": False,
-                            "error": f"still running at the suite's {minutes}-minute "
-                            "deadline; aborted",
-                        },
-                    )
+                if test_name in recorded:
+                    continue
+                if future.done():
+                    # Finished in the instant the deadline expired, so
+                    # as_completed never yielded it: its verdict still counts.
+                    try:
+                        _record(test_name, future.result())
+                    except Exception as e:  # noqa: BLE001 - its crash is its verdict
+                        _record(test_name, exc=e)
+                    continue
+                _record(
+                    test_name,
+                    {
+                        "success": False,
+                        "error": f"still running at the suite's {minutes}-minute "
+                        f"deadline{why}; aborted",
+                    },
+                )
             # Stop the abandoned threads mutating the stack while it is cleaned
             # up: new commands refuse to start and in-flight ones are killed.
             ABORT_TESTS.set()

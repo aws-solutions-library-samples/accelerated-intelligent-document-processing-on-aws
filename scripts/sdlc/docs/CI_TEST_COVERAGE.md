@@ -3412,9 +3412,9 @@ but revisit:
 - [x] `check-arn-partitions` (GovCloud ARN guard) wired into `lint-cicd`. *(PR #494)*
 - [x] API RBAC: static scan in the MR gate + live harness as CodeBuild Step 12.
       *(PR #494)*
-- [x] SRT security scan runs fail-fast (before the ~2h integration stage) on
-      branch pipelines. *(PR #494)* It no longer holds the scheduled deploy back:
-      both run at once, and its verdict is reported beside the deploy's.
+- [x] SRT security scan runs on every branch pipeline in `fast_checks`, in
+      parallel with the deploy rather than ahead of it; its verdict is reported
+      beside the deploy's. *(PR #494)*
 - [x] Deployment-failure AI root-cause summary (incl. Step 4b) + failure email
       (`FailureNotificationEmail` SNS). *(PR #494)*
 - [x] `make test` auto-discovers all test roots; a new/unregistered test dir

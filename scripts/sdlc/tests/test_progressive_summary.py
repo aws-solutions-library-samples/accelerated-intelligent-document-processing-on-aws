@@ -433,12 +433,19 @@ def test_the_pool_deadline_keeps_the_terraform_destroy_reserve(cbd, monkeypatch)
     monkeypatch.setenv("CODEBUILD_BUILD_ID", "b:1")
     reserve = cbd.TERRAFORM_TEARDOWN_RESERVE_SECONDS
     sequential = cbd.SEQUENTIAL_STEPS_ALLOWANCE_SECONDS
-    # 180-minute build, 80 minutes used: 100 left, the least a run is admitted with.
+    admitted = cbd.TERRAFORM_SUITE_ALLOWANCE_SECONDS + reserve
+    # The least time a run is admitted with: the deadline is cut to the floor,
+    # and the floor plus the sequential steps still fit ahead of the reserve.
     deadline = cbd.suite_pool_deadline_seconds(
-        object(), 0.0, codebuild=_Timeout(180), now=80 * 60
+        object(), 0.0, codebuild=_Timeout(180), now=180 * 60 - admitted
     )
-    assert deadline == 100 * 60 - reserve - sequential
-    assert deadline + sequential + reserve <= 100 * 60
+    assert deadline == cbd.TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS
+    assert deadline + sequential + reserve <= admitted
+    # Between the floor and the full deadline it tracks the time left.
+    ten_more = cbd.suite_pool_deadline_seconds(
+        object(), 0.0, codebuild=_Timeout(180), now=180 * 60 - admitted - 600
+    )
+    assert ten_more == deadline + 600
     # With plenty left, the full deadline applies.
     assert (
         cbd.suite_pool_deadline_seconds(object(), 0.0, codebuild=_Timeout(600), now=0)
@@ -459,3 +466,32 @@ def test_the_pool_deadline_is_the_full_one_off_terraform_or_when_unreadable(
         cbd.suite_pool_deadline_seconds(object(), 0.0, now=10**6)
         == cbd.SUITE_POOL_DEADLINE_SECONDS
     )
+
+
+def test_a_verdict_finished_at_the_deadline_is_kept(cbd, monkeypatch):
+    """A step that completed as the deadline expired is not yielded by
+    as_completed; its own verdict must stand, not be overwritten or dropped."""
+    import concurrent.futures
+
+    _stub_suite(cbd, monkeypatch)
+    monkeypatch.setattr(
+        cbd,
+        "PARALLEL_TEST_STEPS",
+        [
+            (lambda s: {"success": False, "error": "real"}, "Step 3", "Default", "d"),
+            (lambda s: {"success": True}, "Step 4", "BDA mode", "b"),
+        ],
+    )
+
+    def late_as_completed(futures, timeout=None):
+        concurrent.futures.wait(futures)
+        raise cbd.FuturesTimeoutError()
+        yield  # pragma: no cover - makes this a generator, like the real one
+
+    monkeypatch.setattr(cbd, "as_completed", late_as_completed)
+    result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+
+    rows = result["step_results"]
+    assert rows["Step 3: Default"] == {"status": "failed", "error": "real"}
+    assert rows["Step 4: BDA mode"]["status"] == "passed"
+    assert "Step 3: Default failed: real" in result["error"]

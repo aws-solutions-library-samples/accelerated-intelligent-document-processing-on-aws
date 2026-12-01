@@ -641,3 +641,14 @@ def test_no_summary_reports_no_deploy_result(notifier, monkeypatch, tmp_path):
         == "☁️ NIGHTLY CLOUDFORMATION RUN · ❌ NO DEPLOY RESULT (dep_audit)"
     )
     assert "NO integration test result" in payload["summary"]
+
+
+def test_an_undelivered_result_says_when_the_other_jobs_were_not_read(
+    notifier, monkeypatch, tmp_path
+):
+    payload, _ = _run_main(
+        notifier, monkeypatch, tmp_path, posted=False, summary="all passed", failed=None
+    )
+    assert "RESULT NOT DELIVERED" in payload["status"]
+    assert "could not be read" in payload["summary"]
+    assert payload["summary"].endswith("all passed")

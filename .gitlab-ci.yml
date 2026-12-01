@@ -660,8 +660,12 @@ deployment_validation:
 integration_tests:
   stage: integration_tests
   # Not after fast_checks, or deployment_validation: see the note on
-  # deployment_validation. A failed IAM pre-check is reported, and the deploy
-  # still runs, because its own failure is the more specific evidence.
+  # deployment_validation. A failed IAM check is reported, and the deploy still
+  # runs, because its own failure is the more specific evidence. GitLab has no
+  # per-rule `needs`, so this applies to the manual button too: on an MR or a
+  # develop push it can be pressed before fast_checks has passed. That is
+  # deliberate, as the deploy is evidence of its own; check the MR's other jobs
+  # before reading a green deploy as a green MR.
   needs: []
   # Must exceed the pipeline monitor's longest max_wait — 260 min on the weekly
   # Terraform-migration run (MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS), 195 min on
@@ -2178,8 +2182,8 @@ nightly_notification:
       #     The summary is the valuable part, so send it.
       #   * absent — the deploy produced no result: it failed before writing
       #     one, or was cancelled or skipped. Saying there is no test result
-      #     plainly is the whole job. WHICH job failed, and why, is read from the GitLab API rather
-      #     than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
+      #     plainly is the whole job. WHICH job failed, and why, is read from
+      #     the GitLab API rather than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
       #     already reaches this job, and the decisive lines of each failed job's
       #     log are what make the post actionable from Slack. Without the token,
       #     or when the API cannot be read, it falls back to the pipeline link.
@@ -2444,11 +2448,17 @@ nightly_notification:
               names, causes = read_causes(exclude=("integration_tests",))
               status = "⚠️ RESULT NOT DELIVERED"
               # Other failures first, so the body cap trims the summary, not them.
-              also = (
-                  "These jobs also failed on this run:\n\n" + causes + "\n\n"
-                  if names
-                  else ""
-              )
+              if names:
+                  also = "These jobs also failed on this run:\n\n" + causes + "\n\n"
+              elif names is None:
+                  # As beside a posted deploy: the summary must not stand as the
+                  # run's verdict when the other jobs could not be read.
+                  also = (
+                      "Whether any other job failed could not be read from the "
+                      f"GitLab API ({causes}); open the pipeline to see.\n\n"
+                  )
+              else:
+                  also = ""
               if names:
                   status += status_suffix(names)
               body = (
