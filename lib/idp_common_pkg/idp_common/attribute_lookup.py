@@ -655,15 +655,40 @@ def backfill_lookups(
     For documents ingested before a key was indexed, or after a key was removed.
     Reads the table with a paginated ``Scan`` of document items that carry
     attributes, plus existing lookup items (so a lookup item whose document no
-    longer calls for it is removed too). ``dry_run`` counts without writing.
+    longer calls for it is removed too). Each document is re-synced as the scan
+    reaches it, so memory holds only the keys seen, never the attribute sets.
+    ``dry_run`` counts without writing; ``written`` counts the lookup items a run
+    writes (every desired item, which refreshes its TTL) in both modes.
     """
     from boto3.dynamodb.conditions import Attr
 
     from idp_common.dynamodb.service import convert_decimals_to_native
 
     result = BackfillResult()
-    documents: Dict[str, Tuple[Optional[Dict[str, Any]], Optional[int]]] = {}
+    synced: set = set()
     with_lookups: set = set()
+
+    def _sync(object_key: str, attributes: Any, expires: Any) -> None:
+        result.documents += 1
+        desired = desired_lookups(attributes, indexed_keys)
+        result.skipped_values += len(desired.skipped)
+        if dry_run:
+            existing = set(existing_lookup_keys(tracking_table, object_key))
+            result.written += len(desired.keys)
+            result.deleted += len(existing - set(desired.keys))
+        elif not indexed_keys:
+            result.deleted += delete_document_lookups(tracking_table, object_key)
+        else:
+            done = sync_document_lookups(
+                tracking_table,
+                object_key,
+                attributes,
+                indexed_keys,
+                expires_after=expires,
+            )
+            result.written += done.written
+            result.deleted += done.deleted
+
     kwargs: Dict[str, Any] = {
         "FilterExpression": (
             Attr("SK").eq("none") & Attr("DocumentAttributes").exists()
@@ -683,32 +708,20 @@ def backfill_lookups(
             if item.get("SK") == "none":
                 raw = item.get("DocumentAttributes")
                 expires = item.get("ExpiresAfter")
-                documents[object_key] = (
+                _sync(
+                    object_key,
                     convert_decimals_to_native(raw) if isinstance(raw, dict) else None,
                     int(expires) if expires is not None else None,
                 )
+                synced.add(object_key)
             else:
                 with_lookups.add(object_key)
         if "LastEvaluatedKey" not in response:
             break
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
-    for object_key in sorted(set(documents) | with_lookups):
-        attributes, expires = documents.get(object_key, (None, None))
-        result.documents += 1
-        desired = desired_lookups(attributes, indexed_keys)
-        result.skipped_values += len(desired.skipped)
-        if dry_run:
-            existing = set(existing_lookup_keys(tracking_table, object_key))
-            result.written += len(set(desired.keys) - existing)
-            result.deleted += len(existing - set(desired.keys))
-            continue
-        if not indexed_keys:
-            result.deleted += delete_document_lookups(tracking_table, object_key)
-            continue
-        synced = sync_document_lookups(
-            tracking_table, object_key, attributes, indexed_keys, expires_after=expires
-        )
-        result.written += synced.written
-        result.deleted += synced.deleted
+    # Lookup items whose document no longer carries attributes (or no longer
+    # exists): nothing calls for them, so the sync removes them.
+    for object_key in sorted(with_lookups - synced):
+        _sync(object_key, None, None)
     return result
