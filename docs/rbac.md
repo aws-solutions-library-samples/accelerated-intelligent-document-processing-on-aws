@@ -625,11 +625,10 @@ document-list resolvers.
   Studio's **Add processed documents** dialog does the same for **Load older
   documents**, and a test set's document table and its **Generate draft labels**
   dialog do the same when a page is refused, keeping the rows shown and turning paging
-  off until the list is loaded from the start. The Document List, Home › Jobs, Custom Models and the queue lists read
-  every page of a listing within one load, so they never hold a token long enough for
-  it to expire. A
-  screen that adds a **Load more** that keeps a token across user time needs the same
-  alert (`ListRestartAlert`).
+  off until the list is loaded from the start. The Document List, Home › Jobs, Custom
+  Models and the queue lists read every page of a listing within one load, so they
+  never hold a token long enough for it to expire. A screen that adds a **Load more**
+  that keeps a token across user time needs the same alert (`ListRestartAlert`).
 - **The caller a token is bound to.** A signed-in caller's `sub` (else their username,
   else their email). A call with no verified claims at all, which only an IAM direct
   invoke of the function makes (the SDK and CLI path), is bound to one shared

@@ -137,6 +137,7 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
         if (tokens[index - 1] && isRefusedPageToken(err)) {
           setTokenRefused(true);
           setPageTokens([null]);
+          setPageIndex(1);
         } else {
           logger.error('Could not load documents for selection:', err);
           setDocsError('Could not load documents. Close and reopen the dialog to retry.');

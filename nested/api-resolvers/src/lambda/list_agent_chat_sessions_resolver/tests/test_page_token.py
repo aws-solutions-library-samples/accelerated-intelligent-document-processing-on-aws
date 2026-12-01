@@ -120,6 +120,29 @@ def test_an_expired_token_is_refused(monkeypatch):
         _run({"nextToken": first["nextToken"]})
 
 
+@pytest.mark.parametrize(
+    "position",
+    [
+        {"k": {"userId": USER, "sessionId": "s-1", "extra": "x"}},
+        {"k": {"userId": USER}},
+        {"k": {"userId": USER, "sessionId": 7}},
+        {"k": "not-a-key"},
+        {},
+    ],
+)
+def test_a_sealed_position_that_is_not_a_session_key_is_refused(position):
+    """Opening the token is not enough: what it holds must be exactly a table key."""
+    token = page_tokens.seal(
+        position,
+        operation=index._PAGING_OPERATION,
+        principal=index._token_principal(_identity()),
+        listing=index._token_listing(USER, None),
+    )
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        _run({"nextToken": token})
+
+
 def test_a_sealed_position_in_another_partition_is_refused():
     principal = index._token_principal(_identity())
     foreign = page_tokens.seal(

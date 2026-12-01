@@ -581,6 +581,10 @@ const TestSetDetail = (): React.JSX.Element => {
             setTokenRefused(true);
             setHasMore(false);
             setPageTokens([null]);
+            // Page 1 is the only page the remaining token (none) can reach, so a
+            // refetch from elsewhere (a finished draft-label job) loads page 1 under
+            // page 1's index rather than writing its token under the refused page's.
+            setCurrentPageIndex(1);
           } else {
             setError('Failed to load test set documents. Please try again.');
           }

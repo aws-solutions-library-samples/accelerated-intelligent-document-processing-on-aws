@@ -47,6 +47,9 @@ describe('a refused page token on the test set detail table', () => {
     expect(handler).toMatch(/setTokenRefused\(true\)/);
     expect(handler).toMatch(/setPageTokens\(\[null\]\)/);
     expect(handler).toMatch(/setHasMore\(false\)/);
+    // The index goes back with the tokens, or a later refetch of "the current page"
+    // loads page 1 and files its token under the refused page's index.
+    expect(handler).toMatch(/setCurrentPageIndex\(1\)/);
     expect(DETAIL).toMatch(/disabled=\{tokenRefused\}/);
   });
 
