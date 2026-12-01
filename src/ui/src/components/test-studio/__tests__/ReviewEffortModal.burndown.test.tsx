@@ -48,6 +48,8 @@ import ReviewEffortModal, { type ReviewEffortEstimate } from '../ReviewEffortMod
 const TOTAL_DOCS = 10_000_000;
 const CAP = 500;
 // Off the even grid, as the server sends it: the grid point nearest it is replaced.
+// The grid mirrors confidence_curve._burndown_depths only to give a realistic uneven
+// series; nothing asserted below depends on the server's exact spacing.
 const DOCS_TO_REVIEW = 1_234_567;
 
 const sampledBurndown = (): ReviewEffortEstimate['burndown'] => {
