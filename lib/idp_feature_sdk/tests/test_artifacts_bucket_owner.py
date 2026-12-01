@@ -256,7 +256,7 @@ def test_publish_pack_writes_its_wrapper_with_the_owner(
 
 
 class TestPublishEndpointPointer:
-    def _invoke(self, monkeypatch):
+    def _invoke(self, monkeypatch, regions=REGION):
         monkeypatch.setattr(
             cli_mod,
             "resolve_stack_output",
@@ -276,7 +276,7 @@ class TestPublishEndpointPointer:
                 "--bucket-basename",
                 f"idp-accelerator-artifacts-{ACCOUNT}",
                 "--artifact-regions",
-                REGION,
+                regions,
             ],
         )
 
@@ -292,6 +292,33 @@ class TestPublishEndpointPointer:
         assert [name for name, _ in requests] == ["HeadBucket", "PutObject"]
         for name, params in requests:
             assert params.get("ExpectedBucketOwner") == ACCOUNT, (name, params)
+
+    def test_the_caller_account_is_looked_up_once_for_every_region(
+        self, aws_credentials, monkeypatch
+    ):
+        sts_calls = []
+        real_client = boto3.client
+
+        def counting_client(service, *a, **k):
+            if service == "sts":
+                sts_calls.append(k.get("region_name"))
+            return real_client(service, *a, **k)
+
+        regions = ["us-east-1", "us-west-2"]
+        with mock_aws():
+            for region in regions:
+                kwargs = (
+                    {}
+                    if region == "us-east-1"
+                    else {"CreateBucketConfiguration": {"LocationConstraint": region}}
+                )
+                real_client("s3", region_name=region).create_bucket(
+                    Bucket=f"idp-accelerator-artifacts-{ACCOUNT}-{region}", **kwargs
+                )
+            monkeypatch.setattr(boto3, "client", counting_client)
+            result = self._invoke(monkeypatch, regions=",".join(regions))
+        assert result.exit_code == 0, result.output
+        assert len(sts_calls) == 1, sts_calls
 
     def test_a_default_bucket_not_owned_is_not_written(
         self, aws_credentials, monkeypatch

@@ -81,9 +81,10 @@ def bind_expected_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> 
     Applied to each operation of ``s3_client`` whose input accepts the parameter
     (``CreateBucket`` is the one used here that does not) and whose ``Bucket`` is
     ``bucket``, including the requests a managed transfer (``upload_file``,
-    ``download_file``) and a paginator issue. A value the caller set explicitly is kept. Binding the same
-    bucket twice registers one handler. A client with no botocore event system
-    (a test stub) is left as it is.
+    ``download_file``) and a paginator issue. A value the caller set explicitly is
+    kept. Binding the same bucket twice registers one handler, so the first
+    account bound wins. A client with no botocore event system (a test stub) is
+    left as it is.
     """
     events = getattr(getattr(s3_client, "meta", None), "events", None)
     if events is None:

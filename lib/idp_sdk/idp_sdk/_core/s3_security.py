@@ -19,6 +19,12 @@ and its objects.
    ``apply_enforce_ssl_only``) because that module is deliberately
    self-contained — boto3 only, no ``idp_sdk`` dependency. Fix both copies
    together; a bug fixed in only one has already happened once.
+
+   ``idp_feature_sdk.s3_owner`` likewise mirrors the bucket-ownership helpers
+   at the end of this module (``BucketNotOwnedError``,
+   ``default_artifacts_bucket``, ``default_bucket_owner``,
+   ``bind_expected_bucket_owner``, ``is_forbidden``, ``confirm_bucket_owner``),
+   for the same reason and in the same order.
 """
 
 from __future__ import annotations
@@ -207,7 +213,11 @@ def default_artifacts_bucket(account_id: str, region: str) -> str:
 
 
 def default_bucket_owner(
-    bucket: str, region: str, *, account_id: Optional[str] = None, sts_client=None
+    bucket: str,
+    region: str,
+    *,
+    account_id: Optional[str] = None,
+    sts_client: Any = None,
 ) -> Optional[str]:
     """Return the account that must own ``bucket``, or None when no rule applies.
 
@@ -236,8 +246,9 @@ def bind_expected_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> 
     (``CreateBucket`` is the one used here that does not) and whose ``Bucket`` is
     ``bucket``, including the requests a managed transfer (``upload_file``,
     ``download_file``) and a paginator issue. A value the caller set explicitly is
-    kept. Binding the same bucket twice registers one handler. A client with no
-    botocore event system (a test stub) is left as it is.
+    kept. Binding the same bucket twice registers one handler, so the first
+    account bound wins. A client with no botocore event system (a test stub) is
+    left as it is.
     """
     events = getattr(getattr(s3_client, "meta", None), "events", None)
     if events is None:
@@ -257,6 +268,14 @@ def bind_expected_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> 
     )
 
 
+def is_forbidden(exc: BaseException) -> bool:
+    """True when ``exc`` is an S3 403 (how a bucket-owner mismatch is answered)."""
+    response = getattr(exc, "response", None) or {}
+    code = str(response.get("Error", {}).get("Code", ""))
+    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return code in ("403", "AccessDenied", "Forbidden") or status == 403
+
+
 def confirm_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> None:
     """Confirm with an owner-checked ``HeadBucket`` that ``account_id`` owns ``bucket``.
 
@@ -273,11 +292,3 @@ def confirm_bucket_owner(s3_client: Any, bucket: str, account_id: str) -> None:
         if is_forbidden(exc):
             raise BucketNotOwnedError(bucket, account_id) from exc
         raise
-
-
-def is_forbidden(exc: BaseException) -> bool:
-    """True when ``exc`` is an S3 403 (how a bucket-owner mismatch is answered)."""
-    response = getattr(exc, "response", None) or {}
-    code = str(response.get("Error", {}).get("Code", ""))
-    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-    return code in ("403", "AccessDenied", "Forbidden") or status == 403
