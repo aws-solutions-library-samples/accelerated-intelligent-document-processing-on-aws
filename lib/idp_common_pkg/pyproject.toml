@@ -404,5 +404,5 @@ agentic-extraction = [
 # third-party distribution the lock does not record.
 first-party-siblings = [
   "pytest-mock>=3.11.0",  # lib/idp_sdk [dev], lib/idp_cli_pkg [test]
-  "semver>=3.0",          # lib/idp_feature_sdk
+  "semver>=3.1.3",        # lib/idp_feature_sdk
 ]
