@@ -51,6 +51,9 @@ const messages = defineMessages<{
   classTaskPrompt: { readonly key: string; readonly code: MessageTag };
   classTaskPromptIntegrated: NoMessageValues;
   classTaskPromptConfidenceFallback: { readonly block: string; readonly setting: string; readonly code: MessageTag };
+  classTaskPromptConfidenceFallbackSimple: { readonly g1: string; readonly p1: string; readonly code: MessageTag };
+  classTaskPromptNoBoxes: { readonly geometry: string; readonly setting: string; readonly code: MessageTag };
+  confidenceStepClassFallback: NoMessageValues;
   classSystemPrompt: { readonly key: string; readonly setting: string; readonly code: MessageTag };
   classSystemPromptUnused: { readonly key: string; readonly code: MessageTag };
 }>({
@@ -66,14 +69,35 @@ const messages = defineMessages<{
     defaultMessage:
       'Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.',
     description:
-      'Second line of the same note, shown when confidence scoring is set to integrated (one inference returns each value with its confidence).',
+      'Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence).',
   },
   classTaskPromptConfidenceFallback: {
     id: 'configuration.promptPreview.classTaskPromptConfidenceFallback',
     defaultMessage:
       'This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.',
     description:
-      'Third line of the same note, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptConfidenceFallbackSimple: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallbackSimple',
+    defaultMessage:
+      'Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptNoBoxes: {
+    id: 'configuration.promptPreview.classTaskPromptNoBoxes',
+    defaultMessage:
+      'Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  confidenceStepClassFallback: {
+    id: 'configuration.promptPreview.confidenceStepClassFallback',
+    defaultMessage:
+      'Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.',
+    description:
+      'Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps.',
   },
   classSystemPrompt: {
     id: 'configuration.promptPreview.classSystemPrompt',
@@ -713,29 +737,40 @@ export const classExtractionPromptsFor = (
 const INTEGRATED_CONFIDENCE_MARKERS = ['<confidence-assessment>', 'provide_field_assessment', 'extraction_with_confidence'];
 
 /**
- * Whether a class task prompt costs this class its inline confidence. Mirrors the
- * warning in `ExtractionService._agentic_task_prompt`: Advanced mode, confidence
- * enabled and `integrated`, `agentic.integrated_confidence_strategy` `two_step`
- * (the default; blank also means it, as the pydantic validator normalizes), and a
- * class prompt carrying none of the confidence markers. Under `single_shot` and
- * `topk` the tool schema carries the confidence fields, so no fallback applies.
- * Then, unless the agent calls `provide_field_assessment` on its own, the
- * standalone Assessment step scores the class: a second inference.
+ * Whether a class task prompt can cost this class its inline confidence under
+ * integrated confidence, and in which mode — the standalone Assessment step then
+ * scores the class, a second inference. `null` when it cannot.
+ *
+ * - `'advanced'` mirrors the warning in `ExtractionService._agentic_task_prompt`:
+ *   `agentic.integrated_confidence_strategy` `two_step` (the default; blank also
+ *   means it, as the pydantic validator normalizes) and a class prompt carrying
+ *   none of the confidence markers. Under `single_shot` and `topk` the tool
+ *   schema carries the confidence fields, so no fallback applies. Even then the
+ *   agent may call `provide_field_assessment` on its own.
+ * - `'simple'`: a class prompt replaces the 1S-TopK prompt and is the list
+ *   downgrade's opt-out, so integrated stays on; inline confidence is read only
+ *   from a response in the TopK candidate format, and a flat response leaves the
+ *   standalone Assessment step to run (`_split_inline_confidence`, shape 2). The
+ *   backend decides that from the RESPONSE, not the prompt, and logs nothing, so
+ *   this is returned for every Simple class prompt and the note is conditional.
  */
-export const classPromptConfidenceFallback = (formValues: Record<string, unknown> | null | undefined, classTaskPrompt: string): boolean => {
-  if (!classTaskPrompt) return false;
+export const classPromptConfidenceFallback = (
+  formValues: Record<string, unknown> | null | undefined,
+  classTaskPrompt: string,
+): 'advanced' | 'simple' | null => {
+  if (!classTaskPrompt) return null;
   const extraction = (formValues?.extraction as Record<string, unknown>) || {};
   const confidence = (extraction.confidence as Record<string, unknown>) || {};
-  if (String(confidence.mode ?? 'separate') !== 'integrated') return false;
-  if (!boolish(confidence.enabled, true)) return false;
-  if (extractionModeOf(formValues) !== 'advanced') return false;
+  if (String(confidence.mode ?? 'separate') !== 'integrated') return null;
+  if (!boolish(confidence.enabled, true)) return null;
+  if (extractionModeOf(formValues) === 'simple') return 'simple';
   const agentic = (extraction.agentic as Record<string, unknown>) || {};
   const strategy =
     String(agentic.integrated_confidence_strategy ?? '')
       .trim()
       .toLowerCase() || 'two_step';
-  if (strategy !== 'two_step') return false;
-  return !INTEGRATED_CONFIDENCE_MARKERS.some((m) => classTaskPrompt.includes(m));
+  if (strategy !== 'two_step') return null;
+  return INTEGRATED_CONFIDENCE_MARKERS.some((m) => classTaskPrompt.includes(m)) ? null : 'advanced';
 };
 
 /**
@@ -1377,7 +1412,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       if (!cfg || typeof cfg !== 'object') return {};
       return cfg as StepConfig;
     },
-    [formValues, selectedStep, selectedClass, selectedClassId, classPrompts, classes],
+    [formValues, selectedStep, selectedClassId, classPrompts, classes],
   );
   const stepConfig = useMemo(() => stepConfigFor(sentConfig), [stepConfigFor, sentConfig]);
   const rawStepConfig = useMemo(() => stepConfigFor(formValues || {}), [stepConfigFor, formValues]);
@@ -1562,11 +1597,24 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                   <FormattedMessage {...messages.classTaskPromptIntegrated} />
                 </span>
               ),
-              classPrompts.confidenceFallback && (
+              classPrompts.confidenceFallback === 'simple' && (
+                <span key="confidence-fallback-simple">
+                  <FormattedMessage {...messages.classTaskPromptConfidenceFallbackSimple} values={{ g1: 'G1', p1: 'P1', code }} />
+                </span>
+              ),
+              classPrompts.confidenceFallback === 'advanced' && (
                 <span key="confidence-fallback">
                   <FormattedMessage
                     {...messages.classTaskPromptConfidenceFallback}
                     values={{ block: '<confidence-assessment>', setting: 'extraction.task_prompt_extraction_with_confidence', code }}
+                  />
+                </span>
+              ),
+              classPrompts.task && mode === 'integrated' && LLM_BOX_GEOMETRY_MODES.includes(geomMode) && (
+                <span key="no-boxes">
+                  <FormattedMessage
+                    {...messages.classTaskPromptNoBoxes}
+                    values={{ geometry: geomMode, setting: 'extraction.geometry.task_prompt_bbox', code }}
                   />
                 </span>
               ),
@@ -1611,6 +1659,14 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             }
           } else if (!enabled) {
             msg = 'Confidence scoring mode is Off — this prompt is not used.';
+          } else if (mode === 'integrated' && classPrompts.confidenceFallback) {
+            // The class's own task prompt can leave its confidence to the standalone
+            // Assessment step, which sends exactly this prompt.
+            return (
+              <Alert type="info">
+                <FormattedMessage {...messages.confidenceStepClassFallback} />
+              </Alert>
+            );
           } else if (mode === 'integrated') {
             msg =
               'Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.';

@@ -24,7 +24,7 @@
 
 import React from 'react';
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen, type RenderOptions } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 
@@ -46,6 +46,19 @@ import PromptPreview, {
   toolInputSchemaFor,
   toolSpecWireText,
 } from '../PromptPreview';
+
+/**
+ * Every render in this file runs under an English IntlProvider. The preview's
+ * per-class notes are react-intl messages, and FormattedMessage throws without a
+ * provider, so a block whose fixture happens to reach one would otherwise fail with
+ * an error that points at react-intl rather than at the change.
+ */
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+const render = (ui: React.ReactElement, options?: Omit<RenderOptions, 'wrapper'>) => rtlRender(ui, { wrapper: English, ...options });
 
 describe('getAttributeNamesForClass', () => {
   it('walks flat scalars, nested objects and arrays of objects', () => {
@@ -956,14 +969,8 @@ describe('PromptPreview class extraction prompts', () => {
     },
   });
 
-  const English = ({ children }: { children: React.ReactNode }) => (
-    <IntlProvider locale="en" defaultLocale="en">
-      {children}
-    </IntlProvider>
-  );
-
   const renderExtraction = async (formValues: Record<string, unknown>): Promise<void> => {
-    render(<PromptPreview formValues={formValues} />, { wrapper: English });
+    render(<PromptPreview formValues={formValues} />);
     await showStep('Extraction');
   };
 
@@ -1031,20 +1038,67 @@ describe('PromptPreview class extraction prompts', () => {
     });
 
     it('is on for Advanced + integrated + two_step (the default) with no confidence marker', () => {
-      expect(classPromptConfidenceFallback(cfg({}), CLASS_TASK)).toBe(true);
-      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: ' ' } }), CLASS_TASK)).toBe(true);
-      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'TWO_STEP' } }), CLASS_TASK)).toBe(true);
+      expect(classPromptConfidenceFallback(cfg({}), CLASS_TASK)).toBe('advanced');
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: ' ' } }), CLASS_TASK)).toBe('advanced');
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'TWO_STEP' } }), CLASS_TASK)).toBe('advanced');
     });
 
     it('is off when the prompt asks for confidence, for the other strategies, modes and confidence settings, and with no class prompt', () => {
-      expect(classPromptConfidenceFallback(cfg({}), `${CLASS_TASK}\n<confidence-assessment>...</confidence-assessment>`)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({}), 'then call provide_field_assessment')).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'single_shot' } }), CLASS_TASK)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'topk' } }), CLASS_TASK)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({ mode: 'simple' }), CLASS_TASK)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'separate' } }), CLASS_TASK)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'integrated', enabled: false } }), CLASS_TASK)).toBe(false);
-      expect(classPromptConfidenceFallback(cfg({}), '')).toBe(false);
+      expect(classPromptConfidenceFallback(cfg({}), `${CLASS_TASK}\n<confidence-assessment>...</confidence-assessment>`)).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({}), 'then call provide_field_assessment')).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'single_shot' } }), CLASS_TASK)).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({ agentic: { integrated_confidence_strategy: 'topk' } }), CLASS_TASK)).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'separate' } }), CLASS_TASK)).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({ confidence: { mode: 'integrated', enabled: false } }), CLASS_TASK)).toBeNull();
+      expect(classPromptConfidenceFallback(cfg({}), '')).toBeNull();
+    });
+
+    it('is "simple" for every Simple class prompt, since the backend decides on the response', () => {
+      expect(classPromptConfidenceFallback(cfg({ mode: 'simple' }), CLASS_TASK)).toBe('simple');
+      expect(classPromptConfidenceFallback(cfg({ mode: 'simple' }), '<confidence-assessment>')).toBe('simple');
+      expect(classPromptConfidenceFallback(cfg({ mode: 'simple', confidence: { mode: 'separate' } }), CLASS_TASK)).toBeNull();
+    });
+
+    it('Simple shows the conditional note, not the Advanced two_step one', async () => {
+      const first = render(
+        <PromptPreview
+          formValues={configWith(classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK }), {
+            mode: 'simple',
+            confidence: { mode: 'integrated' },
+          })}
+        />,
+      );
+      await showStep('Extraction');
+      expect(screen.getByText(/Simple mode reads inline confidence only from a response in the 1S-TopK candidate format/)).toBeTruthy();
+      expect(screen.queryByText(/unless the agent reports it on its own/)).toBeNull();
+      first.unmount();
+    });
+
+    it('the Confidence Assessment step says this prompt can still run for the class', async () => {
+      render(
+        <PromptPreview
+          formValues={configWith(classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK }), {
+            mode: 'advanced',
+            confidence: { mode: 'integrated', system_prompt: 'sys', task_prompt: 'task' },
+          })}
+        />,
+      );
+      await showStep('Confidence Assessment');
+      expect(screen.getByText(/the standalone Assessment step scores it with this prompt/)).toBeTruthy();
+      expect(screen.queryByText(/this confidence-only prompt is NOT used/)).toBeNull();
+    });
+
+    it('the Confidence Assessment step keeps the integrated note for a class without its own prompt', async () => {
+      render(
+        <PromptPreview
+          formValues={configWith(classWith({}), {
+            mode: 'advanced',
+            confidence: { mode: 'integrated', system_prompt: 's', task_prompt: 't' },
+          })}
+        />,
+      );
+      await showStep('Confidence Assessment');
+      expect(screen.getByText(/this confidence-only prompt is NOT used/)).toBeTruthy();
     });
 
     it('is the note the Extraction step shows', async () => {
@@ -1053,6 +1107,29 @@ describe('PromptPreview class extraction prompts', () => {
       );
       expect(screen.getByText(/the standalone Assessment step scores this class instead/)).toBeTruthy();
     });
+  });
+
+  it('names the lost bounding boxes under integrated confidence and LLM-box geometry, and not otherwise', async () => {
+    const cls = classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK });
+    const first = render(<PromptPreview formValues={configWith(cls, { mode: 'advanced', confidence: { mode: 'integrated' } })} />);
+    await showStep('Extraction');
+    expect(screen.getByText(/the class gets no model bounding boxes unless its own prompt asks for them/)).toBeTruthy();
+    first.unmount();
+
+    // configWith sets geometry.mode llm; ocr_only draws no boxes, and separate
+    // confidence keeps the Assessment step, whose prompt carries the block.
+    const ocrOnly = render(
+      <PromptPreview
+        formValues={configWith(cls, { mode: 'advanced', confidence: { mode: 'integrated' }, geometry: { mode: 'ocr_only' } })}
+      />,
+    );
+    await showStep('Extraction');
+    expect(screen.queryByText(/no model bounding boxes/)).toBeNull();
+    ocrOnly.unmount();
+
+    render(<PromptPreview formValues={configWith(cls, { mode: 'advanced' })} />);
+    await showStep('Extraction');
+    expect(screen.queryByText(/no model bounding boxes/)).toBeNull();
   });
 
   it('Simple: the System Prompt tab is the class system prompt', async () => {
