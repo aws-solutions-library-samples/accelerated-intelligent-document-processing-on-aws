@@ -72,6 +72,26 @@ interface DynamoDbBase {
   ExpiresAfter: AWSTimestamp
 }
 
+# One page of an attribute lookup (#1851). A page can hold fewer documents than
+# asked for, even none, while nextToken says there are more.
+type AttributeLookupDocument @aws_cognito_user_pools @aws_iam {
+  ObjectKey: ID!
+  ObjectStatus: String
+  ConfigVersion: String
+  InitialEventTime: AWSDateTime
+  CompletionTime: AWSDateTime
+  DocumentAttributes: AWSJSON
+}
+
+type AttributeLookupConnection @aws_cognito_user_pools @aws_iam {
+  documents: [AttributeLookupDocument]
+  nextToken: String
+}
+
+type IndexedAttributeKeys @aws_cognito_user_pools @aws_iam {
+  keys: [String]
+}
+
 type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   PK: ID!
   SK: ID!
@@ -3169,6 +3189,24 @@ type Query @aws_cognito_user_pools @aws_iam {
   # of processChanges.
   getProcessChangesPlan(objectKey: String!): PlannedRun!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+
+  # Document-attribute lookup (#1851). lookupDocumentsByAttribute returns the
+  # documents whose indexed attribute `key` holds `value` (an AWSJSON scalar, so
+  # 1, "1" and true stay distinct), filtered to the caller's configuration scope
+  # in the resolver. Admin, Author and Viewer: the groups whose document list is
+  # the scope-filtered listing. listIndexedAttributeKeys names the keys the stack
+  # indexes; any assigned group may read it.
+  lookupDocumentsByAttribute(
+    key: String!
+    value: AWSJSON!
+    limit: Int
+    nextToken: String
+  ): AttributeLookupConnection
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listIndexedAttributeKeys: IndexedAttributeKeys
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
 
   # Document version history (processing runs). All three require an assigned
   # group: listDocumentVersions shapes every run through the same helper as

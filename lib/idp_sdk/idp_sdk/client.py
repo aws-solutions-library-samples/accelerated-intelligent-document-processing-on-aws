@@ -16,6 +16,7 @@ from .exceptions import IDPConfigurationError, IDPStackError
 if TYPE_CHECKING:
     from idp_sdk.operations import (
         AssessmentOperation,
+        AttributeOperation,
         BatchOperation,
         ConfigOperation,
         DiscoveryOperation,
@@ -115,6 +116,8 @@ class IDPClient:
         tenancy: TenancyOperation - Tenant declarations, access policies, audit
         terraform: TerraformOperation - Terraform-only operations (moving a
             genai-idp-terraform deployment onto the built-in module)
+        attributes: AttributeOperation - Document-attribute lookups, the indexed
+            keys and the index backfill
         review_queues: ReviewQueueOperation - Production review queues (list,
             create, update, delete)
     """
@@ -163,6 +166,7 @@ class IDPClient:
         # Initialize operation namespaces
         from idp_sdk.operations import (
             AssessmentOperation,
+            AttributeOperation,
             BatchOperation,
             ConfigOperation,
             DiscoveryOperation,
@@ -198,6 +202,7 @@ class IDPClient:
         self.mcp: McpOperation = McpOperation(self)
         self.terraform: TerraformOperation = TerraformOperation(self)
         self.review_queues: ReviewQueueOperation = ReviewQueueOperation(self)
+        self.attributes: AttributeOperation = AttributeOperation(self)
 
     @property
     def stack_name(self) -> Optional[str]:

@@ -1319,6 +1319,51 @@ print(f"SLA compliance: {metrics['threshold_compliance']:.2%}")
 
 ---
 
+## Attribute Operations
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute),
+and manage which attribute keys the stack indexes. These calls use your AWS
+credentials directly, so they are not filtered by a web UI user's configuration
+scope.
+
+### attributes.indexed_keys() and attributes.set_indexed_keys()
+
+`indexed_keys()` returns the indexed keys (empty by default).
+`set_indexed_keys(keys)` replaces them and returns what was stored; invalid keys,
+or more than 20, raise `IDPValidationError`.
+
+### attributes.lookup()
+
+**Parameters:**
+- `key` (str, required): an indexed attribute key
+- `value` (str, int, float or bool, required): the value, with the type it was
+  stored with (`1` and `"1"` are different values); a list-valued attribute matches
+  any one of its elements
+- `limit` (int, optional): documents per page (default 50, at most 100)
+- `next_token` (str, optional): the token a previous page returned
+
+**Returns:** `AttributeLookupResult` with `documents` (each an
+`AttributeLookupDocument`: `document_id`, `status`, `config_version`,
+`initial_event_time`, `completion_time`, `attributes`) and `next_token`. A page can
+hold fewer documents than `limit`, even none, while `next_token` is set. A key that
+is not indexed raises `IDPValidationError`.
+
+```python
+client.attributes.set_indexed_keys(["account_id"])
+client.attributes.backfill_index()
+page = client.attributes.lookup("account_id", "ACME-0042")
+for doc in page.documents:
+    print(doc.document_id, doc.status)
+```
+
+### attributes.backfill_index()
+
+Re-syncs every document's index entries with the current indexed keys: for
+documents ingested before a key was added, and to remove entries for keys no longer
+indexed. Scans the whole tracking table. `dry_run=True` counts what would change.
+Returns `AttributeIndexBackfillResult` (`indexed_keys`, `documents`, `written`,
+`deleted`, `skipped_values`, `dry_run`).
+
 ## Search Operations
 
 Operations for knowledge base queries and semantic search.
