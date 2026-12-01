@@ -264,6 +264,9 @@ class ReprocessService:
             when the stack has no review table.
         metrics: ``metrics(name, dimensions)``, to publish a count.
         retention_days: how long a recreated tracking row is kept.
+        indexed_keys_loader: returns the stack's indexed attribute keys
+            (``idp_common.attribute_lookup``), so a recreated row's lookup items
+            are re-synced. ``None``, or a loader returning nothing, re-syncs none.
     """
 
     def __init__(
@@ -280,8 +283,10 @@ class ReprocessService:
         review_service_factory: Optional[Callable[[], Any]] = None,
         metrics: Optional[Metrics] = None,
         retention_days: int = 365,
+        indexed_keys_loader: Optional[Callable[[], Sequence[str]]] = None,
     ):
         self._documents = document_service
+        self._indexed_keys_loader = indexed_keys_loader
         self._sqs = sqs_client
         self._queue_url = queue_url
         self._s3 = s3
@@ -1115,13 +1120,33 @@ class ReprocessService:
             processing_issues=attribute_issues,
         )
         expires_after = int((now + timedelta(days=self._retention_days)).timestamp())
-        self._documents.create_document(
-            document,
-            expires_after=expires_after,
-            review_history=list(review_history) or None,
-        )
+        # Each option only when it has something to carry, so the row is written
+        # as before for a document with no history and a stack with no indexed keys.
+        options: Dict[str, Any] = {"expires_after": expires_after}
+        if review_history:
+            options["review_history"] = list(review_history)
+        indexed_keys = self._indexed_attribute_keys()
+        if indexed_keys:
+            options["indexed_attribute_keys"] = indexed_keys
+        self._documents.create_document(document, **options)
         logger.info("Created fresh document object for reprocessing: %s", object_key)
         return document
+
+    def _indexed_attribute_keys(self) -> List[str]:
+        """The indexed attribute keys, or none when they cannot be read.
+
+        Fails open, as intake does: the reprocess goes ahead, and the document's
+        lookup items are re-synced by the next reprocess or a backfill.
+        """
+        if self._indexed_keys_loader is None:
+            return []
+        try:
+            return list(self._indexed_keys_loader() or [])
+        except Exception as e:  # noqa: BLE001 - see docstring
+            logger.error(
+                "Could not read the indexed attribute keys (%s)", type(e).__name__
+            )
+            return []
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:
         """Clear the outputs of the start step and later, and update the row."""

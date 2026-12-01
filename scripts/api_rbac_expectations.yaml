@@ -426,6 +426,33 @@ operations:
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", runIdA: "__a__", runIdB: "__b__" }
+  lookupDocumentsByAttribute:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    scope_filtered: true
+    scope_enforced_in: _lookup_documents_by_attribute
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { key: "__not_indexed__", value: "\"__x__\"" }
+    note: >-
+      Returns documents, with their attributes, whose indexed attribute holds a
+      value (#1851). The groups are the ones whose document list is the
+      scope-filtered listing; a Reviewer or Annotator reaches documents through
+      review work, and the lookup would otherwise be a second, unfiltered route to
+      the list. Each hit is filtered by the caller's allowedConfigVersions after
+      the index read (idp_common.attribute_lookup.lookup_documents, failing closed
+      for a document with no profile), and the nextToken is sealed and bound to
+      the caller and the key and value, because its position is the last item
+      read, which can be a document the scope left out. The dynamic test's key is
+      not indexed, so an allowed caller gets the benign "not indexed" refusal.
+  listIndexedAttributeKeys:
+    groups: ANY_GROUP
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: {}
+    note: >-
+      ANY_GROUP. Returns the attribute key NAMES the stack indexes (an Admin
+      setting), never a value or a document, so any assigned group may read it;
+      a caller in no group is refused.
 
   # ==========================================================================
   # Documents — mutations (Admin + Author)
@@ -2345,6 +2372,19 @@ mcp_tools:
     note: >-
       Every named document, or every document of the named batch, must be in the
       caller's scope; one outside it refuses the whole request.
+  lookup_documents:
+    groups: [Admin, Author, Viewer]
+    write: false
+    unscoped_only: false
+    scope_filtered: true
+    equivalent_op: lookupDocumentsByAttribute
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/lookup.py
+    note: >-
+      Returns the documents whose indexed attribute holds a value (#1851), through
+      idp_common.attribute_lookup.lookup_documents with the caller's
+      allowed_config_versions, so a document outside the scope, or with no profile
+      recorded, is left out. It returns no resume token, because a position names
+      the last document read, which can be one outside the scope.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

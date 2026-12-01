@@ -35,6 +35,8 @@ PAGE_TOKEN_FUNCTIONS = {
     "ListDocumentsGSIResolverFunction": NESTED,
     "ListDocumentsByDateRangeResolverFunction": NESTED,
     "FinetuningJobsResolverFunction": MAIN,
+    # Attribute lookups (#1851) seal their page tokens too.
+    "DocumentVersionsResolverFunction": NESTED,
 }
 
 

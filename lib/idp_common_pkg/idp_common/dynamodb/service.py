@@ -1500,6 +1500,7 @@ class DocumentDynamoDBService:
         expires_after: Optional[int] = None,
         *,
         review_history: Optional[Sequence[Mapping[str, Any]]] = None,
+        indexed_attribute_keys: Sequence[str] = (),
     ) -> Optional[str]:
         """
         Create a new document in DynamoDB using a transaction.
@@ -1511,6 +1512,10 @@ class DocumentDynamoDBService:
                 written whole, so a caller recreating the row of a document that
                 has a review history passes it here, or it is gone. Not on the
                 ``Document`` model: see ``read_review_record``.
+            indexed_attribute_keys: The stack's indexed attribute keys
+                (``idp_common.attribute_lookup.IndexedKeysStore``). When any are
+                given, the document's attribute lookup items are re-synced after
+                the row is written; when none are, nothing more is done.
 
         Returns:
             The ObjectKey of the created document
@@ -1554,7 +1559,47 @@ class DocumentDynamoDBService:
         self.client.transact_write_items(transact_items)
         logger.info(f"Successfully created document: {document.input_key}")
 
+        if indexed_attribute_keys:
+            self.sync_attribute_lookups(
+                document, indexed_attribute_keys, expires_after=expires_after
+            )
+
         return document.input_key
+
+    def sync_attribute_lookups(
+        self,
+        document: Document,
+        indexed_attribute_keys: Sequence[str],
+        *,
+        expires_after: Optional[int] = None,
+    ) -> bool:
+        """Re-sync the document's attribute lookup items (#1851). Never raises.
+
+        The document row is already written when this runs, so a failure here is
+        logged and the document still processes: it is then missing from attribute
+        lookups until a reprocess or a backfill re-syncs it, which is a smaller
+        harm than refusing the document. Returns whether the sync succeeded. The
+        log names the document and the error class, never an attribute value.
+        """
+        from idp_common.attribute_lookup import sync_document_lookups
+
+        try:
+            sync_document_lookups(
+                self.client.table,
+                document.input_key,
+                document.attributes,
+                list(indexed_attribute_keys),
+                expires_after=expires_after,
+            )
+            return True
+        except Exception as e:  # noqa: BLE001 - see docstring
+            logger.error(
+                "Could not sync the attribute lookup items of %s (%s); it is "
+                "missing from attribute lookups until it is re-synced",
+                document.input_key,
+                type(e).__name__,
+            )
+            return False
 
     def update_document(
         self,

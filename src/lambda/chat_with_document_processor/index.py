@@ -193,8 +193,7 @@ def _emit(
     """
     if _active_sink is None:
         logger.warning(
-            "No emission sink installed; dropping chat event "
-            "(method=%s status=%s)",
+            "No emission sink installed; dropping chat event (method=%s status=%s)",
             method,
             status,
         )
@@ -640,11 +639,12 @@ def _predates_current_run(last_modified: datetime | None, document: dict) -> boo
     The summarization step writes the cache during a run, after its start is
     stamped (see ``_RUN_START_ATTRIBUTES``), and a chat turn writes it only once
     the run has completed. A cache older than the current run's start therefore
-    holds an earlier run's text: an earlier upload under the same key, whose
-    output the re-upload purge does not remove, or the page text from before an
-    edit when summarization is disabled. A chat turn could write an earlier run's
-    text after the stamp only by assembling it before a new run starts and putting
-    it after; ``_run_unchanged`` narrows that to the interval between its re-read
+    holds an earlier run's text: the page text from before an edit when
+    summarization is disabled, or an earlier upload under the same key whose cache
+    outlived the re-upload purge (the queue sender removes ``summary/`` on a
+    re-upload, but a failed purge is logged and processing goes on). A chat turn
+    could write an earlier run's text after the stamp only by assembling it before
+    a new run starts and putting it after; ``_run_unchanged`` narrows that to the interval between its re-read
     of the tracking row and the put. Unknown either way (no timestamp, an
     unparseable one) counts as current. ``LastModified`` has whole-second
     precision and the stamps have microseconds, so a cache written in the same

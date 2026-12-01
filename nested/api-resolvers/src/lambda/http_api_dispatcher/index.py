@@ -310,6 +310,10 @@ FIELD_ALIASES: Dict[str, str] = {
     "deleteDocumentVersion": "compareDocumentVersions",
     "getDocumentVersion": "compareDocumentVersions",
     "listDocumentVersions": "compareDocumentVersions",
+    # Attribute lookups (#1851), served by the same function: they read the
+    # tracking table and apply the same configuration scope.
+    "lookupDocumentsByAttribute": "compareDocumentVersions",
+    "listIndexedAttributeKeys": "compareDocumentVersions",
     # deleteConfigVersion (ConfigurationResolverFunction)
     "deleteConfigProfileRevision": "deleteConfigVersion",
     "getConfigProfileRevision": "deleteConfigVersion",

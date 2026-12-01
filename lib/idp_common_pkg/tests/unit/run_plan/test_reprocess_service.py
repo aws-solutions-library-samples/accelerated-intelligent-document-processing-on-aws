@@ -87,7 +87,14 @@ class _Documents:
             raise RuntimeError("ProvisionedThroughputExceededException")
         return self.rows.get(key)
 
-    def create_document(self, document, expires_after=None, *, review_history=None):
+    def create_document(
+        self,
+        document,
+        expires_after=None,
+        *,
+        review_history=None,
+        indexed_attribute_keys=(),
+    ):
         self._events.append("create")
         self.created.append((document, expires_after))
         # The row is written whole: the history is what this call carries.
@@ -453,6 +460,36 @@ class TestCallerAttributesAreCarriedForward:
         assert created.attributes == {"account_id": "ACME-0042"}
         (issue,) = created.processing_issues
         assert issue.code == document_attributes.ISSUE_ATTRIBUTES_DROPPED
+
+    def test_the_recreated_rows_lookup_items_are_resynced_with_the_indexed_keys(
+        self, harness
+    ):
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert calls == [{"indexed_attribute_keys": ["account_id"]}]
+
+    def test_an_unreadable_index_setting_does_not_stop_the_reprocess(self, harness):
+        def unreadable():
+            raise RuntimeError("throttled")
+
+        harness.service._indexed_keys_loader = unreadable
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert len(harness.documents.created) == 1
 
     def test_a_document_without_attributes_reprocesses_exactly_as_before(self, harness):
         harness.documents.add(_document())
@@ -2130,6 +2167,28 @@ class TestASupersededReviewIsRecorded:
         assert outcome.status == FAILED
         assert harness.queue.sent == []
         assert harness.documents.updated == []
+
+    def test_the_history_and_the_indexed_keys_both_reach_the_recreated_row(
+        self, harness
+    ):
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        ((options),) = calls
+        assert options["indexed_attribute_keys"] == ["account_id"]
+        first, entry = options["review_history"]
+        assert first == self.EARLIER
+        assert entry["action"] == "superseded_by_reprocess"
 
     def test_an_unknown_route_is_refused(self):
         with pytest.raises(ValueError):

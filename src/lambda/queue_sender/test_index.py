@@ -89,6 +89,12 @@ sys.modules["idp_common.testrun_status"] = real_testrun_status
 # Kept REAL: which keys are sidecars, and the code the verdict path carries over,
 # are the behaviour the attribute tests below pin (#1851).
 sys.modules["idp_common.document_attributes"] = real_document_attributes
+# The attribute index's lookup items are tested against moto in
+# lib/idp_common_pkg/tests/unit/test_attribute_lookup.py. HERE: which indexed keys
+# this Lambda reads and hands to create_document. Nothing is indexed by default.
+mock_attribute_lookup = MagicMock()
+mock_attribute_lookup.IndexedKeysStore.return_value.get.return_value = []
+sys.modules["idp_common.attribute_lookup"] = mock_attribute_lookup
 
 mock_xray_core = MagicMock()
 # capture() is used as a decorator; make it a pass-through.
@@ -3731,6 +3737,44 @@ class TestReusedKeyVerdictOrdering:
 @pytest.mark.unit
 class TestDocumentAttributes:
     """Caller-supplied attributes at ingest (#1851)."""
+
+    def _ingest(self, indexed):
+        import index
+
+        doc = _mock_document("batch/doc.pdf")
+        store = MagicMock()
+        store.get.return_value = indexed
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "sqs"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=doc),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+        ):
+            index.handler(make_event("batch/doc.pdf"), None)
+        (call,) = mock_doc_service.create_document.call_args_list
+        return call.kwargs
+
+    def test_intake_hands_the_indexed_keys_to_create_document(self):
+        assert self._ingest(["account_id"])["indexed_attribute_keys"] == ["account_id"]
+
+    def test_with_nothing_indexed_intake_hands_over_no_keys(self):
+        assert self._ingest([])["indexed_attribute_keys"] == []
+
+    def test_an_unreadable_index_setting_does_not_stop_intake(self):
+        import index
+
+        store = MagicMock()
+        store.get.side_effect = RuntimeError("throttled")
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+        ):
+            assert index._indexed_attribute_keys() == []
 
     def test_an_attributes_sidecar_is_not_processed_as_a_document(self):
         import index
