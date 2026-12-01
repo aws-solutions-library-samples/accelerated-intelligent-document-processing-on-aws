@@ -486,13 +486,17 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                               />
                               <Tooltip
                                 formatter={(value) => [`${value}%`, 'Est. remaining error']}
-                                labelFormatter={(label) => `${label} documents reviewed`}
+                                labelFormatter={(label) => `${formatNumber(Number(label), locale)} documents reviewed`}
                               />
                               <ReferenceLine
                                 x={estimate.docsToReview}
                                 stroke="#b8860b"
                                 strokeDasharray="4 4"
-                                label={{ value: `${estimate.docsToReview} docs → target`, fontSize: 11, position: 'top' }}
+                                label={{
+                                  value: `${formatNumber(estimate.docsToReview, locale)} docs → target`,
+                                  fontSize: 11,
+                                  position: 'top',
+                                }}
                               />
                               <Line type="monotone" dataKey="error" stroke="#0073bb" strokeWidth={2} dot={false} />
                             </LineChart>

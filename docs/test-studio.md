@@ -1105,11 +1105,12 @@ be sized off. When a partial sample holds only ground truth, the dialog says how
 much of the set it read rather than reporting the set as fully labelled, and still
 lets you continue to the annotation queue, which lists every document.
 
-The burndown chart shows every review depth while there are up to 499 documents to
-review. Past that it shows 500 evenly spaced depths, always including no review,
-the whole set and the recommended depth, so the chart stays the same size however
-large the set is. The documents to review, residual error, effort and audit sample
-are always computed over every document, not over the charted points.
+The burndown chart shows every review depth while the set holds up to 499
+documents with draft labels. Past that it shows 500 evenly spaced depths, always
+including no review, the whole set and the recommended depth, so the chart stays
+the same size however large the set is. The documents to review, residual error,
+effort and audit sample are always computed over every document, not over the
+charted points.
 
 ### How the curve is measured and refined
 

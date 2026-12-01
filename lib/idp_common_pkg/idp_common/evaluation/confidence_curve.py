@@ -151,8 +151,8 @@ AUDIT_SAMPLE_TARGET = 30
 # Most points the review burndown series carries, endpoints included. A set of any
 # size gets at most this many, spaced evenly across the review depths, so the
 # response and the chart that draws it stay the same size however large the set
-# grows. 500 is finer than the chart it feeds can show (a few hundred pixels wide),
-# so the sampled curve is indistinguishable from the full one there.
+# grows. 500 is about one point per pixel of the dialog's chart, so the sampled
+# curve is indistinguishable from the full one there.
 MAX_BURNDOWN_POINTS = 500
 
 
@@ -721,7 +721,7 @@ def estimate_for_target(
     curve: ConfidenceCurve,
     target_accuracy: float,
     total_docs: int,
-    doc_confidences: Optional[Sequence[float]] = None,
+    doc_confidences: Optional[Sequence[Optional[float]]] = None,
     prior: Optional[ConfidenceCurve] = None,
     fields_per_doc: float = DEFAULT_FIELDS_PER_DOC,
     pages_per_doc: float = DEFAULT_PAGES_PER_DOC,
