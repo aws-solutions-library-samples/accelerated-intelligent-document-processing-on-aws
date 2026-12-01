@@ -11,7 +11,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from idp_common import s3_targets  # type: ignore
+from idp_common import page_tokens, s3_targets  # type: ignore
 from idp_common.api_adapter import (  # type: ignore
     ReportedServerError,
     ResourceAccessDenied,
@@ -19,8 +19,7 @@ from idp_common.api_adapter import (  # type: ignore
     caller_safe_error_summary,
 )
 from idp_common.api_arguments import (  # type: ignore
-    decode_opaque_token,
-    encode_opaque_token,
+    PAGE_CURSOR_REFUSAL,
     require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
@@ -512,7 +511,7 @@ def _dispatch(event, context):
     elif field_name == "getTestSetDocuments":
         # Annotator-reachable: group membership alone would expose other sets.
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
-        return get_test_set_documents(event["arguments"])
+        return get_test_set_documents_page(event)
     elif field_name == "publishTestSetVersion":
         return publish_test_set_version(event["arguments"], event)
     elif field_name == "getTestSetVersions":
@@ -6642,14 +6641,81 @@ def _is_orphan_to_remove(test_set_id, item):
         return False
 
 
+#: The operation getTestSetDocuments' page tokens are sealed for (idp_common.page_tokens).
+_DOCUMENTS_PAGING_OPERATION = "getTestSetDocuments"
+#: The principal a token is bound to when the event carries no verified claims.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+
+
+def _documents_token_listing(args):
+    """The arguments that select the listing a getTestSetDocuments token pages.
+
+    Normalised the way ``get_test_set_documents`` reads them: `search` is stripped,
+    and ignored when `objectKey` is given.
+    """
+    object_key = args.get("objectKey") or ""
+    search = "" if object_key else (args.get("search") or "").strip()
+    return {
+        "testSetId": args.get("testSetId") or "",
+        "objectKey": object_key,
+        "search": search,
+    }
+
+
+def get_test_set_documents_page(event):
+    """``getTestSetDocuments`` for an API caller, with its page token sealed.
+
+    The position a page ends at (an S3 continuation token, or an offset into a
+    search's matches) is sealed with :mod:`idp_common.page_tokens` and bound to the
+    caller, the test set, the `objectKey` and the search, for one hour. A token that
+    is not one of these, including the encoded format this listing issued before,
+    is refused with ``BAD_CURSOR`` before S3 is called.
+    """
+    args = dict(event.get("arguments") or {})
+    claims = (event.get("identity") or {}).get("claims") or {}
+    principal = page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+    listing = _documents_token_listing(args)
+    token = args.get("nextToken")
+    position = None
+    if token:
+        try:
+            sealed = page_tokens.unseal(
+                token,
+                operation=_DOCUMENTS_PAGING_OPERATION,
+                principal=principal,
+                listing=listing,
+            )
+        except page_tokens.PageTokenRefused:
+            raise ValueError(PAGE_CURSOR_REFUSAL) from None
+        position = sealed.get("t")
+        if not isinstance(position, str) or not position:
+            logger.warning(
+                "Rejecting page token: operation=%s reason=unreadable",
+                _DOCUMENTS_PAGING_OPERATION,
+            )
+            raise ValueError(PAGE_CURSOR_REFUSAL)
+    args["nextToken"] = position
+    result = get_test_set_documents(args)
+    if result.get("nextToken"):
+        result["nextToken"] = page_tokens.seal(
+            {"t": result["nextToken"]},
+            operation=_DOCUMENTS_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return result
+
+
 def get_test_set_documents(args, deadline=None):
     """List the documents in a test set with their baseline (ground truth) sections.
 
-    Paginated over the set's `input/` prefix; the S3 continuation token is
-    passed through opaquely as `nextToken`. For each page of input files, the
-    whole `baseline/` prefix is listed once (bulk) and section result.json
-    keys are matched to their document in memory — one extra LIST per page
-    regardless of page size, and it handles nested input file names.
+    Paginated over the set's `input/` prefix. `nextToken` here is the raw position:
+    the S3 continuation token, or an offset into a search's matches. Callers inside
+    this resolver pass back what the previous page returned; an API caller only
+    ever sees it sealed, through ``get_test_set_documents_page``. For each page of
+    input files, the whole `baseline/` prefix is listed once (bulk) and section
+    result.json keys are matched to their document in memory — one extra LIST per
+    page regardless of page size, and it handles nested input file names.
 
     `search` is matched against every document in the set rather than against the
     page, because the page is the thing the caller cannot see past: a table that
@@ -6719,12 +6785,10 @@ def get_test_set_documents(args, deadline=None):
             "MaxKeys": limit,
         }
         if next_token:
-            # S3's continuation token, as this listing issued it: wrapped with the
-            # prefix it pages through, so a token made up or issued for another
-            # listing is a 400 here instead of an InvalidArgument (500) from S3.
-            list_kwargs["ContinuationToken"] = decode_opaque_token(
-                next_token, listing=list_prefix
-            )
+            # S3's continuation token, as this listing returned it. An API caller's
+            # token was sealed for this listing and opened by
+            # get_test_set_documents_page, so it is never one the caller wrote.
+            list_kwargs["ContinuationToken"] = next_token
         response = s3_client.list_objects_v2(**list_kwargs)
 
         documents = []
@@ -6736,9 +6800,7 @@ def get_test_set_documents(args, deadline=None):
             if object_key and relative_name != object_key:
                 continue
             documents.append(_document_row(obj, relative_name))
-        response_next_token = encode_opaque_token(
-            response.get("NextContinuationToken"), listing=list_prefix
-        )
+        response_next_token = response.get("NextContinuationToken")
 
     if documents:
         # Baseline layout: <id>/baseline/<relative_name>/sections/<n>/result.json,

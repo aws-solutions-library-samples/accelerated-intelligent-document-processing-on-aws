@@ -34,6 +34,10 @@ PAGE_TOKEN_FUNCTIONS = {
     "BulkReviewResolverFunction": NESTED,
     "ListDocumentsGSIResolverFunction": NESTED,
     "ListDocumentsByDateRangeResolverFunction": NESTED,
+    # listAgentJobs is served by the dispatcher itself (ddb_direct.py).
+    "HttpApiDispatcherFunction": NESTED,
+    "ListAgentChatSessionsFunction": NESTED,
+    "TestSetResolverFunction": NESTED,
     "FinetuningJobsResolverFunction": MAIN,
 }
 
@@ -172,6 +176,9 @@ def test_no_other_function_imports_the_codec(templates):
     assert {
         "ListDocumentsGSIResolverFunction",
         "ReviewQueuesResolverFunction",
+        "HttpApiDispatcherFunction",
+        "ListAgentChatSessionsFunction",
+        "TestSetResolverFunction",
     } <= importers
     assert importers <= set(PAGE_TOKEN_FUNCTIONS), (
         "these functions import page_tokens but are not wired with the key and "
@@ -200,6 +207,20 @@ _READABLE_CURSOR_MARKERS = {
     "nested/api-resolvers/src/lambda/finetuning_jobs_resolver/index.py": (
         "json.loads(next_token",
         'ExclusiveStartKey"] = json.loads',
+    ),
+    # The encoded tokens (idp_common.api_arguments) these three issued before
+    # their tokens were sealed.
+    "nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py": (
+        "decode_page_token(",
+    ),
+    "nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver/index.py": (
+        "def _encode_page_token",
+        "def _decode_page_token",
+        "urlsafe_b64",
+    ),
+    "nested/api-resolvers/src/lambda/test_set_resolver/index.py": (
+        "encode_opaque_token",
+        "decode_opaque_token",
     ),
 }
 

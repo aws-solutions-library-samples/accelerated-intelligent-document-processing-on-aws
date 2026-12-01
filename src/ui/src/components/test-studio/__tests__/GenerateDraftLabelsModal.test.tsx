@@ -13,6 +13,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
@@ -132,6 +133,36 @@ describe('GenerateDraftLabelsModal', () => {
     // current configuration", not some revision the reviewer never chose.
     expect(onSubmit).toHaveBeenCalledWith(undefined, expect.arrayContaining(['doc1.pdf', 'doc51.pdf']), undefined);
     expect(onSubmit.mock.calls[0][1]).toHaveLength(2);
+  });
+
+  it('keeps the page and offers to load from the start when the next page is refused', async () => {
+    // Page tokens are sealed and expire after an hour, and the dialog can stay open
+    // that long: a refused token must not read as a load failure.
+    const base = graphql.getMockImplementation()!;
+    graphql.mockImplementation((args: { query: string; variables?: { nextToken?: string } }) => {
+      if (args.query === 'getTestSetDocuments' && args.variables?.nextToken === 'token-1')
+        return Promise.reject({ errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] });
+      return base(args);
+    });
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <GenerateDraftLabelsModal visible testSetId="ts1" setTotalCount={100} onDismiss={vi.fn()} onSubmit={vi.fn()} />
+      </IntlProvider>,
+    );
+    await waitFor(() => expect(screen.getByText(/ts1 · 100/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('checkbox', { name: /Extract labels for every document/i }));
+    await waitFor(() => expect(screen.getByText('doc1.pdf')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    await waitFor(() => expect(screen.getByText(/The rest of this list can no longer be loaded/)).toBeInTheDocument());
+    expect(screen.getByText('doc1.pdf')).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load documents/)).toBeNull();
+    expect(screen.queryByText(/BAD_CURSOR/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load from the start' }));
+    await waitFor(() => expect(screen.queryByText(/The rest of this list can no longer be loaded/)).toBeNull());
+    const docCalls = graphql.mock.calls.filter((c) => c[0].query === 'getTestSetDocuments');
+    expect(docCalls.at(-1)?.[0].variables.nextToken).toBeUndefined();
   });
 
   it('sends no object keys in select-all mode, so the server decides the scope', async () => {

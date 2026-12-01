@@ -596,18 +596,20 @@ listing that can leave items out therefore seals its token
 key, bound by encryption context to the operation, the verified caller and the
 arguments that select the listing, and accepted for one hour. The review queue
 listings, the bulk review job list and job results, `listDocuments`,
-`listDocumentsByDateRange` and `listFinetuningJobs` work this way, and
-`getMyReviewQueues` returns no token for its items.
+`listDocumentsByDateRange`, `listFinetuningJobs`, `listAgentJobs`, `listChatSessions`
+and `getTestSetDocuments` work this way, and `getMyReviewQueues` returns no token for
+its items.
 
-`listAgentJobs`, `listChatSessions` and `getTestSetDocuments` encode their tokens
-rather than seal them (`idp_common.api_arguments`), and check them when they come
-back: a DynamoDB position must have exactly the queried key's attributes, with their
-types, and the caller's own partition, and an S3 continuation token must have been
-issued for the same prefix. Anything else is refused with 400 before the query. The
-position can name an entry the page left out (`listChatSessions` filters on `surface`
-after the read, `getTestSetDocuments` on `objectKey`), but only one in the caller's own
-partition or the same test set's prefix, so a token is of no use outside the listing
-that issued it.
+What each of the last three binds its token to, beyond the operation and the caller:
+`listAgentJobs` the caller's own job partition; `listChatSessions` the caller's own
+session partition and the `surface` filter, since with a filter the last session read
+can be one of another surface that the page did not return; and `getTestSetDocuments`
+the test set, the `objectKey` and the `search`, so a token from a search is refused
+without it and one from the whole set is refused under a search. A position that
+opens but names another partition is refused too. `listAgentJobs` is served by the
+API dispatcher itself, and `listChatSessions` by a resolver with no `idp_common`
+layer, which carries a byte-identical copy of `idp_common.page_tokens` like the two
+document-list resolvers.
 
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
   and the review listings' positions are sort keys or a merge frontier rather than
@@ -621,7 +623,9 @@ that issued it.
   job's results, where **Load more** keeps a token across user time, the web UI says the
   rest of the list can no longer be loaded and offers to load it from the start; Test
   Studio's **Add processed documents** dialog does the same for **Load older
-  documents**. The Document List, Home › Jobs, Custom Models and the queue lists read
+  documents**, and a test set's document table and its **Generate draft labels**
+  dialog do the same when a page is refused, keeping the rows shown and turning paging
+  off until the list is loaded from the start. The Document List, Home › Jobs, Custom Models and the queue lists read
   every page of a listing within one load, so they never hold a token long enough for
   it to expire. A
   screen that adds a **Load more** that keeps a token across user time needs the same
