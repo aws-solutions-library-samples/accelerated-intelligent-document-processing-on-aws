@@ -158,9 +158,23 @@ Process documents from S3 or base64 content. To process documents via S3:
   "profile": {
     "type": "string",
     "description": "Optional Configuration Profile to process under. Without it the destination decides (a configured prefix mapping, else the active profile)."
+  },
+  "attributes": {
+    "type": "object",
+    "description": "Optional document attributes stored with every queued document and returned with its results."
   }
 }
 ```
+
+`attributes` is a JSON object of key to value, for example
+`{"account_id": "ACME-0042"}`, attached to every document the call queues and
+returned unchanged with its results. Keys match `^[a-z0-9][a-z0-9_-]{0,62}$` and
+values are strings, numbers, booleans or flat lists of those; the full rules are in
+[Document Attributes](./document-attributes.md#rules). An invalid set is refused
+with `"error": "invalid_attributes"` and a message naming each key and the rule it
+broke, before anything is uploaded. The tool passes the set to the SDK, which
+stores it inline or in a sidecar. Attribute values are not written to the MCP
+server's logs.
 
 **Output Schema:**
 ```json
@@ -195,7 +209,8 @@ Process documents from S3 or base64 content. To process documents via S3:
     "arguments": {
       "content": "JVBERi0xLjQKJeLjz9MNCjEgMCBvYmo...",
       "name": "invoice.pdf",
-      "prefix": "mcp-batch"
+      "prefix": "mcp-batch",
+      "attributes": {"account_id": "ACME-0042"}
     }
   }
 }

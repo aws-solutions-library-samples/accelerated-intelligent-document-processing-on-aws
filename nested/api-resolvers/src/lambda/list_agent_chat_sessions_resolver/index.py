@@ -6,6 +6,8 @@ Lambda function to list chat sessions for the current user.
 This function queries the ChatSessionsTable to get session metadata efficiently.
 """
 
+import base64
+import binascii
 import json
 import logging
 import os
@@ -26,6 +28,49 @@ class ReportedServerError(RuntimeError):
     dispatcher matches the class by name. The canonical class, and the rule for
     when to raise it, is ``idp_common.api_adapter.ReportedServerError``.
     """
+
+
+#: The ChatSessionsTable key, which is what a LastEvaluatedKey of its query holds.
+_SESSION_KEY_ATTRIBUTES = frozenset({"userId", "sessionId"})
+_PAGE_CURSOR_REFUSAL = "BAD_CURSOR: nextToken is not valid for this listing"
+#: The longest token decoded, as in idp_common.api_arguments.
+_MAX_PAGE_TOKEN_LENGTH = 8192
+
+
+def _encode_page_token(last_evaluated_key):
+    """An opaque ``nextToken`` for a LastEvaluatedKey (``None`` for none)."""
+    if not last_evaluated_key:
+        return None
+    raw = json.dumps({"v": 1, "k": last_evaluated_key}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_page_token(token, user_id):
+    """The ``ExclusiveStartKey`` a token names: a position in ``user_id``'s sessions.
+
+    The token is the caller's input, so one that does not decode, names attributes
+    other than the table's key, or names another user's partition is refused with
+    ``ValueError`` (400 at the dispatcher) before the query. The same rule as
+    ``idp_common.api_arguments.decode_page_token``, which this function cannot
+    import: it runs without the ``idp_common`` layer.
+    """
+    if not isinstance(token, str) or len(token) > _MAX_PAGE_TOKEN_LENGTH:
+        raise ValueError(_PAGE_CURSOR_REFUSAL)
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (binascii.Error, ValueError, UnicodeError, TypeError, RecursionError):
+        raise ValueError(_PAGE_CURSOR_REFUSAL) from None
+    key = payload.get("k") if isinstance(payload, dict) and payload.get("v") == 1 else None
+    if (
+        not isinstance(key, dict)
+        or set(key) != _SESSION_KEY_ATTRIBUTES
+        or not all(isinstance(v, str) for v in key.values())
+        or key["userId"] != user_id
+    ):
+        raise ValueError(_PAGE_CURSOR_REFUSAL)
+    return key
+
 
 # Initialize AWS clients
 dynamodb = boto3.resource("dynamodb")
@@ -123,11 +168,12 @@ def handler(event, context):
             query_params["ExpressionAttributeValues"][":surface"] = surface
 
         if next_token:
-            try:
-                query_params["ExclusiveStartKey"] = json.loads(next_token)
-            except (json.JSONDecodeError, ValueError):
-                logger.warn(f"Invalid next_token format: {next_token}")
-                # Continue without pagination
+            # A position in this caller's own sessions only: the token is the
+            # caller's input, and a malformed one or one naming another user's
+            # partition is a 400 here rather than a ValidationException (500) from
+            # the query. It used to be passed through as parsed JSON, and silently
+            # ignored when it did not parse.
+            query_params["ExclusiveStartKey"] = _decode_page_token(next_token, user_id)
         
         # Query the sessions table
         response = table.query(**query_params)
@@ -147,9 +193,7 @@ def handler(event, context):
             sessions.append(session)
         
         # Prepare next token for pagination
-        response_next_token = None
-        if response.get("LastEvaluatedKey"):
-            response_next_token = json.dumps(response["LastEvaluatedKey"])
+        response_next_token = _encode_page_token(response.get("LastEvaluatedKey"))
         
         result = {
             "items": sessions,
@@ -168,6 +212,10 @@ def handler(event, context):
         raise ReportedServerError(
             "This deployment could not read the chat data. Contact an administrator."
         ) from e
+    except ValueError:
+        # The caller's input (a page token), refused with its own message: the
+        # dispatcher maps a resolver's ValueError to 400.
+        raise
     except Exception as e:
         error_msg = f"Error listing chat sessions: {str(e)}"
         logger.error(error_msg)

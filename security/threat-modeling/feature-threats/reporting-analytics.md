@@ -110,7 +110,7 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | S3 (ground truth and evaluation data), Evaluation Lambda |
-| **Mitigations** | RBAC (Admin-only ground truth management), S3 versioning on ground truth data, evaluation result integrity checks, separate evaluation metrics storage |
+| **Mitigations** | RBAC on ground-truth writes: copying a document to the evaluation baseline is Admin/Author, refuses a key with no tracked document, a document still processing and a Test Studio run's document, and changes only that document's evaluation status; test-set label writes are covered under RPT.T07. S3 versioning on ground truth data, evaluation result integrity checks, separate evaluation metrics storage |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T05: Discovery Feature — Prompt Injection via Sample Documents
@@ -125,7 +125,7 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | High |
 | **Affected Components** | Discovery Lambda, Amazon Bedrock, Configuration S3 |
-| **Mitigations** | Discovery generates draft configs that require human review before activation, configuration schema validation, RBAC (Admin/Author required), evaluation testing before production use |
+| **Mitigations** | Discovery generates draft configs that require human review before activation, configuration schema validation, RBAC (Admin/Author required; an Author discovers only into an existing profile that is neither `default` nor stack-managed), evaluation testing before production use |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T06: Test Studio — Uncontrolled Processing Costs
@@ -155,8 +155,8 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | `test_set_resolver` (`getTestSetDocuments`), test-set baseline objects in TestSetBucket, evaluation framework |
-| **Mitigations** | Edits require the **Admin/Author** group, enforced server-side (`getTestSetDocuments` is Admin/Author; other roles are read-only in the editor). Every save writes an **`_editHistory` provenance entry** to the baseline, so a modification is attributable and reviewable rather than anonymous — the key anti-repudiation control here. TestSetBucket CORS permits only GET/HEAD + ranged reads for the browser's presigned fetches, so the browser cannot write objects directly; writes go through the resolver. S3 versioning on the bucket retains prior baseline bytes for recovery. |
-| **Residual risk** | `_editHistory` records that a change happened but nothing *alerts* on baseline mutation, and an Author is legitimately allowed to edit ground truth (that is the feature's purpose), so policy cannot distinguish correction from sabotage. Recommend (1) alerting/reporting on baseline edits for high-value test sets, and (2) treating unexplained accuracy improvements as a signal to diff `_editHistory`. |
+| **Mitigations** | Label writes are authorized server-side in `test_set_resolver`. On authored ground truth an Admin, Author or Annotator may write; on a document with a review copy the resolver refuses an Author every write to the labels (section save, draft, page grouping and re-extract), leaving Admin and the assigned Annotator, and an Annotator is limited to documents assigned to them. Every save, regroup and re-extract writes an **`_editHistory` provenance entry** to the baseline, built by the server from the stored label, and a trail sent by the client is discarded, so a modification is attributable and reviewable rather than anonymous — the key anti-repudiation control here. TestSetBucket CORS permits only GET/HEAD + ranged reads for the browser's presigned fetches, so the browser cannot write objects directly; writes go through the resolver. S3 versioning on the bucket retains prior baseline bytes for recovery. |
+| **Residual risk** | `_editHistory` records that a change happened but nothing *alerts* on baseline mutation, and an Author is legitimately allowed to edit authored ground truth, and an Annotator the labels of the documents assigned to them (that is the feature's purpose), so policy cannot distinguish correction from sabotage. If the stored label cannot be read on a write that does not require one, the trail restarts from that write, with a warning logged. Recommend (1) alerting/reporting on baseline edits for high-value test sets, and (2) treating unexplained accuracy improvements as a signal to diff `_editHistory`. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T08: Extended Data Retention via Document Version History

@@ -3420,3 +3420,43 @@ class TestEmptyValueCalibration:
         # = 26 of 78 pairs.
         assert empty["including_empty"]["auroc"]["value"] == pytest.approx(26 / 78)
         assert "brier" in empty["overall"] and "brier_score" not in empty["overall"]
+
+    def test_stored_out_of_range_confidence_does_not_lose_the_block(self, mock_env):
+        """A result written before #2295 can carry an unscoreable value.
+
+        ``ConfidencePair`` raised on it, and the caller's ``try`` then dropped the
+        whole ``empty_values`` block for the run. The value is now skipped.
+        """
+        index = import_test_module()
+        stored = {
+            "field_comparisons": [
+                self._row("F0", "v", "v", True),
+                self._row("M0", "v", None, False),
+                self._row("M1", "v", None, False),
+                self._row("M2", "v", None, False),
+            ],
+            "prediction_confidences": {"F0": 0.6},
+            "empty_prediction_confidences": {
+                "M0": 2.0,
+                "M1": float("nan"),
+                "M2": 0.9,
+            },
+        }
+        empty = index._empty_value_confidence_metrics([stored])
+        assert (empty["count"], empty["wrong"], empty["with_confidence"]) == (3, 3, 1)
+
+    def test_accumulator_skips_an_unscoreable_stored_confidence(self, mock_env):
+        """The main calibration feed applies the same rule as the empty-value one."""
+        index = import_test_module()
+        acc = index._IndexCollapsingConfidenceAccumulator()
+        acc.accumulate(
+            {
+                "field_comparisons": [
+                    self._row("F0", "v", "v", True),
+                    self._row("F1", "v", "x", False),
+                ],
+                "prediction_confidences": {"F0": 100.0, "F1": 0.4},
+            },
+            None,
+        )
+        assert set(acc.compute()["fields"]) == {"F1"}

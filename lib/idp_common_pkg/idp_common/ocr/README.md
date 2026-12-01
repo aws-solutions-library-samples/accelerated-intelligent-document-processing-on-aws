@@ -209,6 +209,23 @@ if transient is not None:
 The OCR Lambda does exactly this, so `OCRStep` retries such a document instead of
 failing it.
 
+### Pages recovered by a retry are still metered
+
+For a PDF, `process_document` skips a page that already has its image, raw text
+and parsed text URIs on `document.pages`. That is how a retried `OCRStep` avoids
+processing the pages a failed attempt finished: the OCR Lambda finds them in S3
+and hands them in. The failed attempt was billed for those pages, but its metering
+was lost with it, so each processed page also writes its own usage to
+`<input_key>/pages/<page_id>/metering.json` (the same dict the page adds to
+`document.metering`: Textract pages under the key for its API and features,
+Bedrock OCR tokens, or the BDA page unit). When a page is skipped, its record is
+read back and merged into `document.metering`, so the retry reports every page
+once. The record is written before the page's text artifacts, so a page complete
+enough to be recovered has one. Writing it is best-effort: a failed write is logged
+and does not fail the page. A skipped page with no record, such as one written
+before the record existed, adds nothing and is logged (a missing record and an
+unreadable one are logged differently); it is not processed again.
+
 ### Legacy Pattern (Deprecated)
 
 ```python
@@ -370,6 +387,11 @@ For each page, the OCR service creates:
 - **`textConfidence.json`** - Condensed text confidence data for assessment prompts
 - **`pageData.json`** - **NEW** - Consolidated, backend-agnostic OCR page data
   (text + confidence + geometry) — see [Consolidated OCR Page Data](#consolidated-ocr-page-data-pagedatajson)
+
+For each page of a PDF, and for a BDA-processed image, it also writes:
+
+- **`metering.json`** - The usage the page was billed for, read back when a retry
+  recovers the page — see [Pages recovered by a retry are still metered](#pages-recovered-by-a-retry-are-still-metered)
 
 ### Text Confidence Data Format
 

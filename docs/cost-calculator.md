@@ -139,6 +139,14 @@ cached, and every later attempt restores them with their usage, so their usage i
 already in the attempt that finishes and is not kept apart. While a retry is in
 progress, the **Estimated Cost** does not yet include the failed attempts' usage.
 
+**Pages an OCR retry recovers are counted.** When the OCR step is retried, for
+example after Textract or Bedrock throttling, the retry reuses the pages the failed
+attempt had finished instead of processing them again. This happens only for PDFs,
+the one input whose pages a retry skips. Each page of a PDF stores the usage it was
+billed for next to its OCR output, and the retry adds that usage back, so the
+document's OCR usage counts every page once however many attempts it took. See
+[the OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#pages-recovered-by-a-retry-are-still-metered).
+
 **A workflow that fails still reports what it spent.** A workflow execution that
 ends `FAILED`, `TIMED_OUT` or `ABORTED` writes its usage to the reporting `metering`
 table like one that succeeds, with `execution_status` saying how it ended, so the

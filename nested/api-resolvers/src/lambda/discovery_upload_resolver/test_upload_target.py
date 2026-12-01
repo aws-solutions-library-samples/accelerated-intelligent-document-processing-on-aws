@@ -94,6 +94,105 @@ class TestTheUploadTargetIsConstrained:
 
         assert minted == []
 
+    @pytest.mark.parametrize(
+        "prefix", ["config_library", "config_library/unified/x", "samples"]
+    )
+    def test_the_configuration_bucket_is_not_a_destination(
+        self, index, monkeypatch, prefix
+    ):
+        """This function names the Configuration bucket too, for reading profiles,
+        so the deployment allow-list admits it. A discovery document is not written
+        there."""
+        monkeypatch.setenv("CONFIGURATION_BUCKET", "config-bucket")
+        importlib.reload(index)
+        assert "config-bucket" in index.ALLOWED_BUCKETS
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.create_s3_signed_post_url(
+                "config-bucket", "application/pdf", "x.pdf", "document", prefix
+            )
+
+        assert str(excinfo.value).startswith("Unauthorized")
+
+    @pytest.mark.parametrize("file_name", ["a/b.pdf", "..", "a\\b.pdf"])
+    def test_a_file_name_that_is_a_path_is_refused(self, index, file_name):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "application/pdf", file_name, "document", ""
+            )
+
+    def test_a_parent_segment_in_the_prefix_is_refused(self, index):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "application/pdf", "x.pdf", "document", "a/../b"
+            )
+
+    def test_a_content_type_that_is_not_one_media_type_is_refused(self, index):
+        with pytest.raises(ValueError):
+            index.create_s3_signed_post_url(
+                DISCOVERY_BUCKET, "text/html,", "x.pdf", "document", ""
+            )
+
+    @pytest.mark.parametrize("file_name", ["../../x.zip", "a/b.zip", "a\\b.zip"])
+    def test_the_multi_document_zip_takes_a_file_name_not_a_path(
+        self, index, monkeypatch, file_name
+    ):
+        """The multi-document zip upload mints a presigned PUT at a key built from
+        `fileName`, so it applies the same rule as the presigned POSTs."""
+        minted = []
+        monkeypatch.setattr(
+            index.s3_client,
+            "generate_presigned_url",
+            lambda *a, **kw: minted.append(kw) or "https://example.invalid/",
+        )
+
+        with pytest.raises(ValueError):
+            index.handle_upload_multi_doc_discovery_zip(
+                {"arguments": {"fileName": file_name, "configVersion": "default"}},
+                None,
+            )
+
+        assert minted == []
+
+    @pytest.mark.parametrize("save_mode", ["augment", "replace"])
+    @pytest.mark.parametrize("zip_file_name", ["a/b.zip", "../x.zip", "a\\b.zip"])
+    def test_starting_a_multi_document_run_takes_the_same_file_name_rule(
+        self, index, monkeypatch, zip_file_name, save_mode
+    ):
+        """startMultiDocDiscovery rebuilds the upload's key from `zipFileName`, so
+        it refuses the names uploadMultiDocDiscoveryZip refuses before any job is
+        recorded or started, and before replace mode clears the profile's schema."""
+        monkeypatch.setattr(index, "_assert_profile_in_scope", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_source_in_scope", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_may_write_profile", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_replace_allowed", lambda *a, **kw: None)
+        started = []
+        monkeypatch.setattr(
+            index,
+            "_clear_version_schema",
+            lambda *a, **kw: started.append(("cleared", a)),
+        )
+        monkeypatch.setattr(
+            index.sfn_client,
+            "start_execution",
+            lambda **kw: started.append(kw) or {"executionArn": "arn"},
+        )
+        monkeypatch.setattr(index.dynamodb, "Table", lambda name: started.append(name))
+
+        with pytest.raises(ValueError, match="zipFileName"):
+            index.handle_start_multi_doc_discovery(
+                {
+                    "arguments": {
+                        "configVersion": "my-profile",
+                        "zipFileName": zip_file_name,
+                        "saveMode": save_mode,
+                    }
+                },
+                None,
+            )
+
+        assert started == []
+
     def test_the_read_path_refuses_a_foreign_bucket_too(self, index):
         """`autoDetectSections` reads a caller-named bucket; the allow-list applies,
         the write-once key rule does not."""

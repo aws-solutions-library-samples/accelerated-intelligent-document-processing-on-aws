@@ -188,6 +188,7 @@ client.mcp.revoke_credential(...)
 client.publish.build(...)
 client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
+client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
@@ -997,8 +998,11 @@ result = client.evaluation.create_baseline(
 
 Promote a processed document's output to the evaluation baseline — the
 programmatic equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies the document's output into the evaluation baseline bucket and sets its
-`EvaluationStatus` to `BASELINE_AVAILABLE`. Runs synchronously.
+Copies the document's own output (not that of a document stored beneath its key)
+into the evaluation baseline bucket and sets the existing tracking record's
+`EvaluationStatus` to `BASELINE_AVAILABLE`; it never creates a record. Runs
+synchronously. Unlike the web UI action, it does not refuse a document that is
+still processing or one belonging to a Test Studio run.
 
 Unlike `create_baseline()` (which writes a baseline you construct yourself from
 a `baseline_data` dict), this captures an already-processed document's own
@@ -1748,6 +1752,26 @@ result = client.publish.transform_template_govcloud(
     source_template="./.aws-sam/idp-main.yaml",
     output_path="./.aws-sam/idp-govcloud.yaml",
 )
+```
+
+### publish.upload_variant_template()
+
+Upload a transformed `headless` or `govcloud` template to the per-account artifacts bucket, `idp-accelerator-artifacts-<account>-<region>`, under `idp-cli/idp-<variant>.yaml`, and return its HTTPS S3 URL for use as a CloudFormation `TemplateURL`. This is the upload `idp-cli deploy --headless` or `--govcloud` makes without `--from-code`. If the bucket does not exist it is created the way `publish` creates it: versioning enabled and the `EnforceSSLOnly` bucket policy applied. An existing bucket of that name is used only if your account owns it; otherwise the call raises `IDPStackError` and nothing is uploaded.
+
+**Parameters:**
+- `template_path` (str, required): Local path of the transformed template
+- `variant` (str, required): `"headless"` or `"govcloud"`
+- `region` (str, optional, keyword-only): AWS region. Defaults to the client region.
+
+**Returns:** `str`, the template's HTTPS S3 URL.
+
+```python
+result = client.publish.transform_template_headless(
+    source_template="./idp-main.yaml",
+    output_path="./idp-headless.yaml",
+)
+if result.success:
+    url = client.publish.upload_variant_template(result.output_path, "headless")
 ```
 
 ### publish.print_deployment_urls()

@@ -962,17 +962,18 @@ class ReprocessService:
         would pick them up and skip OCR instead of running it with the current
         configuration.
 
-        ⚠️ Broad purge: this calls ``delete_current_output_objects`` with the
-        default ``subprefixes=None`` (everything under ``<key>/`` except
-        ``<key>/runs/``). Where object keys are nested (``foo`` reprocessed while
-        a separate document lives at ``foo/bar.pdf``), the purge deletes the
-        nested document's output too, because only this document's ``runs/`` is
-        preserved. That is accepted for a reprocess from the beginning, which
-        is a deliberate "start over".
+        A broad purge: ``delete_current_output_objects`` with the default
+        ``subprefixes=None`` (everything under ``<key>/`` except ``<key>/runs/``).
+        The input bucket is passed so that where object keys are nested (``foo``
+        reprocessed while a separate document lives at ``foo/bar.pdf``) the
+        nested document's outputs, which also sit under ``foo/``, are left alone.
         """
         try:
             deleted = delete_current_output_objects(
-                self._s3, self._output_bucket, input_key
+                self._s3,
+                self._output_bucket,
+                input_key,
+                input_bucket=self._input_bucket,
             )
             if deleted:
                 logger.info(

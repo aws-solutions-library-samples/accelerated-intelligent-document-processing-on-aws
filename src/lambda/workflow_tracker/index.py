@@ -704,6 +704,9 @@ def record_document_run(
                 "config_version": document.config_version,
                 "workflow_execution_arn": document.workflow_execution_arn,
             },
+            # So the manifest pins only this document's objects, not those of a
+            # document stored beneath its key.
+            input_bucket=INPUT_BUCKET or None,
         )
         expires_after = int(
             (
