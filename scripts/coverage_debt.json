@@ -612,6 +612,7 @@
         "get_stepfunction_execution_resolver/index.py": 70.89,
         "list_agent_chat_sessions_resolver/index.py": 80.0,
         "list_agent_chat_sessions_resolver/log_sanitizer.py": 72.0,
+        "list_agent_chat_sessions_resolver/page_tokens.py": 79.21,
         "list_documents_gsi_resolver/config_scope.py": 74.77,
         "list_documents_gsi_resolver/index.py": 87.23,
         "list_documents_gsi_resolver/page_tokens.py": 76.97,
