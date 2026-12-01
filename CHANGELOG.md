@@ -66,6 +66,8 @@ SPDX-License-Identifier: MIT-0
 
 - **An out-of-range assessment confidence no longer fails the evaluation of its section.** A confidence that is not a number between 0 and 1, such as `2.0` or `100`, made the whole section fail as a schema configuration error with every field scored 0. Such a value is now left out of the confidence calibration metrics, with a warning, and the section is evaluated normally; it is not clamped. Test results that already stored one no longer lose their empty-prediction calibration block. See [Assessment Confidence Integration](docs/evaluation.md#assessment-confidence-integration) (#2295).
 
+- **The Test Set Generator's API now refuses a request whose fields have the wrong JSON type, with a 400 that names the field and before anything is reserved.** This covers `/generate`, `/generate-from-config` and `/suggest-scenario`. Before, a `/generate` request whose `schema` was not a JSON object, or whose `className` or `configVersion` was not a string, was accepted: it reserved its test set and then failed in the processor. The same happened on `/generate-from-config` for a non-string `versionName` or `className`. A non-string `prompt`, `scenario`, `testSetName` or `testSetId`, a non-string field on `/suggest-scenario`, or a body that was not a JSON object got a 500 instead of a 400. The extension's version is 0.1.9.
+
 ## [0.6.16]
 
 ### Added
