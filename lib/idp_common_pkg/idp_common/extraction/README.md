@@ -260,6 +260,28 @@ Under `confidence.mode: integrated` a class prompt replaces the confidence-beari
 prompt too, so `_agentic_task_prompt` warns when the class prompt carries no
 confidence-reporting instruction.
 
+Because a class prompt replaces the configured one on every path, `validate_config`
+holds it to the same rule as `extraction.task_prompt`: it must contain
+`{DOCUMENT_TEXT}` or `{DOCUMENT_IMAGE}` once its `{# ... #}` comments are removed, or
+validation fails with an error naming the class
+(`config/merge_utils.py::_validate_class_extraction_prompt_placeholders`). An empty
+class prompt is not judged, because the configured prompt is then used instead.
+
+`extraction.custom_prompt_lambda_arn` is applied only in `_build_extraction_content`,
+so it shapes Simple and single-agent Advanced requests and **not** a sharded Advanced
+section. The Lambda's contract returns content for the whole section, and each shard
+is built from `_agentic_task_prompt` and its own pages, so neither the content nor the
+system prompt the Lambda returns reaches a shard; there is no per-shard Lambda contract.
+`_prepare_section_context` still calls it for such a section (the Step Functions plan
+step, each shard Lambda and the merge step each prepare the section; the in-process
+route prepares it once), and its result is discarded. `_invoke_custom_prompt_lambda`
+stays fail-fast on that path, so a Lambda error or an invalid response still fails the
+section, on the Step Functions route before the plan step reaches the warning.
+`_warn_custom_prompt_lambda_not_applied_to_shards` logs one warning per
+sharded section naming it: from the in-process sharded branch, and from
+`plan_section_shards` on the Step Functions route rather than from
+`_build_agentic_shard_plan`, which every shard rebuilds.
+
 Example fields are read under either the `x-aws-idp-*` names or the legacy
 camelCase names (`x-aws-idp-class-prompt` / `x-aws-idp-attributes-prompt` / `x-aws-idp-image-path`). Unreadable
 example images log a warning and the example is sent as text-only rather than
