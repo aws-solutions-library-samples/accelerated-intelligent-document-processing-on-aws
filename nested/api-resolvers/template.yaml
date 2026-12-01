@@ -2369,11 +2369,12 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          # RBAC: per-DOCUMENT scope on the Input and Output buckets. INPUT_BUCKET
-          # and OUTPUT_BUCKET above are likewise not only allow-list entries — they
-          # name the two buckets whose objects belong to a document, and
-          # `document_scope` needs them to decide which requests carry a document
-          # question. This table is where the answer comes from: the row for
+          # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
+          # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
+          # are likewise not only allow-list entries — they name the three buckets
+          # whose objects belong to a document, and `document_scope` needs them to
+          # decide which requests carry a document question (`READ_SCOPE_RULES` in
+          # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
           # `PK=doc#<ObjectKey>` carries the document's `ConfigVersion`, which is
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that
@@ -3922,19 +3923,15 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          # These five name the buckets an upload may target, and they must match the
-          # S3WritePolicy grants below one-for-one: the grants are the statement of
-          # which buckets are intended write targets, and the resolver's allow-list is
-          # derived from these variables. A bucket that is granted but not named here
-          # is refused with a 403 even though the deployment intends it — which is how
-          # the document, page, section, evaluation-baseline and ground-truth save
-          # paths in the UI would break. `upload_resolver/test_index.py` drives those
-          # call sites directly so the two lists cannot drift apart again.
+          # INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET are the
+          # buckets `uploadDocument` writes (`UPLOAD_DOCUMENT_DESTINATIONS` in the
+          # resolver), and they match the S3WritePolicy grants below one-for-one.
+          # CONFIGURATION_BUCKET is read only: uploadSampleDocument copies bundled
+          # samples out of it, and no operation here writes to it.
           INPUT_BUCKET: !Ref InputBucketName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
           EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
-          TEST_SET_BUCKET: !Ref TestSetBucketName
           # The config prefix mappings live in the ConfigurationTable, keyed
           # ConfigPrefixMap#__index. Read here so the resolver can tell which
           # Configuration Profile a destination prefix implies BEFORE it mints a
@@ -3950,7 +3947,9 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           # The in-review check on section-result uploads: a document in a review
           # queue is edited only through its queue item, so an upload of one of its
-          # section results to the Output bucket is refused (QUEUE_MANAGED).
+          # section results to the Output bucket is refused (QUEUE_MANAGED). Also
+          # the owner lookup for an Output- or Evaluation-Baseline-bucket upload,
+          # which must land under a tracked document inside the caller's scope.
           TRACKING_TABLE: !Ref TrackingTableName
           # Namespace for ``PrefixMappingLookupFailed``. This is the THIRD emitter
           # of that metric, and it is the one that matters most for authorization:
@@ -3973,8 +3972,6 @@ Resources:
       Policies:
         - S3WritePolicy:
             BucketName: !Ref InputBucketName
-        - S3WritePolicy:
-            BucketName: !Ref ConfigurationBucketName
         # Read access so uploadSampleDocument can copy bundled samples (and read
         # the samples manifest) from the ConfigurationBucket into the InputBucket.
         - S3ReadPolicy:
@@ -3986,18 +3983,18 @@ Resources:
               - ShouldCreateEvaluationBaselineBucket
               - !Ref EvaluationBaselineBucketName
               - !Ref EvaluationBaselineBucketName
-        # Test Studio's ground-truth editor saves edited baseline result.json
-        # back to the TestSetBucket via uploadDocument's presigned POST.
-        - S3WritePolicy:
-            BucketName: !Ref TestSetBucketName
+        # No write on the Configuration or Test Set bucket: neither is a destination
+        # of any operation this function serves. Test-set ground truth is saved by
+        # the test-set operations, which write it server-side.
         # Read-only on both tables. This resolver only ever READS the prefix
         # mappings and the caller's scope — mapping CRUD is Admin-only and lives in
         # the configuration resolver — so a write grant here would be a way to edit
         # the deployment's routing policy from the upload path.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
-        # One read on the tracking table: the document's HITLStatus, for the
-        # in-review check on section-result uploads (see TRACKING_TABLE above).
+        # Reads on the tracking table: the document's HITLStatus, for the in-review
+        # check on section-result uploads, and the owning document of an Output- or
+        # Evaluation-Baseline-bucket upload (see TRACKING_TABLE above).
         - Statement:
             - Effect: Allow
               Action:

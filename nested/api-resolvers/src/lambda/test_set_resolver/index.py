@@ -11,6 +11,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from idp_common import s3_targets  # type: ignore
 from idp_common.api_adapter import (  # type: ignore
     ReportedServerError,
     ResourceAccessDenied,
@@ -599,6 +600,11 @@ def add_test_set_from_upload(args):
     document_class_type = input_data.get("documentClassType")  # Optional field
     requested_name = (input_data.get("name") or "").strip()
 
+    # One key segment: the archive lands at `<test_set_id>/<fileName>`, the one
+    # depth the zip extractor acts on, and a path here would choose a different key
+    # inside the set (its baseline, or a published version's snapshot).
+    s3_targets.assert_object_name(zip_filename)
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -634,6 +640,9 @@ def add_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -1175,6 +1184,10 @@ def add_documents_to_test_set_from_upload(args):
     test_set_id = input_data["testSetId"]
     zip_filename = input_data["fileName"]
 
+    # Same rule as add_test_set_from_upload: the archive is named, not placed.
+    s3_targets.assert_object_name(zip_filename)
+    s3_targets.assert_object_name(test_set_id, what="testSetId")
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -1201,6 +1214,9 @@ def add_documents_to_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.

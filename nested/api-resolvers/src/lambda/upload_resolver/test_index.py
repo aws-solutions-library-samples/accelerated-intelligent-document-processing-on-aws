@@ -699,27 +699,6 @@ class TestTheDestinationsConfigurationScopeIsEnforced:
                 )
             )
 
-    def test_a_non_input_bucket_write_is_not_scope_checked(self, resolver):
-        """Ground-truth baselines, page images and exports are not documents and no
-        mapping governs them, so the check would be meaningless there -- and would
-        break the Test Studio ground-truth editor for every scoped user."""
-        index, _ = resolver
-        self._scope(index, "teamA")
-
-        result = index.handler(
-            _event(
-                "uploadDocument",
-                {
-                    "fileName": "result.json",
-                    "prefix": "ts/labels",
-                    "bucket": CONFIG_BUCKET,
-                    "version": "finance-prod",
-                },
-            )
-        )
-
-        assert result["objectKey"] == "ts/labels/result.json"
-
     def test_an_unreadable_mapping_table_does_not_block_uploads(self, resolver):
         """Fails open on the ROUTING read while the SCOPE read fails closed. A
         mapping that cannot be read means "unmapped", which is the state the
@@ -1000,10 +979,16 @@ class TestASectionResultUnderReviewIsRefused:
 
         assert result["objectKey"] == "in/a b.pdf/sections/1/result.json"
 
-    def test_a_document_with_no_tracking_row_gets_its_url(self, guarded):
+    def test_a_document_with_no_tracking_row_is_refused(self, guarded):
+        """A section result belongs to a tracked document. With no row for any
+        ancestor of the key there is no document it belongs to, so no URL is minted
+        (see TestADocumentArtifactUploadIsScopedToItsDocument)."""
         index, _ = guarded
 
-        assert index.handler(_event("uploadDocument", SECTION))["presignedUrl"]
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(_event("uploadDocument", SECTION))
+
+        assert str(excinfo.value).startswith("Unauthorized")
 
     def test_an_unset_tracking_table_refuses_section_results(
         self, guarded, monkeypatch
@@ -1129,6 +1114,312 @@ class TestStrictTenantIsolation:
             _event("uploadDocument", {"fileName": "x.pdf", "prefix": "loose"})
         )
         assert result["objectKey"] == "loose/x.pdf"
+
+
+# ---------------------------------------------------------------------------
+# Which buckets and keys uploadDocument may write
+#
+# The deployment allow-list says which buckets are ours. uploadDocument is for three
+# of them only: a new document in the Input bucket, and an edited page text or section
+# result of an existing document in the Output or Evaluation Baseline bucket. The
+# Configuration bucket's library and sample key spaces ship with a deployment, and the
+# Test Set bucket is written by the test-set operations.
+# ---------------------------------------------------------------------------
+BASELINE = "baseline-bucket"
+TEST_SET = "test-set-bucket"
+
+
+@pytest.fixture
+def artifacts(guarded, monkeypatch, resolver):
+    """`guarded`, plus an Evaluation Baseline and a Test Set bucket in the allow-list."""
+    _, s3 = resolver
+    monkeypatch.setenv("EVALUATION_BASELINE_BUCKET", BASELINE)
+    monkeypatch.setenv("TEST_SET_BUCKET", TEST_SET)
+    s3.create_bucket(Bucket=BASELINE)
+    s3.create_bucket(Bucket=TEST_SET)
+    index, table = guarded
+    importlib.reload(index)
+    yield index, table
+
+
+def _document(table, key, profile="finance-prod"):
+    table.put_item(Item={"PK": f"doc#{key}", "SK": "none", "ConfigVersion": profile})
+
+
+def _scope(*versions):
+    boto3.resource("dynamodb", region_name="us-east-1").Table(USERS_TABLE).put_item(
+        Item={
+            "PK": "USER#u1",
+            "SK": "USER#u1",
+            "email": "user@example.com",
+            "allowedConfigVersions": list(versions),
+        }
+    )
+
+
+def _spy_mint(index, monkeypatch):
+    minted = []
+    original = index.s3_presign_client.generate_presigned_post
+    monkeypatch.setattr(
+        index.s3_presign_client,
+        "generate_presigned_post",
+        lambda **kw: minted.append(kw) or original(**kw),
+    )
+    return minted
+
+
+@pytest.mark.unit
+class TestUploadDocumentWritesOnlyItsOwnDestinations:
+    @pytest.mark.parametrize(
+        ("prefix", "file_name"),
+        [
+            ("config_library", "catalog.json"),
+            ("config_library/unified/my-template", "config.yaml"),
+            ("config_library", "samples-manifest.json"),
+            ("samples", "lending_package.pdf"),
+        ],
+    )
+    def test_the_configuration_bucket_is_not_a_destination(
+        self, artifacts, monkeypatch, prefix, file_name
+    ):
+        index, _ = artifacts
+        minted = _spy_mint(index, monkeypatch)
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": file_name, "prefix": prefix, "bucket": CONFIG_BUCKET},
+                    groups=("Author",),
+                )
+            )
+
+        assert str(excinfo.value).startswith("Unauthorized")
+        assert minted == []
+
+    @pytest.mark.parametrize(
+        "prefix", ["my-set", "my-set/input", "my-set/versions/1/baseline/doc.pdf"]
+    )
+    def test_the_test_set_bucket_is_not_a_destination(
+        self, artifacts, monkeypatch, prefix
+    ):
+        index, _ = artifacts
+        minted = _spy_mint(index, monkeypatch)
+
+        with pytest.raises(PermissionError):
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "labels.zip", "prefix": prefix, "bucket": TEST_SET},
+                    groups=("Author",),
+                )
+            )
+
+        assert minted == []
+
+    def test_the_input_bucket_still_takes_a_document_anywhere(self, artifacts):
+        index, _ = artifacts
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                {"fileName": "x.pdf", "prefix": "config_library/whatever"},
+            )
+        )
+
+        assert result["objectKey"] == "config_library/whatever/x.pdf"
+
+
+@pytest.mark.unit
+class TestTheKeyIsBuiltFromAPlainNameAndACanonicalPrefix:
+    @pytest.mark.parametrize(
+        "file_name", ["../x.pdf", "a/b.pdf", "a\\b.pdf", "..", "bad\nname.pdf"]
+    )
+    def test_a_file_name_that_is_a_path_is_refused(self, artifacts, file_name):
+        index, _ = artifacts
+
+        with pytest.raises(ValueError):
+            index.handler(_event("uploadDocument", {"fileName": file_name}))
+
+    def test_a_parent_segment_in_the_prefix_is_refused(self, artifacts):
+        index, _ = artifacts
+
+        with pytest.raises(ValueError):
+            index.handler(
+                _event("uploadDocument", {"fileName": "x.pdf", "prefix": "a/../b"})
+            )
+
+    @pytest.mark.parametrize("content_type", ["text/html,", "text/html,text/plain"])
+    def test_a_content_type_that_is_not_one_media_type_is_refused(
+        self, artifacts, content_type
+    ):
+        index, _ = artifacts
+
+        with pytest.raises(ValueError):
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "x.pdf", "contentType": content_type},
+                )
+            )
+
+    def test_an_empty_content_type_is_stored_as_octet_stream(self, artifacts):
+        """A browser reports `file.type` as "" for a type it does not know."""
+        index, _ = artifacts
+
+        result = index.handler(
+            _event("uploadDocument", {"fileName": "x.bin", "contentType": ""})
+        )
+
+        fields = json.loads(result["presignedUrl"])["fields"]
+        assert fields["Content-Type"] == "application/octet-stream"
+
+
+@pytest.mark.unit
+class TestADocumentArtifactUploadIsScopedToItsDocument:
+    def test_a_section_baseline_of_a_tracked_document_is_accepted(self, artifacts):
+        index, table = artifacts
+        _document(table, "in/a b.pdf")
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                {
+                    "fileName": "result.json",
+                    "prefix": "in/a b.pdf/sections/1",
+                    "bucket": BASELINE,
+                },
+            )
+        )
+
+        assert result["objectKey"] == "in/a b.pdf/sections/1/result.json"
+
+    def test_the_owner_is_the_longest_tracked_ancestor(self, artifacts):
+        """`foo` and `foo/bar.pdf` both documents: `foo/bar.pdf/pages/1/...` is
+        `foo/bar.pdf`'s, so its profile is the one checked."""
+        index, table = artifacts
+        _document(table, "foo", profile="teamA")
+        _document(table, "foo/bar.pdf", profile="teamB")
+        _scope("teamA")
+        index._user_scope_cache.clear()
+
+        with pytest.raises(PermissionError):
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {
+                        "fileName": "result.json",
+                        "prefix": "foo/bar.pdf/pages/1",
+                        "bucket": OUTPUT,
+                    },
+                    groups=("Author",),
+                )
+            )
+
+    @pytest.mark.parametrize("bucket", [OUTPUT, BASELINE])
+    def test_a_key_under_no_tracked_document_is_refused(
+        self, artifacts, monkeypatch, bucket
+    ):
+        index, _ = artifacts
+        minted = _spy_mint(index, monkeypatch)
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {
+                        "fileName": "report.json",
+                        "prefix": "no-such-doc/evaluation",
+                        "bucket": bucket,
+                    },
+                )
+            )
+
+        assert str(excinfo.value).startswith("Unauthorized")
+        assert minted == []
+
+    def test_a_document_key_itself_is_not_an_artifact_of_it(self, artifacts):
+        """An object AT a document's key in these buckets belongs to no document:
+        the owner must be a proper ancestor."""
+        index, table = artifacts
+        _document(table, "in/x.pdf")
+
+        with pytest.raises(PermissionError):
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "x.pdf", "prefix": "in", "bucket": BASELINE},
+                )
+            )
+
+    def test_a_document_outside_the_callers_scope_is_refused(self, artifacts):
+        index, table = artifacts
+        _document(table, "in/a b.pdf", profile="finance-prod")
+        _scope("teamA")
+        index._user_scope_cache.clear()
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {
+                        "fileName": "result.json",
+                        "prefix": "in/a b.pdf/sections/1",
+                        "bucket": BASELINE,
+                    },
+                    groups=("Author",),
+                )
+            )
+
+        assert "finance-prod" not in str(excinfo.value)
+
+    def test_the_owner_profile_not_the_version_argument_is_what_is_checked(
+        self, artifacts
+    ):
+        """No prefix mapping governs a non-Input write, so the `version` argument
+        means nothing there; the owning document's profile is the subject."""
+        index, table = artifacts
+        _document(table, "ts/labels.pdf", profile="teamA")
+        _scope("teamA")
+        index._user_scope_cache.clear()
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                {
+                    "fileName": "result.json",
+                    "prefix": "ts/labels.pdf/sections/1",
+                    "bucket": BASELINE,
+                    "version": "finance-prod",
+                },
+                groups=("Author",),
+            )
+        )
+
+        assert result["objectKey"] == "ts/labels.pdf/sections/1/result.json"
+
+    def test_an_out_of_scope_document_in_review_gets_the_uniform_refusal(
+        self, artifacts
+    ):
+        """The in-review check answers 400 QUEUE_MANAGED. It runs after the owner
+        check, so for a document outside the caller's scope the answer is the same
+        403 whether or not that document is in a review queue."""
+        index, table = artifacts
+        table.put_item(
+            Item={
+                "PK": "doc#in/a b.pdf",
+                "SK": "none",
+                "ConfigVersion": "finance-prod",
+                "HITLStatus": "in_review",
+            }
+        )
+        _scope("teamA")
+        index._user_scope_cache.clear()
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(_event("uploadDocument", SECTION, groups=("Author",)))
+
+        assert str(excinfo.value) == index._ARTIFACT_REFUSAL
 
 
 @pytest.mark.unit

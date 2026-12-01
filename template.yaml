@@ -15658,6 +15658,10 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
+      # For idp_common.s3_targets: the archive key and every entry path are checked
+      # with the same key rule the upload operations apply to their arguments.
+      Layers:
+        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC
