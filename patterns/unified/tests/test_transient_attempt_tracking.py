@@ -449,7 +449,7 @@ class TestSummarization:
 
         other = _failed_attempts(tracking, ARN + "-reprocessed")
         assert other.metering == {} and other.keys == []
-        assert len(other.other_keys) == 1
+        assert other.stale_keys == []
 
     def test_a_deterministic_failure_is_still_persisted_as_failed(
         self, summarization, config, tracking

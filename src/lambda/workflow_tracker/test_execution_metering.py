@@ -527,7 +527,9 @@ class TestFailedAttemptsAreReported:
             _sum(EARLIER, THIS_RUN, ATTEMPT_1, ATTEMPT_2)
         )
 
-    def test_another_executions_attempts_are_neither_reported_nor_kept(self, env):
+    def test_another_executions_attempts_are_not_reported(self, env):
+        """A recent entry of another execution is kept: that execution may still
+        be running, or its own tracker invocation may still be redelivered."""
         from idp_common.models import Status
 
         stored = _document(metering=copy.deepcopy(EARLIER))
@@ -545,7 +547,38 @@ class TestFailedAttemptsAreReported:
 
         (key,) = _metering_objects(env["s3"])
         assert _usage(_rows(env["s3"], key)) == _as_floats(THIS_RUN)
+        assert _as_floats(_remaining_attempts(ARN_2).metering) == _as_floats(ATTEMPT_1)
+
+    def test_a_stale_entry_of_another_execution_is_removed(self, env):
+        import time
+
+        from idp_common.dynamodb.service import (
+            FAILED_ATTEMPT_METERING_ATTRIBUTE,
+            STALE_FAILED_ATTEMPT_SECONDS,
+            failed_attempt_entry,
+        )
+
+        stored = _document(metering=copy.deepcopy(EARLIER))
+        _create_row(stored)
+        start_doc, input_data = _start_run(stored)
+        _stage_writes(start_doc, THIS_RUN)
+        _failed_attempts(ARN_2, ATTEMPT_1)
+        recorded = time.time() - STALE_FAILED_ATTEMPT_SECONDS - 60
+        boto3.resource("dynamodb", region_name=REGION).Table(TRACKING).update_item(
+            Key={"PK": f"doc#{DOC_ID}", "SK": "none"},
+            UpdateExpression="SET #F.#k = :v",
+            ExpressionAttributeNames={
+                "#F": FAILED_ATTEMPT_METERING_ATTRIBUTE,
+                "#k": f"{ARN_2}|request-0",
+            },
+            ExpressionAttributeValues={":v": failed_attempt_entry(ATTEMPT_1, recorded)},
+        )
+
+        env["tracker"].handler(_event(ARN_1, "FAILED", input_data), None)
+
         assert _remaining_attempts(ARN_2).keys == []
+        (key,) = _metering_objects(env["s3"])
+        assert _usage(_rows(env["s3"], key)) == _as_floats(THIS_RUN)
 
 
 def _template_metering_columns():

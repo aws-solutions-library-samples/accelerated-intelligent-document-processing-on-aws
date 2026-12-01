@@ -277,18 +277,20 @@ def _failed_attempt_usage(object_key: str, execution_arn: Optional[str]) -> Any:
 
 
 def _drop_other_executions_attempts(object_key: str, failed: Any) -> None:
-    """Remove failed-attempt entries other executions of the document left.
+    """Remove stale failed-attempt entries other executions of the document left.
 
-    Each execution's entries are read by its own tracker invocation. Those of an
-    execution that has already been tracked are not needed again, so the map does
-    not grow with every run of a document that is reprocessed. The current
-    execution's entries stay, so a redelivered SUCCEEDED event reports the same
-    usage again.
+    Each execution's entries are read by its own tracker invocation, so the map
+    would otherwise grow with every run of a document that is reprocessed. Only
+    entries older than ``STALE_FAILED_ATTEMPT_SECONDS`` are removed: a younger one
+    may belong to an execution that is still running, or whose completion event is
+    still being redelivered, and removing it would under-report that execution.
+    The current execution's entries stay, so a redelivered SUCCEEDED event reports
+    the same usage again.
     """
-    if failed is None or not failed.other_keys:
+    if failed is None or not failed.stale_keys:
         return
     try:
-        document_service.remove_failed_attempt_usage(object_key, failed.other_keys)
+        document_service.remove_failed_attempt_usage(object_key, failed.stale_keys)
     except Exception as e:
         logger.warning(
             f"Could not remove earlier executions' failed-attempt usage of "
@@ -421,8 +423,10 @@ def update_document_completion(
     )
 
     # An unsuccessful execution was billed for the stages it ran. Read that usage
-    # before the status write below; it is reported, and the tracking row (which
-    # already holds it in its cumulative total) is not changed by it.
+    # before the status write below. The stages' own usage is already in the
+    # tracking row's cumulative total; the execution's failed step attempts are
+    # not, so this also folds them into it and removes them, in one write, so a
+    # redelivered event does not add them twice (#2155).
     unsuccessful_usage = None
     if workflow_status != "SUCCEEDED":
         unsuccessful_usage = _unsuccessful_run_document(

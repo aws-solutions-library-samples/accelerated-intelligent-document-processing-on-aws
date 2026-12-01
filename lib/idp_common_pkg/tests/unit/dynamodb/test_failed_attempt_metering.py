@@ -23,7 +23,9 @@ from moto import mock_aws
 from idp_common.dynamodb.client import DynamoDBClient
 from idp_common.dynamodb.service import (
     FAILED_ATTEMPT_METERING_ATTRIBUTE,
+    STALE_FAILED_ATTEMPT_SECONDS,
     DocumentDynamoDBService,
+    failed_attempt_entry,
     record_failed_attempt,
     summarize_failed_attempts,
 )
@@ -36,6 +38,7 @@ KEY = "batch/doc.pdf"
 ARN = "arn:aws:states:us-east-1:111122223333:execution:sm:one"
 OTHER_ARN = "arn:aws:states:us-east-1:111122223333:execution:sm:two"
 USAGE = {"Summarization/bedrock/m": {"inputTokens": 100}}
+NOW = 1_800_000_000.0
 
 
 @pytest.fixture
@@ -89,7 +92,7 @@ def test_attempts_accumulate_and_survive_the_next_attempts_first_write(service):
 
     failed = service.get_failed_attempt_usage(KEY, ARN)
     assert failed.metering == {"Summarization/bedrock/m": {"inputTokens": 200}}
-    assert len(failed.keys) == 2 and failed.other_keys == []
+    assert len(failed.keys) == 2 and failed.stale_keys == []
 
 
 def test_a_repeated_write_for_one_attempt_replaces_rather_than_adds(service):
@@ -107,7 +110,8 @@ def test_another_executions_entries_are_kept_apart(service):
 
     failed = service.get_failed_attempt_usage(KEY, ARN)
     assert failed.metering == USAGE
-    assert len(failed.keys) == 1 and len(failed.other_keys) == 1
+    # Recorded just now, so not stale: its own tracker may still have to read it.
+    assert len(failed.keys) == 1 and failed.stale_keys == []
 
 
 def test_fold_removes_the_entries_and_sets_metering_once(service):
@@ -157,9 +161,30 @@ def test_the_handler_helper_needs_an_execution(service):
     assert service.get_failed_attempt_usage(KEY, ARN).keys == []
 
 
-def test_an_unreadable_entry_is_skipped():
+def test_an_unreadable_entry_is_not_counted_and_is_stale():
+    good = failed_attempt_entry(USAGE, NOW)
     failed = summarize_failed_attempts(
-        {f"{ARN}|a": "not json", f"{ARN}|b": json.dumps(USAGE)}, ARN
+        {f"{ARN}|a": "not json", f"{ARN}|b": good, f"{ARN}|c": json.dumps(USAGE)},
+        ARN,
+        NOW,
     )
     assert failed.metering == USAGE
-    assert len(failed.keys) == 2
+    assert failed.keys == [f"{ARN}|b"]
+    assert sorted(failed.stale_keys) == [f"{ARN}|a", f"{ARN}|c"]
+
+
+def test_another_executions_entry_is_stale_only_once_old():
+    """A younger entry may belong to an execution still running, or one whose
+    completion event is still being redelivered, so it must not be removed."""
+    young = NOW - STALE_FAILED_ATTEMPT_SECONDS + 60
+    old = NOW - STALE_FAILED_ATTEMPT_SECONDS - 60
+    failed = summarize_failed_attempts(
+        {
+            f"{OTHER_ARN}|young": failed_attempt_entry(USAGE, young),
+            f"{OTHER_ARN}|old": failed_attempt_entry(USAGE, old),
+        },
+        ARN,
+        NOW,
+    )
+    assert failed.metering == {} and failed.keys == []
+    assert failed.stale_keys == [f"{OTHER_ARN}|old"]

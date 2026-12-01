@@ -167,7 +167,7 @@ def _handle(event, context):
             # (#2122, #2155).
             if 'tracked_key' in locals():
                 record_failed_attempt(
-                    create_document_service(),
+                    document_service,
                     tracked_key,
                     event.get('execution_arn'),
                     context,

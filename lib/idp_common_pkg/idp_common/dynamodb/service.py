@@ -12,6 +12,7 @@ import datetime
 import json
 import logging
 import re
+import time
 import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
@@ -48,6 +49,16 @@ def failed_attempt_key(execution_arn: str, attempt_id: str) -> str:
     return f"{execution_arn}{_FAILED_ATTEMPT_KEY_SEPARATOR}{attempt_id}"
 
 
+#: How long another execution's failed-attempt entries are kept before a tracker
+#: invocation for a different execution removes them. Removal is only housekeeping
+#: (it stops the map growing with every reprocess), and an entry younger than this
+#: may belong to an execution still running, or one whose completion event
+#: EventBridge is still retrying (for up to 24 hours), whose tracker has yet to
+#: read it. Seven days is well past both for any execution that does not sit on a
+#: failed attempt for a week.
+STALE_FAILED_ATTEMPT_SECONDS = 7 * 24 * 3600
+
+
 class FailedAttemptUsage(NamedTuple):
     """One execution's failed-attempt usage, read from the tracking row."""
 
@@ -55,33 +66,55 @@ class FailedAttemptUsage(NamedTuple):
     metering: Dict[str, Any]
     #: The map keys that usage came from.
     keys: List[str]
-    #: Keys left by other executions of the document.
-    other_keys: List[str]
+    #: Keys of other executions old enough to remove (``STALE_FAILED_ATTEMPT_SECONDS``)
+    stale_keys: List[str]
+
+
+def failed_attempt_entry(metering: Dict[str, Any], recorded_at: float) -> str:
+    """The stored value of one failed attempt: its usage and when it was recorded."""
+    return json.dumps(
+        {"recordedAt": int(recorded_at), "metering": metering}, default=str
+    )
 
 
 def summarize_failed_attempts(
-    entries: Mapping[str, Any], execution_arn: str
+    entries: Mapping[str, Any], execution_arn: str, now: float
 ) -> FailedAttemptUsage:
-    """Sum the ``FailedAttemptMetering`` entries that belong to ``execution_arn``."""
+    """Sum the ``FailedAttemptMetering`` entries that belong to ``execution_arn``.
+
+    Another execution's entry is listed as stale only when it was recorded more
+    than ``STALE_FAILED_ATTEMPT_SECONDS`` before ``now``, so a tracker invocation
+    for one execution cannot remove an entry another execution's tracker still
+    has to read. An entry whose key or value cannot be read is stale.
+    """
     total: Dict[str, Any] = {}
     keys: List[str] = []
-    other_keys: List[str] = []
+    stale_keys: List[str] = []
     for entry_key, raw in entries.items():
         arn, separator, _attempt = str(entry_key).rpartition(
             _FAILED_ATTEMPT_KEY_SEPARATOR
         )
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            value = None
+        if not isinstance(value, dict) or not isinstance(value.get("metering"), dict):
+            logger.warning(f"Unreadable failed-attempt usage under {entry_key}")
+            stale_keys.append(entry_key)
+            continue
         if not separator or arn != execution_arn:
-            other_keys.append(entry_key)
+            try:
+                recorded_at = float(value.get("recordedAt"))
+            except (TypeError, ValueError):
+                recorded_at = 0.0
+            if now - recorded_at > STALE_FAILED_ATTEMPT_SECONDS:
+                stale_keys.append(entry_key)
             continue
         keys.append(entry_key)
-        try:
-            usage = json.loads(raw) if isinstance(raw, str) else raw
-        except (TypeError, ValueError):
-            logger.warning(f"Unreadable failed-attempt usage under {entry_key}")
-            continue
-        if isinstance(usage, dict):
-            total = merge_metering_data(total, convert_decimals_to_native(usage))
-    return FailedAttemptUsage(total, keys, other_keys)
+        total = merge_metering_data(
+            total, convert_decimals_to_native(value["metering"])
+        )
+    return FailedAttemptUsage(total, keys, stale_keys)
 
 
 # TypeDateIndex hash-key values. A document submitted by a non-production caller
@@ -1709,7 +1742,7 @@ class DocumentDynamoDBService:
         row's ``Metering``. The usage of the calls a failed attempt completed is
         therefore kept apart, in ``FailedAttemptMetering``: a map from
         ``failed_attempt_key(execution_arn, attempt_id)`` to that attempt's
-        usage as JSON. ``update_document`` never writes the map, so every failed
+        usage and the time it was recorded, as JSON. ``update_document`` never writes the map, so every failed
         attempt of the execution survives until the workflow tracker adds them to
         the execution's usage, on failure and on eventual success.
 
@@ -1738,7 +1771,9 @@ class DocumentDynamoDBService:
                 **names,
                 "#k": failed_attempt_key(execution_arn, attempt_id),
             },
-            expression_attribute_values={":usage": json.dumps(metering, default=str)},
+            expression_attribute_values={
+                ":usage": failed_attempt_entry(metering, time.time())
+            },
             return_values="NONE",
             condition_expression="attribute_exists(PK)",
         )
@@ -1759,7 +1794,7 @@ class DocumentDynamoDBService:
             expression_attribute_names={"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE},
         )
         entries = (item or {}).get(FAILED_ATTEMPT_METERING_ATTRIBUTE) or {}
-        return summarize_failed_attempts(entries, execution_arn)
+        return summarize_failed_attempts(entries, execution_arn, time.time())
 
     def remove_failed_attempt_usage(
         self,

@@ -347,8 +347,11 @@ shows up as a missing field in the UI, not as a schema error.
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
 - **FailedAttemptMetering**: Map from `<execution ARN>|<attempt id>` to the JSON
-  usage of one step attempt that failed transiently and was retried. Never written by
-  `update_document`; read and cleared by the workflow tracker (#2155)
+  usage of one step attempt that failed transiently and was retried, with the time
+  it was recorded. Never written by `update_document`. The workflow tracker reads an
+  execution's entries when it ends; it removes them when it folds them into
+  `Metering` on failure, keeps them on success, and removes another execution's
+  entries once they are older than `STALE_FAILED_ATTEMPT_SECONDS` (#2155)
 - **TTL**: ExpiresAfter timestamp
 
 ### List Partition Structure
