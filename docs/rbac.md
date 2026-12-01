@@ -887,8 +887,8 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 151 |
-| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 153 |
+| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 26 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
 
@@ -1035,7 +1035,7 @@ names did not even have to be known. The Test Set bucket has never been on the r
 Both are reachable only through the three object-read operations above, where
 `key_scope` checks the key against the caller's scope.
 
-So the accurate statement of what `ANY_GROUP` buys is: **those 28 API
+So the accurate statement of what `ANY_GROUP` buys is: **those 26 API
 operations** now refuse a caller in no group, and since the document read path runs
 through three of them, the document bytes are behind that floor too. What the floor
 does **not** supply is per-document authorization; the profile scope supplies as much

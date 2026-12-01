@@ -724,12 +724,8 @@ def assert_not_test_run_document(
     )
     if candidates is None:
         return
-    if not candidates:
-        logger.warning(
-            "Refusing a document-bucket read: the key names no object, so no "
-            "document can be identified for it."
-        )
-        raise ResourceAccessDenied(REFUSAL)
+    # Never empty here: `document_key_candidates` refuses a key that names no object
+    # as malformed (a 400) before any candidate list exists.
     owner = resolver.owning_record(candidates)
     owner_key, item = owner if owner is not None else (candidates[0], None)
     if testrun_documents.is_test_run_document(owner_key, item, resolver.run_exists):

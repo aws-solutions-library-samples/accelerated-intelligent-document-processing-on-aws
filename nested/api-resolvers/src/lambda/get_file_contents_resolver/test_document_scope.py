@@ -1504,6 +1504,52 @@ def test_a_role_with_test_studio_reads_a_test_run_documents_objects(
 
 
 @pytest.mark.unit
+def test_an_unprocessed_run_record_refuses_rather_than_reading_as_no_run():
+    """A throttled read of the run record is not "no such run", which would allow."""
+    import document_scope
+
+    class _Throttled:
+        def batch_get_item(self, RequestItems):  # noqa: N803 - boto3's own spelling
+            (table,) = RequestItems
+            return {
+                "Responses": {},
+                "UnprocessedKeys": {table: RequestItems[table]},
+            }
+
+    resolver = document_scope.DocumentResolver(_Throttled(), "tracking")
+    with pytest.raises(PermissionError) as refused:
+        resolver.run_exists("run-1")
+    assert not isinstance(refused.value, document_scope.ResourceAccessDenied)
+    assert resolver.run_lookups == 0
+
+
+@pytest.mark.unit
+def test_run_record_reads_spend_the_round_trip_budget():
+    import document_scope
+
+    class _Empty:
+        def batch_get_item(self, RequestItems):  # noqa: N803 - boto3's own spelling
+            return {"Responses": {}, "UnprocessedKeys": {}}
+
+    resolver = document_scope.DocumentResolver(_Empty(), "tracking", budget=2)
+    assert resolver.run_exists("a") is False
+    assert resolver.run_exists("a") is False  # memoised: no second round trip
+    assert resolver.run_exists("b") is False
+    with pytest.raises(document_scope.DocumentLookupBudgetExceeded):
+        resolver.run_exists("c")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "event", [None, {}, {"identity": None}, {"identity": {"claims": None}}]
+)
+def test_a_missing_identity_holds_no_test_studio_group(event):
+    import document_scope
+
+    assert document_scope.may_read_test_run_documents(event) is False
+
+
+@pytest.mark.unit
 def test_a_viewer_still_reads_an_upload_in_a_folder(run_documents):
     index = run_documents
     result = index.handler(
