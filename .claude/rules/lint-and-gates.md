@@ -32,6 +32,13 @@ exemptions are handled, and how CI parity is kept.
 - Before you merge a change on the deploy path, start the manual
   `integration_tests` job.
 - Treat a red gate as blocking even though branch protection isn't enforced.
+- When one session manages several PRs, spend GitHub CI once per batch, not once
+  per PR, because waiting for a full runner pass on each PR in turn is the
+  bottleneck. Verify each PR locally with `make premerge` (or the suites it
+  touches), then merge the PR heads into one batch branch and open a single PR
+  to `develop`. Merge that PR only when its full CI run is green, and close the
+  individual PRs as superseded. `work-the-backlog` applies the same idea through
+  `backlog/staging`.
 
 ## Must not
 - Hand-edit the exclusion arrays in `ruff.toml`, or grow lint debt without
@@ -59,3 +66,5 @@ exemptions are handled, and how CI parity is kept.
   triage and suppression
 - [.claude/skills/testing-qa/SKILL.md](../skills/testing-qa/SKILL.md): how to write a gate
   exemption
+- [.claude/skills/work-the-backlog/SKILL.md](../skills/work-the-backlog/SKILL.md): batching
+  PRs behind one CI run

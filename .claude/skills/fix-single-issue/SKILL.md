@@ -20,6 +20,12 @@ amortise, so this skill does the opposite and waits for the real thing: the PR's
 own checks and the posted AI review are the gate, and the local battery is the
 fast pre-filter that stops you spending a CI cycle on a lint error.
 
+**This applies to one PR only.** If a session is running several of these at
+once, it must not wait for a full CI pass on each one in turn: verify each PR
+locally, merge the heads into one batch branch, and gate a single PR to
+`develop` on CI. See the CI-efficiency rule in
+[`.claude/rules/lint-and-gates.md`](../../rules/lint-and-gates.md).
+
 Repository: `aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws`.
 
 ---
