@@ -372,7 +372,7 @@ def delete_document_version(object_key: str, run_id: str) -> bool:
 #: list is the scope-filtered listing. A Reviewer or Annotator sees documents
 #: through their review work rather than the list, so a lookup is not theirs.
 _LOOKUP_GROUPS = frozenset({"Admin", "Author", "Viewer"})
-_LOOKUP_TOKEN_OPERATION = "lookupDocumentsByAttribute"
+_LOOKUP_PAGING_OPERATION = "lookupDocumentsByAttribute"
 
 
 def _indexed_attribute_keys() -> List[str]:
@@ -429,7 +429,7 @@ def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any
             try:
                 start = page_tokens.unseal(
                     args["nextToken"],
-                    operation=_LOOKUP_TOKEN_OPERATION,
+                    operation=_LOOKUP_PAGING_OPERATION,
                     principal=principal,
                     listing=listing,
                 ).get("k")
@@ -451,7 +451,7 @@ def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any
     if page.last_key:
         next_token = page_tokens.seal(
             {"k": page.last_key},
-            operation=_LOOKUP_TOKEN_OPERATION,
+            operation=_LOOKUP_PAGING_OPERATION,
             principal=principal,
             listing=listing,
         )
