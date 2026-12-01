@@ -55,12 +55,12 @@ const messages = defineMessages<{
   classTaskPromptNoBoxes: { readonly geometry: string; readonly setting: string; readonly code: MessageTag };
   confidenceStepClassFallback: NoMessageValues;
   classSystemPrompt: { readonly key: string; readonly setting: string; readonly code: MessageTag };
-  classSystemPromptUnused: { readonly key: string; readonly code: MessageTag };
+  classSystemPromptUnused: { readonly key: string; readonly setting: string; readonly code: MessageTag };
 }>({
   classTaskPrompt: {
     id: 'configuration.promptPreview.classTaskPrompt',
     defaultMessage:
-      'This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt and appends no bounding-box block to it.',
+      'This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.',
     description:
       "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below.",
   },
@@ -109,9 +109,9 @@ const messages = defineMessages<{
   classSystemPromptUnused: {
     id: 'configuration.promptPreview.classSystemPromptUnused',
     defaultMessage:
-      'This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. Advanced mode does not use it.',
+      'This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, so neither this class key nor <code>{setting}</code> is sent, and the System Prompt tab below does not show what the agent receives.',
     description:
-      "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key. Simple and Advanced are the two extraction modes.",
+      "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes. 'System Prompt' names a tab below.",
   },
 });
 
@@ -1628,7 +1628,10 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
               ),
               classPrompts.systemUnused && (
                 <span key="system-unused">
-                  <FormattedMessage {...messages.classSystemPromptUnused} values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, code }} />
+                  <FormattedMessage
+                    {...messages.classSystemPromptUnused}
+                    values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, setting: 'extraction.system_prompt', code }}
+                  />
                 </span>
               ),
             ].filter(Boolean);

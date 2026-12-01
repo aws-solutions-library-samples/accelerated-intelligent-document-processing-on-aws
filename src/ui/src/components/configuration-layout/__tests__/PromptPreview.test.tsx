@@ -1146,5 +1146,19 @@ describe('PromptPreview class extraction prompts', () => {
     await renderExtraction(configWith(classWith({ 'x-aws-idp-extraction-system-prompt': CLASS_SYSTEM }), { mode: 'advanced' }));
     expect(await promptBody(/^System Prompt \(~/)).not.toContain(CLASS_SYSTEM);
     expect(screen.getByText(/which only Simple extraction mode sends/)).toBeTruthy();
+    // ...and says the configured system prompt the tab shows is not sent either.
+    expect(screen.getByText(/neither this class key nor/)).toBeTruthy();
+  });
+
+  it('Simple with both class keys: both tabs are the class prompts and both notes render together', async () => {
+    await renderExtraction(
+      configWith(classWith({ 'x-aws-idp-extraction-task-prompt': CLASS_TASK, 'x-aws-idp-extraction-system-prompt': CLASS_SYSTEM }), {
+        mode: 'simple',
+      }),
+    );
+    expect(screen.getByText(/This class sets its own extraction task prompt/)).toBeTruthy();
+    expect(screen.getByText(/This class sets its own extraction system prompt/)).toBeTruthy();
+    expect(await promptBody(/^System Prompt \(~/)).toContain(CLASS_SYSTEM);
+    expect(await promptBody(/^Task Prompt \(~/)).toContain('CLASS TASK for Invoice');
   });
 });

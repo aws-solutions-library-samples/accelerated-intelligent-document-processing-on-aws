@@ -1960,12 +1960,12 @@
     "sourceHash": "efac3d0023ff6aab"
   },
   "configuration.promptPreview.classSystemPromptUnused": {
-    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. Le mode Avancé ne l’utilise pas.",
-    "sourceHash": "cf496634658d06a4"
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. En mode Avancé, l’agent utilise sa propre invite système intégrée : ni cette clé de classe ni <code>{setting}</code> ne sont envoyées, et l’onglet « System Prompt » ci-dessous ne montre pas ce que l’agent reçoit.",
+    "sourceHash": "07b3a92e61b0c9c0"
   },
   "configuration.promptPreview.classTaskPrompt": {
-    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Task Prompt » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée, sans y ajouter de bloc de zones de délimitation.",
-    "sourceHash": "98c0b03425e4a5a8"
+    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Task Prompt » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée.",
+    "sourceHash": "4dfd1974bbc7670e"
   },
   "configuration.promptPreview.classTaskPromptConfidenceFallback": {
     "message": "Cette invite de classe ne demande pas de confiance; à moins que l’agent ne la signale de lui-même, c’est donc l’étape autonome d’Évaluation de la confiance qui évalue cette classe, au prix d’une deuxième inférence. Pour conserver l’inférence unique, ajoutez le bloc <code>{block}</code> de <code>{setting}</code> à l’invite de la classe.",
