@@ -3137,10 +3137,17 @@ def _cached_stack_tree() -> List[str]:
     """
     global _stack_tree_cache
     if _stack_tree_cache is None:
-        _stack_tree_cache = _enumerate_stack_tree(STACK_NAME)
+        nested = _enumerate_stack_tree(STACK_NAME)
+        # ⚠️ Plus the feature stacks, which the BFS above cannot reach: an
+        # installed feature is its own ROOT stack, so it is not a nested-stack
+        # resource of anything. Without this its Lambdas are never priced and
+        # the feature reads as costing nothing. See _feature_stack_names.
+        features = _feature_stack_names(STACK_NAME)
+        _stack_tree_cache = nested + [s for s in features if s not in set(nested)]
         logger.info(
             f"Stack tree from root {STACK_NAME!r}: "
-            f"{len(_stack_tree_cache)} stack(s) — {_stack_tree_cache}"
+            f"{len(_stack_tree_cache)} stack(s) — {_stack_tree_cache} "
+            f"({len(nested)} nested, {len(features)} feature)"
         )
     return _stack_tree_cache
 
@@ -3316,6 +3323,77 @@ def _enumerate_stack_tree(root_stack_name: str) -> List[str]:
                 f"({code}): {e}. Continuing with partial tree."
             )
     return result
+
+
+def _feature_stack_names(root_stack_name: str) -> List[str]:
+    """Top-level stacks that belong to this deployment but are not nested in it.
+
+    ⚠️ A feature installed by ``idp-feature-cli`` is its OWN root stack —
+    ``<root>-feature-<id>``, with ``ParentId: null`` — so it is absent from
+    ``_enumerate_stack_tree``'s BFS, which can only follow
+    ``AWS::CloudFormation::Stack`` resources. Its Lambdas therefore carry a
+    ``aws:cloudformation:stack-name`` tag naming the FEATURE stack, the tag
+    query never asks for that value, and those functions are never priced.
+
+    The symptom is silence rather than an error: ``control_plane_hourly`` simply
+    has no row for the feature, so every cost figure reads as though it spent
+    nothing. On the stack this was found on, the IDP Monitor feature was the
+    ONLY emitter of ``BedrockInputTokens``/``BedrockOutputTokens`` in the
+    account, so the dashboard's Bedrock column read ``$0.00`` across the board —
+    which looks like a pricing bug and is a discovery one.
+
+    Discovered through the tag API rather than ``ListStacks``, because
+    ``tag:GetResources`` is already granted (account-scoped; the API offers no
+    resource-level scoping) while ``cloudformation:ListStacks`` is not, and
+    adding it would widen this role for a list it only needs the names from.
+    The tag API cannot filter by value PREFIX, so the key is queried and the
+    values are matched here.
+
+    ⚠️ Matched on ``<root>-feature-`` specifically, not ``<root>-``. The latter
+    also matches this deployment's own nested stacks — which the BFS already
+    returns — and any unrelated stack somebody named with the same prefix. The
+    IAM grant on ``stack/${AWS::StackName}-*/*`` already anticipates co-existing
+    top-level stacks with this prefix, so nothing here widens what the role can
+    reach; it widens only what it looks for.
+
+    Returns the extra stack names, which may be empty — no feature installed, a
+    deployment with the feature platform switched off, or a tag API the role
+    cannot reach. Never raises: a rollup that fails because an optional feature
+    could not be enumerated is worse than one that prices the core stack.
+    """
+    prefix = f"{root_stack_name}-feature-"
+    found: set = set()
+    next_page: Optional[str] = None
+    try:
+        while True:
+            kwargs: Dict[str, Any] = {
+                # Key only — the API has no value-prefix filter, so the match
+                # is done below.
+                "TagFilters": [{"Key": _STACK_NAME_TAG}],
+                "ResourceTypeFilters": ["lambda:function"],
+            }
+            if next_page:
+                kwargs["PaginationToken"] = next_page
+            response = tagging_client.get_resources(**kwargs)
+            for mapping in response.get("ResourceTagMappingList", []):
+                for tag in mapping.get("Tags", []):
+                    if tag.get("Key") != _STACK_NAME_TAG:
+                        continue
+                    value = tag.get("Value") or ""
+                    if value.startswith(prefix):
+                        found.add(value)
+            next_page = response.get("PaginationToken") or None
+            if not next_page:
+                break
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Feature-stack discovery failed (%s); pricing the core stack tree "
+            "only. Any installed feature's control-plane cost will be absent "
+            "from control_plane_hourly for this hour.",
+            exc,
+        )
+        return []
+    return sorted(found)
 
 
 def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:
