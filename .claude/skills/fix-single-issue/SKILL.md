@@ -26,6 +26,11 @@ locally, merge the heads into one batch branch, and gate a single PR to
 `develop` on CI. See the CI-efficiency rule in
 [`.claude/rules/lint-and-gates.md`](../../rules/lint-and-gates.md).
 
+**Don't wait for CI that cannot change the answer.** A PR that touches only
+documentation, comments, CHANGELOG or `.claude/` prose can merge after the local
+checks that cover it, with a PR comment saying why; the same rule file lists what
+qualifies and what never does.
+
 Repository: `aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws`.
 
 ---

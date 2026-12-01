@@ -39,6 +39,14 @@ exemptions are handled, and how CI parity is kept.
   to `develop`. Merge that PR only when its full CI run is green, and close the
   individual PRs as superseded. `work-the-backlog` applies the same idea through
   `backlog/staging`.
+- Decide whether a PR needs CI before waiting for it. A change that cannot
+  affect any gate's result (documentation or comment text, CHANGELOG entries,
+  skill and rule prose) may merge without waiting for the full CI run or the
+  advisory AI review. First run the local checks that cover it:
+  `make check-markdown-links`, `make fastlint` for a comment in a code file, and
+  `scripts/tests/test_claude_rules.py` for `.claude/` changes. Then post a PR
+  comment naming the checks you ran and why CI adds nothing, and merge with
+  `ALLOW_UNCHECKED_MERGE=1`.
 
 ## Must not
 - Hand-edit the exclusion arrays in `ruff.toml`, or grow lint debt without
@@ -51,6 +59,9 @@ exemptions are handled, and how CI parity is kept.
 - Unpin the `cfn-lint` version, or add a gate to one CI only.
 - Put `[skip ci]` (or any equivalent) in a commit message, or skip hooks with
   `--no-verify`.
+- Merge without CI when a change touches code, templates, IAM, dependency
+  manifests, CI configuration, hooks, gate or suppression registries, or anything
+  else on the deploy path, or when any check on the PR has already failed.
 
 ## Verify with
 - `make lint-cicd` and `make typecheck`
