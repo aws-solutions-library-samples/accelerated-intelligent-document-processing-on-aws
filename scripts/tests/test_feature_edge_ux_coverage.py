@@ -16,22 +16,32 @@ An edge is a **UI edge** when one of its ``sides`` matches a file of the host we
 side matches an extension's page source (``feature-platform/<feature>/feature-ui/src/``).
 Tests are not page source and do not count.
 
-A UI edge is **covered** when any of these holds:
+A UI edge is **covered** when a story or flow is tied to it by intent:
 
-* a story's ``match.ui_paths`` matches one of the edge's UI files;
-* a story's ``match.docs`` names a section the edge's ``docs`` name;
-* a flow's ``paths`` match one of the edge's UI files;
+* a story's ``match.docs`` names a section the edge's ``docs`` name; or
 * the edge cites the story or flow in its own ``stories`` or ``flows``.
+
+A story whose ``match.ui_paths``, or a flow whose ``paths``, match one of the edge's
+UI files is a **candidate**, not coverage. A shared file is how a flow about one
+feature comes to list a page that also hosts another feature's entry point, so a path
+in common says a story or flow may walk the edge, not that it does. Candidates are
+named in the failure message, so citing one is a one-line change when it does walk
+the edge.
 
 An uncovered UI edge must say why in its own ``ux_gap`` field, one reason for that
 edge, and a covered edge must not carry one: a gap that coverage has since closed is
-stale. That is the whole ratchet, and it is per member on purpose; there is no list of
-edges here.
+stale. :data:`MAX_UX_GAPS` pins how many edges declare a gap, so a new one fails until
+it is covered or the pin is raised in review, and the pin moves down as gaps close.
+``ux_gap`` is registered in ``scripts/tests/gate_exemptions.json``, which discovers it
+in the map by key.
 
-What this does not check: that the covering story or flow actually walks the path the
-edge describes, or that it passes. Coverage is by spelling, the way story selection
-already is, and a story that cites the right docs section can still stop before the
-edge's screens.
+What this does not check: that a covering story or flow actually walks the path the
+edge describes, or that it passes. A story that cites the right docs section can still
+stop before the edge's screens. The extension half of the UI-edge rule keys on the
+contract kind, so an extension edge whose pages render a host value through any other
+contract (``host-parameter``, ``shared-record``, ``http-api``, ``registry-lookup``) is
+not a UI edge here; that keeps edges between tooling and a feature's whole tree, whose
+globs also match its page source, from being held to UX coverage.
 """
 
 from __future__ import annotations
@@ -49,18 +59,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_feature_edges as edges_gate  # noqa: E402
 
 REPO_ROOT = edges_gate.REPO_ROOT
-STORIES = "scripts/ux_stories.toml"
-FLOWS = "scripts/ux_flows.yaml"
+STORIES = edges_gate.STORIES
+FLOWS = edges_gate.FLOWS
 HOST_UI_PREFIX = "src/ui/src/"
 EXTENSION_UI_MARKER = "/feature-ui/src/"
 EXTENSION_UI_CONTRACTS = frozenset({"host-api", "shared-ui"})
 
-#: A UI edge the tree covers today and one it declares a gap for, so a rule that
-#: stops matching fails here rather than turning every edge into a gap or none.
+#: How the rule classifies three UI edges of today's tree, measured when this was
+#: written: one covered by a docs section alone (it cites nothing), one whose only match
+#: is a flow's paths and that so declares a gap, and one with neither. A matching rule
+#: that stops firing on the real tree changes one of these.
 MEASURED_EDGES = (
-    ("tour-follows-navigation", "covered"),
+    ("user-management-provisions-annotators", "covered by docs"),
+    ("host-ui-calls-generator-api", "gap, with a path candidate"),
     ("anonymizer-pairs-profiles", "gap"),
 )
+
+#: The UI edges that declare a ``ux_gap``, pinned at the count measured when this was
+#: written (anonymizer-pairs-profiles, health-review-uses-discovery,
+#: host-ui-calls-generator-api). It fails above the count and below it, so it only moves
+#: down by itself.
+MAX_UX_GAPS = 3
+
+#: The suffix each derived route gives a coverage or candidate entry.
+ROUTES = ("(docs)", "(ui_paths)", "(paths)")
 
 
 @functools.lru_cache(maxsize=1)
@@ -119,27 +141,46 @@ def _flows() -> tuple:
 
 def coverage_of(
     edge: Dict[str, Any],
+    stories: Iterable[Dict[str, Any]],
+) -> List[str]:
+    """Why ``edge`` counts as covered, one entry per story or flow, or empty."""
+    edge_docs = {_docs_key(d) for d in edges_gate._list(edge, "docs")}
+    found: List[str] = []
+    for story in stories:
+        match = story.get("match") or {}
+        if edge_docs & {_docs_key(d) for d in match.get("docs") or []}:
+            found.append(f"story {story.get('id')} (docs)")
+    found += [f"cited story {s}" for s in edges_gate._list(edge, "stories")]
+    found += [f"cited flow {f}" for f in edges_gate._list(edge, "flows")]
+    return found
+
+
+def candidates_of(
     ui_files: Set[str],
     stories: Iterable[Dict[str, Any]],
     flows: Iterable[Dict[str, Any]],
     files: Iterable[str],
 ) -> List[str]:
-    """Why ``edge`` counts as covered, one entry per story or flow, or empty."""
+    """The stories and flows whose paths match one of ``ui_files``."""
     files = tuple(files)
-    edge_docs = {_docs_key(d) for d in edges_gate._list(edge, "docs")}
     found: List[str] = []
     for story in stories:
         match = story.get("match") or {}
         if ui_files & files_matching(match.get("ui_paths") or [], files):
             found.append(f"story {story.get('id')} (ui_paths)")
-        elif edge_docs & {_docs_key(d) for d in match.get("docs") or []}:
-            found.append(f"story {story.get('id')} (docs)")
     for flow in flows:
         if ui_files & files_matching(flow.get("paths") or [], files):
             found.append(f"flow {flow.get('id')} (paths)")
-    found += [f"cited story {s}" for s in edges_gate._list(edge, "stories")]
-    found += [f"cited flow {f}" for f in edges_gate._list(edge, "flows")]
     return found
+
+
+def state_of(coverage: List[str], candidates: List[str]) -> str:
+    """A UI edge's classification, as :data:`MEASURED_EDGES` spells it."""
+    if any(entry.startswith("cited ") for entry in coverage):
+        return "covered by citation"
+    if coverage:
+        return "covered by docs"
+    return "gap, with a path candidate" if candidates else "gap"
 
 
 @functools.lru_cache(maxsize=1)
@@ -151,7 +192,8 @@ def _ui_edges() -> Dict[str, Dict[str, Any]]:
         if ui:
             out[name] = {
                 "ui": ui,
-                "coverage": coverage_of(edge, ui, _stories(), _flows(), files),
+                "coverage": coverage_of(edge, _stories()),
+                "candidates": candidates_of(ui, _stories(), _flows(), files),
                 "gap": edge.get("ux_gap"),
             }
     return out
@@ -164,23 +206,55 @@ def _ui_edges() -> Dict[str, Dict[str, Any]]:
 def test_the_rule_still_classifies_a_known_edge(name: str, state: str) -> None:
     edge = _ui_edges().get(name)
     assert edge is not None, f"{name} is no longer a UI edge; the derivation changed"
-    covered = bool(edge["coverage"])
-    assert covered == (state == "covered"), (
-        f"{name} was expected to be {state}, but coverage is {edge['coverage']}"
+    measured = state_of(edge["coverage"], edge["candidates"])
+    assert measured == state, (
+        f"{name} now reads as {measured!r}, not {state!r} (coverage "
+        f"{edge['coverage']}, candidates {edge['candidates']}). Either the edge or its "
+        "stories and flows moved, and MEASURED_EDGES and the map need updating with it, "
+        "or a matching rule regressed."
     )
 
 
 @pytest.mark.unit
+def test_every_route_still_matches_the_real_tree() -> None:
+    """The synthetic shapes below pin each route's logic; this pins that each one still
+    finds something in the real catalogues, which is what a moved key or path breaks."""
+    entries = [
+        entry
+        for edge in _ui_edges().values()
+        for entry in edge["coverage"] + edge["candidates"]
+    ]
+    silent = [route for route in ROUTES if not any(e.endswith(route) for e in entries)]
+    assert not silent, f"no UI edge is matched through {silent} any more"
+
+
+@pytest.mark.unit
 def test_every_uncovered_ui_edge_says_why() -> None:
-    silent = sorted(
-        name
-        for name, edge in _ui_edges().items()
+    silent = {
+        name: edge["candidates"]
+        for name, edge in sorted(_ui_edges().items())
         if not edge["coverage"] and not str(edge["gap"] or "").strip()
-    )
+    }
     assert not silent, (
-        "these UI edges are exercised by no story or flow; add a story or flow whose "
-        "ui_paths or docs reach them, cite one in the edge's stories or flows, or give "
-        f"the edge a ux_gap reason in scripts/tests/feature_edges.yaml: {silent}"
+        "these UI edges have no story whose docs name theirs and cite no story or "
+        "flow; cite one in the edge's stories or flows (the stories and flows whose "
+        "paths match the edge's pages are listed beside it), add a story whose docs "
+        "reach the edge, or give the edge a ux_gap reason in "
+        f"scripts/tests/feature_edges.yaml: {silent}"
+    )
+
+
+@pytest.mark.unit
+def test_the_number_of_gaps_is_pinned() -> None:
+    gaps = sorted(name for name, edge in _ui_edges().items() if edge["gap"])
+    assert len(gaps) <= MAX_UX_GAPS, (
+        f"{len(gaps)} UI edges declare a ux_gap and MAX_UX_GAPS is pinned at "
+        f"{MAX_UX_GAPS}. Cover the new edge with a story or flow; raising the pin is a "
+        f"decision for review, not the default: {gaps}"
+    )
+    assert len(gaps) >= MAX_UX_GAPS, (
+        f"only {len(gaps)} UI edges declare a ux_gap now; lower MAX_UX_GAPS to "
+        f"{len(gaps)} so the pinned count keeps up with the gaps closed: {gaps}"
     )
 
 
@@ -245,41 +319,70 @@ def test_ui_files_of_reads_each_shape(edge, expected):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "stories,flows,edge,expected",
+    "stories,edge,expected",
     [
         (
-            [{"id": "s1", "match": {"ui_paths": ["src/ui/src/components/a/**"]}}],
-            [],
-            {},
-            ["story s1 (ui_paths)"],
-        ),
-        (
             [{"id": "s2", "match": {"docs": ["page.md#section"]}}],
-            [],
             {"docs": ["docs/page.md#section"]},
             ["story s2 (docs)"],
         ),
         (
             [{"id": "s3", "match": {"docs": ["page.md#other"]}}],
-            [],
             {"docs": ["docs/page.md#section"]},
             [],
         ),
         (
-            [],
-            [{"id": "9.1", "paths": ["src/ui/src/components/a/Page.tsx"]}],
+            [{"id": "s1", "match": {"ui_paths": ["src/ui/src/components/a/**"]}}],
             {},
-            ["flow 9.1 (paths)"],
-        ),
-        ([], [{"id": "9.2", "paths": ["src/ui/src/components/b/**"]}], {}, []),
-        (
             [],
+        ),
+        (
             [],
             {"stories": ["s4"], "flows": ["9.3"]},
             ["cited story s4", "cited flow 9.3"],
         ),
     ],
 )
-def test_coverage_of_reads_each_shape(stories, flows, edge, expected):
+def test_coverage_of_reads_each_shape(stories, edge, expected):
+    assert coverage_of(edge, stories) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "stories,flows,expected",
+    [
+        (
+            [{"id": "s1", "match": {"ui_paths": ["src/ui/src/components/a/**"]}}],
+            [],
+            ["story s1 (ui_paths)"],
+        ),
+        (
+            [{"id": "s2", "match": {"docs": ["page.md#section"]}}],
+            [],
+            [],
+        ),
+        (
+            [],
+            [{"id": "9.1", "paths": ["src/ui/src/components/a/Page.tsx"]}],
+            ["flow 9.1 (paths)"],
+        ),
+        ([], [{"id": "9.2", "paths": ["src/ui/src/components/b/**"]}], []),
+    ],
+)
+def test_candidates_of_reads_each_shape(stories, flows, expected):
     ui = {"src/ui/src/components/a/Page.tsx"}
-    assert coverage_of(edge, ui, stories, flows, _FILES) == expected
+    assert candidates_of(ui, stories, flows, _FILES) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "coverage,candidates,expected",
+    [
+        (["story s (docs)", "cited flow 1.1"], [], "covered by citation"),
+        (["story s (docs)"], ["flow 1.1 (paths)"], "covered by docs"),
+        ([], ["flow 1.1 (paths)"], "gap, with a path candidate"),
+        ([], [], "gap"),
+    ],
+)
+def test_state_of_reads_each_shape(coverage, candidates, expected):
+    assert state_of(coverage, candidates) == expected

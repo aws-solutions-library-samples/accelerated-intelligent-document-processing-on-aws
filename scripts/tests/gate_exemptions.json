@@ -3605,6 +3605,19 @@
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ],
       "reason": "Each member names the case in which checkov's Terraform implementation fails and the CloudFormation one passes (CKV_AWS_173 also fails a key with no environment, CKV_AWS_99 requires KMS modes and keys), which the review recorded on the template did not consider, so carrying the skip would hide a finding nobody accepted. Why JUDGEMENT: the difference is a reading of two implementations. Together with SUPPRESSION_EQUIVALENTS it must account for every checkov rule the translated tree suppresses, disjointly, and a member nothing suppresses fails as stale, in test_every_checkov_rule_the_tree_suppresses_is_decided_once."
+    },
+    "scripts/tests/feature_edges.yaml::ux_gap": {
+      "kind": "exemption",
+      "memberKind": "an edge of the cross-feature map, by name",
+      "turnsOff": "test_every_uncovered_ui_edge_says_why's failure for one UI edge that no story names the docs of and that cites no story or flow",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one edge's own ux_gap text, saying why no first-time-user story or MR UX flow exercises that integration: an extension's pages the story catalogue and the flows do not open, or a host page whose only matching flow walks another feature on the same screen. Whether a story or flow walks an integration is a reading of its steps against the screens, which nothing here computes, so the premise is JUDGEMENT and the reason is written on the member rather than in this entry.",
+      "ratchet": "count-pinned",
+      "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
+      "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
+      "crossReferences": []
     }
   }
 }

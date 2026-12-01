@@ -228,6 +228,10 @@ edges:
     tests:
       - feature-platform/idp-data-generator/feature-api/tests/test_test_set_reservation.py
       - src/ui/src/components/test-studio/__tests__/useGenerateSyntheticForm.destination.test.tsx
+    ux_gap: >-
+      No story or flow generates a test set. Flow RR.1 lists ConfigBuilder.tsx, which
+      offers Generate test set when the generator is installed, but it walks the
+      routing rules and never opens Test Studio's generate dialog.
 
   auto-optimizer-runs-test-sets:
     between: [idp-auto-optimizer, test-studio, configuration]
