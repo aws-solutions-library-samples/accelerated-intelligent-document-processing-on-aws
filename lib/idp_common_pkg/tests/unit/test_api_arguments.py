@@ -25,7 +25,7 @@ class TestPageTokens:
         key = {"PK": "p", "Seq": Decimal("42")}
 
         decoded = aa.decode_page_token(
-            aa.encode_page_token(key), attributes=("PK", "Seq")
+            aa.encode_page_token(key), attributes=("PK", "Seq"), numeric=("Seq",)
         )
 
         assert decoded == key and isinstance(decoded["Seq"], Decimal)
@@ -76,6 +76,28 @@ class TestPageTokens:
 
         with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_page_token(token, attributes=("PK",))
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            {"PK": "agent#u@example.com", "SK": {"N": "7"}},  # a number for a string
+            {"PK": "agent#u@example.com", "Seq": "7"},  # a string for a number
+        ],
+    )
+    def test_a_value_of_the_wrong_type_is_refused(self, key):
+        token = aa._b64encode({"v": 1, "k": key})
+        attributes = tuple(key)
+
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+            aa.decode_page_token(
+                token,
+                attributes=attributes,
+                numeric=("Seq",) if "Seq" in key else (),
+            )
+
+    def test_a_numeric_attribute_outside_the_key_is_a_programming_error(self):
+        with pytest.raises(ValueError, match="numeric names an attribute"):
+            aa.validate_start_key({"PK": "p"}, attributes=("PK",), numeric=("Seq",))
 
     def test_the_refusal_is_a_plain_valueerror(self):
         """The dispatcher maps a resolver's error to 400 by the class NAME."""

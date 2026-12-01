@@ -6,7 +6,9 @@
 The token is the caller's input. One that does not decode, or that names another
 user's partition or attributes the table does not have, is refused with a
 ``ValueError`` (HTTP 400 at the dispatcher) before the query. It used to be parsed
-as JSON and handed to DynamoDB, whose refusal reached the caller as a 500.
+as JSON and handed to DynamoDB as is: a token that did not parse was ignored, so the
+listing silently restarted from the first page, and one that parsed but was not a
+key of this table reached the caller as a 500.
 """
 
 import base64

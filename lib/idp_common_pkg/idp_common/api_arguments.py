@@ -97,26 +97,38 @@ def _decode_key_value(value: Any) -> Any:
     raise ValueError(PAGE_CURSOR_REFUSAL)
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, Decimal)) and not isinstance(value, bool)
+
+
 def validate_start_key(
     key: Any,
     *,
     attributes: Collection[str],
     pinned: Optional[Mapping[str, Any]] = None,
+    numeric: Collection[str] = (),
 ) -> Dict[str, Any]:
     """Return ``key`` if it can be this listing's ``ExclusiveStartKey``; else refuse.
 
     ``attributes`` is the exact set of key attributes a ``LastEvaluatedKey`` of the
     queried table or index carries (the table's key, plus the index's key for an
-    index query). ``pinned`` maps the attributes the listing's key condition fixes
-    to the values it fixes them to. Every value must be a string or a number.
+    index query). Each must hold the type the key schema declares: a number for an
+    attribute named in ``numeric`` (a key attribute of type ``N``), a string for
+    every other. ``pinned`` maps the attributes the listing's key condition fixes to
+    the values it fixes them to.
     """
     expected = set(attributes)
     if not expected:
         raise ValueError("validate_start_key needs the key attributes")
+    numbers = set(numeric)
+    if not numbers <= expected:
+        raise ValueError(
+            "validate_start_key: numeric names an attribute not in the key"
+        )
     if not isinstance(key, dict) or set(key) != expected:
         raise ValueError(PAGE_CURSOR_REFUSAL)
-    for value in key.values():
-        if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+    for name, value in key.items():
+        if not (_is_number(value) if name in numbers else isinstance(value, str)):
             raise ValueError(PAGE_CURSOR_REFUSAL)
     for name, value in (pinned or {}).items():
         if key.get(name) != value:
@@ -141,19 +153,22 @@ def decode_page_token(
     *,
     attributes: Collection[str],
     pinned: Optional[Mapping[str, Any]] = None,
+    numeric: Collection[str] = (),
 ) -> Dict[str, Any]:
     """The ``ExclusiveStartKey`` a token from :func:`encode_page_token` names.
 
-    Refuses, with ``ValueError``, a token that does not decode, or whose key is not
-    exactly ``attributes`` or does not hold the ``pinned`` values; see
-    :func:`validate_start_key`.
+    Refuses, with ``ValueError``, a token that does not decode, whose key is not
+    exactly ``attributes`` with the declared types, or that does not hold the
+    ``pinned`` values; see :func:`validate_start_key`.
     """
     payload = _b64decode(token)
     raw = payload.get("k")
     if not isinstance(raw, dict):
         raise ValueError(PAGE_CURSOR_REFUSAL)
     key = {name: _decode_key_value(value) for name, value in raw.items()}
-    return validate_start_key(key, attributes=attributes, pinned=pinned)
+    return validate_start_key(
+        key, attributes=attributes, pinned=pinned, numeric=numeric
+    )
 
 
 def encode_opaque_token(token: Optional[str], *, listing: str) -> Optional[str]:
