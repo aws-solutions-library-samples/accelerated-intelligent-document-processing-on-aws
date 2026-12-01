@@ -26,5 +26,12 @@
     "severity": "CRITICAL",
     "reason": "Not reachable in the shipped product, and the fixed releases are inside the repository's release-age window. The advisory affects Windows only: cross-spawn spawning a non-shim batch file with crafted arguments. Here cross-spawn is a development-time dependency of eslint in src/ui (npm ls: eslint -> cross-spawn); it is not part of the built Web UI bundle, and lint runs on Linux CI runners and developer machines. Every fixed version (7.1.0 through 8.0.0) was published on 2026-11-28/29, and src/ui/.npmrc sets min-release-age=7, so none can be installed before 2026-12-06. Remove this entry and add an override to cross-spawn ^7.1.2 in src/ui/package.json once that date has passed.",
     "triagedOn": "2026-12-01"
+  },
+  {
+    "id": "GHSA-x8j4-g9rr-8j87",
+    "package": "react-router",
+    "severity": "HIGH",
+    "reason": "Client-side only, and no fixed 6.x release exists. The advisory is polynomial-time regular-expression matching of trailing slashes in matchPath/matchRoutes. src/ui uses react-router-dom 6 with HashRouter and no server-side rendering, and nothing outside src/ui depends on react-router, so route matching runs only in the browser of the user who opens a URL; a crafted link can at most stall that user's own tab. The fix is in 7.18.3 and 8.3.1 only, which means migrating the Web UI to React Router 7. Remove this entry when that migration lands.",
+    "triagedOn": "2026-12-01"
   }
 ]

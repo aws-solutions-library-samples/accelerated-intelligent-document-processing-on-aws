@@ -113,6 +113,13 @@ global_settings:
         writeFiles/listFiles/executeCode). The fix (1.18.1) also requires
         boto3>=1.43.31 against a deliberate boto3<1.43.0 pin. See the [agents]
         extra in lib/idp_common_pkg/pyproject.toml.
+    - rule_id: 'GHSA-x8j4-g9rr-8j87'
+      path: 'src/ui/**'
+      reason: >-
+        react-router: route-matching regex cost, which runs only in the browser here
+        (HashRouter, no server-side rendering), so a crafted link can stall only the
+        opener's own tab. No 6.x fix exists; remove when the Web UI moves to React
+        Router 7.
     - rule_id: 'GHSA-ghv9-86vm-4v8m'
       path: 'src/ui/**'
       reason: >-
