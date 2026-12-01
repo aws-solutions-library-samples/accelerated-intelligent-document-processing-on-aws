@@ -98,6 +98,19 @@ class AttributeLookupTool(IDPTool):
         except al.LookupValueError as e:
             # The message names the key or the problem, never the value.
             return {"success": False, "error": str(e)}
+        # The MCP tools' shared scope rule, applied to what is returned, over the
+        # profile each row already carries (no further reads). The lookup above
+        # filtered by the same scope; this keeps the tool on the one predicate
+        # every MCP document tool uses.
+        from idp_common import mcp_access
+
+        profiles = {row["ObjectKey"]: row.get("ConfigVersion") for row in documents}
+        visible = set(
+            mcp_access.document_keys_in_scope(
+                caller, list(profiles), config_version_of=profiles.get
+            )
+        )
+        documents = [row for row in documents if row["ObjectKey"] in visible]
         return {
             "success": True,
             "documents": [
