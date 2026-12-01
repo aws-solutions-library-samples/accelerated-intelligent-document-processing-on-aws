@@ -227,6 +227,34 @@ class TestInputBucketPattern:
         assert row["status"] == "FAILED"
         assert "No files found matching pattern" in row["error"]
 
+    def test_a_failed_copy_recounts_the_set_instead_of_keeping_the_asserted_count(
+        self, env
+    ):
+        """A new set carries the count its creator supplied until the copy recounts
+        it; a copy that fails must recount too, or the number stays for good."""
+        copier, s3 = env
+        boto3.resource("dynamodb", region_name="us-east-1").Table(TRACKING).put_item(
+            Item={"PK": "testset#my-set", "SK": "metadata", "fileCount": 20000}
+        )
+        _put_input(s3, "a.txt")
+
+        row = _run(copier, filePattern="*.pdf")
+
+        assert row["status"] == "FAILED"
+        assert row["fileCount"] == 0
+
+    def test_a_failed_append_keeps_the_sets_real_count(self, env):
+        copier, s3 = env
+        boto3.resource("dynamodb", region_name="us-east-1").Table(TRACKING).put_item(
+            Item={"PK": "testset#my-set", "SK": "metadata", "fileCount": 7}
+        )
+        s3.put_object(Bucket=TEST_SET, Key="my-set/input/kept.pdf", Body=b"%PDF")
+
+        row = _run(copier, mode="append", filePattern="*.nomatch")
+
+        assert row["status"] == "FAILED"
+        assert row["fileCount"] == 1
+
     def test_unlabeled_documents_land_exactly_as_the_by_key_path_lands_them(self, env):
         """The downstream readers (label-state probe, document summaries, test
         runs) only see the S3 layout, so matching the by-key path's layout is what

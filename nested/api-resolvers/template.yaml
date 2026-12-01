@@ -425,7 +425,7 @@ Mappings:
   # quotes are correct as written — do NOT "fix" or escape them.
   WebUiSecurity:
     ContentSecurityPolicy:
-      Value: "'script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
+      Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
 
 Conditions:
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
@@ -4646,13 +4646,37 @@ Resources:
               method.response.header.X-Frame-Options: "'DENY'"
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           # The SPA's own origin also answers these, so they carry the same headers
-          # as the 200 — an S3 error body (AccessDenied/NoSuchKey XML) served
-          # from the UI origin with no `nosniff` is exactly the response a
-          # sniffing browser can be talked into treating as markup. The CSP is
-          # cheap here for the same reason it is on the assets.
+          # as the 200. The CSP is cheap here for the same reason it is on the
+          # assets.
+          #
+          # The BODY of every error response is a fixed string, never S3's. An S3
+          # error document describes the signed request that failed: the
+          # AccessDenied/NoSuchKey body names the bucket, the account and the
+          # assumed-role ARN, and a SignatureDoesNotMatch body also carries the
+          # signing access key id, the session token and the canonical request.
+          # None of that belongs in a response to an unauthenticated GET. Three
+          # parts make the replacement hold, and test_web_ui_proxy_error_bodies.py
+          # (scripts/tests) asserts all three on every error response of every S3
+          # integration in the repository:
+          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
+          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
+          #     with no ContentHandling API Gateway passes a binary payload through
+          #     unmodified — a mapping template would never run.
+          #   * ResponseTemplates whose values read nothing from $input, under
+          #     every content type an S3 error or a browser Accept header names;
+          #     application/json is API Gateway's default key.
+          #   * A static Content-Type, so the reply is not labelled as S3's XML.
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Not Found"
+              application/xml: "Not Found"
+              text/xml: "Not Found"
+              text/html: "Not Found"
+              text/plain: "Not Found"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4660,7 +4684,15 @@ Resources:
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           - StatusCode: "500"
             SelectionPattern: "5\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Internal Server Error"
+              application/xml: "Internal Server Error"
+              text/xml: "Internal Server Error"
+              text/html: "Internal Server Error"
+              text/plain: "Internal Server Error"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4677,6 +4709,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "404"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4684,6 +4717,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "500"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4740,12 +4774,22 @@ Resources:
           # links never hit the server as a distinct path, so no rewrite-to-
           # index.html fallback is needed. Only genuinely nonexistent asset
           # paths return 404, which is the correct behavior.
-          # Same headers as the 200, for the reason given on WebUIRootMethod: an
-          # S3 error body served from the UI's own origin is still a response
-          # from that origin.
+          # Same headers as the 200, and the same fixed bodies, for the reasons
+          # given on WebUIRootMethod: an error served from the UI's own origin is
+          # still a response from that origin, and S3's error document describes
+          # the signed request (bucket, account, role, and for a signature
+          # mismatch the access key id and session token).
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Not Found"
+              application/xml: "Not Found"
+              text/xml: "Not Found"
+              text/html: "Not Found"
+              text/plain: "Not Found"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4753,7 +4797,15 @@ Resources:
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           - StatusCode: "500"
             SelectionPattern: "5\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Internal Server Error"
+              application/xml: "Internal Server Error"
+              text/xml: "Internal Server Error"
+              text/html: "Internal Server Error"
+              text/plain: "Internal Server Error"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4770,6 +4822,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "404"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4777,6 +4830,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "500"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4817,7 +4871,12 @@ Resources:
   # (root document + {proxy+} assets). Same reason — a method/integration-response
   # change needs a fresh snapshot, or an upgraded stack keeps serving the
   # CSP-less responses this change exists to fix.
-  HttpApiDeploymentWithWebUIV6:
+  # V6 -> V7: the Web UI S3-proxy error responses gained fixed bodies
+  # (ContentHandling + ResponseTemplates + a static Content-Type) in place of the
+  # S3 error document, and the CSP mapping both methods send dropped
+  # 'unsafe-inline'/'unsafe-eval' from script-src. Both are integration-response
+  # changes, so the snapshot must be re-cut for an upgraded stack to serve them.
+  HttpApiDeploymentWithWebUIV7:
     Type: AWS::ApiGateway::Deployment
     Condition: ServeWebUICondition
     DependsOn:
@@ -4829,7 +4888,7 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS + Web UI proxy)"
 
-  HttpApiDeploymentNoWebUIV6:
+  HttpApiDeploymentNoWebUIV7:
     Type: AWS::ApiGateway::Deployment
     Condition: DoNotServeWebUICondition
     DependsOn:
@@ -4930,8 +4989,8 @@ Resources:
       RestApiId: !Ref HttpApi
       DeploymentId: !If
         - ServeWebUICondition
-        - !Ref HttpApiDeploymentWithWebUIV6
-        - !Ref HttpApiDeploymentNoWebUIV6
+        - !Ref HttpApiDeploymentWithWebUIV7
+        - !Ref HttpApiDeploymentNoWebUIV7
       StageName: api
       # JSON access-log format: request metadata only, never bodies. The error
       # and authorizer fields are what diagnose requests that never reach the
