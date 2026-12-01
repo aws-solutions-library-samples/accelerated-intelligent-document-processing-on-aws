@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GITLAB_CI = REPO_ROOT / ".gitlab-ci.yml"
+UV_LOCK = REPO_ROOT / "lib" / "idp_common_pkg" / "uv.lock"
 review = edge_sweep.review
 
 NOW = datetime.datetime(2026, 11, 27, 3, 0, tzinfo=datetime.timezone.utc)
@@ -1002,6 +1004,35 @@ def test_a_recorded_head_off_the_branch_or_too_old_is_not_used(
 @pytest.fixture(scope="module")
 def ci_config() -> dict[str, Any]:
     return yaml.safe_load(GITLAB_CI.read_text(encoding="utf-8"))
+
+
+def _script_lines(lines: Any) -> list[str]:
+    if isinstance(lines, str):
+        return [lines]
+    return [line for item in lines or [] for line in _script_lines(item)]
+
+
+@pytest.mark.unit
+def test_the_jobs_own_installs_are_the_versions_the_lock_records(
+    ci_config: dict[str, Any],
+) -> None:
+    """The job installs outside the shared Python setup, so no constraint file holds
+    these pins to the lock; this does."""
+    locked: dict[str, set[str]] = {}
+    for package in tomllib.loads(UV_LOCK.read_text(encoding="utf-8"))["package"]:
+        locked.setdefault(package["name"].lower(), set()).add(package["version"])
+    job = ci_config["edge_sweep"]
+    script = " ".join(
+        _script_lines(job.get("before_script")) + _script_lines(job["script"])
+    )
+    pins = re.findall(r"'([A-Za-z0-9_.-]+)==([^']+)'", script)
+    assert pins, "the job pins no install any more; update this test"
+    drifted = [
+        (name, version, sorted(locked.get(name.lower(), ())))
+        for name, version in pins
+        if version not in locked.get(name.lower(), set())
+    ]
+    assert not drifted, f"pins the lock does not record (name, pin, locked): {drifted}"
 
 
 @pytest.mark.unit
