@@ -702,11 +702,13 @@ configuration that is already stored is not re-validated when it is loaded.
 > **Note:** These overrides also compose with
 > `extraction.custom_prompt_lambda_arn`. When a custom prompt Lambda is
 > configured, the per-class prompts are resolved first and passed to the Lambda
-> as defaults; any prompts the Lambda returns take final precedence on Simple
-> extraction and on single-pass Advanced sections. They are **not** applied to a
-> sharded Advanced section: the Lambda returns content for the whole section, and
-> each shard is built from the class prompt (or the configured prompt) and that
-> shard's pages. See [Custom prompt generator Lambda](#custom-prompt-generator-lambda).
+> as defaults. The task content the Lambda returns takes final precedence on
+> Simple extraction and on single-pass Advanced sections; the system prompt it
+> returns is sent on Simple extraction only, because Advanced uses the agent's
+> built-in system prompt. Neither is applied to a sharded Advanced section: the
+> Lambda returns content for the whole section, and each shard is built from the
+> class prompt (or the configured prompt) and that shard's pages. See
+> [Custom prompt generator Lambda](#custom-prompt-generator-lambda).
 
 **Extracting one class from text only.** Page images are attached to an extraction
 request only when its task prompt contains `{DOCUMENT_IMAGE}`. A class whose
