@@ -2333,8 +2333,12 @@ def _in_band_success(body):
 def cleanup_author_profile(ctx, token=None):
     """Delete :data:`AUTHOR_PROFILE` as Admin. Never raises; returns whether it did.
 
-    Called before creating it, so a run that crashed before teardown cannot leave
-    the next run measuring a profile someone else changed, and again in teardown.
+    Called in teardown, and before creating it (through
+    :func:`_remove_leftover_author_profile`, only when one is there) so a run that
+    crashed before teardown cannot leave the next run measuring a profile someone
+    else changed. A failure is reported on both paths: before creation the run
+    then measures a leftover it could not reset, and after the run the profile
+    stays on the stack (an expired token is the usual cause).
     """
     token = token or ctx.get("author_profile_token")
     if not token or "api_base" not in ctx:
@@ -2345,14 +2349,33 @@ def cleanup_author_profile(ctx, token=None):
     deleted = st == 200 and _in_band_success(body)
     if deleted:
         print(f"  removed the harness profile {AUTHOR_PROFILE}")
-    elif ctx.get("author_profile_token"):
-        # It was created this run and is still there: say so, so it can be
-        # removed by hand (an expired token is the usual cause).
+    else:
         print(
             f"  WARNING: could not remove the harness profile {AUTHOR_PROFILE} "
             f"({st} {body[:200]}); delete it as an Admin"
         )
     return deleted
+
+
+def _remove_leftover_author_profile(ctx, token):
+    """Delete :data:`AUTHOR_PROFILE` if an earlier run left it. Never raises.
+
+    Asked first, because deleting a profile that does not exist is refused ("not
+    found"), and that refusal must not read as a leftover that could not be
+    removed. A profile list that cannot be read is reported and treated as "none".
+    """
+    st, body = call_body(ctx["api_base"], "getConfigVersions", {}, token)
+    try:
+        versions = (json.loads(body) or {}).get("versions") or []
+    except Exception:  # noqa: BLE001 - reported below, never raised
+        versions = None
+    if st != 200 or versions is None:
+        print(f"  WARNING: could not list profiles to find a leftover ({st})")
+        return
+    if any(
+        isinstance(v, dict) and v.get("versionName") == AUTHOR_PROFILE for v in versions
+    ):
+        cleanup_author_profile(ctx, token)
 
 
 def ensure_author_profile(ctx, tokens):
@@ -2364,7 +2387,7 @@ def ensure_author_profile(ctx, tokens):
     token = tokens.get("Admin")
     if not token or "api_base" not in ctx:
         return False
-    cleanup_author_profile(ctx, token)
+    _remove_leftover_author_profile(ctx, token)
     st, body = call_body(
         ctx["api_base"],
         "updateConfiguration",

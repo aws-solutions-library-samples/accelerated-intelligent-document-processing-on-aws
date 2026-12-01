@@ -89,10 +89,10 @@ class TestTheHarness:
         for field in FIELDS:
             assert ops[field]["args"] == _sent(field)
             assert ops[field]["args"][h.AUTHOR_PROFILE_ARGS[field]] == h.AUTHOR_PROFILE
-        # A leftover is removed first, then the profile is created, both as Admin.
+        # With no leftover, nothing is deleted: the profile is just created.
         names = [(c[0], c[2]) for c in api.calls[:2]]
         assert names == [
-            ("deleteConfigVersion", "admin-token"),
+            ("getConfigVersions", "admin-token"),
             ("updateConfiguration", "admin-token"),
         ]
         created = api.calls[1][1]
@@ -122,6 +122,65 @@ class TestTheHarness:
         assert api.calls == [
             ("deleteConfigVersion", {"versionName": h.AUTHOR_PROFILE}, "admin-token")
         ]
+
+    @staticmethod
+    def _listing(*names):
+        versions = [{"versionName": n} for n in names]
+        return (200, json.dumps({"success": True, "versions": versions}))
+
+    def test_a_leftover_is_removed_before_the_profile_is_created(self, monkeypatch):
+        api = _FakeApi(
+            {"getConfigVersions": self._listing("default", h.AUTHOR_PROFILE)}
+        )
+        monkeypatch.setattr(h, "call_body", api)
+
+        h.apply_dynamic_args(
+            _ops(), {"api_base": API, "input_bucket": ""}, {"Admin": "admin-token"}
+        )
+
+        assert [c[0] for c in api.calls[:3]] == [
+            "getConfigVersions",
+            "deleteConfigVersion",
+            "updateConfiguration",
+        ]
+
+    def test_a_leftover_that_cannot_be_removed_before_creation_is_reported(
+        self, monkeypatch, capsys
+    ):
+        api = _FakeApi(
+            {
+                "getConfigVersions": self._listing(h.AUTHOR_PROFILE),
+                "deleteConfigVersion": (200, json.dumps({"success": False})),
+            }
+        )
+        monkeypatch.setattr(h, "call_body", api)
+
+        h.apply_dynamic_args(
+            _ops(), {"api_base": API, "input_bucket": ""}, {"Admin": "admin-token"}
+        )
+
+        assert "could not remove the harness profile" in capsys.readouterr().out
+
+    def test_no_leftover_means_no_delete_and_no_warning(self, monkeypatch, capsys):
+        api = _FakeApi({"getConfigVersions": self._listing("default")})
+        monkeypatch.setattr(h, "call_body", api)
+
+        h.apply_dynamic_args(
+            _ops(), {"api_base": API, "input_bucket": ""}, {"Admin": "admin-token"}
+        )
+
+        assert "deleteConfigVersion" not in [c[0] for c in api.calls]
+        assert "WARNING" not in capsys.readouterr().out
+
+    def test_an_unreadable_profile_list_is_reported(self, monkeypatch, capsys):
+        api = _FakeApi({"getConfigVersions": (500, "boom")})
+        monkeypatch.setattr(h, "call_body", api)
+
+        h.apply_dynamic_args(
+            _ops(), {"api_base": API, "input_bucket": ""}, {"Admin": "admin-token"}
+        )
+
+        assert "could not list profiles" in capsys.readouterr().out
 
     def test_a_teardown_that_cannot_delete_the_profile_says_so(
         self, monkeypatch, capsys
@@ -306,6 +365,30 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["error"]["type"] == "CONFIGURATION_ERROR"
         service.assert_not_called()
         assert _stored(h.AUTHOR_PROFILE) == before
+
+    def test_removing_a_profile_that_is_not_there_is_refused(self, stack):
+        """Why the harness asks for the profile before removing a leftover: a
+        refusal for absence would otherwise read as a removal that failed."""
+        result = stack.handler(
+            _event("deleteConfigVersion", {"versionName": "sectest-absent"}, "Admin"),
+            None,
+        )
+
+        assert result["success"] is False
+
+    def test_the_profile_list_names_the_harness_profile(self, stack):
+        result = stack.handler(_event("getConfigVersions", {}, "Admin"), None)
+
+        assert h.AUTHOR_PROFILE in [v["versionName"] for v in result["versions"]]
+
+    def test_the_teardown_removes_the_profile_through_the_real_resolver(self, stack):
+        result = stack.handler(
+            _event("deleteConfigVersion", {"versionName": h.AUTHOR_PROFILE}, "Admin"),
+            None,
+        )
+
+        assert result["success"] is True
+        assert _stored(h.AUTHOR_PROFILE)[0] is None
 
     def test_the_yaml_placeholder_is_still_refused_to_an_author(self, stack):
         """Why the substitution is needed: `__nope__` does not exist."""
