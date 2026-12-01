@@ -422,7 +422,8 @@ before any calculation runs. The limits are the constants at the top of
 `src/lambda/calculate_capacity/validation.py`, and each is well above what the planner
 screen produces:
 
-- At most 200 document types, and at most 24 time slots per document type (4,800 in all).
+- At most 200 document types and at most 4,800 time slots in all, which is room for
+  one slot per document type in each of the 24 hours.
 - Every number must be a finite number: `NaN` and infinities are refused, and so are
   negative values. Documents per hour are at most 10,000,000, average pages at most
   100,000, and each token figure at most 1,000,000,000.
