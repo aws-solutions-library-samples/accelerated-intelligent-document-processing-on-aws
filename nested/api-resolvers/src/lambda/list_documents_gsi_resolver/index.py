@@ -17,7 +17,7 @@ RBAC (Role-Based Access Control):
 - A caller holding none of Admin, Author and Annotator (a Viewer or a Reviewer)
   is not shown documents Test Studio runs submitted: the Test Studio view is empty
   for them, and the production view leaves out a row under a run's folder (see
-  `_row_visible`)
+  `_hidden_test_run_row`)
 - Reviewer: See only documents a review is owed on that are unclaimed (pending, or
   released back to the queue) or claimed by them, plus finished reviews they own on
   rows carrying the legacy HITLTriggered flag — see `_reviewer_filter_expression`
@@ -338,24 +338,21 @@ def _test_run_filter(caller, table):
     return testrun_documents.RunRecordLookup(table)
 
 
-def _row_visible(item, allowed_versions, test_runs):
-    """Whether a listing shows this index row to the caller.
+def _hidden_test_run_row(item, test_runs):
+    """Whether this index row is a test-run document the caller may not see.
 
-    The config-version scope (``_item_in_config_scope``), then, for a caller
-    without Test Studio, whether a test run submitted the document. The index rows
-    carry neither TestSetId nor SubmissionSource (a document that has either is
-    written to the ``test-document`` partition instead), so in the production view
-    it is the key that decides: a row under a test run's folder that the GSI
-    backfill has not yet moved. Shared by listDocuments and the scoped
-    getDocumentCount tally; an unscoped count is a COUNT and does not apply the
-    key rule (see get_document_count).
+    ``test_runs`` is ``None`` for a caller who has Test Studio. The index rows carry
+    neither TestSetId nor SubmissionSource (a document that has either is written to
+    the ``test-document`` partition instead), so in the production view it is the
+    key that decides: a row under a test run's folder that the GSI backfill has not
+    yet moved. Applied by listDocuments and the scoped getDocumentCount tally,
+    beside ``_item_in_config_scope``; an unscoped count is a COUNT and does not
+    apply it (see get_document_count).
     """
-    if not _item_in_config_scope(item, allowed_versions):
-        return False
     if test_runs is None:
-        return True
+        return False
     object_key = item.get("ObjectKey") or str(item.get("PK", "")).removeprefix("doc#")
-    return not testrun_documents.is_test_run_document(object_key, item, test_runs)
+    return testrun_documents.is_test_run_document(object_key, item, test_runs)
 
 
 def _view_hidden_from(caller, item_type):
@@ -501,7 +498,9 @@ def list_documents(event):
     documents = []
     test_runs = _test_run_filter(caller, table)
     for item in items:
-        if not _row_visible(item, allowed_versions, test_runs):
+        if not _item_in_config_scope(item, allowed_versions) or _hidden_test_run_row(
+            item, test_runs
+        ):
             logger.info(
                 f"Row filter rejected PK={item.get('PK')}: ConfigVersion="
                 f"{item.get('ConfigVersion') or item.get('ConfigurationVersion')!r}, "
@@ -756,7 +755,8 @@ def get_document_count(event, context=None):
             total_count += sum(
                 1
                 for item in response.get("Items") or []
-                if _row_visible(item, allowed_versions, test_runs)
+                if _item_in_config_scope(item, allowed_versions)
+                and not _hidden_test_run_row(item, test_runs)
             )
         else:
             total_count += response.get("Count", 0)
