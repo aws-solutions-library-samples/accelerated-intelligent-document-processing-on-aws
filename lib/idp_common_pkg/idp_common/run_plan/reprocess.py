@@ -1115,14 +1115,11 @@ class ReprocessService:
             processing_issues=attribute_issues,
         )
         expires_after = int((now + timedelta(days=self._retention_days)).timestamp())
-        if review_history:
-            self._documents.create_document(
-                document,
-                expires_after=expires_after,
-                review_history=list(review_history),
-            )
-        else:
-            self._documents.create_document(document, expires_after=expires_after)
+        self._documents.create_document(
+            document,
+            expires_after=expires_after,
+            review_history=list(review_history) or None,
+        )
         logger.info("Created fresh document object for reprocessing: %s", object_key)
         return document
 

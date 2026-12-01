@@ -1685,7 +1685,7 @@ class TestOutcomes:
     def test_a_storage_failure_is_failed(self, harness, monkeypatch):
         harness.documents.add(_document())
 
-        def _refused(document, expires_after=None):
+        def _refused(document, expires_after=None, *, review_history=None):
             raise RuntimeError("TransactionCanceledException")
 
         monkeypatch.setattr(harness.documents, "create_document", _refused)

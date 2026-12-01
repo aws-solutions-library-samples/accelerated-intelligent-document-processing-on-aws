@@ -252,13 +252,6 @@ const supersededNotes = (e: Record<string, unknown>, intl: IntlShape): (string |
 };
 
 /**
- * The document's HITL review events, in the shape History's Review Activity lists. The
- * legacy review writes `reviewedAt` and `reviewedBy`/`reviewedByEmail` (a finished section
- * has no `action`; Skip All Reviews is `skip_all`); `timestamp`, `user` and `action` are
- * read as well, for records in that shape. A reprocess that replaced a finished review
- * (`superseded_by_reprocess`) is such a record, with the step it started at.
- */
-/**
  * Two review histories as one, oldest first, the order History's Review Activity reads
  * (it lists the newest first). A review queue item's cycle and the document's own records
  * (HITLReviewHistory) are each in order, but neither comes wholly before the other: a
@@ -274,6 +267,13 @@ export const mergeReviewActivity = <T extends { at: string }>(...histories: read
   return histories.flat().sort((a, b) => instant(a) - instant(b));
 };
 
+/**
+ * The document's HITL review events, in the shape History's Review Activity lists. The
+ * legacy review writes `reviewedAt` and `reviewedBy`/`reviewedByEmail` (a finished section
+ * has no `action`; Skip All Reviews is `skip_all`); `timestamp`, `user` and `action` are
+ * read as well, for records in that shape. A reprocess that replaced a finished review
+ * (`superseded_by_reprocess`) is such a record, with the step it started at.
+ */
 export const documentReviewHistory = (
   events: DirectEditDocument['hitlReviewHistory'],
   intl: IntlShape,
@@ -521,7 +521,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
           return message;
         },
       },
-      // A finished queue review's activity, then the document's own review events.
+      // A finished queue review's activity and the document's own review events, in time order.
       history: {
         reviewActivity: mergeReviewActivity(seed?.reviewActivity ?? [], documentReviewHistory(doc.hitlReviewHistory, intl)),
         baseline: evaluation.baseline,
