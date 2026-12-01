@@ -280,6 +280,34 @@ class TestTheRequester:
 
         resolver.done()
 
+    def test_the_lookup_is_given_the_resolved_region(
+        self, client, resolver, monkeypatch
+    ):
+        """``AWS_REGION`` alone is a Region boto3 does not read; the SDK does."""
+        monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+        monkeypatch.setenv("AWS_REGION", REGION)
+        asked = []
+
+        def principal(region):
+            asked.append(region)
+            return self.ARN
+
+        monkeypatch.setattr(server, "_principal_arn", principal)
+        resolver.answers(
+            "reprocessDocument",
+            {
+                "objectKeys": ["a.pdf"],
+                "startStep": "beginning",
+                "requestedBy": self.ARN,
+            },
+            {"queued": 1, "results": [_queued("a.pdf", "beginning")]},
+        )
+
+        IDPClient(stack_name=STACK).document.reprocess("a.pdf")
+
+        resolver.done()
+        assert asked == [REGION]
+
     def _sts(self, monkeypatch, *, error=None):
         """STS behind a ``Stubber``, answering one ``GetCallerIdentity``."""
         import boto3

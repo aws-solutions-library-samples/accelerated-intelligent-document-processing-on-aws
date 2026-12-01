@@ -23,6 +23,7 @@ from idp_common.run_plan.resolver_requests import (
     QUEUED,
     reprocess_in_requests,
 )
+from idp_sdk._core.region import resolve_region
 from idp_sdk._core.resolver_invoke import ResolverFunctionError, invoke_api_resolver
 from idp_sdk.exceptions import (
     IDPProcessingError,
@@ -171,7 +172,9 @@ def reprocess(
     arguments["startStep"] = step
     if skip:
         arguments["skipSteps"] = list(skip)
-    principal = _principal_arn(region)
+    # Resolved as the request's own Region is, so a shell that sets only
+    # AWS_REGION, which boto3 does not read, still names the requester.
+    principal = _principal_arn(resolve_region(region))
     if principal:
         arguments["requestedBy"] = principal
 
