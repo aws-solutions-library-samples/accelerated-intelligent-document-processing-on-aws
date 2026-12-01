@@ -25,7 +25,14 @@ the re-sync procedure.
 2. The `preprocessing` hook (`hook/handler.py`) runs first. It detects + redacts
    PII and writes a **de-identified copy** into the Input bucket beside the
    original with a `(REDACTED)` marker in its name (e.g. `report(REDACTED).pdf`),
-   stamped with S3 metadata `config-version=<companion>`.
+   stamped with S3 metadata `config-version=<companion>`. When the original
+   carries [document attributes](../../docs/document-attributes.md), the hook first
+   writes them as an attributes sidecar beside the copy
+   (`report(REDACTED).pdf.idp-attributes.json`) and names it in the copy's
+   `idp-attributes-uri` metadata, so the redacted copy's results carry the same
+   attributes. Intake validates them again by the usual rules. Attributes are
+   producer-supplied identifiers, not document content, so they are carried
+   unchanged rather than redacted.
 3. That upload re-triggers processing — the redacted copy is processed under the
    **companion** configuration profile (which has **no** preprocessing hook, so it is
    not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).

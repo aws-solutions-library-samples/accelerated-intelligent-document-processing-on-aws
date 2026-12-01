@@ -15,6 +15,9 @@ the vendored redactor (redaction itself is exercised in integration/E2E):
 """
 
 import importlib
+import io
+import json
+import logging
 import os
 import sys
 
@@ -121,6 +124,107 @@ def test_stop_mode_halts_and_writes_copy(monkeypatch):
         "config-version": "base__pii_target",
         "submission-source": "pii-anonymizer",
     }
+
+
+# ---------------------------------------------------------------------------
+# Caller-supplied attributes (#1851): the redacted copy carries the original's
+# ---------------------------------------------------------------------------
+_ATTRS = {
+    "account_id": "ACME-0042",
+    "claim-ref": "c/1 — é",  # not inline-safe: a hyphen and non-ASCII
+    "amount": 12.5,
+    "count": 3,
+    "flag": True,
+    "tags": ["a", "b"],
+}
+
+
+def _run_with_attributes(monkeypatch, attributes):
+    mod = _load()
+    monkeypatch.setattr(
+        mod, "_redact_to_scratch", lambda doc, cfg, did: _redaction_stub()
+    )
+    calls = []
+    monkeypatch.setattr(
+        mod._s3, "put_object", lambda **kw: calls.append(("put", kw)) or {}
+    )
+    monkeypatch.setattr(
+        mod._s3, "copy_object", lambda **kw: calls.append(("copy", kw)) or {}
+    )
+    document = {
+        "input_key": "in/foo.pdf",
+        "id": "in/foo.pdf",
+        "config_version": "base__pii_stop",
+    }
+    if attributes is not None:
+        document["attributes"] = attributes
+    mod.lambda_handler(
+        {
+            "hookPoint": "preprocessing",
+            "argsMap": {"companion_config_version": "base__pii_target"},
+            "document": document,
+        },
+        None,
+    )
+    return calls
+
+
+def test_redacted_copy_carries_the_originals_attributes(monkeypatch):
+    calls = _run_with_attributes(monkeypatch, _ATTRS)
+    # The sidecar is written FIRST: the copy's arrival starts intake, which reads
+    # the sidecar exactly once.
+    assert [c[0] for c in calls] == ["put", "copy"]
+    put, copy = calls[0][1], calls[1][1]
+    assert put["Bucket"] == "input-bkt"
+    assert put["Key"] == "in/foo(REDACTED).pdf.idp-attributes.json"
+    assert json.loads(put["Body"].decode("utf-8")) == _ATTRS
+    assert copy["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+        "idp-attributes-uri": "s3://input-bkt/in/foo(REDACTED).pdf.idp-attributes.json",
+    }
+
+
+def test_intake_reads_the_redacted_copys_attributes_back_unchanged(monkeypatch):
+    """End to end against the library's own intake reader, not a restatement of it.
+
+    This is what holds the hook's two spelled-out names (the metadata key and the
+    sidecar suffix) equal to ``idp_common.document_attributes``: if either drifts,
+    intake rejects the sidecar and the attributes come back empty.
+    """
+    from idp_common import document_attributes as da
+
+    calls = _run_with_attributes(monkeypatch, _ATTRS)
+    put, copy = calls[0][1], calls[1][1]
+
+    class _FakeS3:
+        def get_object(self, Bucket, Key, Range=None):
+            assert (Bucket, Key) == (put["Bucket"], put["Key"])
+            return {"Body": io.BytesIO(put["Body"])}
+
+    intake = da.read_object_attributes(
+        copy["Metadata"], copy["Bucket"], _FakeS3(), document_key=copy["Key"]
+    )
+    assert intake.dropped == []
+    assert intake.attributes == _ATTRS
+
+
+@pytest.mark.parametrize("attributes", [None, {}, "not-a-mapping"])
+def test_a_document_without_attributes_gets_the_copy_it_always_did(
+    monkeypatch, attributes
+):
+    calls = _run_with_attributes(monkeypatch, attributes)
+    assert [c[0] for c in calls] == ["copy"]
+    assert calls[0][1]["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+    }
+
+
+def test_attribute_values_are_not_logged(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    _run_with_attributes(monkeypatch, _ATTRS)
+    assert "ACME-0042" not in caplog.text
 
 
 def test_continue_mode_does_not_halt(monkeypatch):
