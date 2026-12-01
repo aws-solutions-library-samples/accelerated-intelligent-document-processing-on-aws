@@ -1027,12 +1027,13 @@ When a document is processed, the configuration profile used is recorded:
 1. **S3 Metadata**: The profile name is stored as object metadata on the document in S3
 2. **DynamoDB**: The `ConfigVersion` attribute is saved with the document tracking record
 3. **Provenance**: `ConfigSource` records *where* that profile came from, because the
-   profile name alone does not answer "why this one?" It takes one of seven values:
+   profile name alone does not answer "why this one?" It takes one of these values:
 
    | `ConfigSource` | Shown as | Meaning |
    |---|---|---|
    | `metadata` | Specified at upload | The object's own `x-amz-meta-config-version` named it |
    | `prefix-mapping` | Assigned by prefix mapping | A mapping decided it; `ConfigMappingPrefix` names which one |
+   | `attribute-mapping` | Assigned by attribute mapping | An attribute mapping matched one of the document's attributes and decided it; `ConfigMappingPrefix` names the prefix mapping that deferred to it, when one governed the document |
    | `active-profile` | Active profile | Nothing named a profile, so the globally active one applied |
    | `document-pin` | Kept from the previous run | A reprocess with no explicit profile reused what the document already carried |
    | `explicit-request` | Chosen when reprocessing | A profile named in the Reprocess dialog |

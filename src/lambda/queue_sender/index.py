@@ -588,7 +588,8 @@ def resolve_configuration(document, object_key):
     # Attribute mappings (#1851) are read only for a document that has attributes,
     # so one without them costs exactly the reads it always did. Failing open, for
     # the reason the prefix mappings do: the document is then routed as if no
-    # attribute mapping existed, which is the same window, alarmed the same way.
+    # attribute mapping existed. It publishes its own metric,
+    # `AttributeMappingLookupFailed`, alarmed by AttributeMappingLookupFailedAlarm.
     attribute_mappings = []
     if document.attributes:
         try:
@@ -664,6 +665,8 @@ def resolve_configuration(document, object_key):
         # metric, so the alarm that names a stale mapping keeps firing for it and
         # `PrefixMappingRejected` keeps meaning a conflict refusal.
         _emit("PrefixMappingUnresolvable")
+        # The marker string stays the same for an attribute mapping, because the
+        # alarm sends an operator looking for it; the reason names which kind.
         logger.warning("Stale prefix mapping for %s: %s", object_key, assignment.reason)
     if assignment.rejected:
         if not assignment.unresolvable:

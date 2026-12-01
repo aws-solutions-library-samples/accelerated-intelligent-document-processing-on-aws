@@ -109,6 +109,23 @@ describe('UploadDocumentPanel pre-flight notice', () => {
     );
   });
 
+  it('explains an attribute mapping that decided with no prefix mapping', async () => {
+    const reason = "Attribute mapping on 'document_type' assigns profile 'bordereaux'.";
+    preview.answer = {
+      objectKey: '__probe__',
+      outOfScope: false,
+      configProfile: 'bordereaux',
+      source: 'attribute-mapping',
+      mappingPrefix: null,
+      conflict: false,
+      rejected: false,
+      reason,
+    };
+    render(<UploadDocumentPanel />, { wrapper: English });
+
+    expect(await screen.findByText(reason)).toBeTruthy();
+  });
+
   it('shows nothing when no mapping matched and nothing was refused', async () => {
     preview.answer = {
       objectKey: '__probe__',

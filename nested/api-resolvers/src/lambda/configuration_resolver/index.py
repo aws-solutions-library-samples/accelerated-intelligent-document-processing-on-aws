@@ -2731,16 +2731,17 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
             # delete, so "cannot tell whether a mapping depends on it" must not read
             # as "nothing does".
             logger.error(
-                f"Could not read the configuration prefix mappings while deleting "
-                f"'{version}': {e}"
+                f"Could not read the configuration prefix or attribute mappings "
+                f"while deleting '{version}': {e}"
             )
             return {
                 "success": False,
                 "error": {
                     "type": "Error",
                     "message": (
-                        "Could not confirm whether a configuration prefix mapping "
-                        "depends on this profile, so it was not deleted. Retry."
+                        "Could not confirm whether a configuration prefix or "
+                        "attribute mapping depends on this profile, so it was not "
+                        "deleted. Retry."
                     ),
                 },
             }
@@ -2751,8 +2752,9 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
                     "type": "ValidationError",
                     "message": (
                         f"Cannot delete profile '{version}': it is assigned by "
-                        f"{len(naming)} configuration prefix mapping(s) "
-                        f"({', '.join(sorted(naming))}). Delete or repoint them first."
+                        f"{len(naming)} configuration mapping(s) "
+                        f"({', '.join(sorted(naming))}). Delete or repoint them first "
+                        "on the Prefix Mappings page, which lists both kinds."
                     ),
                 },
             }

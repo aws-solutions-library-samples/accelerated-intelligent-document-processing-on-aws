@@ -768,8 +768,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       );
     }
 
-    // Everything below this point describes a mapping, so there has to be one.
-    if (!assignment.mappingPrefix) return null;
+    // Everything below this point describes a mapping, so there has to be one: a
+    // prefix mapping, or an attribute mapping that decided with no prefix mapping.
+    if (!assignment.mappingPrefix && assignment.source !== 'attribute-mapping') return null;
     if (assignment.conflict) {
       const mappingWins = assignment.source === 'prefix-mapping';
       return (

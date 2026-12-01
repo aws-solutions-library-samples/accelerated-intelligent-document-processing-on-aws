@@ -5,8 +5,10 @@
 
 An admin may declare **attribute mappings** beside config prefix mappings
 (:mod:`idp_common.config.prefix_mappings`): a caller-supplied document attribute
-(:mod:`idp_common.document_attributes`) and value → a Configuration Profile,
-optionally a pinned revision. ``document_type = bordereau`` → ``bordereaux``.
+(:mod:`idp_common.document_attributes`) and value → a Configuration Profile.
+``document_type = bordereau`` → ``bordereaux``. A mapping follows the profile's
+published revision and does not pin one: no API operation sets ``configRevision``,
+which the store keeps only so its entries share the prefix mappings' shape.
 
 How an attribute mapping is weighed, which is the whole contract
 -----------------------------------------------------------------
@@ -24,7 +26,7 @@ upload metadata**, and from there the existing rules decide:
    one, and both come from the same producer.
 3. Otherwise, the enabled attribute mappings that match the document's attributes
    make the claim. A list-valued attribute matches on any element. Matches that
-   name different profiles (or revisions) are refused rather than guessed between;
+   name different profiles are refused rather than guessed between;
    a match naming a profile that does not exist is refused, as for a prefix
    mapping.
 4. A matching **prefix mapping** then adjudicates that claim exactly as it
