@@ -3978,6 +3978,7 @@ export const uploadDocument = /* GraphQL */ `
     $bucket: String
     $version: String
     $revision: Int
+    $attributes: AWSJSON
   ) {
     uploadDocument(
       fileName: $fileName
@@ -3986,6 +3987,7 @@ export const uploadDocument = /* GraphQL */ `
       bucket: $bucket
       version: $version
       revision: $revision
+      attributes: $attributes
     ) {
       presignedUrl
       objectKey

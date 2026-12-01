@@ -179,6 +179,35 @@ def _assert_source_in_scope(event, bucket, prefix, is_zip_upload):
             raise refusal
 
 
+def _assert_may_write_profile(event, version):
+    """Refuse a discovery write into a profile only an Admin may write.
+
+    Discovery saves what it finds into the named profile, so the rule is the one
+    ``updateConfiguration`` applies (``ConfigurationManager.profile_write_refusal``):
+    a caller who is not an Admin may not write ``default``, a stack-managed
+    profile, or a profile that does not exist yet. Checked before any upload URL
+    is issued or any schema is cleared. Admins are never looked up.
+    """
+    if _caller_in_groups(event, ("Admin",)):
+        return
+    refusal = _profile_write_refusal(version)
+    if refusal:
+        logger.warning(f"Rejecting discovery into profile '{version}': {refusal}")
+        raise PermissionError(f"ROLE: {refusal}")
+
+
+def _profile_write_refusal(version):
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    return ConfigurationManager().profile_write_refusal(version)
+
+
+def _caller_email(event):
+    """The verified caller's email, recorded on the revisions discovery cuts."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return caller_email_from_claims(claims) or None
+
+
 def _assert_replace_allowed(version):
     """Refuse ``saveMode: replace`` against the profile documents are processed under.
 
@@ -194,7 +223,7 @@ def _assert_replace_allowed(version):
         )
 
 
-def _clear_version_schema(version, discovery_type='classes'):
+def _clear_version_schema(version, discovery_type='classes', created_by=None):
     """Clear the discovered-schema list for a config version before discovery.
 
     Implements the "Replace" save mode: rather than augmenting the version's
@@ -210,27 +239,49 @@ def _clear_version_schema(version, discovery_type='classes'):
     - rules/policy discovery clears ``policy_classes``
 
     A no-op if the version doesn't exist yet or has no config stored.
+
+    The write is conditional on the profile as it was read here, and the profile
+    is read again and the clear retried when a concurrent save wins, so only the
+    one list is cleared and a change saved meanwhile (another section's routing
+    rules, say) is kept. The revision it cuts is recorded as ``created_by``'s.
     """
     if not version:
         return
 
     key = 'policy_classes' if discovery_type == 'rules' else 'classes'
     try:
-        from idp_common.config.configuration_manager import ConfigurationManager
+        from idp_common.config.configuration_manager import (
+            DISCOVERY_SAVE_ATTEMPTS,
+            ConfigurationConflictError,
+            ConfigurationManager,
+            sleep_before_conflict_retry,
+        )
 
         config_manager = ConfigurationManager()
-        existing = config_manager.get_raw_configuration("Config", version=version) or {}
-        current = existing.get(key) or []
-        if not current:
+        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
+            token = config_manager.read_profile_token(version)
+            existing = config_manager.get_raw_configuration("Config", version=version) or {}
+            current = existing.get(key) or []
+            if not current:
+                logger.info(
+                    f"Replace mode: version '{version}' has no '{key}' to clear — nothing to do"
+                )
+                return
             logger.info(
-                f"Replace mode: version '{version}' has no '{key}' to clear — nothing to do"
+                f"Replace mode: clearing {len(current)} '{key}' entries from version '{version}'"
             )
-            return
-        logger.info(
-            f"Replace mode: clearing {len(current)} '{key}' entries from version '{version}'"
-        )
-        existing[key] = []
-        config_manager.save_raw_configuration("Config", existing, version=version)
+            existing[key] = []
+            try:
+                config_manager.save_raw_configuration(
+                    "Config", existing, version=version,
+                    created_by=created_by, expected_head=token,
+                )
+                return
+            except ConfigurationConflictError:
+                if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                    raise
+                logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
+                sleep_before_conflict_retry(attempt)
     except Exception as e:
         # Surface the failure — silently augmenting when the user asked to
         # replace would be worse than failing the request.
@@ -382,6 +433,9 @@ def handle_upload_discovery_document(event, context):
                 "The 'default' configuration version is read-only. Create a new version to save the discovered schema."
             )
 
+        if not skip_job_creation:
+            _assert_may_write_profile(event, version)
+
         if save_mode == 'replace' and not skip_job_creation:
             _assert_replace_allowed(version)
 
@@ -420,7 +474,9 @@ def handle_upload_discovery_document(event, context):
             # enqueuing any jobs, so a multi-section submission (N jobs) rebuilds
             # the class list from scratch rather than each job clobbering the last.
             if save_mode == 'replace':
-                _clear_version_schema(version, discovery_type=discovery_type)
+                _clear_version_schema(
+                    version, discovery_type=discovery_type, created_by=_caller_email(event)
+                )
             if page_ranges and len(page_ranges) > 0:
                 logger.info(f"Creating {len(page_ranges)} discovery jobs for page ranges: {page_ranges}")
                 for i, page_range in enumerate(page_ranges):
@@ -742,6 +798,8 @@ def handle_start_multi_doc_discovery(event, context):
     if not s3_bucket and not zip_file_name:
         raise ValueError("Either s3Bucket/s3Prefix or zipFileName is required")
 
+    _assert_may_write_profile(event, config_version)
+
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
 
     # The zip's key is rebuilt from zipFileName below, so the name gets the same
@@ -755,7 +813,9 @@ def handle_start_multi_doc_discovery(event, context):
     # ClassesDiscovery._merge_and_save_class) rebuilds the list from scratch.
     if save_mode == 'replace':
         _assert_replace_allowed(config_version)
-        _clear_version_schema(config_version, discovery_type='classes')
+        _clear_version_schema(
+            config_version, discovery_type='classes', created_by=_caller_email(event)
+        )
 
     job_id = str(uuid.uuid4())
     bucket = s3_bucket or os.environ.get('DISCOVERY_BUCKET', '')
@@ -894,6 +954,9 @@ def handle_upload_multi_doc_discovery_zip(event, context):
         raise ValueError("configVersion is required")
 
     _assert_profile_in_scope(event, config_version)
+    # The zip is uploaded only to be discovered into this profile, so it is
+    # refused here, before the upload, rather than only when discovery starts.
+    _assert_may_write_profile(event, config_version)
 
     bucket = os.environ.get('DISCOVERY_BUCKET', '')
     object_key = multi_doc_zip_key(file_name)

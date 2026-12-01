@@ -164,6 +164,7 @@ class TestTheUploadTargetIsConstrained:
         recorded or started, and before replace mode clears the profile's schema."""
         monkeypatch.setattr(index, "_assert_profile_in_scope", lambda *a, **kw: None)
         monkeypatch.setattr(index, "_assert_source_in_scope", lambda *a, **kw: None)
+        monkeypatch.setattr(index, "_assert_may_write_profile", lambda *a, **kw: None)
         monkeypatch.setattr(index, "_assert_replace_allowed", lambda *a, **kw: None)
         started = []
         monkeypatch.setattr(

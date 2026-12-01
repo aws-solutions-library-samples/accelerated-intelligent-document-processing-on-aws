@@ -1420,3 +1420,179 @@ class TestADocumentArtifactUploadIsScopedToItsDocument:
             index.handler(_event("uploadDocument", SECTION, groups=("Author",)))
 
         assert str(excinfo.value) == index._ARTIFACT_REFUSAL
+
+
+@pytest.mark.unit
+class TestUploadDocumentAttributes:
+    """#1851: caller-supplied document attributes on ``uploadDocument``.
+
+    Each test reads the signed POST back and, where the transport matters, feeds the
+    signed metadata through intake's own reader (``read_object_attributes``) — so
+    what is asserted is that the document *arrives* with the attributes, not only
+    that some fields were written.
+    """
+
+    @staticmethod
+    def _post(result):
+        import base64
+
+        presigned = json.loads(result["presignedUrl"])
+        fields = presigned["fields"]
+        return fields, json.loads(base64.b64decode(fields["policy"]))
+
+    @staticmethod
+    def _signed_metadata(fields, policy):
+        """The user metadata the POST will store, each name checked to be pinned
+        to its value by an exact-match condition."""
+        exact = {}
+        for condition in policy["conditions"]:
+            if isinstance(condition, dict):
+                exact.update(condition)
+        metadata = {}
+        for name, value in fields.items():
+            if name.startswith("x-amz-meta-"):
+                assert exact.get(name) == value, name
+                metadata[name[len("x-amz-meta-") :]] = value
+        return metadata
+
+    @staticmethod
+    def _arrive(s3, metadata, key):
+        from idp_common.document_attributes import read_object_attributes
+
+        return read_object_attributes(metadata, INPUT_BUCKET, s3, document_key=key)
+
+    def _upload(self, index, attributes, **arguments):
+        arguments = {"fileName": "x.pdf", "attributes": attributes, **arguments}
+        return index.handler(_event("uploadDocument", arguments))
+
+    def test_a_small_set_is_signed_inline(self, resolver):
+        index, s3 = resolver
+        attributes = {"account_id": "ACME-0042", "region": "emea"}
+
+        fields, policy = self._post(self._upload(index, attributes))
+        metadata = self._signed_metadata(fields, policy)
+
+        assert metadata == {
+            "idp-attr-account-id": "ACME-0042",
+            "idp-attr-region": "emea",
+        }
+        intake = self._arrive(s3, metadata, "x.pdf")
+        assert intake.attributes == attributes and intake.dropped == []
+        # Inline: no sidecar was written.
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+    def test_a_json_encoded_string_is_accepted(self, resolver):
+        # AWSJSON: the UI sends a JSON.stringify'd object.
+        index, s3 = resolver
+        fields, policy = self._post(
+            self._upload(index, json.dumps({"account_id": "ACME-0042"}))
+        )
+        assert self._signed_metadata(fields, policy) == {
+            "idp-attr-account-id": "ACME-0042"
+        }
+
+    @pytest.mark.parametrize(
+        "attributes",
+        [
+            {"note": "x" * 1000, "more": "y" * 1000, "rest": "z" * 100},  # > 2 KB
+            {"amount": 12.5, "flags": [True, False]},  # not strings
+            {"case-ref": "C-1"},  # '-' in a key does not survive inline
+            {"name": "Zoë"},  # non-ASCII value
+        ],
+        ids=["too-large", "non-string", "hyphen-key", "non-ascii"],
+    )
+    def test_a_set_that_cannot_go_inline_uses_the_sidecar(self, resolver, attributes):
+        index, s3 = resolver
+
+        result = self._upload(index, attributes, prefix="inbox")
+        fields, policy = self._post(result)
+        metadata = self._signed_metadata(fields, policy)
+
+        sidecar_key = "inbox/x.pdf.idp-attributes.json"
+        assert metadata == {"idp-attributes-uri": f"s3://{INPUT_BUCKET}/{sidecar_key}"}
+        body = s3.get_object(Bucket=INPUT_BUCKET, Key=sidecar_key)["Body"].read()
+        assert json.loads(body) == attributes
+        intake = self._arrive(s3, metadata, result["objectKey"])
+        assert intake.attributes == attributes and intake.dropped == []
+
+    def test_the_configuration_keys_count_toward_the_inline_limit(self, resolver):
+        # 2,020 bytes inline on its own, so it fits; beside config-version and a
+        # 40-character profile name it does not.
+        index, s3 = resolver
+        attributes = {"a": "v" * 1000, "b": "w" * 1000}
+        inline = sum(len("idp-attr-" + k) + len(v) for k, v in attributes.items())
+        chosen = "p" * 40
+        assert inline <= 2048 < inline + len("config-version") + len(chosen)
+
+        fields, policy = self._post(self._upload(index, attributes, version=chosen))
+        metadata = self._signed_metadata(fields, policy)
+
+        assert metadata["config-version"] == chosen
+        assert "idp-attributes-uri" in metadata
+        assert not any(name.startswith("idp-attr-") for name in metadata)
+
+    @pytest.mark.parametrize(
+        "attributes",
+        [
+            {"Account": "SENTINEL-VALUE"},
+            {"account_id": {"nested": "SENTINEL-VALUE"}},
+            {"account_id": "SENTINEL-VALUE" * 100},
+            "not json",
+            ["SENTINEL-VALUE"],
+        ],
+        ids=["key", "nested", "too-long", "not-json", "not-an-object"],
+    )
+    def test_an_invalid_set_is_refused_and_nothing_is_written(
+        self, resolver, attributes
+    ):
+        index, s3 = resolver
+        with pytest.raises(ValueError) as refused:
+            self._upload(index, attributes, prefix="inbox")
+        # Exactly ValueError: the dispatcher maps the runtime's errorType, the
+        # class name, and only "ValueError" becomes a 400 rather than a 500.
+        assert type(refused.value) is ValueError
+        assert "SENTINEL-VALUE" not in str(refused.value)
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+    def test_attributes_are_refused_outside_the_input_bucket(
+        self, resolver, monkeypatch
+    ):
+        monkeypatch.setenv("OUTPUT_BUCKET", "output-bucket")
+        index, _ = resolver
+        importlib.reload(index)
+        with pytest.raises(ValueError, match="input bucket"):
+            self._upload(
+                index, {"account_id": "A"}, bucket="output-bucket", prefix="a.pdf"
+            )
+
+    @pytest.mark.parametrize(
+        "attributes", [None, {}, ""], ids=["none", "empty", "blank"]
+    )
+    def test_no_attributes_leaves_the_post_unchanged(self, resolver, attributes):
+        index, s3 = resolver
+        arguments = {"fileName": "x.pdf", "version": "chosen", "revision": 3}
+        if attributes is not None:
+            arguments["attributes"] = attributes
+
+        fields, policy = self._post(index.handler(_event("uploadDocument", arguments)))
+
+        assert {k: v for k, v in fields.items() if k.startswith("x-amz-meta-")} == {
+            "x-amz-meta-config-version": "chosen",
+            "x-amz-meta-config-revision": "3",
+        }
+        assert [
+            c
+            for c in policy["conditions"]
+            if isinstance(c, dict) and any(k.startswith("x-amz-meta-") for k in c)
+        ] == [
+            {"x-amz-meta-config-version": "chosen"},
+            {"x-amz-meta-config-revision": "3"},
+        ]
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+    def test_attribute_values_are_not_logged(self, resolver, caplog):
+        index, _ = resolver
+        caplog.set_level("DEBUG")
+        self._upload(index, {"account_id": "SENTINEL-VALUE"})
+        assert "attributes" in caplog.text
+        assert "SENTINEL-VALUE" not in caplog.text
