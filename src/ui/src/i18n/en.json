@@ -2160,12 +2160,12 @@
     "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts."
   },
   "configuration.promptPreview.stat.coversAdvanced": {
-    "defaultMessage": "Covers the task prompt. Excludes the agent's built-in system prompt, document text and page images, few-shot examples, and the model's reply.",
-    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt is not shown or counted."
+    "defaultMessage": "Covers the task prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt and the schema of the tool it fills in are not shown or counted."
   },
   "configuration.promptPreview.stat.coversAdvancedRestated": {
-    "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt, document text and page images, few-shot examples, and the model's reply.",
-    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt."
+    "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy."
   },
   "configuration.promptPreview.stat.coversTool": {
     "defaultMessage": "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",

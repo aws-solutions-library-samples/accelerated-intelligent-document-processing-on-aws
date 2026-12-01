@@ -2160,12 +2160,12 @@
     "sourceHash": "e43d0b4641575c85"
   },
   "configuration.promptPreview.stat.coversAdvanced": {
-    "message": "Comprend l’invite de tâche. Exclut l’invite système intégrée de l’agent, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
-    "sourceHash": "9896940ebff3d31d"
+    "message": "Comprend l’invite de tâche. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "c03aca8a2c75128c"
   },
   "configuration.promptPreview.stat.coversAdvancedRestated": {
-    "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
-    "sourceHash": "7203fbd60ce4ea8d"
+    "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, que la requête transmet aussi, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "dce4a6a77caa1ff0"
   },
   "configuration.promptPreview.stat.coversTool": {
     "message": "Comprend l’invite système, l’invite de tâche et le schéma d’outil. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",

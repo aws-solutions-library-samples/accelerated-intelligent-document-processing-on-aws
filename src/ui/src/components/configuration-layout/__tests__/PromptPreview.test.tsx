@@ -1371,3 +1371,30 @@ describe('PromptPreview per-class extraction model', () => {
     expect(screen.getByText(/^Tool Schema \(~\d+ tokens\)$/)).toBeTruthy();
   });
 });
+
+/**
+ * `renderPrompt` inserts config values and translated markers into the template with
+ * `String.replace`. A replacement STRING reads `$&`, `$1` and the like as patterns, so a
+ * class named with one would render the placeholder back instead of the name.
+ */
+describe('PromptPreview inserts values as written', () => {
+  it('a class name containing a replacement pattern is shown verbatim', async () => {
+    const NAME = 'Inv$&oice';
+    render(
+      <PromptPreview
+        formValues={{
+          classes: [{ $id: NAME, type: 'object', properties: { total: { type: 'number' } } }],
+          extraction: {
+            model: 'us.anthropic.claude-sonnet-5',
+            mode: 'simple',
+            task_prompt: 'Extract {DOCUMENT_CLASS} from {DOCUMENT_TEXT}',
+          },
+        }}
+      />,
+    );
+    await showStep('Extraction');
+    const body = await promptBody(/^Task Prompt \(~/);
+    expect(body).toContain(`Extract ${NAME} from`);
+    expect(body).not.toContain('{DOCUMENT_CLASS}');
+  });
+});

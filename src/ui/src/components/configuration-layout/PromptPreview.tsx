@@ -372,16 +372,16 @@ const messages = defineMessages<{
   statsCoversAdvanced: {
     id: 'configuration.promptPreview.stat.coversAdvanced',
     defaultMessage:
-      "Covers the task prompt. Excludes the agent's built-in system prompt, document text and page images, few-shot examples, and the model's reply.",
+      "Covers the task prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, document text and page images, few-shot examples, and the model's reply.",
     description:
-      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt is not shown or counted.",
+      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt and the schema of the tool it fills in are not shown or counted.",
   },
   statsCoversAdvancedRestated: {
     id: 'configuration.promptPreview.stat.coversAdvancedRestated',
     defaultMessage:
-      "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt, document text and page images, few-shot examples, and the model's reply.",
+      "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
     description:
-      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt.",
+      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy.",
   },
   stepLabel: {
     id: 'configuration.promptPreview.stepLabel',
@@ -1314,8 +1314,10 @@ export const classExtractionPromptsFor = (
  * `ExtractionService._invoke_extraction_model` (and the shard plan, which resolves it
  * the same way): `x-aws-idp-extraction-model` on the class wins over
  * `extraction.model`, on the Simple and Advanced paths alike, with Python's `or` as
- * the precedence rule, so an empty string falls back. `fromClass` says which one won,
- * as the section's `extraction_model_overridden` metadata does.
+ * the precedence rule, so an empty string falls back. `fromClass` says which one won.
+ * It is deliberately not the section's `extraction_model_overridden` metadata, which
+ * is keyed on the key's presence (`is not None`), so an empty override reads as
+ * overridden there while the model that runs is `extraction.model`.
  *
  * Extraction only. The Confidence Assessment step calls `extraction.confidence.model`
  * for every class: the only per-class confidence key,
@@ -1684,12 +1686,14 @@ function renderPrompt(template: string, configSubstitutions: Record<string, stri
 
   // Fill config-derived placeholders, wrapping substituted values in markers for highlighting
   for (const [key, value] of Object.entries(configSubstitutions)) {
-    result = result.replace(new RegExp(`\\{${key}\\}`, 'g'), `${CONFIG_START}${value}${CONFIG_END}`);
+    // A function replacement: a value holding `$&` or `$1` (a schema, a translated
+    // marker) must be inserted as written, not read as a replacement pattern.
+    result = result.replace(new RegExp(`\\{${key}\\}`, 'g'), () => `${CONFIG_START}${value}${CONFIG_END}`);
   }
 
   // Replace document-specific placeholders with descriptive markers
   for (const [placeholder, label] of Object.entries(placeholderLabels)) {
-    result = result.replace(new RegExp(`\\{${placeholder}\\}`, 'g'), label);
+    result = result.replace(new RegExp(`\\{${placeholder}\\}`, 'g'), () => label);
   }
 
   // Strip <<CACHEPOINT>> markers
@@ -2159,9 +2163,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
   // prompt, not extraction.system_prompt, so the rendered System tab holds none of
   // the configured text and the token total does not count it. What the agentic path
   // appends to that built-in prompt — the class schema, when restatement is on — is
-  // shown and counted: without it the total under-reports the real prompt by roughly
-  // 40% on a mid-sized class, and toggling the one knob whose entire purpose is token
-  // count moves nothing. It is wrapped in the config-value markers, so it renders as
+  // shown and counted: without it the total under-reports the real prompt, and
+  // toggling the one knob whose entire purpose is token count moves nothing. It is wrapped in the config-value markers, so it renders as
   // a config-derived block rather than as authored template text — and the Raw
   // System Template tab still shows only what the user typed.
   const { renderedSystemPrompt, renderedTaskPrompt, rawSystemPrompt, rawTaskPrompt } = useMemo(() => {
