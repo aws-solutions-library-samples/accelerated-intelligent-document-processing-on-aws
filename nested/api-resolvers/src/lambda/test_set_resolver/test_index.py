@@ -1104,7 +1104,7 @@ def test_a_page_token_this_listing_did_not_issue_is_a_client_error(resolver, tok
     index, s3 = resolver
     _seed_document(s3, "doc-0.pdf")
 
-    with pytest.raises(ValueError, match="nextToken is not valid"):
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         index.handler(
             _event(
                 "getTestSetDocuments", {"testSetId": TEST_SET_ID, "nextToken": token}
@@ -1124,7 +1124,7 @@ def test_a_page_token_from_another_listing_is_refused(resolver):
     )
     assert first["nextToken"]
 
-    with pytest.raises(ValueError, match="nextToken is not valid"):
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         index.handler(
             _event(
                 "getTestSetDocuments",

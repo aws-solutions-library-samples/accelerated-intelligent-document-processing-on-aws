@@ -158,10 +158,14 @@ def _written_refusal(error):
     who ran it, and ``ClassesDiscovery`` re-raises every failure wrapped in a plain
     ``Exception``. The refusal is still the wrapper's ``__cause__`` or
     ``__context__``, so it is found there rather than recognised by its wording.
+
+    Only an exact ``ValueError`` counts. Its subclasses, such as the
+    ``JSONDecodeError`` raised on malformed model output, carry the parser's text,
+    which is not written for anyone, and get the generic hint instead.
     """
     seen = 0
     while error is not None and seen < 8:
-        if isinstance(error, ValueError):
+        if type(error) is ValueError:
             return str(error)
         error = error.__cause__ or error.__context__
         seen += 1

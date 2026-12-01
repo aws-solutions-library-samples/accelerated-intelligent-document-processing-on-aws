@@ -73,7 +73,7 @@ def test_the_token_a_page_returns_is_accepted_for_the_next():
     ],
 )
 def test_a_token_it_did_not_issue_for_this_caller_is_refused(token):
-    with pytest.raises(ValueError, match="nextToken is not valid"):
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         _, _, table = _run({"nextToken": token})
 
 

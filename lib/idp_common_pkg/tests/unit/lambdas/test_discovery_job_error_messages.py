@@ -137,3 +137,20 @@ def test_an_aws_error_in_the_wrapper_is_not_kept(processor):
 
     assert ROLE not in message
     assert message.startswith("AI analysis failed")
+
+
+def test_a_parser_error_in_the_wrapper_gets_the_generic_hint(processor):
+    """A JSONDecodeError is a ValueError subclass, not a refusal written for anyone."""
+    import json as _json
+
+    try:
+        try:
+            _json.loads("not json")
+        except ValueError as e:
+            raise Exception(f"Failed to auto-detect sections: {e}")
+    except Exception as wrapped:
+        message = processor._job_error_message(wrapped, "job-10")
+
+    assert "Expecting value" not in message
+    assert message.startswith("Discovery failed.")
+    assert "job-10" in message

@@ -528,7 +528,7 @@ def test_list_agent_jobs_refuses_a_token_it_did_not_issue(ddb_env, token):
     mod, ddb = ddb_env
     _seed_agent_jobs(ddb, "pat@x.com", 1)
 
-    with pytest.raises(ValueError, match="nextToken is not valid"):
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         mod.dispatch("listAgentJobs", _ev({"nextToken": token}, username="pat@x.com"))
 
 
@@ -538,5 +538,5 @@ def test_list_agent_jobs_refuses_another_users_position(ddb_env):
     _seed_agent_jobs(ddb, "pat@x.com", 1)
     foreign = mod.encode_page_token({"PK": "agent#someone@x.com", "SK": "job00"})
 
-    with pytest.raises(ValueError, match="nextToken is not valid"):
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
         mod.dispatch("listAgentJobs", _ev({"nextToken": foreign}, username="pat@x.com"))

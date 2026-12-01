@@ -47,7 +47,7 @@ class TestPageTokens:
         ],
     )
     def test_a_token_that_does_not_decode_is_refused(self, token):
-        with pytest.raises(ValueError, match="nextToken is not valid"):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_page_token(token, attributes=("PK", "SK"))
 
     @pytest.mark.parametrize(
@@ -62,7 +62,7 @@ class TestPageTokens:
     def test_a_key_outside_the_listing_is_refused(self, key):
         token = aa._b64encode({"v": 1, "k": key})
 
-        with pytest.raises(ValueError, match="nextToken is not valid"):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_page_token(
                 token,
                 attributes=("PK", "SK"),
@@ -74,7 +74,7 @@ class TestPageTokens:
         token = base64.urlsafe_b64encode(b"[" * 6000).decode("ascii")
         assert len(token) <= aa.MAX_PAGE_TOKEN_LENGTH
 
-        with pytest.raises(ValueError, match="nextToken is not valid"):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_page_token(token, attributes=("PK",))
 
     def test_the_refusal_is_a_plain_valueerror(self):
@@ -98,11 +98,11 @@ class TestOpaqueTokens:
     def test_a_token_from_another_listing_is_refused(self):
         token = aa.encode_opaque_token("s3-token", listing="set/input/")
 
-        with pytest.raises(ValueError, match="nextToken is not valid"):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_opaque_token(token, listing="other/input/")
 
     def test_a_raw_service_token_is_refused(self):
-        with pytest.raises(ValueError, match="nextToken is not valid"):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
             aa.decode_opaque_token("1ueGcxLPRx1Tr", listing="set/input/")
 
 

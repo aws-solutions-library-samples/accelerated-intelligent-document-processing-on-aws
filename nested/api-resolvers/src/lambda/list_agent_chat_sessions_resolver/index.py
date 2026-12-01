@@ -32,7 +32,7 @@ class ReportedServerError(RuntimeError):
 
 #: The ChatSessionsTable key, which is what a LastEvaluatedKey of its query holds.
 _SESSION_KEY_ATTRIBUTES = frozenset({"userId", "sessionId"})
-_PAGE_CURSOR_REFUSAL = "nextToken is not valid for this listing"
+_PAGE_CURSOR_REFUSAL = "BAD_CURSOR: nextToken is not valid for this listing"
 #: The longest token decoded, as in idp_common.api_arguments.
 _MAX_PAGE_TOKEN_LENGTH = 8192
 

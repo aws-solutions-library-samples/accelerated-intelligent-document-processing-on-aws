@@ -54,7 +54,7 @@ _TOKEN_VERSION = 1
 #: (hash plus range, for a table and an index), and base64 adds a third.
 MAX_PAGE_TOKEN_LENGTH = 8192
 
-PAGE_CURSOR_REFUSAL = "nextToken is not valid for this listing"
+PAGE_CURSOR_REFUSAL = "BAD_CURSOR: nextToken is not valid for this listing"
 
 
 def _b64encode(payload: Dict[str, Any]) -> str:
