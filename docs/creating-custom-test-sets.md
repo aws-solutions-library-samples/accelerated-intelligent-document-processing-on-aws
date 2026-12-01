@@ -205,6 +205,8 @@ Once you're confident the predictions are correct for a document:
 1. On the document page, choose **More Actions › Use As Evaluation Baseline** (Admin and Author roles). It is disabled while a copy is in progress, while the document is processing or in a review queue, and while you view a past version
 2. The system copies the corrected predictions to the evaluation baseline bucket. The **Evaluation** field in Document Details shows **Baseline copying in progress**, then **Baseline available** (or **Baseline copy failed**, and the failure is reported)
 
+The copy acts only on a tracked document that is not still processing, and copies only that document's own results: a key that tracks no document is refused as not found, a document still processing is refused, and the results of another document stored beneath its key are not copied. A Test Studio run's documents cannot be copied, because their baseline is the ground truth the run is scored against; change a test set's ground truth in the set itself. The copy changes the document's **Evaluation** status and nothing else about it.
+
 Repeat this for every document you want to include in your test set.
 
 For the editing interface in full — the tabbed layout, the bounding-box overlay, the confidence indicators and how baseline edits are recorded — see [Document Editor](./human-review.md#document-editor). For details on the evaluation baseline concept, see [Evaluation Framework](./evaluation.md).

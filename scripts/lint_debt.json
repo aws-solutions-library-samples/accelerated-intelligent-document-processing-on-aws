@@ -333,7 +333,6 @@
     "nested/api-resolvers/src/lambda/abort_workflow_resolver/index.py",
     "nested/api-resolvers/src/lambda/agent_request_handler/index.py",
     "nested/api-resolvers/src/lambda/configuration_resolver/test_revision_ops.py",
-    "nested/api-resolvers/src/lambda/copy_to_baseline_resolver/index.py",
     "nested/api-resolvers/src/lambda/create_document_resolver/index.py",
     "nested/api-resolvers/src/lambda/create_document_resolver/robust_list_deletion.py",
     "nested/api-resolvers/src/lambda/delete_agent_chat_session_resolver/index.py",
@@ -482,6 +481,6 @@
   "highWaterMark": {
     "lintDebtFiles": 70,
     "lintFindings": 170,
-    "formatDebtFiles": 152
+    "formatDebtFiles": 151
   }
 }

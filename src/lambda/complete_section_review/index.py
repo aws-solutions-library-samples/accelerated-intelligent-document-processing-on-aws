@@ -166,6 +166,7 @@ def handler(event, context):
 
     _assert_annotator_scope(event, user_groups, object_key, user_email)
     _assert_test_set_assignee(event, object_key, user_email)
+    _assert_production_review_open(object_key, username, is_admin)
     result = complete_section_review(
         object_key, section_id, edited_data, username, user_email
     )
@@ -321,6 +322,41 @@ def _assert_annotator_scope(event, groups, object_key, email):
     except TestSetAccessDenied as e:
         # An authorization refusal: the dispatcher maps PermissionError to 403.
         raise PermissionError(str(e)) from None
+
+
+def _assert_production_review_open(object_key, username, is_admin):
+    """Hold completeSectionReview on a production document to its siblings' rules.
+
+    A finished review is closed: ``claimReview``, ``releaseReview`` and
+    ``saveSectionReviewEdits`` refuse it, and completing it again would overwrite the
+    section's reviewed result and re-stamp the document as reviewed by the caller. So
+    it is refused here too (``REVIEW_FINISHED``), for every role. And, as for
+    ``saveSectionReviewEdits``, only the review's owner or an Admin completes it.
+
+    Test Studio documents are not held to either rule. Their review copy is how a
+    reviewed label is corrected into the set's next version, which happens after
+    the review finished by design; the set's assignee rule
+    (``_assert_test_set_assignee``) governs who saves, and every correction is
+    recorded in the label's ``_editHistory``.
+    """
+    doc = _read_review_row(object_key)
+    if not doc:
+        # No such document: complete_section_review reports it as not found, as
+        # saveSectionReviewEdits does, rather than as an ownership refusal.
+        return
+    if doc.get("TestSetId"):
+        return
+    if _review_finished(doc.get("HITLStatus")):
+        logger.warning(f"Rejecting completion of the finished review of {object_key}")
+        raise _review_finished_error("complete")
+    if not is_admin and doc.get("HITLReviewOwner", "") != username:
+        logger.warning(
+            f"Denied: completion of the review of {object_key} by a non-owner"
+        )
+        raise PermissionError(
+            "Only the review owner or an admin can complete a review; start the "
+            "review first"
+        )
 
 
 def _assert_not_queue_managed(object_key):

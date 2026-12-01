@@ -155,8 +155,12 @@ the Annotator role.
     copy, such as authored ground truth) or `saveTestSetDocumentSectionDraft` (a draft,
     which is not reviewed and starts nothing), and a `skipTestSetDocument`, are
     accepted only from the document's assignee; Admins and Authors are exempt. An
-    Author is refused a draft of a document with a review copy, whose completion
-    (`completeSectionReview`) excludes Authors.
+    Author is refused every write to the labels of a document with a review copy,
+    whose completion (`completeSectionReview`) excludes Authors: the draft, the
+    section save, the page grouping and class save (`updateTestSetDocumentSections`)
+    and the re-extract after a class correction (`reextractTestSetDocument`). The
+    label's `_editHistory` is server-owned: a trail sent with a save is discarded, and
+    the page grouping save and the re-extract each add an entry naming the caller.
   - `updateDocumentSections` (Edit Page Grouping) on a document of a test set in its
     `allowedTestSets`, or on a production document while it holds the document's
     review-queue item within its `allowedConfigVersions`; and `getConfigVersion`, which
@@ -219,6 +223,11 @@ the Annotator role.
   waiting or is the caller's own claim (any claim for an Admin), refuses a review
   another reviewer holds for a caller who is not an Admin (**Held by another
   reviewer**), and never skips a Test Studio document.
+  On a production document `completeSectionReview` refuses a finished review
+  (`REVIEW_FINISHED`) for every role, and for a caller who is not an Admin requires
+  owning the review, as `saveSectionReviewEdits` does. A Test Studio review copy is
+  exempt from both, because correcting a reviewed label into the set's next version
+  happens after its review finished; the set's assignee rule applies there instead.
   For every role, `completeSectionReview` and `processChanges` refuse documents that
   are in a production review queue (`QUEUE_MANAGED`), and `uploadDocument` refuses a
   section result of such a document (`<document>/sections/<id>/result.json` in the
@@ -1109,8 +1118,8 @@ enforcement itself is Layer 2.
 | `skipAllSectionsReview` | Admin, Reviewer |
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
 | `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job) | Admin, Reviewer |
-| `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document) |
-| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author drafts authored ground truth only) |
+| `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
+| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
