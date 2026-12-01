@@ -61,6 +61,9 @@ def index(monkeypatch):
     import index as module
 
     importlib.reload(module)
+    # A profile an Author may write; which profiles are Admin-only is covered by
+    # test_profile_write_rules.py.
+    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
     monkeypatch.setattr(module, "_active_version", lambda: "production")
     sfn = mock.MagicMock()
     sfn.start_execution.return_value = {"executionArn": "arn:x"}
@@ -380,7 +383,9 @@ class TestReplaceIsRefusedOnTheActiveProfile:
             },
             groups=("Admin",),
         )
-        clear.assert_called_once_with("staging", discovery_type="classes")
+        clear.assert_called_once_with(
+            "staging", discovery_type="classes", created_by="author@example.com"
+        )
 
     def test_augment_on_the_active_profile_is_unaffected(self, index, monkeypatch):
         clear = mock.MagicMock()
