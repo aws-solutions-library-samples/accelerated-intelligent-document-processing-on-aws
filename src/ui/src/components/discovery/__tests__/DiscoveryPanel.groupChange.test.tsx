@@ -32,6 +32,9 @@ const { versionsHook } = vi.hoisted(() => {
   return { versionsHook: () => ({ versions, loading: false, getVersionOptions, fetchVersions }) };
 });
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: versionsHook }));
+vi.mock('../../../hooks/use-user-role', () => ({
+  default: () => ({ isAdmin: false, canWrite: true, loading: false, sessionError: false }),
+}));
 
 import DiscoveryPanel from '../DiscoveryPanel';
 

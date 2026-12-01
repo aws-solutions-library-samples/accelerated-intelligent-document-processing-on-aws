@@ -161,11 +161,14 @@ const MultiDocDiscoveryPanel = () => {
   // Settings & configuration profiles
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Until the role is known, the list is filtered as for a non-Admin but nothing is
+  // said about it: an Admin whose role has not loaded must not be told to ask one.
+  const roleKnown = !roleLoading && !sessionError;
   const intl = useIntl();
   // Only the profiles this user may save into; the server refuses the others.
   const profileOptions = writableProfileOptions(getVersionOptions(), versions, isAdmin);
-  const noWritableProfile = !versionsLoading && versions.length > 0 && profileOptions.length === 0;
+  const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed } = useFormatters();
   const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
   // Save mode: 'augment' (default) adds to the profile's existing schema;
@@ -752,7 +755,11 @@ const MultiDocDiscoveryPanel = () => {
           {/* Config Profile */}
           <FormField
             label="Configuration Profile"
-            description="Discovered classes will be saved to this configuration profile, or create a new one"
+            description={
+              isAdmin
+                ? 'Discovered classes will be saved to this configuration profile, or create a new one'
+                : intl.formatMessage(writableProfileMessages.pickerDescription)
+            }
           >
             <SpaceBetween size="xs" direction="horizontal" alignItems="end">
               <Select

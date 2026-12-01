@@ -17,6 +17,7 @@ const { graphql, state } = vi.hoisted(() => ({
   graphql: vi.fn(),
   state: {
     isAdmin: false,
+    roleLoading: false,
     versions: [] as { versionName: string; isActive?: boolean; adminOnlyWrite?: boolean | null }[],
   },
 }));
@@ -32,7 +33,9 @@ vi.mock('../../../graphql/generated', () => ({
   getConfigVersion: 'getConfigVersion',
 }));
 vi.mock('../../../contexts/settings', () => ({ default: () => ({ settings: { DiscoveryBucket: 'discovery-bucket' } }) }));
-vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ isAdmin: state.isAdmin, canWrite: true }) }));
+vi.mock('../../../hooks/use-user-role', () => ({
+  default: () => ({ isAdmin: state.isAdmin, canWrite: true, loading: state.roleLoading, sessionError: false }),
+}));
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
     versions: state.versions,
@@ -65,6 +68,7 @@ beforeEach(() => {
     return { data: {} };
   });
   state.isAdmin = false;
+  state.roleLoading = false;
   state.versions = SERVER_LISTING;
 });
 
@@ -125,6 +129,16 @@ describe('DiscoveryPanel profile picker', () => {
     expect(screen.getByText(/can be changed by an Admin only/)).toBeTruthy();
     expect(wrapper.findSelect()!.isDisabled()).toBe(true);
     expect((screen.getByRole('button', { name: /Start Discovery/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says nothing about writable profiles while the role is still loading', async () => {
+    state.roleLoading = true;
+    state.versions = SERVER_LISTING.filter((v) => v.adminOnlyWrite !== false);
+    const { wrapper } = renderInApp(<DiscoveryPanel />);
+    await waitFor(() => expect(wrapper.findSelect()).toBeTruthy());
+    expect(screen.queryByText(NONE_WRITABLE)).toBeNull();
+    // No default is chosen before the role is known.
+    expect(wrapper.findSelect()!.findTrigger().getElement().textContent).not.toContain('default');
   });
 
   it('offers an Admin every profile, and Create profile', async () => {

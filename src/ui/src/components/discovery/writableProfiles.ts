@@ -32,6 +32,7 @@ export const writableProfileMessages = defineMessages<{
   noneWritableHeader: NoMessageValues;
   noneWritable: NoMessageValues;
   noneWritablePlaceholder: NoMessageValues;
+  pickerDescription: NoMessageValues;
 }>({
   noneWritableHeader: {
     id: 'discovery.writableProfiles.noneWritableHeader',
@@ -51,5 +52,11 @@ export const writableProfileMessages = defineMessages<{
     defaultMessage: 'No profile you can save to',
     description:
       'Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles.',
+  },
+  pickerDescription: {
+    id: 'discovery.writableProfiles.pickerDescription',
+    defaultMessage: 'Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.',
+    description:
+      'Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile.',
   },
 });

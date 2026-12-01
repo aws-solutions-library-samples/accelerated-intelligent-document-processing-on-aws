@@ -123,10 +123,13 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const navigate = useNavigate();
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Until the role is known, the list is filtered as for a non-Admin but nothing is
+  // said about it: an Admin whose role has not loaded must not be told to ask one.
+  const roleKnown = !roleLoading && !sessionError;
   // Only the profiles this user may save into; the server refuses the others.
   const profileOptions = writableProfileOptions(getVersionOptions(), versions, isAdmin);
-  const noWritableProfile = !versionsLoading && versions.length > 0 && profileOptions.length === 0;
+  const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed } = useFormatters();
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [groundTruthFile, setGroundTruthFile] = useState<File | null>(null);
@@ -183,6 +186,9 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   // the role was known); an Admin's is kept, since a profile they just created is
   // selected before the list holding it has re-rendered.
   useEffect(() => {
+    // The default is chosen once the role is known, so an Admin is not given a
+    // non-Admin's default while their role loads.
+    if (!roleKnown) return;
     if (!isAdmin && selectedVersion && !profileOptions.some((option) => option.value === selectedVersion.value)) {
       setSelectedVersion(null);
       return;
@@ -202,7 +208,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         setSelectedVersion(versionOptions[0]);
       }
     }
-  }, [versions, selectedVersion, profileOptions, isAdmin]);
+  }, [versions, selectedVersion, profileOptions, isAdmin, roleKnown]);
 
   // Debounced status update to prevent rapid DOM changes
   const debouncedSetUploadStatus = useCallback((statusArray: UploadStatusItem[]) => {
@@ -833,7 +839,11 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
 
           <FormField
             label="Configuration Profile"
-            description="Select which configuration profile to save the discovered document schema to, or create a new one"
+            description={
+              isAdmin
+                ? 'Select which configuration profile to save the discovered document schema to, or create a new one'
+                : intl.formatMessage(writableProfileMessages.pickerDescription)
+            }
           >
             <SpaceBetween size="xs" direction="horizontal" alignItems="end">
               <Select

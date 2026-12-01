@@ -2063,6 +2063,10 @@
     "message": "Aucun profil dans lequel vous pouvez enregistrer",
     "sourceHash": "48a607178ddb0e6d"
   },
+  "discovery.writableProfiles.pickerDescription": {
+    "message": "Sélectionnez le profil de configuration dans lequel enregistrer le schéma découvert. Seuls les profils que vous pouvez modifier sont affichés.",
+    "sourceHash": "5e3ce58d7d55b2dd"
+  },
   "documentActions.bar.details": {
     "message": "Détails",
     "sourceHash": "45989de49fb7f66d"

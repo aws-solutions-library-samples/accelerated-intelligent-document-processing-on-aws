@@ -2063,6 +2063,10 @@
     "defaultMessage": "No profile you can save to",
     "description": "Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles."
   },
+  "discovery.writableProfiles.pickerDescription": {
+    "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
+  },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
     "description": "Option of the document page's view switch: shows the document's details, sections and pages."
