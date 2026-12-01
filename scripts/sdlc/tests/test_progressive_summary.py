@@ -92,8 +92,8 @@ def test_progress_cb_fires_progressively(cbd, monkeypatch):
 
     assert result["success"] is True
     # At least: once per parallel verdict (2), once after the pool drains and
-    # once per sequential step (2) = 5; asserted loosely, as a floor.
-    assert len(snapshots) >= 3
+    # once per sequential step (2) = 5.
+    assert len(snapshots) >= 5
     # The first snapshot with the whole pool done: parallel steps passed,
     # sequential still cancelled (not yet run).
     first = next(
@@ -139,7 +139,7 @@ def test_progress_cb_fires_after_parallel_failure(cbd, monkeypatch):
     assert result["success"] is False
     # The post-parallel snapshot was published, and so was one per sequential
     # step, because a parallel failure no longer stops the suite.
-    assert len(snapshots) >= 3
+    assert len(snapshots) >= 5
     statuses = snapshots[-1]
     assert "failed" in statuses.values()
 
