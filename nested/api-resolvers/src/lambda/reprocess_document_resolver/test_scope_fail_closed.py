@@ -356,6 +356,9 @@ class TestTheScopeIsHandedToTheService:
 
         index.handler(_event(_author_claims(), version=None), None)
 
+        # Who asked, for the review history: test_callers.py covers it.
+        origin = service.calls[0][1].pop("origin")
+        assert (origin.actor, origin.requested_via) == ("author@example.com", "api")
         assert service.calls == [
             (
                 ["acme/statement.pdf"],
@@ -365,7 +368,6 @@ class TestTheScopeIsHandedToTheService:
                     "version": None,
                     "revision": None,
                     "allowed_versions": ["tenant-a"],
-                    "origin": None,
                 },
             )
         ]

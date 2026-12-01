@@ -697,8 +697,10 @@ so the change is re-applied to it and the `write_guard` judges the configuration
 actually replaced; after a bounded number of attempts the error propagates. The
 discovery merges (`ClassesDiscovery._merge_and_save_class`,
 `RulesDiscovery._save_rules_to_config`) and the discovery Replace clear do the
-same, and because several discovery jobs routinely save into one profile at once,
-they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
+same. The two discovery merges also hold the profile's discovery save lease
+(`idp_common.discovery.save_lease`), so concurrent discovery jobs save one at a
+time; the conditional write remains for the writers that do not take the lease.
+On a conflict they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
 exponential backoff, capped per wait) and give up after `DISCOVERY_SAVE_ATTEMPTS`,
 failing the job with the conflict. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
 callers. A writer that passes no token keeps last-writer-wins on the body, though
@@ -708,13 +710,19 @@ not on the copied attributes.
 write a profile (`default`, a stack-managed profile, or one with no head, since
 writing it would create it), or `None`. The UI API resolvers call it on every route
 that writes a profile; the manager itself does not, because IAM callers (the CLI,
-the SDK, the stack's custom resource) are not role-checked.
+the SDK, the stack's custom resource) are not role-checked. The rule itself is
+`admin_only_write_reason(profile, exists=..., managed=...)`, and
+`list_config_versions()` reports it for each listed profile as `adminOnlyWrite`,
+which the web UI's Discovery profile pickers read to offer a non-Admin only the
+profiles they may write.
 
 ### Whether a profile is stack-managed
 
 `IDPConfig.managed` is stored as the profile head's `Managed` attribute, not in the
-compressed body, and the profile listing (`list_config_versions()`) reads only the
-attribute. `get_raw_configuration()` drops every head attribute, so a caller that
+compressed body. The profile listing (`list_config_versions()`) reads the attribute
+and parses it as the validated read does; for a head without the attribute it reads
+the head in full, so its `managed` agrees with `profile_write_refusal()`.
+`get_raw_configuration()` drops every head attribute, so a caller that
 reads a profile raw and saves it back passes a body with no `managed` at all. The
 rules that keep that from changing the flag:
 

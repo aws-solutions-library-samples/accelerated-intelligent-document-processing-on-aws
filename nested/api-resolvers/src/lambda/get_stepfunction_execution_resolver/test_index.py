@@ -363,17 +363,62 @@ def scoped_caller(monkeypatch):
             else []
         }
         _store = dict(store or {})
-        table.get_item.side_effect = lambda Key: (
+        table.get_item.side_effect = lambda Key, **_kwargs: (
             {"Item": _store[Key["PK"]]} if Key["PK"] in _store else {}
         )
         resource = MagicMock()
         resource.Table.return_value = table
         monkeypatch.setattr(index, "_dynamodb", resource)
         monkeypatch.setenv("USERS_TABLE_NAME", "IDP-UsersTable")
+        monkeypatch.setenv("TRACKING_TABLE", "IDP-TrackingTable")
         index._user_scope_cache.clear()
         return table
 
     return _configure
+
+
+@pytest.mark.unit
+class TestTestRunVisibility:
+    """A Test Studio run document's execution is refused to a Viewer or Reviewer."""
+
+    @staticmethod
+    def _run_document_store():
+        return {
+            "doc#acme/statement.pdf": {"PK": "doc#acme/statement.pdf"},
+            # The key's first folder names a test run with a record.
+            "testrun#acme": {"PK": "testrun#acme"},
+        }
+
+    @pytest.mark.parametrize(
+        "groups", [["Viewer"], ["Reviewer"], ["Viewer", "Reviewer"]]
+    )
+    def test_refused_to_a_role_without_test_studio(self, sfn, scoped_caller, groups):
+        scoped_caller([], store=self._run_document_store())
+        with pytest.raises(PermissionError, match="outside your configuration scope"):
+            index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        sfn.get_execution_history.assert_not_called()
+
+    @pytest.mark.parametrize("groups", [["Admin"], ["Author"], ["Annotator"]])
+    def test_served_to_a_role_with_test_studio(self, sfn, scoped_caller, groups):
+        scoped_caller([], store=self._run_document_store())
+        result = index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        assert result["status"] == "SUCCEEDED"
+
+    def test_an_upload_is_served_to_a_viewer(self, sfn, scoped_caller):
+        scoped_caller([], store={"doc#acme/statement.pdf": {"PK": "x"}})
+        result = index.lambda_handler(_event(_execution_arn()), None)
+        assert result["status"] == "SUCCEEDED"
+
+    def test_an_execution_naming_no_document_is_refused_to_a_viewer(
+        self, sfn, scoped_caller
+    ):
+        scoped_caller([])
+        sfn.describe_execution.return_value = {
+            **_describe_response(),
+            "input": json.dumps({"document": {"config_version": "default"}}),
+        }
+        with pytest.raises(PermissionError):
+            index.lambda_handler(_event(_execution_arn()), None)
 
 
 @pytest.mark.unit

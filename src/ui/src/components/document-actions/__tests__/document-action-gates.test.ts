@@ -288,3 +288,17 @@ describe('the processChanges actions for a caller who is not an Admin (the serve
     expect(reason('regroup', { roles: REVIEWER })).toBeUndefined();
   });
 });
+
+describe('Use As Evaluation Baseline on a Test Studio run document', () => {
+  it('is not offered, as copyToBaseline refuses it, while an upload keeps it', () => {
+    expect(gatesFor({ doc: { isTestRunDocument: true } }).baseline.shown).toBe(false);
+    expect(gatesFor({ doc: { isTestRunDocument: false } }).baseline.shown).toBe(true);
+    expect(gatesFor().baseline.shown).toBe(true);
+  });
+
+  it('leaves the other actions offered on such a document', () => {
+    const gates = gatesFor({ doc: { isTestRunDocument: true } });
+    for (const action of ['reprocess', 'delete', 'download', 'evaluation'] as DocumentActionId[])
+      expect(gates[action].shown, action).toBe(true);
+  });
+});

@@ -133,7 +133,7 @@ Notes:
   `ANY_GROUP` and to reject a group name no `AWS::Cognito::UserPoolGroup` creates.
   `make api-test`'s live matrix drives every one of them (`ROLES` in
   `scripts/test_api_rbac.py` is read from the template by `template_group_names`) and a
-  user in no group (`NO_GROUP`, so `MATRIX_PRINCIPALS`). 29 operations are declared
+  user in no group (`NO_GROUP`, so `MATRIX_PRINCIPALS`). 27 operations are declared
   `ANY_GROUP` today, and "denied to a caller in no group" — the whole point of that
   policy — is also asserted offline, in
   `test_http_api_dispatcher_authz.py`. The *mechanism* is live-proven: step 4 of the

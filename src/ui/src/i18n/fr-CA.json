@@ -2083,6 +2083,22 @@
     "message": "Pour un avenant : les règles que vous choisissez sont supprimées et les règles de ce téléversement sont ajoutées. Une nouvelle règle portant le nom d’une règle remplacée prend sa place; les autres sont ajoutées en plus.",
     "sourceHash": "8d94c398a5a055a4"
   },
+  "discovery.writableProfiles.noneWritable": {
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "ce731bbc40362ac9"
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
+    "sourceHash": "54039b515f12c716"
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "message": "Aucun profil dans lequel vous pouvez enregistrer",
+    "sourceHash": "48a607178ddb0e6d"
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "message": "Sélectionnez le profil de configuration dans lequel enregistrer le schéma découvert. Seuls les profils que vous pouvez modifier sont affichés.",
+    "sourceHash": "5e3ce58d7d55b2dd"
+  },
   "documentActions.bar.details": {
     "message": "Détails",
     "sourceHash": "45989de49fb7f66d"
@@ -6927,9 +6943,21 @@
     "message": "Non soumis à nouveau pour traitement en aval",
     "sourceHash": "8bd13245f775615d"
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "message": "Demandé au moyen du SDK ou de l’interface de ligne de commande",
+    "sourceHash": "e0b75e1d499a3d0b"
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "message": "Demandé au moyen du serveur MCP",
+    "sourceHash": "e4e565af18bfe7fc"
+  },
   "editScreen.reviewActivity.section": {
     "message": "Section {sectionId}",
     "sourceHash": "dd091722d1e9a519"
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "message": "La révision remplacée avait été terminée par {reviewer}",
+    "sourceHash": "55d221ae73aff1a1"
   },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
@@ -11130,6 +11158,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "message": "Remplacé",
     "sourceHash": "e5830d265452f1ed"
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "message": "Révision terminée remplacée par un retraitement",
+    "sourceHash": "855cd738d5d7514e"
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "message": "Pris en charge",

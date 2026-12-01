@@ -2083,6 +2083,22 @@
     "defaultMessage": "For a rider: the rules you choose are removed and this upload's rules are added. A new rule with a superseded rule's name takes its place; the rest are added alongside.",
     "description": "Explanation of the Supersede chosen rules option."
   },
+  "discovery.writableProfiles.noneWritable": {
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "defaultMessage": "No configuration profile you can save to",
+    "description": "Header of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles."
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "defaultMessage": "No profile you can save to",
+    "description": "Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles."
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
+  },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
     "description": "Option of the document page's view switch: shows the document's details, sections and pages."
@@ -6927,9 +6943,21 @@
     "defaultMessage": "Not resubmitted for downstream processing",
     "description": "Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook."
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "defaultMessage": "Requested through the SDK or the CLI",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known."
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "defaultMessage": "Requested through the MCP server",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column."
+  },
   "editScreen.reviewActivity.section": {
     "defaultMessage": "Section {sectionId}",
     "description": "Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. \"2\"."
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "defaultMessage": "The superseded review was finished by {reviewer}",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name."
   },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
@@ -11130,6 +11158,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "defaultMessage": "Superseded",
     "description": "Event in a review item's history: a newer review of the same document replaced this one."
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "defaultMessage": "Finished review superseded by reprocessing",
+    "description": "Event in a document's review history: someone reprocessed the document after its review had finished (completed, skipped or rejected), so the new run replaces that review's result. The By column names who asked for the reprocess."
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "defaultMessage": "Taken over",

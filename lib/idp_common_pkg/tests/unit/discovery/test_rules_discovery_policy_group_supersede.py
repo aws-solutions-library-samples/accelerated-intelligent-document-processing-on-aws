@@ -34,7 +34,7 @@ import pytest
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.constants import CONFIG_TYPE_CONFIG
 from idp_common.config.models import IDPConfig
-from idp_common.discovery import rules_discovery as rd
+from idp_common.discovery import save_lease
 from idp_common.discovery.rules_discovery import (
     PolicyGroupChangeRefused,
     RulesDiscovery,
@@ -278,12 +278,12 @@ class TestSupersedeDeclaredRules:
         before = _policy_classes()
         boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE).put_item(
             Item={
-                "Configuration": f"PolicyDiscoverySaveLease#{PROFILE}",
+                "Configuration": f"DiscoverySaveLease#{PROFILE}",
                 "LeaseToken": "someone-else",
                 "LeaseExpiresAt": int(time.time()) + 600,
             }
         )
-        monkeypatch.setattr(rd, "POLICY_SAVE_LEASE_WAIT_SECONDS", 0.5)
+        monkeypatch.setattr(save_lease, "DISCOVERY_SAVE_LEASE_WAIT_SECONDS", 0.5)
         with pytest.raises(Exception, match="held by another"):
             _run(
                 aws,

@@ -1106,9 +1106,12 @@ much of the set it read rather than reporting the set as fully labelled, and sti
 lets you continue to the annotation queue, which lists every document.
 
 The burndown chart shows every review depth while the set holds up to 499
-documents with draft labels. Past that it shows 500 evenly spaced depths, always
-including no review, the whole set and the recommended depth, so the chart stays
-the same size however large the set is. The documents to review, residual error,
+documents with draft labels. Past that it shows 500 depths: no review, the whole
+set, the recommended depth and every depth where the confidence of the next
+document changes, with the rest spaced evenly. The remaining error falls in a
+straight line between those depths, so the chart draws the curve exactly,
+including a steep drop over a handful of documents, and it stays the same size
+however large the set is. The documents to review, residual error,
 effort and audit sample are always computed over every document, not over the
 charted points.
 
@@ -1332,6 +1335,11 @@ A **Reviewer** works Production review queues only. Test Studio queues, labellin
 test-set file reads are for Admins, Authors and Annotators: a Reviewer who labels test
 sets also needs the Annotator role, with the sets in their `allowedTestSets`. Admins
 assign documents to Annotators only.
+
+Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who holds
+none of those roles is not shown the documents a test run submits, their evaluation
+reports or their ground truth, in the Document List or anywhere else in the API (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)).
 
 ### Working the queue collaboratively
 

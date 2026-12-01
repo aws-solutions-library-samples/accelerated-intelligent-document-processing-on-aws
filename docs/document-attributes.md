@@ -267,9 +267,12 @@ asked for, even none, while a `nextToken` says there are more.
 
 The API and MCP routes return only documents the caller can already see: a
 document outside the caller's configuration scope, or with no profile recorded, is
-left out, under the same scope rules as the document list. The API's `nextToken`
+left out, under the same scope rules as the document list. The API also leaves out
+a document a Test Studio run submitted when the caller is a Viewer holding neither
+Admin nor Author, as the document list does (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)). The API's `nextToken`
 is sealed and bound to the caller, the key and the value, because its position
-names the last document read, which can be one the scope left out; the MCP tool
+names the last document read, which can be one a filter left out; the MCP tool
 returns no token and says `more_available` instead. The SDK and CLI use the
 caller's AWS credentials directly, like every other SDK call, so they are not
 filtered by a user's configuration scope.
