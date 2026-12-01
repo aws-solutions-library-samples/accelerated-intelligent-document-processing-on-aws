@@ -79,7 +79,8 @@ review instead of completing. Each test set is also a Test Studio queue.
 The legacy HITL operations (`claimReview`, `releaseReview`,
 `completeSectionReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`) remain
 for documents that are not queue-managed, and refuse a document a queue manages
-(`QUEUE_MANAGED`). `uploadDocument` and `processChanges` refuse to overwrite a
+(`QUEUE_MANAGED`). On a production document `completeSectionReview` also refuses a
+review that has finished, and a non-Admin who does not own the review. `uploadDocument` and `processChanges` refuse to overwrite a
 document's section results while it is in review.
 
 ## 2. Architecture
