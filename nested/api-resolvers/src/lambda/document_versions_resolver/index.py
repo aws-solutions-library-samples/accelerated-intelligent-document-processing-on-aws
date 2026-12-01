@@ -36,7 +36,12 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
-from idp_common import attribute_lookup, document_scope, page_tokens
+from idp_common import (
+    attribute_lookup,
+    document_scope,
+    page_tokens,
+    testrun_documents,
+)
 from idp_common.docs_service import create_document_service
 from idp_common.document_versions import (
     delete_run_artifacts,
@@ -441,6 +446,12 @@ def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any
             value,
             indexed_keys=_indexed_attribute_keys(),
             allowed_config_versions=scope,
+            # A Viewer holding neither Admin nor Author has no Test Studio, so a
+            # Test Studio run's document is left out of their lookup, as it is of
+            # their document list.
+            hide_test_run_documents=not testrun_documents.may_read_test_run_documents(
+                groups
+            ),
             limit=int(args.get("limit") or 50),
             exclusive_start_key=start,
         )

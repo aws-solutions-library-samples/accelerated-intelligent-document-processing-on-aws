@@ -475,6 +475,7 @@ def lookup_documents(
     *,
     indexed_keys: Sequence[str],
     allowed_config_versions: Optional[Sequence[str]] = None,
+    hide_test_run_documents: bool = False,
     limit: int = 50,
     exclusive_start_key: Optional[Mapping[str, Any]] = None,
 ) -> LookupPage:
@@ -489,10 +490,15 @@ def lookup_documents(
     * ``allowed_config_versions`` is the caller's configuration scope (``None`` for an
       unrestricted caller). A document outside it, or with no profile recorded,
       is left out, so a caller sees only documents they can already see.
+    * ``hide_test_run_documents`` leaves out a document a Test Studio run submitted
+      (``idp_common.testrun_documents``), for a caller who holds no group that has
+      Test Studio. Like the scope, it is applied to each hit after the index read,
+      so ``last_key`` can name a document it left out; seal it.
 
     A page can hold fewer than ``limit`` documents, and even none, while
     ``last_key`` says there are more to read.
     """
+    from idp_common import testrun_documents
     from idp_common.config_scope import scope_allows
     from idp_common.dynamodb.service import convert_decimals_to_native
 
@@ -512,6 +518,11 @@ def lookup_documents(
     if not object_keys:
         return page
     items = _batch_get_documents(tracking_table, object_keys)
+    test_runs = (
+        testrun_documents.RunRecordLookup(tracking_table)
+        if hide_test_run_documents
+        else None
+    )
     for object_key in object_keys:
         item = items.get(object_key)
         if item is None:
@@ -523,6 +534,10 @@ def lookup_documents(
         if allowed_config_versions is not None:
             if not profile or not scope_allows(allowed_config_versions, str(profile)):
                 continue
+        if test_runs is not None and testrun_documents.is_test_run_document(
+            object_key, item, test_runs
+        ):
+            continue
         row: Dict[str, Any] = {"ObjectKey": object_key}
         for name in RESULT_ATTRIBUTES:
             if name in item and name not in ("ObjectKey", "ConfigurationVersion"):
@@ -542,8 +557,12 @@ def _batch_get_documents(
     high-level (native Python) type transformation, so keys and items are plain
     values rather than DynamoDB's typed form.
     """
+    from idp_common.testrun_documents import MARKER_ATTRIBUTES
+
     client = tracking_table.meta.client
-    names = {f"#a{i}": name for i, name in enumerate(("PK",) + RESULT_ATTRIBUTES)}
+    # The Test Studio markers are read for the filter and not returned.
+    projected = ("PK",) + RESULT_ATTRIBUTES + MARKER_ATTRIBUTES
+    names = {f"#a{i}": name for i, name in enumerate(projected)}
     found: Dict[str, Dict[str, Any]] = {}
     pending = [{"PK": document_pk(k), "SK": "none"} for k in dict.fromkeys(object_keys)]
     while pending:

@@ -446,9 +446,12 @@ operations:
       review work, and the lookup would otherwise be a second, unfiltered route to
       the list. Each hit is filtered by the caller's allowedConfigVersions after
       the index read (idp_common.attribute_lookup.lookup_documents, failing closed
-      for a document with no profile), and the nextToken is sealed and bound to
-      the caller and the key and value, because its position is the last item
-      read, which can be a document the scope left out. The dynamic test's key is
+      for a document with no profile), and, for a caller holding neither Admin
+      nor Author (a Viewer, who has no Test Studio), each hit a Test Studio run
+      submitted is left out the same way (idp_common.testrun_documents). The
+      nextToken is sealed and bound to the caller and the key and value, because
+      its position is the last item read, which can be a document either filter
+      left out. The dynamic test's key is
       not indexed, so an allowed caller gets the benign "not indexed" refusal.
   listIndexedAttributeKeys:
     groups: ANY_GROUP
