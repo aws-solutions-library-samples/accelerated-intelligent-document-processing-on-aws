@@ -155,8 +155,12 @@ the Annotator role.
     copy, such as authored ground truth) or `saveTestSetDocumentSectionDraft` (a draft,
     which is not reviewed and starts nothing), and a `skipTestSetDocument`, are
     accepted only from the document's assignee; Admins and Authors are exempt. An
-    Author is refused a draft of a document with a review copy, whose completion
-    (`completeSectionReview`) excludes Authors.
+    Author is refused every write to the labels of a document with a review copy,
+    whose completion (`completeSectionReview`) excludes Authors: the draft, the
+    section save, the page grouping and class save (`updateTestSetDocumentSections`)
+    and the re-extract after a class correction (`reextractTestSetDocument`). The
+    label's `_editHistory` is server-owned: a trail sent with a save is discarded, and
+    the page grouping save and the re-extract each add an entry naming the caller.
   - `updateDocumentSections` (Edit Page Grouping) on a document of a test set in its
     `allowedTestSets`, or on a production document while it holds the document's
     review-queue item within its `allowedConfigVersions`; and `getConfigVersion`, which
@@ -219,6 +223,11 @@ the Annotator role.
   waiting or is the caller's own claim (any claim for an Admin), refuses a review
   another reviewer holds for a caller who is not an Admin (**Held by another
   reviewer**), and never skips a Test Studio document.
+  On a production document `completeSectionReview` refuses a finished review
+  (`REVIEW_FINISHED`) for every role, and for a caller who is not an Admin requires
+  owning the review, as `saveSectionReviewEdits` does. A Test Studio review copy is
+  exempt from both, because correcting a reviewed label into the set's next version
+  happens after its review finished; the set's assignee rule applies there instead.
   For every role, `completeSectionReview` and `processChanges` refuse documents that
   are in a production review queue (`QUEUE_MANAGED`), and `uploadDocument` refuses a
   section result of such a document (`<document>/sections/<id>/result.json` in the
@@ -287,7 +296,7 @@ CONFIGURATION PROFILE REVISIONS
   Delete a revision                ✅      ❌       ❌        ❌        ❌
 
 DISCOVERY
-  List/run discovery jobs          ✅      ✅       ❌        ❌        ❌
+  List/run discovery jobs          ✅      ✅†      ❌        ❌        ❌
 
 AGENT CHAT & CODE EXPLORER
   Chat with agent                  ✅      ✅       ❌        ✅        ❌
@@ -336,6 +345,8 @@ Claim/Release review, Complete section review: an Annotator only on a document o
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
+Edit configuration, Restore a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
+Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
 Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
@@ -1109,8 +1120,8 @@ enforcement itself is Layer 2.
 | `skipAllSectionsReview` | Admin, Reviewer |
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
 | `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job) | Admin, Reviewer |
-| `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document) |
-| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author drafts authored ground truth only) |
+| `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
+| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
@@ -1160,6 +1171,30 @@ save; when it differs and the caller is not an Admin, the save is
 refused with **403** and nothing is written. The same caller's save of any other
 section goes through. The Routing Rules tab is read-only for other roles, which is a
 convenience: the refusal is the control.
+
+Each of these writes is conditional on the configuration the operation read. When
+another save lands between that read and the write, the change is applied again
+to the newer configuration and the guard compares against that, so a concurrent
+save is never overwritten with the configuration read before it, and a routing
+change an Admin saved meanwhile is kept. An operation that cannot complete after a
+few such attempts answers with a `Conflict` error, and its write over the newer
+configuration is refused.
+
+#### Profiles only an Admin writes
+
+Three kinds of profile are written by Admins only, whichever operation writes
+them: `default`, a stack-managed profile, and a profile that does not exist yet
+(writing one creates it, and only an Admin creates a profile). The rule is decided
+from the stored profile rather than from the request, so it holds on every route
+that writes a profile's configuration: `updateConfiguration` in every mode,
+`restoreConfigProfileRevision`, `syncBdaIdp` (every direction, since
+`cleanup_orphaned` records the profile's BDA link too), and discovery
+(`uploadDiscoveryDocument` when it creates a
+job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
+checked before any upload URL is issued and before **Replace** clears anything.
+A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
+in-band `Unauthorized` result. The rule is enforced in
+`ConfigurationManager.profile_write_refusal`.
 
 A configuration written with the CLI or the SDK (`idp-cli config-upload`) is
 authorised by the caller's AWS credentials on the configuration table and bucket,

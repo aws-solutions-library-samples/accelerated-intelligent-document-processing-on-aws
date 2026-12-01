@@ -3014,7 +3014,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-11-17-reprocess-steps"
+      ToolSchemaVersion: "2026-12-01-process-attributes"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -16535,9 +16535,20 @@ Resources:
             #     frames presigned S3 URLs (PDFs and other binaries) and data:
             #     URLs (sanitized HTML/text). Without it frame-src would fall
             #     back to default-src 'self' and blank those viewers.
-            #   - script-src/style-src: 'unsafe-inline' and 'unsafe-eval'
-            #     retained pending Monaco editor compatibility work
-            #     (tracked as Talos finding #12 phase 2).
+            #   - script-src carries neither 'unsafe-inline' nor 'unsafe-eval'.
+            #     The built index.html has no inline script (Vite emits one
+            #     external module entry), and nothing the app runs needs string
+            #     evaluation: Monaco's loader and editor arrive as <script src>
+            #     from the jsDelivr path above, and its worker loader probes for
+            #     eval and falls back to importScripts; pdf.js would fall back to
+            #     its interpreter too, and every getDocument call passes
+            #     isEvalSupported: false so it does not probe; the class schema
+            #     check in useSchemaValidation is plain code rather than an
+            #     Ajv-compiled validator, because Ajv compiles with new Function
+            #     (its test runs the hook with Function and eval refused).
+            #   - style-src keeps 'unsafe-inline': Monaco adds <style> elements
+            #     for its themes and decorations at runtime, and the markdown
+            #     print view writes an inline <style>; neither takes a nonce.
             #   - KEEP IN SYNC with the APIGateway-hosting copy of this policy in
             #     nested/api-resolvers/template.yaml (Mappings -> WebUiSecurity ->
             #     ContentSecurityPolicy), which serves the SPA when there is no
@@ -16580,7 +16591,7 @@ Resources:
             #     any subdomain depth, which is why the app worked throughout.
             #     Removed rather than corrected, so the policy says what it does.
             #     Do not re-add a host with a wildcard anywhere but the front.
-            ContentSecurityPolicy: "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
+            ContentSecurityPolicy: "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
             Override: true

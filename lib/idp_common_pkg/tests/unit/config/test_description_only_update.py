@@ -31,7 +31,7 @@ def test_description_only_update():
     # Mock table.put_item to capture what gets saved
     saved_item = None
 
-    def capture_put_item(Item):
+    def capture_put_item(Item, **kwargs):
         nonlocal saved_item
         saved_item = Item
         return {}
@@ -95,7 +95,7 @@ def test_description_only_update_with_rule_classes():
     # Mock table.put_item to capture what gets saved
     saved_item = None
 
-    def capture_put_item(Item):
+    def capture_put_item(Item, **kwargs):
         nonlocal saved_item
         saved_item = Item
         return {}
@@ -152,7 +152,7 @@ def test_description_none_handling():
     # Mock table.put_item to capture what gets saved
     saved_item = None
 
-    def capture_put_item(Item):
+    def capture_put_item(Item, **kwargs):
         nonlocal saved_item
         saved_item = Item
         return {}

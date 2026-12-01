@@ -30,6 +30,12 @@ from idp_common.config_scope import (
     caller_sub_from_claims,
     resolve_allowed_config_versions,
 )
+from idp_common.document_attributes import (
+    SIDECAR_URI_METADATA_KEY,
+    encode_for_upload,
+    sidecar_key_for,
+    validate_attributes,
+)
 from idp_common.review_queues.section_writes import (
     assert_section_result_writable,
     section_result_document,
@@ -462,6 +468,63 @@ def resolve_destination(
     return assignment
 
 
+def _requested_attributes(raw):
+    """The caller's document attributes, validated, or ``{}`` when none were sent.
+
+    ``attributes`` is ``AWSJSON``: the UI sends a JSON-encoded string and the REST
+    dispatcher also passes an already-parsed object through, so both are read. The
+    rules are ``idp_common.document_attributes``'s, applied strictly: this route has
+    a caller to answer, so an invalid set is refused (``ValueError`` -> HTTP 400)
+    rather than trimmed. The message names keys and reasons, never values.
+
+    ⚠️ The refusal is re-raised as a plain ``ValueError`` on purpose. The dispatcher
+    sees only the ``errorType`` the Lambda runtime reports, which is the exception's
+    class *name*, and maps exactly ``ValueError`` and ``KeyError`` to a 400; the
+    subclass ``AttributeValidationError`` would reach the caller as an opaque 500.
+    """
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise ValueError(
+                "attributes must be a JSON object of key to value"
+            ) from None
+    try:
+        return validate_attributes(raw)
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+
+
+def _attribute_metadata(bucket_name, object_key, attributes, base_metadata):
+    """The user metadata to sign into the POST, carrying ``attributes``.
+
+    The transport is chosen by ``encode_for_upload``, the rule the SDK uses: inline
+    ``idp-attr-*`` names when the set reproduces exactly and the whole block, the
+    configuration keys included, fits S3's 2 KB user-metadata limit; otherwise a
+    sidecar. The sidecar is written here, with this function's role, at the one key
+    intake accepts for this document (``sidecar_key_for``), *before* the URL is
+    returned, so it exists by the time the browser's upload is processed. Only its
+    URI goes into the POST, and the URI is signed like every other field.
+    """
+    metadata, sidecar_body = encode_for_upload(attributes, base_metadata)
+    if sidecar_body is not None:
+        sidecar_key = sidecar_key_for(object_key)
+        s3_targets.assert_write_target_allowed(
+            bucket_name, sidecar_key, ALLOWED_BUCKETS, logger=logger
+        )
+        s3_client.put_object(
+            Bucket=bucket_name,
+            Key=sidecar_key,
+            Body=sidecar_body,
+            ContentType="application/json",
+        )
+        metadata[SIDECAR_URI_METADATA_KEY] = f"s3://{bucket_name}/{sidecar_key}"
+        logger.info("Wrote the document attributes sidecar for %s", object_key)
+    return metadata
+
+
 def handler(event, context=None):
     """Dispatch upload-related resolver operations by GraphQL field name.
 
@@ -471,7 +534,12 @@ def handler(event, context=None):
     InputBucket). ``uploadDocument`` remains the default when no field name is
     present so existing callers are unaffected.
     """
-    logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+    # `attributes` is caller data (an account or claim number can be personal
+    # data), so its values are never logged; the key itself stays visible.
+    logger.info(
+        "Received event: %s",
+        json.dumps(sanitize_event_for_logging(event, extra_deny_keys=["attributes"])),
+    )
 
     field_name = (event.get("info") or {}).get("fieldName") or "uploadDocument"
 
@@ -501,6 +569,10 @@ def _handle_upload_document(event):
 
         if not file_name:
             raise ValueError("fileName is required")
+
+        # Optional caller-supplied document attributes (#1851). Validated before
+        # anything else is decided, so an invalid set costs no lookups.
+        attributes = _requested_attributes(arguments.get("attributes"))
 
         # Get bucket from arguments or fallback to INPUT_BUCKET if needed by patterns
         bucket_name = arguments.get("bucket")
@@ -594,6 +666,13 @@ def _handle_upload_document(event):
             # PrefixMappingConflict metric and the UI's conflict badge on exactly
             # the case an operator wants to see. The UI already warns before upload,
             # so nothing is a surprise to the person uploading.
+        elif attributes:
+            # Attributes describe a document, and only Input-bucket objects are
+            # documents; the other write targets are results and baselines.
+            raise ValueError(
+                "attributes can only be attached to a document uploaded to the "
+                "input bucket"
+            )
 
         # Generate a presigned POST URL for uploading
         logger.info(
@@ -608,15 +687,23 @@ def _handle_upload_document(event):
         ]
 
         # Add version as metadata
+        base_metadata = {}
         if version:
-            fields["x-amz-meta-config-version"] = version
-            conditions.append({"x-amz-meta-config-version": version})
+            base_metadata["config-version"] = version
             # A revision only means something in the context of a profile, so it
             # is only stamped when one was chosen. The queue processor pins the
             # profile's current revision when this is absent.
             if revision is not None:
-                fields["x-amz-meta-config-revision"] = str(revision)
-                conditions.append({"x-amz-meta-config-revision": str(revision)})
+                base_metadata["config-revision"] = str(revision)
+        # With no attributes this is `base_metadata` unchanged. Every name becomes
+        # a field AND an exact-match condition, so S3 refuses a POST that alters
+        # or adds any of them after signing.
+        metadata = _attribute_metadata(
+            bucket_name, object_key, attributes, base_metadata
+        )
+        for name, value in metadata.items():
+            fields[f"x-amz-meta-{name}"] = value
+            conditions.append({f"x-amz-meta-{name}": value})
 
         # Presign client: this URL goes to the browser, so it must carry the
         # VPC-endpoint host in private deployments.
