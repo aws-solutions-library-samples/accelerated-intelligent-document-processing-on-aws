@@ -32,7 +32,10 @@ the re-sync procedure.
    `idp-attributes-uri` metadata, so the redacted copy's results carry the same
    attributes. Intake validates them again by the usual rules. Attributes are
    producer-supplied identifiers, not document content, so they are carried
-   unchanged rather than redacted.
+   unchanged rather than redacted. Carrying them is best-effort: if the sidecar
+   cannot be written, or the copy's key is not printable ASCII (S3 user metadata
+   is ASCII-only), the copy is written and processed without them, with a
+   warning in the hook's log.
 3. That upload re-triggers processing — the redacted copy is processed under the
    **companion** configuration profile (which has **no** preprocessing hook, so it is
    not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).

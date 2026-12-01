@@ -483,7 +483,17 @@ def _carry_attributes(document: Dict[str, Any], redacted_key: str) -> Dict[str, 
     in the Input bucket and the returned metadata names it. The sidecar is written
     BEFORE the copy, because the copy's arrival is what starts intake, and intake
     reads the sidecar once. Its key is derived from the redacted key, so a retry
-    overwrites the same object, and the host deletes it with the copy.
+    overwrites the same object, and the host deletes it with the copy. The key
+    contains the REDACTED marker, which is what the role's Input-bucket
+    ``s3:PutObject`` grant (``*${RedactedSuffix}*``) requires.
+
+    Best-effort, like the rest of the stack's attribute handling: when the set
+    cannot be carried, the copy is still written and processes without
+    attributes, with a warning here. Two such cases. A document key that is not
+    printable ASCII cannot go into S3 user metadata, which is ASCII-only, so it is
+    not attempted. A failed sidecar write (for example a throttle) is caught; if
+    that write did land and the copy then fails, the sidecar is left behind until
+    the retry overwrites it or the Input bucket's lifecycle rule expires it.
 
     The values are the original's stored attributes, already validated at the
     original's intake; they are never logged here.
@@ -492,16 +502,31 @@ def _carry_attributes(document: Dict[str, Any], redacted_key: str) -> Dict[str, 
     if not isinstance(attributes, dict) or not attributes:
         return {}
     sidecar_key = redacted_key + _ATTRIBUTES_SIDECAR_SUFFIX
+    uri = f"s3://{_INPUT_BUCKET}/{sidecar_key}"
+    if not (uri.isascii() and uri.isprintable()):
+        logger.warning(
+            "Redacted copy written without the original's attributes: its key is "
+            "not printable ASCII, which S3 user metadata cannot carry"
+        )
+        return {}
     body = json.dumps(
         attributes, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
-    _s3.put_object(
-        Bucket=_INPUT_BUCKET,
-        Key=sidecar_key,
-        Body=body,
-        ContentType="application/json",
-    )
-    return {_ATTRIBUTES_URI_METADATA_KEY: f"s3://{_INPUT_BUCKET}/{sidecar_key}"}
+    try:
+        _s3.put_object(
+            Bucket=_INPUT_BUCKET,
+            Key=sidecar_key,
+            Body=body,
+            ContentType="application/json",
+        )
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        logger.warning(
+            "Redacted copy written without the original's attributes: the "
+            "attributes sidecar could not be written (%s)",
+            type(exc).__name__,
+        )
+        return {}
+    return {_ATTRIBUTES_URI_METADATA_KEY: uri}
 
 
 def _redacted_input_key(input_key: str, out_ext: Optional[str] = None) -> str:

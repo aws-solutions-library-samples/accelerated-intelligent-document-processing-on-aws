@@ -12,6 +12,9 @@ the vendored redactor (redaction itself is exercised in integration/E2E):
   with the companion config-version stamped as S3 metadata
 - unsupported formats pass through unredacted (no halt, no crash)
 - config precedence: mode/companion come from the document's config version
+- caller-supplied attributes are carried onto the redacted copy through an
+  attributes sidecar, best-effort, and a document without them is copied
+  exactly as before
 """
 
 import importlib
@@ -139,21 +142,23 @@ _ATTRS = {
 }
 
 
-def _run_with_attributes(monkeypatch, attributes):
+def _run_with_attributes(monkeypatch, attributes, input_key="in/foo.pdf", put=None):
     mod = _load()
     monkeypatch.setattr(
         mod, "_redact_to_scratch", lambda doc, cfg, did: _redaction_stub()
     )
     calls = []
     monkeypatch.setattr(
-        mod._s3, "put_object", lambda **kw: calls.append(("put", kw)) or {}
+        mod._s3,
+        "put_object",
+        put or (lambda **kw: calls.append(("put", kw)) or {}),
     )
     monkeypatch.setattr(
         mod._s3, "copy_object", lambda **kw: calls.append(("copy", kw)) or {}
     )
     document = {
-        "input_key": "in/foo.pdf",
-        "id": "in/foo.pdf",
+        "input_key": input_key,
+        "id": input_key,
         "config_version": "base__pii_stop",
     }
     if attributes is not None:
@@ -177,6 +182,9 @@ def test_redacted_copy_carries_the_originals_attributes(monkeypatch):
     put, copy = calls[0][1], calls[1][1]
     assert put["Bucket"] == "input-bkt"
     assert put["Key"] == "in/foo(REDACTED).pdf.idp-attributes.json"
+    # The role's Input-bucket PutObject grant is `*${RedactedSuffix}*`, so the
+    # sidecar is writable only because its key carries the marker.
+    assert "(REDACTED)" in put["Key"]
     assert json.loads(put["Body"].decode("utf-8")) == _ATTRS
     assert copy["Metadata"] == {
         "config-version": "base__pii_target",
@@ -404,3 +412,31 @@ def test_is_redacted_key_guard():
     assert mod._is_redacted_key("foo.pdf") is False
     # marker only counts when it's the stem suffix, not anywhere in the name
     assert mod._is_redacted_key("foo(REDACTED)extra.pdf") is False
+
+
+def test_a_failed_sidecar_write_still_writes_the_copy(monkeypatch, caplog):
+    """The shipped posture is onError=fail, so a raise here would stop the document.
+
+    Carrying attributes is best-effort: the copy is written without them.
+    """
+
+    def refuse(**_kw):
+        raise RuntimeError("throttled")
+
+    caplog.set_level(logging.WARNING)
+    calls = _run_with_attributes(monkeypatch, _ATTRS, put=refuse)
+    assert [c[0] for c in calls] == ["copy"]
+    assert "idp-attributes-uri" not in calls[0][1]["Metadata"]
+    assert "could not be written" in caplog.text
+    assert "ACME-0042" not in caplog.text
+
+
+def test_a_non_ascii_key_writes_the_copy_without_attributes(monkeypatch):
+    """S3 user metadata is ASCII-only, so the URI naming the sidecar cannot be
+    sent for this key; the copy must still be written exactly as before."""
+    calls = _run_with_attributes(monkeypatch, _ATTRS, input_key="in/résumé.pdf")
+    assert [c[0] for c in calls] == ["copy"]
+    assert calls[0][1]["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+    }
