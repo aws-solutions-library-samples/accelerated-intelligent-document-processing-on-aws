@@ -285,7 +285,7 @@
             "S": "Failed"
           },
           ":err": {
-            "S.$": "States.Format('{}', $.error)"
+            "S.$": "States.Format('The discovery pipeline failed ({}). The detail is in the workflow execution history for job {}.', $.error.Error, $.jobId)"
           },
           ":ts": {
             "S.$": "$$.State.EnteredTime"

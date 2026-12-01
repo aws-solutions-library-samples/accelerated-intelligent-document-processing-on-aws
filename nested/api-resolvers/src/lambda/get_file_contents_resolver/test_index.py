@@ -558,3 +558,74 @@ class TestTheAllowListFailsClosed:
             f"{sorted(unwired)}. An object in an unwired bucket is unreachable "
             "through this resolver."
         )
+
+
+# ---------------------------------------------------------------------------
+# Every allow-listed bucket has a declared read rule, and one without is refused
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+class TestEveryBucketDeclaresAReadRule:
+    def test_the_rules_cover_exactly_the_allow_list_names(self):
+        """A bucket name added to `s3_targets.BUCKET_ENV_NAMES` must arrive with a
+        decision about how reads in it are scoped."""
+        import index
+        import s3_targets
+
+        assert set(index.READ_SCOPE_RULES) == set(s3_targets.BUCKET_ENV_NAMES)
+
+    def test_a_bucket_with_no_declared_rule_is_refused(self, resolver, monkeypatch):
+        index, _ = resolver
+        assert OUTPUT_BUCKET in index.ALLOWED_BUCKETS
+        monkeypatch.setattr(index, "_SCOPED_BUCKETS", set())
+
+        with pytest.raises(PermissionError, match="^Unauthorized:"):
+            index.handler(
+                _event(
+                    "getFileContents",
+                    f"s3://{OUTPUT_BUCKET}/doc/sections/1/result.json",
+                ),
+                None,
+            )
+
+    def test_a_document_rule_bucket_is_document_scoped(self):
+        """The three `document` buckets are the three `document_scope` walks."""
+        import index
+
+        assert {
+            name for name, rule in index.READ_SCOPE_RULES.items() if rule == "document"
+        } == {"INPUT_BUCKET", "OUTPUT_BUCKET", "EVALUATION_BASELINE_BUCKET"}
+
+
+# ---------------------------------------------------------------------------
+# A stored Content-Type that is not one media type is served as a download
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+@pytest.mark.parametrize("stored", ["text/html,", "text/html,text/plain"])
+def test_a_near_miss_of_an_executable_type_is_forced_to_download(resolver, stored):
+    """`text/html,` starts with `text/` and is not exactly `text/html`, so a rule
+    that compares the prefix against an allow-list and the whole value against a
+    blocklist serves it inline; a browser then sniffs the bytes and renders HTML."""
+    index, s3 = resolver
+    s3.put_object(
+        Bucket=OUTPUT_BUCKET,
+        Key="doc/near-miss.txt",
+        Body=b"<script>1</script>",
+        ContentType=stored,
+    )
+
+    result = index.handler(
+        _event("getFilePresignedUrl", f"s3://{OUTPUT_BUCKET}/doc/near-miss.txt"), None
+    )
+
+    params = _response_params(result["presignedUrl"])
+    assert params.get("response-content-disposition") == ["attachment"]
+    assert params.get("response-content-type") == ["application/octet-stream"]
+
+
+@pytest.mark.unit
+def test_an_unparseable_type_is_neither_renderable_nor_trusted(resolver):
+    index, _ = resolver
+    assert not index._is_inline_renderable("text/html,")
+    assert index._is_executable_type("text/html,")
+    assert index._is_executable_type("image/svg+xml;")
+    assert index._is_inline_renderable("text/plain;charset=utf-8")

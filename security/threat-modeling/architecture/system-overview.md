@@ -275,7 +275,7 @@ flowchart TD
 | Boundary | Description | Controls |
 |----------|-------------|----------|
 | **TB1: Internet/End User** | Untrusted external users and clients | TLS 1.2+, authentication required |
-| **TB2: AWS Edge** | CDN, identity, optional WAF, and the MCP gateway's token check | CloudFront OAC, Cognito JWT validation, optional WAFv2 IP allow-list (default-block WebACL, requests logged), the same content security policy in both hosting modes (`SecurityHeadersPolicy` in `template.yaml`, the `WebUiSecurity` mapping in `nested/api-resolvers/template.yaml`, held in sync by `scripts/tests/test_csp_policies_in_sync.py`; `default-src 'self'` with named sources per resource kind, but `script-src` keeps `'unsafe-inline'` and `'unsafe-eval'` — UI.T01, UI.T07), and the AgentCore Gateway's JWT authorizer, which admits access tokens only from the stack's MCP app clients |
+| **TB2: AWS Edge** | CDN, identity, optional WAF, and the MCP gateway's token check | CloudFront OAC, Cognito JWT validation, optional WAFv2 IP allow-list (default-block WebACL, requests logged), the same content security policy in both hosting modes (`SecurityHeadersPolicy` in `template.yaml`, the `WebUiSecurity` mapping in `nested/api-resolvers/template.yaml`, held in sync by `scripts/tests/test_csp_policies_in_sync.py`; `default-src 'self'` with named sources per resource kind, and `script-src 'self' https://cdn.jsdelivr.net/npm/` with no `'unsafe-inline'` or `'unsafe-eval'`, while `style-src` keeps `'unsafe-inline'` — UI.T01, UI.T07), and the AgentCore Gateway's JWT authorizer, which admits access tokens only from the stack's MCP app clients |
 | **TB3: Application Layer** | Core application infrastructure | IAM roles, least-privilege Lambda execution roles, a **default-deny group floor at the dispatcher** with every narrower check (scope, ownership, review-queue eligibility) in the resolver Lambdas, VPC-optional (`ApiGatewayVisibility=PRIVATE`). On the MCP path the same role and scope model is applied by `idp_common.mcp_access` in two halves — the gateway interceptor and the MCP handler — joined by an HMAC-signed caller block (§5.2) |
 | **TB4: Managed AI Services** | AWS-managed AI/ML services | Service-linked roles, encryption in transit/at rest, an optional Bedrock guardrail, applied when configured through `idp_common/bedrock/guardrail.py` on the shared client and on the agentic extraction, Chat with Document, discovery and rule-translation paths (OpenAI GPT-5.x models do not receive it, and a warning is logged); note GPT-5.x is a non-Anthropic model family on Bedrock |
 | **TB5: Analytics Layer** | Data analytics and search | Athena workgroup isolation, OpenSearch encryption |
@@ -354,7 +354,9 @@ create an unscoped one. The bulk review operations (`bulkSkipAllReviews`,
 `sendToReview` and the four job operations, in `bulk_review_resolver`) are Admin +
 Reviewer. Test Studio queue, labelling and test-set operations admit Admin, Author
 and Annotator (Admin and Annotator for `listTestSetQueues`, Annotator alone for
-`claimTestSetDocument`), so a Reviewer works production review queues only.
+`claimTestSetDocument`), so a Reviewer works production review queues only. On a
+test-set document with a review copy the resolver refuses an Author every write to
+the labels, so there only Admin and the assigned Annotator edit them.
 
 `ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
 group added there joins those 28 without an edit per operation; what they refuse is a

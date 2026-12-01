@@ -122,6 +122,12 @@ class TestHandleUpdateMigratesBeforeMerge:
         )
         monkeypatch.setattr(mgr, "_read_record", fake_read_record, raising=False)
         monkeypatch.setattr(mgr, "save_configuration", fake_save_configuration)
+        monkeypatch.setattr(
+            mgr,
+            "read_profile_token",
+            lambda version: cm.ProfileToken(exists=False),
+            raising=False,
+        )
         return mgr, saved
 
     def test_save_as_version_migrates_delta(self, monkeypatch):
