@@ -2134,15 +2134,24 @@ class ConfigurationManager:
                         published = item.get("PublishedRevision")
                         try:
                             managed = self._stored_managed(version, item)
+                            admin_only = (
+                                admin_only_write_reason(
+                                    version, exists=True, managed=managed
+                                )
+                                is not None
+                            )
                         except Exception as e:  # noqa: BLE001 - one bad head must not hide every profile
-                            # Undecidable: listed as stack-managed, so a picker
-                            # offers it only to an Admin; the write check still
-                            # decides on its own read.
+                            # Undecidable. Listed as Admin-only, so a picker offers
+                            # it only to an Admin (the write check decides on its
+                            # own read), while `managed` keeps the attribute the
+                            # head carries: readers of `managed` treat it as "the
+                            # stack owns this", which an unknown is not.
                             logger.warning(
                                 f"Could not tell whether profile '{version}' is "
                                 f"stack-managed: {e}"
                             )
-                            managed = True
+                            managed = item.get("Managed", False) is True
+                            admin_only = True
                         versions.append(
                             {
                                 "versionName": version,
@@ -2154,10 +2163,7 @@ class ConfigurationManager:
                                 "bdaSyncStatus": item.get("BdaSyncStatus"),
                                 "bdaLastSyncedAt": item.get("BdaLastSyncedAt"),
                                 "managed": managed,
-                                "adminOnlyWrite": admin_only_write_reason(
-                                    version, exists=True, managed=managed
-                                )
-                                is not None,
+                                "adminOnlyWrite": admin_only,
                                 "latestRevision": int(latest)
                                 if latest is not None
                                 else None,

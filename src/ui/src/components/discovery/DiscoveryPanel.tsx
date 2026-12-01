@@ -124,11 +124,11 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
   const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
-  // Until the role is known, the list is filtered as for a non-Admin but nothing is
-  // said about it: an Admin whose role has not loaded must not be told to ask one.
+  // Nothing is offered or said until the role is known: an Admin whose role has not
+  // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
   const roleKnown = !roleLoading && !sessionError;
   // Only the profiles this user may save into; the server refuses the others.
-  const profileOptions = writableProfileOptions(getVersionOptions(), versions, isAdmin);
+  const profileOptions = roleKnown ? writableProfileOptions(getVersionOptions(), versions, isAdmin) : [];
   const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
   const { formatDateTime, formatFixed } = useFormatters();
   const [documentFile, setDocumentFile] = useState<File | null>(null);

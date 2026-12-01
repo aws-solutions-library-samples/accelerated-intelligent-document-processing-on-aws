@@ -743,4 +743,7 @@ def test_an_unparseable_flag_is_listed_admin_only_without_hiding_other_profiles(
     _rewrite_head(manager, "p", Managed=stored)
 
     assert _listed(manager, "p")["adminOnlyWrite"] is True
+    # Not reported as stack-managed: that would make the profile read-only in the
+    # editor for everyone on what may be a transient failure.
+    assert _listed(manager, "p")["managed"] is False
     assert _listed(manager, "q")["adminOnlyWrite"] is False

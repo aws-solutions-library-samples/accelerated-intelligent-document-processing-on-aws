@@ -133,10 +133,11 @@ describe('DiscoveryPanel profile picker', () => {
 
   it('says nothing about writable profiles while the role is still loading', async () => {
     state.roleLoading = true;
-    state.versions = SERVER_LISTING.filter((v) => v.adminOnlyWrite !== false);
     const { wrapper } = renderInApp(<DiscoveryPanel />);
     await waitFor(() => expect(wrapper.findSelect()).toBeTruthy());
     expect(screen.queryByText(NONE_WRITABLE)).toBeNull();
+    // Nothing is offered either, not even the profiles a non-Admin may write.
+    expect(wrapper.findSelect()!.isDisabled()).toBe(true);
     // No default is chosen before the role is known.
     expect(wrapper.findSelect()!.findTrigger().getElement().textContent).not.toContain('default');
   });
