@@ -93,9 +93,14 @@ def test_progress_cb_fires_progressively(cbd, monkeypatch):
     assert result["success"] is True
     # At least: once after parallel pool + once per sequential step (2) = 3.
     assert len(snapshots) >= 3
-    # First snapshot (post-parallel): parallel steps passed, sequential still
-    # cancelled (not yet run).
-    first = snapshots[0]
+    # The first snapshot with the whole pool done: parallel steps passed,
+    # sequential still cancelled (not yet run).
+    first = next(
+        snap
+        for snap in snapshots
+        if snap["Step 3: Default config"] != "cancelled"
+        and snap["Step 4: BDA mode"] != "cancelled"
+    )
     assert first["Step 3: Default config"] == "passed"
     assert first["Step 4: BDA mode"] == "passed"
     assert first["Step 11: test-compare"] == "cancelled"
@@ -495,3 +500,21 @@ def test_a_verdict_finished_at_the_deadline_is_kept(cbd, monkeypatch):
     assert rows["Step 3: Default"] == {"status": "failed", "error": "real"}
     assert rows["Step 4: BDA mode"]["status"] == "passed"
     assert "Step 3: Default failed: real" in result["error"]
+
+
+def test_each_parallel_verdict_is_published_as_it_lands(cbd, monkeypatch):
+    """A pool running toward its deadline can outlast the monitor's handoff, so
+    the summary must hold each finished step before the pool drains."""
+    _stub_suite(cbd, monkeypatch)
+    snapshots = []
+
+    def cb(step_results):
+        snapshots.append({k: v["status"] for k, v in step_results.items()})
+
+    cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t", progress_cb=cb)
+
+    pool = ("Step 3: Default config", "Step 4: BDA mode")
+    # One snapshot with exactly one pool step recorded, before the second lands.
+    assert any(
+        sum(snap[name] != "cancelled" for name in pool) == 1 for snap in snapshots
+    ), snapshots

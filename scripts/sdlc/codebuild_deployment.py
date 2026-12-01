@@ -7281,6 +7281,10 @@ def deploy_and_test_stack(
                     _record(test_name, future.result())
                 except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
                     _record(test_name, exc=e)
+                # A snapshot per verdict, not only once the pool drains: a pool
+                # running toward its deadline can outlast the monitor's handoff,
+                # and the summary must already hold what has finished by then.
+                _emit(step_results)
         except FuturesTimeoutError:
             timed_out = True
             minutes = int(pool_deadline // 60)
@@ -7319,9 +7323,10 @@ def deploy_and_test_stack(
             _kill_running_commands()
         executor.shutdown(wait=not timed_out, cancel_futures=True)
 
-        # Publish a snapshot now that the parallel pool has drained — this is
-        # well before the ~45-min handoff even when the sequential steps below
-        # (Step 12 API RBAC can be slow) push the suite past it.
+        # And once the pool has drained, which also records the deadline's
+        # verdicts. The monitor hands off 110 minutes after the CI job starts
+        # (MONITOR_HANDOFF_SECONDS in integration_test_deployment.py); the
+        # per-verdict snapshots above are what keep a long pool inside it.
         _emit(step_results)
 
         # The sequential steps run whatever the pool's verdict was. They are
