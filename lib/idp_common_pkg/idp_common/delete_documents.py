@@ -1022,6 +1022,48 @@ def delete_single_document(
             )
             logger.error(fallback_msg)
             result["errors"].append(fallback_msg)
+        # The same floor for the attributes sidecar, which holds caller data. Only
+        # when it exists: a versionless delete of an absent key in a versioned bucket
+        # still writes a delete marker, so every document without a sidecar would
+        # gain one. Its versions stay, as the document's do, and the error above
+        # already reports that the purge was refused.
+        try:
+            _call_with_retry(
+                f"attributes sidecar check for {object_key}",
+                s3_client.head_object,
+                Bucket=input_bucket,
+                Key=sidecar_key,
+            )
+        except ClientError as missing:
+            if missing.response.get("Error", {}).get("Code") not in (
+                "404",
+                "NoSuchKey",
+            ):
+                logger.error(
+                    "Could not check for the attributes sidecar of %s (%s)",
+                    object_key,
+                    type(missing).__name__,
+                )
+                result["errors"].append(
+                    f"Error checking the attributes sidecar: {str(missing)}"
+                )
+        except Exception as check:
+            result["errors"].append(f"Error checking the attributes sidecar: {check}")
+        else:
+            try:
+                _call_with_retry(
+                    f"attributes sidecar delete for {object_key}",
+                    s3_client.delete_object,
+                    Bucket=input_bucket,
+                    Key=sidecar_key,
+                )
+            except Exception as sidecar_error:
+                sidecar_msg = (
+                    f"Error deleting the attributes sidecar (versionless fallback): "
+                    f"{str(sidecar_error)}"
+                )
+                logger.error(sidecar_msg)
+                result["errors"].append(sidecar_msg)
     finally:
         result["deleted"]["input_versions"] = input_tally.deleted
 

@@ -327,7 +327,7 @@ const messages = defineMessages<{
     defaultMessage:
       'A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.',
     description:
-      'Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object shown as code; leave it as it is.',
+      'Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is.',
   },
   attributesInvalid: {
     id: 'documents.upload.attributes.invalid',
