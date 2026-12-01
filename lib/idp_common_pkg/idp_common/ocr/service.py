@@ -1395,10 +1395,18 @@ class OcrService:
                     reason = f"usage record unreadable ({type(e).__name__}: {e})"
                 logger.warning(
                     f"Retry-safe OCR: recovered page {page_id} has {reason} at "
+                    f"s3://{output_bucket}/{key}; its OCR usage is not metered",
+                    exc_info=code not in ("NoSuchKey", "404"),
+                )
+                return {}
+            if not isinstance(recorded, dict):
+                logger.warning(
+                    f"Retry-safe OCR: recovered page {page_id} has usage record "
+                    f"unreadable (a {type(recorded).__name__}, not an object) at "
                     f"s3://{output_bucket}/{key}; its OCR usage is not metered"
                 )
                 return {}
-            return recorded if isinstance(recorded, dict) else {}
+            return recorded
 
         merged: Dict[str, Any] = {}
         with concurrent.futures.ThreadPoolExecutor(

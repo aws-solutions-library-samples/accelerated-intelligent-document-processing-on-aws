@@ -19,8 +19,10 @@ log, the record of what was billed, rather than written by hand.
 
 from __future__ import annotations
 
+import ast
 import io
 import json
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
 
@@ -87,9 +89,7 @@ class InMemoryS3:
                 files.setdefault(page_id, {})[name] = f"s3://{bucket}/{key}"
         pages = {}
         for page_id, found in files.items():
-            if {"image.jpg", "rawText.json", "result.json", "textConfidence.json"} <= (
-                found.keys()
-            ):
+            if {"image.jpg"} | RECOVERABLE_TEXT_FILES <= found.keys():
                 pages[page_id] = Page(
                     page_id=page_id,
                     image_uri=found["image.jpg"],
@@ -98,6 +98,29 @@ class InMemoryS3:
                     text_confidence_uri=found["textConfidence.json"],
                 )
         return pages
+
+
+RECOVERABLE_TEXT_FILES = {"rawText.json", "result.json", "textConfidence.json"}
+
+
+def test_the_simulated_discovery_requires_what_the_ocr_lambda_requires():
+    """The retry scenario above is only realistic if it recovers the same pages.
+
+    Read from the handler's source rather than imported, because importing the
+    Lambda module pulls in X-Ray and its environment.
+    """
+    handler = (
+        Path(__file__).resolve().parents[5]
+        / "patterns/unified/src/ocr_function/index.py"
+    )
+    tree = ast.parse(handler.read_text())
+    found = [
+        ast.literal_eval(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(getattr(t, "id", None) == "required_files" for t in node.targets)
+    ]
+    assert found == [RECOVERABLE_TEXT_FILES]
 
 
 def throttle() -> ClientError:
@@ -296,7 +319,7 @@ def test_the_usage_record_is_written_before_the_page_becomes_recoverable(store):
     with patch.object(store, "write_content", side_effect=write):
         make_service(backend, store).process_document(new_document())
 
-    recoverable = {"rawText.json", "result.json", "textConfidence.json"}
+    recoverable = RECOVERABLE_TEXT_FILES
     assert recoverable <= set(order)
     assert order.index("metering.json") < min(order.index(f) for f in recoverable)
 
@@ -305,6 +328,7 @@ def test_an_unreadable_record_is_reported_differently_from_a_missing_one(store, 
     backend = Backend("textract")
     make_service(backend, store).process_document(new_document())
     del store.objects[("out", "doc.pdf/pages/1/metering.json")]
+    store.objects[("out", "doc.pdf/pages/4/metering.json")] = [1]
     retry_doc = new_document()
     retry_doc.pages = store.recovered_pages("out", "doc.pdf")
     service = make_service(backend, store)
@@ -323,4 +347,7 @@ def test_an_unreadable_record_is_reported_differently_from_a_missing_one(store, 
     assert any(
         "page 2 has usage record unreadable" in m and "AccessDenied" in m
         for m in messages
+    ), messages
+    assert any(
+        "page 4 has usage record unreadable" in m and "list" in m for m in messages
     ), messages

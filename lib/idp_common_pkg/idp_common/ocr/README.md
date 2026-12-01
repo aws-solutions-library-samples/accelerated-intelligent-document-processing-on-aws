@@ -388,6 +388,11 @@ For each page, the OCR service creates:
 - **`pageData.json`** - **NEW** - Consolidated, backend-agnostic OCR page data
   (text + confidence + geometry) — see [Consolidated OCR Page Data](#consolidated-ocr-page-data-pagedatajson)
 
+For each page of a PDF, and for a BDA-processed image, it also writes:
+
+- **`metering.json`** - The usage the page was billed for, read back when a retry
+  recovers the page — see [Pages recovered by a retry are still metered](#pages-recovered-by-a-retry-are-still-metered)
+
 ### Text Confidence Data Format
 
 The format varies by OCR backend:
