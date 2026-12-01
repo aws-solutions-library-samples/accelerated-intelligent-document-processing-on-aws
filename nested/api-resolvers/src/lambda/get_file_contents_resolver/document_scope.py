@@ -148,6 +148,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 import config_scope
 import key_scope
+import testrun_documents
 from s3_targets import ResourceAccessDenied
 
 logger = logging.getLogger(__name__)
@@ -365,6 +366,7 @@ class DocumentResolver:
         self._budget = budget
         self._seen: dict = {}
         self._batches = 0
+        self._runs: dict = {}
 
     @property
     def batches(self) -> int:
@@ -375,6 +377,11 @@ class DocumentResolver:
     def lookups(self) -> int:
         """Distinct candidate keys this instance has resolved."""
         return len(self._seen)
+
+    @property
+    def run_lookups(self) -> int:
+        """Distinct test-run records this instance has read, one round trip each."""
+        return len(self._runs)
 
     def prime(self, candidate_lists: Sequence[Sequence[str]]) -> None:
         """Resolve every candidate in ``candidate_lists`` that is not already known.
@@ -411,7 +418,10 @@ class DocumentResolver:
                 # Only what the check reads. `PK` is needed to join the response back
                 # to the key it answers, since BatchGetItem returns items unordered
                 # and omits the ones that do not exist.
-                "ProjectionExpression": "PK, ConfigVersion, ConfigurationVersion",
+                # The Test Studio markers too, for
+                # `assert_not_test_run_document`.
+                "ProjectionExpression": "PK, ConfigVersion, ConfigurationVersion, "
+                + ", ".join(testrun_documents.MARKER_ATTRIBUTES),
             }
         }
         found: dict = {}
@@ -465,12 +475,13 @@ class DocumentResolver:
         for key in keys:
             self._seen[key] = found.get(key)
 
-    def owning_document(self, candidates: Sequence[str]) -> Optional[tuple]:
-        """``(object_key, config_version)`` for the first candidate that exists.
+    def owning_record(self, candidates: Sequence[str]) -> Optional[tuple]:
+        """``(object_key, tracking_row)`` for the first candidate that exists.
 
         ``None`` when no candidate names a document this deployment tracks. The
         candidates are ordered longest-first by :func:`document_key_candidates`, and
-        that ordering is the rule: the first hit is the owner.
+        that ordering is the rule: the first hit is the owner. The row is the
+        projection :meth:`_fetch` reads.
         """
         unknown = [c for c in candidates if c not in self._seen]
         if unknown:
@@ -478,8 +489,53 @@ class DocumentResolver:
         for candidate in candidates:
             item = self._seen.get(candidate)
             if item is not None:
-                return candidate, _config_version(item)
+                return candidate, item
         return None
+
+    def owning_document(self, candidates: Sequence[str]) -> Optional[tuple]:
+        """``(object_key, config_version)`` for the first candidate that exists, as
+        :meth:`owning_record` finds it."""
+        owner = self.owning_record(candidates)
+        if owner is None:
+            return None
+        return owner[0], _config_version(owner[1])
+
+    def run_exists(self, run_id: str) -> bool:
+        """Whether ``run_id`` has a ``testrun#`` record, memoised per instance.
+
+        Each distinct run id is one ``BatchGetItem`` of one key (the only read
+        action this function's role holds on the table), and it spends one round
+        trip of the same budget as the document lookups, so a batch naming many
+        first folders cannot turn into an unbounded number of reads. A key the
+        table leaves unprocessed refuses the request rather than reading as "no
+        such run", which would be an allow.
+        """
+        if run_id in self._runs:
+            return self._runs[run_id]
+        if self._batches >= self._budget:
+            raise DocumentLookupBudgetExceeded(
+                f"this request would need more than {self._budget} tracking-table "
+                "round trips"
+            )
+        self._batches += 1
+        response = self._dynamodb.batch_get_item(
+            RequestItems={
+                self._table_name: {
+                    "Keys": [testrun_documents.run_record_key(run_id)],
+                    "ProjectionExpression": "PK",
+                }
+            }
+        )
+        if (response.get("UnprocessedKeys") or {}).get(self._table_name):
+            logger.error(
+                "Refusing a document-bucket read: the tracking table left the test "
+                "run record unprocessed, so the object's Test Studio status could "
+                "not be determined."
+            )
+            raise PermissionError(REFUSAL)
+        found = bool((response.get("Responses") or {}).get(self._table_name))
+        self._runs[run_id] = found
+        return found
 
 
 def resolve_caller_scope(
@@ -623,6 +679,59 @@ def assert_document_in_scope(
         logger.warning(
             "Refusing a document-bucket read: the owning document's configuration "
             "profile is outside the caller's allowedConfigVersions."
+        )
+        raise ResourceAccessDenied(REFUSAL)
+
+
+def may_read_test_run_documents(event: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the caller holds a group that has Test Studio (Admin, Author or
+    Annotator), from the verified claims. A missing identity holds no group."""
+    identity = (event or {}).get("identity")
+    claims = identity.get("claims") if isinstance(identity, Mapping) else None
+    return testrun_documents.may_read_test_run_documents(
+        testrun_documents.groups_from_claims(
+            claims if isinstance(claims, Mapping) else None
+        )
+    )
+
+
+def assert_not_test_run_document(
+    bucket: str,
+    key: str,
+    resolver: DocumentResolver,
+    *,
+    input_bucket: str = "",
+    output_bucket: str = "",
+    baseline_bucket: str = "",
+) -> None:
+    """Refuse a document-bucket key that belongs to a document a Test Studio run
+    submitted. For a caller without Test Studio; the caller decides that.
+
+    The owner is found as :func:`assert_document_in_scope` finds it, and the rule
+    is ``testrun_documents.is_test_run_document`` applied to it: its TestSetId or
+    SubmissionSource, or its key under a test run's folder. A key no tracked
+    document owns is judged on its own first folder, so an evaluation report or a
+    staged ground-truth object under a run whose document row is gone is refused
+    too. The refusal is the one an out-of-scope read gets, so it does not say which
+    rule refused.
+    """
+    candidates = document_key_candidates(
+        bucket,
+        key,
+        input_bucket=input_bucket,
+        output_bucket=output_bucket,
+        baseline_bucket=baseline_bucket,
+    )
+    if candidates is None:
+        return
+    # Never empty here: `document_key_candidates` refuses a key that names no object
+    # as malformed (a 400) before any candidate list exists.
+    owner = resolver.owning_record(candidates)
+    owner_key, item = owner if owner is not None else (candidates[0], None)
+    if testrun_documents.is_test_run_document(owner_key, item, resolver.run_exists):
+        logger.warning(
+            "Refusing a document-bucket read: the object belongs to a document a "
+            "Test Studio run submitted, and the caller has no Test Studio role."
         )
         raise ResourceAccessDenied(REFUSAL)
 

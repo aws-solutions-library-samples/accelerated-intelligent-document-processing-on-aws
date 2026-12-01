@@ -1132,6 +1132,7 @@ export const getDocument = /* GraphQL */ `
       ProcessingIssueCount
       MissingRequiredFieldCount
       TraceId
+      IsTestRunDocument
     }
   }
 ` as GeneratedQuery<GetDocumentQueryVariables, GetDocumentQuery>;

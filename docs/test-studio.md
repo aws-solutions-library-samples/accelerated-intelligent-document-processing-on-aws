@@ -1336,6 +1336,11 @@ test-set file reads are for Admins, Authors and Annotators: a Reviewer who label
 sets also needs the Annotator role, with the sets in their `allowedTestSets`. Admins
 assign documents to Annotators only.
 
+Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who holds
+none of those roles is not shown the documents a test run submits, their evaluation
+reports or their ground truth, in the Document List or anywhere else in the API (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)).
+
 ### Working the queue collaboratively
 
 - **One shared queue per set.** Every annotator pulls from the same worst-first

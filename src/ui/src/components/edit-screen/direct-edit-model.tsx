@@ -484,8 +484,9 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
           (!(isAdmin || isReviewer) ? intl.formatMessage(messages.regroupRoleReason) : undefined) ??
           (bdaMode ? intl.formatMessage(documentEditStatusMessages.bdaRegroup) : undefined) ??
           (boardSections.length === 0 ? intl.formatMessage(documentEditStatusMessages.noSections) : undefined),
-        // copyToBaseline is Admin and Author (canWrite), as on the document page.
-        showBaseline: canWrite,
+        // copyToBaseline is Admin and Author (canWrite), as on the document page, and
+        // refuses a Test Studio run's document, so it is not offered on one.
+        showBaseline: canWrite && !doc.isTestRunDocument,
         baselineDisabledReason: unfinishedReason ?? baselineCopyBlockedReason(doc.evaluationStatus, intl),
         showCancel: !readOnly,
         cancelDisabledReason: saving ? savingChanges : undefined,

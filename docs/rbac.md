@@ -249,6 +249,57 @@ the Annotator role.
   sets in its `allowedTestSets`. The review pages are a convenience, not the security
   boundary.
 
+## Test Studio run documents
+
+A Test Studio run copies its test set's documents into the pipeline under a
+`<test_run_id>/` prefix, where each copy is processed and tracked like any other
+document. Those documents, their evaluation reports and the ground truth staged for
+them in the Evaluation Baseline bucket belong to Test Studio, so a caller who holds
+none of the groups that have Test Studio (Admin, Author and Annotator) is not shown
+them and cannot read them. In practice that is a Viewer, a Reviewer, or a user who
+holds only those two. An Annotator keeps them, because the review copies Test
+Studio labelling works on are documents of this kind.
+
+The server recognises a test-run document by any one of three things:
+`TestSetId` is set on its tracking row, `SubmissionSource` is `test-studio`, or the
+first folder of its key names a test run that has a `testrun#<id>` record in the
+tracking table. Only the test runner writes that record, so a customer folder that
+happens to look like a run id is not mistaken for one. The rule and the group list
+are in `idp_common/testrun_documents.py`, which the two document-list resolvers and
+the object-read resolver vendor because they carry no `idp_common` layer.
+
+For a caller without Test Studio:
+
+- **Listings leave them out.** `listDocuments` and `getDocumentCount` return an
+  empty Test Studio view (`view: TEST`), and the production view leaves out a row
+  under a test run's folder that the GSI backfill has not yet moved to the
+  test-document partition. `listDocumentsByDateRange` leaves them out of every
+  page. `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that
+  carry nothing to filter on, so they are declared for Admin, Author and Annotator
+  and refuse everyone else. One gap remains in the production view's count:
+  `getDocumentCount` does not apply the key rule, so it still counts a run's row
+  that the backfill has not moved, although the list beside it does not show that
+  row. Applying it would cost a run-record read per distinct folder on every page
+  the count reads, and would turn an unscoped caller's DynamoDB `COUNT` into a
+  bounded, possibly approximate tally.
+- **Reads refuse them**, with the refusal an out-of-scope document gets:
+  `getDocument`, `listDocumentVersions`, `getDocumentVersion`,
+  `compareDocumentVersions`, `getStepFunctionExecution`, chat with the document
+  (`sendChatDocumentMessage` and the streaming route), and the three object-read
+  operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
+  any Input, Output or Evaluation Baseline object the document owns, which includes
+  its evaluation report and its staged ground truth. An object under a run's folder
+  whose document row is gone is refused on its key. `getDocument` refuses a missing
+  key under a run's folder too, so the answer does not say which test-run documents
+  exist.
+- **The web UI follows.** Test Studio is not routed for them, and the Document
+  List does not offer its Production / Test Studio source control.
+
+`getDocument` also returns `IsTestRunDocument`, computed from the same rule for
+every caller it serves. The document page and the edit page read it to hide **Use
+As Evaluation Baseline** on a test-run document, which `copyToBaseline` refuses:
+such a document's ground truth is its test set's, edited in Test Studio.
+
 ## Permission Matrix
 
 ```
@@ -339,7 +390,8 @@ MODEL LIMITS
 ✅‡ = Annotator: only the work given to them (the test sets in their allowedTestSets, the queues that list them, the items they hold); see the row notes below
 
 The Annotator cells say what the REST API admits of the feature as a whole; the row notes name where a transport or a reduced payload differs, and where an Annotator-only user's console, which is Home (Inbox, Tasks, Queues), Deployment Info and a document's edit page, offers less.
-List documents, View document details: an Annotator-only console has no Document List or document page; it opens a document on its edit page (#/documents/<document>/edit), which Tasks and Inbox messages link to
+List documents, View document details: an Annotator-only console has no Document List or document page; it opens a document on its edit page (#/documents/<document>/edit), which Tasks and Inbox messages link to. A Viewer or Reviewer who holds no Admin, Author or Annotator group is not shown Test Studio run documents and cannot read them (see Test Studio run documents above)
+Copy to evaluation baseline: refused for a Test Studio run document, and not offered on one
 Regroup pages: an Annotator only on a document of a test set in their allowedTestSets, or on a production document while holding its review-queue item within their allowedConfigVersions; the edit page offers it to an item's holder, the document page only to Admins and Reviewers
 Claim/Release review, Complete section review: an Annotator only on a document of a test set in their allowedTestSets, and Complete section review only on one assigned to them; production documents are refused, and the console takes a Test Studio document from Work Test Studio queues
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
@@ -653,7 +705,7 @@ document-list resolvers.
 | **Document Count** (server-side) | `getDocumentCount` — the header figure beside that list — applies the same two filters, from the same helpers, so it cannot report documents the list does not show |
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
 | **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
-| **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered. The web UI does not call them |
+| **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered, and for the same reason they are declared for Admin, Author and Annotator only (see [Test Studio run documents](#test-studio-run-documents)). The web UI does not call them |
 | **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. Admins are never looked up |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, or with the set's own named, that profile is used and the set itself is governed by `allowedTestSets` |
 | **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus` and `compareTestRuns` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
@@ -840,8 +892,8 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 152 |
-| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 29 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 154 |
+| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 27 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
 
@@ -853,9 +905,11 @@ register themselves and hold a valid token whose `cognito:groups` claim is
 `ANY_GROUP` is the declaration for "an administrator has onboarded this person,
 whichever role they were given". Every document read carries it (`getDocument`,
 `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
-`listDocumentsDateHour`, `listDocumentsDateShard`, `listDocumentVersions`,
-`getDocumentVersion`, `compareDocumentVersions`, `getStepFunctionExecution`,
-`getFileContents`, `getFilePresignedUrl`, `queryKnowledgeBase`), as do the chat
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`getStepFunctionExecution`, `getFileContents`, `getFilePresignedUrl`,
+`queryKnowledgeBase`) except the two raw index reads, `listDocumentsDateHour` and
+`listDocumentsDateShard`, which are narrower still: Admin, Author and Annotator
+(see [Test Studio run documents](#test-studio-run-documents)). So do the chat
 transcript read `getChatMessages`, the processing-breaker badge
 `getCircuitBreakerStatus`, three mutations (`deleteAgentJob`,
 `deleteChatSession`, `sendChatDocumentMessage`), and the eight Inbox operations
@@ -986,7 +1040,7 @@ names did not even have to be known. The Test Set bucket has never been on the r
 Both are reachable only through the three object-read operations above, where
 `key_scope` checks the key against the caller's scope.
 
-So the accurate statement of what `ANY_GROUP` buys is: **those 29 API
+So the accurate statement of what `ANY_GROUP` buys is: **those 27 API
 operations** now refuse a caller in no group, and since the document read path runs
 through three of them, the document bytes are behind that floor too. What the floor
 does **not** supply is per-document authorization; the profile scope supplies as much
@@ -1155,7 +1209,8 @@ enforcement itself is Layer 2.
 | `getDocument`, `listDocuments`, `listDocumentsByDateRange` | Any assigned group (`ANY_GROUP`); configuration-profile scope applied server-side on top (see [Scope Enforcement Points](#scope-enforcement-points)) |
 | `getDocumentVersion`, `compareDocumentVersions` | Any assigned group (`ANY_GROUP`) |
 | `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input, Output and Evaluation Baseline buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
-| `getDocumentCount`, `listDocumentVersions`, `listDocumentsDateHour`, `listDocumentsDateShard`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top; both of the narrowings available to them stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
+| `listDocumentsDateHour`, `listDocumentsDateShard` | Admin, Author, Annotator. Raw index rows carrying object keys, Test Studio run documents included, with nothing on the row to filter those on; also refused to any caller with a configuration scope |
+| `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top; both of the narrowings available to them stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
 | `getConfigVersions`, `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
 | `getConfigVersion` | Admin, Author, Viewer, Reviewer, Annotator. A Reviewer or an Annotator receives only the profile's class names and descriptions, which the annotation class dropdown reads, never the rest of the configuration |
 | `listConfigProfileRevisions`, `getConfigProfileRevision` | Admin, Author, Viewer |
