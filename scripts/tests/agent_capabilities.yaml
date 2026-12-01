@@ -762,7 +762,11 @@ entries:
       configuration names (few_shot_example_builder.py), and, when the
       configuration names a custom prompt Lambda (a GENAIIDP-* function), the
       system prompt and task content that Lambda returns
-      (extraction/service.py, _build_extraction_content). The model is not given
+      (extraction/service.py, _build_extraction_content). That Lambda content
+      shapes single-pass requests only: a sharded section's shards (in process or
+      in ShardRuntimeFunction) are built from the class or configured prompt and
+      their own pages, and what the Lambda returned for the section is discarded
+      (_warn_custom_prompt_lambda_not_applied_to_shards). The model is not given
       the choice of either. Its output is the document's own extraction result,
       which the summarization and rule-validation prompts, the reporting tables,
       the knowledge base and the MCP get_results tool read later.

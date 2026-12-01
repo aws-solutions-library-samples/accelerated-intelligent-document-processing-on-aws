@@ -1950,7 +1950,8 @@ The Lambda should return modified prompt content or additional context.
 
 The Lambda is not applied to a sharded Advanced section: it returns content for the
 whole section, and each shard is built from the class or configured extraction prompt
-instead. See [Custom prompt generator Lambda](extraction-and-confidence.md#custom-prompt-generator-lambda).
+instead. The Lambda is still invoked for such a section, and what it returns is
+discarded. See [Custom prompt generator Lambda](extraction-and-confidence.md#custom-prompt-generator-lambda).
 
 ### Use Cases
 

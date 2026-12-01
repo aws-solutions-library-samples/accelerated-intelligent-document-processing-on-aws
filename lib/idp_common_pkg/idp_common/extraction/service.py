@@ -9258,7 +9258,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         section (``_build_extraction_content``). A sharded Advanced section sends
         each shard its own content, built from ``_agentic_task_prompt`` and that
         shard's pages, so neither the content nor the system prompt the Lambda
-        returned reaches any shard. The Lambda is not called per shard, by design,
+        returned reaches any shard. There is no per-shard Lambda contract, by design,
         so the section runs with the class or configured prompt instead, and this
         says so once per section naming it.
 
@@ -9282,8 +9282,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             "(class '%s') is extracted in %d shards, and the custom prompt Lambda "
             "is not applied to sharded Advanced sections: each shard is built from "
             "the class's x-aws-idp-extraction-task-prompt or the configured "
-            "extraction prompt, and the content and system prompt the Lambda "
-            "returns are not used. To apply the Lambda to every section, run "
+            "extraction prompt. The Lambda is still invoked while the section is "
+            "prepared, and the content and system prompt it returns are "
+            "discarded. To apply the Lambda to every section, run "
             "Advanced sections single-pass (extraction.agentic."
             "max_concurrent_batches: 1) or use Simple extraction.",
             section,
