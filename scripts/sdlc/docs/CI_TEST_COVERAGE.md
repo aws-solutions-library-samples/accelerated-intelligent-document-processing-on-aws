@@ -2,7 +2,7 @@
 
 ## Overview
 
-The CI/CD pipeline runs a comprehensive smoke test suite that validates all major IDP Accelerator features. Tests run in **parallel** with **fail-fast** behavior for rapid feedback.
+The CI/CD pipeline runs a comprehensive smoke test suite that validates all major IDP Accelerator features. Tests run in **parallel**, and every step runs to its own verdict: one failing step does not stop the others, so a run reports every failure it has.
 
 ## Running these tests manually (make target → skill)
 
@@ -1216,34 +1216,42 @@ catches it.
     monitor handed off before the pipeline reached a terminal state — the job
     exits 0 in that case as well, so a green job is two different claims.
 
-    ⚠️ A post from `integration_tests` can only describe a run that **reached**
-    `integration_tests`. A nightly that fails in `fast_checks` has that job
-    *skipped*, so the `after_script` never runs and the channel gets nothing —
-    and a silent nightly is indistinguishable from one nobody scheduled. The
-    `nightly_notification` job in the `notify` stage covers that: it runs
-    `when: always` on a scheduled pipeline, stays quiet when
-    `integration_tests` already posted (it keys on a `slack_posted.txt` artifact
-    written only on a *successful* post), and otherwise sends
-    **❌ FAILED BEFORE THE DEPLOY**, which states plainly that nothing was
-    deployed and no integration test ran, and names **why**: it lists the
-    pipeline's failed blocking jobs through the GitLab API (with
-    `GITLAB_REVIEW_TOKEN`, which already reaches every job) and quotes the
-    decisive lines of each one's log — the dep-audit `GATING` block, pytest's
-    `FAILED` lines and tally, `make: ***`, or else the end of the script output.
-    Without the token, or if the API cannot be read, it falls back to the
-    pipeline link and says why. When the failed job is `integration_tests`
-    itself, dying before it wrote a summary, it posts **❌ DEPLOY FAILED
-    WITHOUT A SUMMARY** instead, since a stack may have been left standing. If the deploy ran but its own post
-    failed, the fallback sends the summary instead as
-    **⚠️ RESULT NOT DELIVERED**. It declares **no `needs`** on purpose — GitLab
-    skips a job whose needed job was skipped, which would reproduce the silence
-    — and posts with `urllib`, because `curl` is not in the job's image.
-    Pinned by `scripts/sdlc/tests/test_nightly_notification.py`.
+    ⚠️ A post from `integration_tests` describes the deploy and nothing else.
+    `deployment_validation` and `integration_tests` declare `needs: []`, so a red
+    `fast_checks` job (lint, a unit test, an advisory published that day) no
+    longer skips the deploy: every scheduled run deploys and tests, and the other
+    failures are reported beside it. The `nightly_notification` job in the
+    `notify` stage reports what the deploy's post cannot see. It runs
+    `when: always` on a scheduled pipeline and keys on two artifacts from
+    `integration_tests`: `slack_posted.txt`, written only on a *successful* post,
+    and `deployment_summary.txt`.
+    - **Deploy posted:** it lists the pipeline's other failed blocking jobs and,
+      if there are any, posts **❌ OTHER CHECKS FAILED (<jobs>)** with their
+      causes. With none it stays quiet, so a green nightly gets one message.
+      When the API cannot be read it posts **⚠️ OTHER CHECKS NOT READ**, so the
+      deploy's post never stands unchallenged as the run's verdict.
+    - **Summary present, post failed:** it sends the summary as
+      **⚠️ RESULT NOT DELIVERED**, with any other failed jobs ahead of it so the
+      body cap trims the summary rather than them.
+    - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
+      there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
+      SUMMARY** when `integration_tests` itself failed, since a stack may have
+      been left standing.
+
+    The causes come from the GitLab API (with `GITLAB_REVIEW_TOKEN`, which
+    already reaches every job): the decisive lines of each failed job's log,
+    meaning the dep-audit `GATING` block, pytest's `FAILED` lines and tally,
+    `make: ***`, or else the end of the script output. Without the token, or if
+    the API cannot be read, the no-summary post falls back to the pipeline link
+    and says why. The job declares **no `needs`** on purpose (GitLab skips a job
+    whose needed job was skipped, which would bring the silence back) and posts
+    with `urllib`, because `curl` is not in the job's image. Pinned by
+    `scripts/sdlc/tests/test_nightly_notification.py`.
 
     This was the shape of the 2026-10-14 20:03 run: `package_tests` failed
     because Claude Sonnet 4 reached the end-of-life date AWS published for it and
     the LEGACY expiry alarm in `scripts/tests/test_model_surface_consistency.py`
-    fired **with no code change at all**. A dated alarm can take the nightly out
+    fired **with no code change at all**. A dated alarm can turn the nightly red
     on a tree nobody touched, so "the pipeline was silent" must never be
     readable as "nothing happened".
   - **Email** — the *Pipeline status emails* integration sends pipeline failures
@@ -2002,7 +2010,13 @@ Notes:
   set: Step 13, the read-only permissions-boundary check, Step 14, the
   pipeline-hook test, Step 15, the config-prefix-mapping routing check, and Step
   16, the Quick Start bootstrap, join Steps 3–11 there
-- **Fail-fast enabled**: If any test fails, remaining tests are cancelled and cleanup begins
+- **Every step runs**: a failing step does not cancel the others, and the
+  sequential steps (12 and 17) run whatever the pool's verdict was. Every step
+  finishes before cleanup starts, except at the pool's deadline: 75 minutes
+  (`SUITE_POOL_DEADLINE_SECONDS`), or less on a Terraform run so the destroy keeps
+  its reserve (`suite_pool_deadline_seconds`). A step still running then is
+  reported as failed, the suite's abort kills its commands (`exit code -9`) and a
+  thread blocked in an SDK call is abandoned, and the sequential steps do not run
 - **Expected runtime**: ~25-35 minutes (vs 60+ minutes sequential)
 
 ### On failure: evidence is copied out, and the stack is kept
@@ -2095,7 +2109,7 @@ commands.
   PRIVATE APIGW, Jobs API, ZAP DAST, tenant isolation), **concurrently with the primary suite
   AND with each other** on their own threads, so their ~30-min deploys overlap the
   primary deploy instead of running back-to-back. Each opts out of the primary
-  suite's fail-fast abort machinery, so a primary failure never kills a probe's
+  suite's abort machinery, so the suite's deadline abort never kills a probe's
   in-flight deploy. VPC-requiring probes share one persistent pipeline-owned
   test VPC (so VPCs don't bound concurrency); fan-out is capped by
   `IDP_PROBE_MAX_CONCURRENCY` (default 8) to bound simultaneous stack/IAM usage.
@@ -2523,7 +2537,7 @@ Two gotchas the same technique surfaced, worth knowing before writing any hook:
 
 ---
 
-### Step 15: Malware-Scanning Ingest Gate 🔒 *Sequential*
+### Step 17: Malware-Scanning Ingest Gate 🔒 *Sequential*
 **What it tests**: that the optional [malware-scanning ingest
 gate](../../../docs/malware-scanning.md) refuses a known-bad upload — and, more
 importantly, that it refuses it *before* the pipeline reads it.
@@ -2570,10 +2584,10 @@ queue and the QueueSender log.
 
 **Execution**: sequential, for a different reason from Step 12. Step 12 is
 sequential because it mutates stack-wide auth; this one is simply slow and bursty,
-and adding its wait to the fail-fast parallel pool's wall clock buys nothing —
-a document held at the gate is not a failure.
+and adding its wait to the parallel pool's wall clock buys nothing, since a
+document held at the gate is not a failure.
 
-**Implementation**: `test_step15_malware_gate` in
+**Implementation**: `test_step17_malware_gate` in
 `scripts/sdlc/codebuild_deployment.py`. Its own verdict logic — which is the part
 that could pass vacuously, since "no verdict yet" is a success — is unit-tested
 offline in `scripts/sdlc/tests/test_malware_gate_step.py` against a faked AWS.
@@ -2750,8 +2764,8 @@ is always restored.
 probes) injects the persistent-test-VPC params → deploys with the probe's extra
 CFN params → validates → captures CF failure events before teardown →
 **always** tears down the IDP stack (in a `finally`). Each probe runs on its own
-thread and opts that thread out of the shared suite's fail-fast abort machinery
-(`_thread_local.never_abort`), so a shared-suite failure's kill sweep can never
+thread and opts that thread out of the shared suite's abort machinery
+(`_thread_local.never_abort`), so the shared suite's deadline kill sweep can never
 terminate a probe's in-flight deploy, and one probe failing never affects the
 others or the already-completed shared-suite result.
 
@@ -2810,7 +2824,7 @@ injection + skip), `run_variant_probes()` (the concurrent launcher),
 params). Launched from `main()` on its own supervisor thread concurrently with
 the shared-stack suite. Mock-based unit coverage:
 `scripts/sdlc/tests/test_variant_probes.py` (quota cap, single-probe
-lifecycle, fail-fast isolation, VPC-param injection + skip, the hosting-variant
+lifecycle, abort isolation, VPC-param injection + skip, the hosting-variant
 validators, consolidated summary) and `scripts/sdlc/tests/test_zap_dast_probe.py`
 (ZAP probe registration, IDP_TEST_ZAP gate, OpenAPI seed, alert parsing,
 WARN-only + always-restore).
@@ -2945,7 +2959,7 @@ run_command("idp-cli test-result --stack-name {stack} --test-run-id {id} --wait"
 ## Test Cleanup
 
 ### Bedrock Ingestion Job Cleanup
-**Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If fail-fast triggers early, cleanup runs while jobs are `IN_PROGRESS`, blocking stack deletion.
+**Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If the suite aborts at its deadline, or a failing run is torn down, cleanup can run while jobs are `IN_PROGRESS`, blocking stack deletion.
 
 **Solution**: `cancel_bedrock_ingestion_jobs()` function:
 1. Scans all stack resources for `AWS::Bedrock::DataSource`
@@ -3217,7 +3231,7 @@ idp-cli test-compare --stack-name my-stack \
 3. **Steps 9-10 (Discovery)**: Ingestion job cleanup failures if permissions missing
 4. **Step 4 (BDA)**: BDA sync failures or blueprint creation errors
 5. **Step 11 (test-compare)**: Requires TestResultsResolverFunctionArn in stack outputs
-6. **Parallel Tests**: Fail-fast cancellation if any test fails
+6. **Several failed steps**: they share one stack, so look for one cause behind them before treating each as separate
 
 ### Debugging Test Studio Issues
 
@@ -3398,8 +3412,9 @@ but revisit:
 - [x] `check-arn-partitions` (GovCloud ARN guard) wired into `lint-cicd`. *(PR #494)*
 - [x] API RBAC: static scan in the MR gate + live harness as CodeBuild Step 12.
       *(PR #494)*
-- [x] SRT security scan runs fail-fast (before the ~2h integration stage) on
-      branch pipelines. *(PR #494)*
+- [x] SRT security scan runs on every branch pipeline in `fast_checks`, in
+      parallel with the deploy rather than ahead of it; its verdict is reported
+      beside the deploy's. *(PR #494)*
 - [x] Deployment-failure AI root-cause summary (incl. Step 4b) + failure email
       (`FailureNotificationEmail` SNS). *(PR #494)*
 - [x] `make test` auto-discovers all test roots; a new/unregistered test dir
