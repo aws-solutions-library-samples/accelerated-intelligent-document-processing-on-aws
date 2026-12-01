@@ -182,9 +182,10 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   });
 
   // Set default to the active version (or the first writable one) when versions load.
-  // A user who is not an Admin loses a selection they may not write (one made before
-  // the role was known); an Admin's is kept, since a profile they just created is
-  // selected before the list holding it has re-rendered.
+  // A non-Admin's selection is dropped when a later refresh of the profile list no
+  // longer offers it (the profile became Admin-only, say, or was deleted); an
+  // Admin's is kept, since a profile they just created is selected before the list
+  // holding it has re-rendered.
   useEffect(() => {
     // The default is chosen once the role is known, so an Admin is not given a
     // non-Admin's default while their role loads.

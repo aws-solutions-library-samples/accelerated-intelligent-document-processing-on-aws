@@ -135,7 +135,11 @@ document or one per cluster of a multi-document run, save one at a time instead 
 colliding. A save that cannot take the lease within
 `DISCOVERY_SAVE_LEASE_WAIT_SECONDS` fails the job rather than writing unguarded,
 and a lease whose holder stopped is taken over once it is older than
-`DISCOVERY_SAVE_LEASE_SECONDS`.
+`DISCOVERY_SAVE_LEASE_SECONDS`. Both merges refuse a save with no profile named
+(`MISSING_VERSION_MESSAGE` in each module) rather than fall back to the active
+profile. A caller outside the stack's own functions, such as the SDK or the CLI,
+needs `dynamodb:PutItem` and `dynamodb:DeleteItem` on the configuration table for
+the lease.
 
 The lease coordinates discovery jobs only. A person saving the profile, the CLI and
 the upload resolver's Replace clear do not take it, so each save under the lease is

@@ -161,6 +161,24 @@ class TestAcquireAndRelease:
         assert len({item["LeaseToken"] for item in held}) == 1
         assert table.get_item(Key=LEASE_KEY).get("Item") is None
 
+    @pytest.mark.parametrize("version", [None, ""])
+    def test_a_save_with_no_profile_named_is_refused_before_any_lease(
+        self, table, version
+    ):
+        """As in rules discovery: no fallback to the active profile, and no lease
+        keyed on a profile nobody named."""
+        svc = _classes_service()
+        svc.version = version
+        with pytest.raises(ValueError, match="pass version="):
+            svc._merge_and_save_class(_new_class("Invoice"))
+        leases = [
+            item["Configuration"]
+            for item in table.scan()["Items"]
+            if "SaveLease#" in item["Configuration"]
+        ]
+        assert leases == []
+        assert _saved_class_ids() == []
+
     def test_class_and_rules_discovery_share_one_lease_per_profile(self):
         assert discovery_save_lease_key(PROFILE) == LEASE_KEY
 
