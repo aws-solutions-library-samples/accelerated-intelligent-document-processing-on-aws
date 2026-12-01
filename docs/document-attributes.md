@@ -196,6 +196,13 @@ beginning recreates the document's record with the stored set, and a run that
 starts at a later step keeps the record. Only when a document being reprocessed
 has no tracking record left are they read from the object by the same rules.
 
+A copy the stack derives from a document carries its attributes too. The
+[PII anonymizer](./feature-platform.md)'s redacted copy is processed as a document
+of its own, so the hook writes the original's attributes as a sidecar beside the
+copy and names it in the copy's metadata, and intake reads them back by the same
+rules. The attributes are carried unchanged: they are producer-supplied
+identifiers, not document content, so the anonymizer does not redact them.
+
 ## Security
 
 Attributes carry the producer's authority: whoever can write to the input bucket

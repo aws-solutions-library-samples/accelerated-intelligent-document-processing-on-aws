@@ -53,11 +53,19 @@ for how it is kept in sync with upstream.
 2. The preprocessing hook runs first. It detects and redacts PII, then writes a
    **de-identified copy** into the Input bucket **beside the original with a
    `(REDACTED)` marker** in its name (e.g. `report(REDACTED).pdf`), tagged with S3
-   metadata pointing at a **companion** configuration profile.
+   metadata pointing at a **companion** configuration profile. When the original
+   carries [document attributes](../document-attributes.md#where-attributes-appear),
+   the copy carries the same attributes.
 3. That upload re-triggers processing: the redacted copy is processed under the
    companion profile (which has no preprocessing hook, so it is not redacted
    again — a `(REDACTED)`-marker guard prevents any loop).
 4. Depending on the **mode**, the original is either deleted or also processed.
+
+⚠️ **Document attributes are not redacted.** They are identifiers the producer
+attaches at upload (an account id, a claim number), not document content, so the
+redacted copy's results carry them unchanged, including in the mode that deletes
+the original. Where the redacted copy is the de-identified deliverable, do not put
+personal data in attributes.
 
 ### Modes
 
