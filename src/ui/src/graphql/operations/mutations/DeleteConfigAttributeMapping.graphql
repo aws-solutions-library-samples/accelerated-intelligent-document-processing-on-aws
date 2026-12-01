@@ -1,0 +1,10 @@
+mutation DeleteConfigAttributeMapping($attributeKey: String!, $attributeValue: AWSJSON!) {
+  deleteConfigAttributeMapping(attributeKey: $attributeKey, attributeValue: $attributeValue) {
+    success
+    message
+    error {
+      type
+      message
+    }
+  }
+}

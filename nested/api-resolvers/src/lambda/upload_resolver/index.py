@@ -12,6 +12,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from idp_common import s3_targets
+from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     PrefixMappingStore,
@@ -327,6 +328,27 @@ def _prefix_mappings():
         return []
 
 
+def _attribute_mappings():
+    """The configuration attribute mappings (#1851), or ``[]``.
+
+    Fails open for the reason ``_prefix_mappings`` gives, with its own metric.
+    """
+    table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+    if not table_name:
+        _emit("AttributeMappingLookupFailed")
+        return []
+    try:
+        return AttributeMappingStore(_dynamodb.Table(table_name)).list()
+    except Exception as e:  # noqa: BLE001
+        logger.error(
+            "Could not read the configuration attribute mappings (%s); treating "
+            "this upload's attributes as unmapped",
+            type(e).__name__,
+        )
+        _emit("AttributeMappingLookupFailed")
+        return []
+
+
 def _tenant_boundary_reason(object_key, profile):
     """Strict mode: why ingest would refuse this upload on tenant grounds, or ``None``.
 
@@ -465,6 +487,7 @@ def resolve_destination(
     mappings=None,
     exists_cache=None,
     revision_cache=None,
+    attributes=None,
 ):
     """What configuration an upload to ``object_key`` would process under.
 
@@ -523,6 +546,11 @@ def resolve_destination(
         # `allowed` is empty for an unscoped caller, which `scope_allows` reads as
         # unrestricted — so this adds no restriction to the common case.
         allowed_profiles=list(allowed) if allowed else None,
+        # The caller's attributes and the attribute mappings (#1851): a profile an
+        # attribute mapping would claim is scope-checked like a named one. Read
+        # only when the upload carries attributes.
+        attributes=attributes,
+        attribute_mappings=_attribute_mappings() if attributes else [],
     )
     if assignment.scope_denied:
         logger.warning(
@@ -780,7 +808,9 @@ def _handle_upload_document(event):
         _assert_section_result_writable(bucket_name, object_key)
 
         if bucket_name == input_bucket:
-            resolve_destination(event, object_key, version, revision)
+            resolve_destination(
+                event, object_key, version, revision, attributes=attributes
+            )
             # Note what this deliberately does NOT do: it does not rewrite `version`
             # to the resolved profile. The metadata keeps recording what was
             # REQUESTED, and queue_sender records what happened and why

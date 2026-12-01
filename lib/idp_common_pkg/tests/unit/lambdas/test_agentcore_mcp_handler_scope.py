@@ -628,15 +628,23 @@ def test_process_refuses_a_destination_profile_outside_scope(sdk, monkeypatch):
     monkeypatch.setattr(
         tool,
         "_refuse_destination",
-        lambda key, profile, c: {
+        lambda key, profile, c, attributes=None: {
             "success": False,
             "error": "profile_not_permitted",
             "key": key,
+            "attributes": attributes,
         },
     )
-    out = tool.execute(content="eA==", name="dir/x.pdf", caller=SCOPED)
+    out = tool.execute(
+        content="eA==",
+        name="dir/x.pdf",
+        caller=SCOPED,
+        attributes={"document_type": "bordereau"},
+    )
     assert out["error"] == "profile_not_permitted"
     assert out["key"].endswith("/x.pdf")
+    # The attributes reach the check, so an attribute mapping's claim is scoped (#1851).
+    assert out["attributes"] == {"document_type": "bordereau"}
     put.assert_not_called()
 
 

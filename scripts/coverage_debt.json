@@ -132,6 +132,7 @@
         "idp_common/cognito_user_pool_client.py": 100.0,
         "idp_common/config/__init__.py": 62.5,
         "idp_common/config/active_profile.py": 100.0,
+        "idp_common/config/attribute_mappings.py": 95.24,
         "idp_common/config/class_names.py": 100.0,
         "idp_common/config/class_settings.py": 100.0,
         "idp_common/config/configuration_manager.py": 100.0,

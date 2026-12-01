@@ -571,6 +571,39 @@ class TestTheDestinationsConfigurationScopeIsEnforced:
         assert "finance-prod" not in str(excinfo.value)
         assert "teamA" not in str(excinfo.value)
 
+    @staticmethod
+    def _attribute_mapping(profile):
+        from idp_common.config.attribute_mappings import AttributeMappingStore
+
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table(CONFIG_TABLE)
+        table.put_item(Item={"Configuration": f"Config#{profile}"})
+        AttributeMappingStore(table).put("document_type", "bordereau", profile)
+
+    def test_the_attribute_route_is_refused_out_of_scope(self, resolver):
+        """#1851: an attribute mapping claims a profile the way `version` names
+        one, so a scoped caller cannot reach a profile outside their scope by
+        attaching an attribute."""
+        index, _ = resolver
+        self._scope(index, "teamA-*")
+        self._activate("teamA-prod")
+        self._attribute_mapping("finance-prod")
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {
+                        "fileName": "x.pdf",
+                        "attributes": json.dumps({"document_type": "bordereau"}),
+                    },
+                )
+            )
+        assert str(excinfo.value).startswith("Unauthorized")
+        assert "finance-prod" not in str(excinfo.value)
+        # The same upload without the attribute is in scope.
+        result = index.handler(_event("uploadDocument", {"fileName": "x.pdf"}))
+        assert result["objectKey"] == "x.pdf"
+
     def test_an_in_scope_destination_is_allowed(self, resolver):
         index, _ = resolver
         self._scope(index, "teamA-*")
@@ -716,6 +749,29 @@ class TestTheDestinationsConfigurationScopeIsEnforced:
             assert index._prefix_mappings() == []
         finally:
             index._prefix_mappings.__globals__["_dynamodb"] = original
+
+    def test_unreadable_attribute_mappings_fail_open_with_a_metric(
+        self, resolver, monkeypatch
+    ):
+        """#1851: the attribute-mapping read fails open like the prefix one, and
+        says so on its own metric."""
+        index, _ = resolver
+        emitted = []
+        monkeypatch.setattr(index, "_emit", lambda name, *a, **k: emitted.append(name))
+
+        class Boom:
+            def Table(self, _name):
+                raise RuntimeError("throttled")
+
+        original = index._dynamodb
+        try:
+            index._attribute_mappings.__globals__["_dynamodb"] = Boom()
+            assert index._attribute_mappings() == []
+        finally:
+            index._attribute_mappings.__globals__["_dynamodb"] = original
+        monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+        assert index._attribute_mappings() == []
+        assert emitted == ["AttributeMappingLookupFailed"] * 2
 
     def test_an_unreadable_mapping_table_publishes_the_alarmed_metric(self, resolver):
         """The fail-open above is an AUTHORIZATION window, not only availability.

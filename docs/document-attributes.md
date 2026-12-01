@@ -283,6 +283,13 @@ keys.
 The web UI's document list does not have an attribute filter yet; use the API, SDK,
 CLI or MCP tool.
 
+## Choosing the profile by attribute
+
+An Admin can map an attribute value to a Configuration Profile, beside the prefix
+mappings: see [Attribute Mappings](./configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute).
+The mapped profile is a claim of the same kind as upload metadata naming a profile, so
+a prefix mapping governing the document, and every scope check, apply to it.
+
 ## Security
 
 Attributes carry the producer's authority: whoever can write to the input bucket
@@ -293,6 +300,8 @@ sources it does not control, the values are still treated as untrusted:
 
 - they are validated against the rules above on every route;
 - the web UI renders them as text, never as HTML;
+- they choose a profile only through an attribute mapping an Admin wrote, under the
+  same precedence and scope checks as upload metadata;
 - they are not included in any prompt and build no storage path. An indexed
   value is part of its index entry's key in the tracking table, which is where the
   attributes themselves are already stored;

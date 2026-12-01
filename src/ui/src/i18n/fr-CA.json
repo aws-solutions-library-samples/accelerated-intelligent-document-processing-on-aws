@@ -1803,6 +1803,118 @@
     "message": "Aucun résultat",
     "sourceHash": "2df01a03ff43400b"
   },
+  "configMappings.attributes.add": {
+    "message": "Ajouter un mappage d’attribut",
+    "sourceHash": "2ee9e2653fafd118"
+  },
+  "configMappings.attributes.column.key": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "configMappings.attributes.column.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.column.status": {
+    "message": "État",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "configMappings.attributes.column.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.delete.body": {
+    "message": "Les documents téléversés à partir de maintenant dont l’attribut {key} a cette valeur ne revendiquent plus le profil {profile}.",
+    "sourceHash": "0de8c2df3192c72c"
+  },
+  "configMappings.attributes.delete.title": {
+    "message": "Supprimer le mappage d’attribut",
+    "sourceHash": "1b5e75f2afc35e77"
+  },
+  "configMappings.attributes.disabled": {
+    "message": "Désactivé",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configMappings.attributes.empty": {
+    "message": "Aucun mappage d’attribut",
+    "sourceHash": "bb9f69faae4a161a"
+  },
+  "configMappings.attributes.enabled": {
+    "message": "Activé",
+    "sourceHash": "92c1cdfdf4cb9cf6"
+  },
+  "configMappings.attributes.failed": {
+    "message": "L’opération sur le mappage d’attribut a échoué.",
+    "sourceHash": "7936c411d41e19aa"
+  },
+  "configMappings.attributes.form.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configMappings.attributes.form.description": {
+    "message": "Description (facultative)",
+    "sourceHash": "f6cbe2f0c1f8a38b"
+  },
+  "configMappings.attributes.form.key": {
+    "message": "Clé d’attribut",
+    "sourceHash": "5a2421d4e0ab7ad5"
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "message": "Lettres minuscules, chiffres, _ et -, en commençant par une lettre ou un chiffre (au plus 63).",
+    "sourceHash": "449c2ccf99bfca2a"
+  },
+  "configMappings.attributes.form.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.form.save": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "configMappings.attributes.form.title": {
+    "message": "Mappage d’attribut",
+    "sourceHash": "1c57faca2eb3c93c"
+  },
+  "configMappings.attributes.form.type": {
+    "message": "Type de valeur",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "message": "Vrai ou faux",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "configMappings.attributes.form.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "configMappings.attributes.form.type.string": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "configMappings.attributes.form.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.form.valueHint": {
+    "message": "Correspondance exacte, majuscules et minuscules comprises. Un attribut de type liste correspond lorsque l’un de ses éléments a cette valeur.",
+    "sourceHash": "c67bb3559c2b47e7"
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "message": "Entrez un nombre, ou vrai ou faux, selon le type sélectionné.",
+    "sourceHash": "0f5f1fa8cfc12e3b"
+  },
+  "configMappings.attributes.intro": {
+    "message": "Un document dont l’attribut a cette valeur est traité selon le profil du mappage, comme si son téléversement avait nommé ce profil. Un mappage des préfixes qui s’applique au document tranche entre les deux selon son mode de conflit. Les métadonnées de téléversement qui nomment un profil sont utilisées à la place.",
+    "sourceHash": "8f7babb257f523c1"
+  },
+  "configMappings.attributes.remove": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configMappings.attributes.title": {
+    "message": "Mappages d’attributs",
+    "sourceHash": "8de25d262a360f76"
+  },
   "configPrefixMappings.history.action.create": {
     "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
@@ -2818,6 +2930,10 @@
   "documents.configSource.activeProfile": {
     "message": "Profil actif",
     "sourceHash": "5608b89a81125b78"
+  },
+  "documents.configSource.attributeMapping": {
+    "message": "Attribué par mappage d’attribut",
+    "sourceHash": "760e2b8ae0499fe7"
   },
   "documents.configSource.documentPin": {
     "message": "Conservé du traitement précédent",
