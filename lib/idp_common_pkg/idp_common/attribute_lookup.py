@@ -84,8 +84,8 @@ Intake and reprocess re-sync a document's lookup items with
 :func:`sync_document_lookups`: desired items are written first (refreshing their
 TTL to the document's), then any other ``attr#`` item in the partition is deleted,
 so there are never duplicates and a re-upload with different attributes leaves no
-stale entry. When no key is indexed the sync is skipped entirely, so a deployment
-that never configures the index makes no extra request. A lookup also re-checks
+stale entry. When no key is indexed the sync is skipped entirely: intake then makes
+only the one settings read, and writes and deletes nothing. A lookup also re-checks
 each hit against the document's stored attributes (:func:`document_matches`), so a
 lookup item left behind while the index was switched off can never produce a wrong
 answer.
