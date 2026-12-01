@@ -18,6 +18,20 @@ TOOL_VERSION = "SDK-v2"
 TOOL_UPDATED = "2025-01-09T19:30:00Z"
 
 
+def _review_result_fields(review) -> dict:
+    """``review_result``, ``review_reason``, ``review_reason_label`` and
+    ``review_target`` of a document's latest review result (all None without one)."""
+    result = getattr(review, "review_result", None) if review is not None else None
+    return {
+        "review_result": getattr(result, "value", result),
+        "review_reason": getattr(review, "review_reason", None) if result else None,
+        "review_reason_label": (
+            getattr(review, "review_reason_label", None) if result else None
+        ),
+        "review_target": getattr(review, "review_target", None) if result else None,
+    }
+
+
 class BatchStatusTool(IDPTool):
     """Get processing status for a batch"""
 
@@ -139,6 +153,10 @@ class BatchStatusTool(IDPTool):
                         "duration_seconds": doc.duration_seconds,
                         # in_review / complete / rejected (review queues), or None
                         "review_status": getattr(doc.review_status, "value", doc.review_status),
+                        # The latest review result. A listing carries no review
+                        # note: notes may hold personal data and are read per
+                        # document (status.json, document status).
+                        **_review_result_fields(getattr(doc, "review", None)),
                     }
                     for doc in documents
                 ]

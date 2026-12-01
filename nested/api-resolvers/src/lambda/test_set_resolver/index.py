@@ -52,7 +52,7 @@ from idp_common.review_queues.exceptions import (  # type: ignore
     ReviewItemNotFound,
     ReviewValidationError,
 )
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS  # type: ignore
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS  # type: ignore
 from idp_common.review_queues.statuses import LEGACY_DONE  # type: ignore
 from idp_common.review_queues.testset_docs import (  # type: ignore
     SUMMARY_BUILDING,
@@ -306,9 +306,9 @@ ANNOTATOR_ALLOWED_FIELDS = (
     # Saving an assigned document's section edits as a draft, which is not reviewed
     # and starts nothing; the handler requires the caller to be its assignee.
     "saveTestSetDocumentSectionDraft",
-    # Completing an assigned document without reviewing it; the handler requires
-    # the caller to be its assignee.
-    "skipTestSetDocument",
+    # Handing an assigned document back to its queue (Release); the handler
+    # requires the caller to be its assignee.
+    "releaseTestSetDocument",
     "getTestSetDocuments",
     "reextractTestSetDocument",
     # The workspace shows annotators what their review is buying (accuracy now vs
@@ -478,10 +478,10 @@ def _dispatch(event, context):
         _assert_assignee(event, event["arguments"])
         _assert_author_may_edit(event, event["arguments"])
         return save_test_set_document_section_draft(event["arguments"], event)
-    elif field_name == "skipTestSetDocument":
+    elif field_name == "releaseTestSetDocument":
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
         _assert_assignee(event, event["arguments"])
-        return skip_test_set_document(event["arguments"], event)
+        return release_test_set_document(event["arguments"], event)
     elif field_name == "getTestSetDocuments":
         # Annotator-reachable: group membership alone would expose other sets.
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
@@ -3605,7 +3605,7 @@ def get_annotation_queue(args, event=None):
         owner = (summaries.get(doc["objectKey"]) or {}).get("assignedTo") or ""
         status = state.get("status") or ""
         reviewed = doc.get("labelSource") == LABEL_SOURCE_HUMAN or status in LEGACY_DONE
-        # Skipped: the task was completed without a review (skipTestSetDocument).
+        # Skipped: the task was completed without a review.
         skipped = not reviewed and bool(
             doc.get("skipped") or (summaries.get(doc["objectKey"]) or {}).get("skipped")
         )
@@ -3715,8 +3715,8 @@ def get_annotation_queue(args, event=None):
         "testSetId": test_set_id,
         "name": meta.get("name"),
         "claimLeaseMinutes": time_limit_minutes(meta),
-        # What a Skip may give as its reason (skipTestSetDocument).
-        "skipReasons": _skip_reasons(meta),
+        # What a Release may give as its reason (releaseTestSetDocument).
+        "releaseReasons": _release_reasons(meta),
         # BUILDING while the background build of the set's summaries runs; the
         # documents listed so far are returned meanwhile.
         "summaryStatus": summary_status,
@@ -5887,8 +5887,8 @@ def save_test_set_document_section_draft(args, event=None):
     return draft.view(os.environ["TEST_SET_BUCKET"])
 
 
-def skip_test_set_document(args, event=None):
-    """Hand a test-set document back to its queue without reviewing it.
+def release_test_set_document(args, event=None):
+    """Hand a test-set document back to its queue without reviewing it (Release).
 
     The caller's assignment ends, so the document leaves their Tasks and goes back
     to the queue unassigned, where another Annotator can claim it. It is not
@@ -5903,11 +5903,12 @@ def skip_test_set_document(args, event=None):
         raise ValueError("Invalid object key")
     reason = args.get("reason")
     meta = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"})
-    if reason not in _skip_reasons(meta or {}):
+    if reason not in _release_reasons(meta or {}):
         raise ValueError(
-            "REASON_REQUIRED: choose a skip reason from this test set's queue settings"
+            "REASON_REQUIRED: choose a release reason from this test set's queue "
+            "settings"
         )
-    note = (args.get("note") or "").strip()[:MAX_SKIP_NOTE] or None
+    note = (args.get("reviewNote") or "").strip()[:MAX_SKIP_NOTE] or None
     caller = (caller_email(event) or "").lower()
     store = _doc_store()
     store.unassign(
@@ -5921,8 +5922,8 @@ def skip_test_set_document(args, event=None):
         },
     )
     store_assigned_count(_get_tracking_table(), store, test_set_id)
-    logger.info(f"skipTestSetDocument {test_set_id}/{object_key} by {caller}")
-    return {"testSetId": test_set_id, "objectKey": object_key, "skipped": True}
+    logger.info(f"releaseTestSetDocument {test_set_id}/{object_key} by {caller}")
+    return {"testSetId": test_set_id, "objectKey": object_key, "released": True}
 
 
 def claim_test_set_document(args, event=None):
@@ -5979,16 +5980,18 @@ _QUEUE_SETTING_ATTRS = {
     "timeLimitMinutes": "TimeLimitMinutes",
     "eligibleAnnotators": "QueueEligibleAnnotators",
     "checklist": "QueueChecklist",
-    "skipReasons": "QueueSkipReasons",
+    # Stored under its earlier name (Skip was renamed Release): renaming the
+    # attribute would need a data migration.
+    "releaseReasons": "QueueSkipReasons",
 }
 
 #: Longest skip note kept, the review queues' note limit.
 MAX_SKIP_NOTE = 1000
 
 
-def _skip_reasons(item):
-    """The set's skip reasons: its own list, or the review queues' defaults."""
-    return [str(r) for r in (item.get("QueueSkipReasons") or DEFAULT_SKIP_REASONS)]
+def _release_reasons(item):
+    """The set's release reasons: its own list, or the review queues' defaults."""
+    return [str(r) for r in (item.get("QueueSkipReasons") or DEFAULT_RELEASE_REASONS)]
 
 
 def _queue_settings_view(item):
@@ -6000,7 +6003,7 @@ def _queue_settings_view(item):
             str(e) for e in (item.get("QueueEligibleAnnotators") or [])
         ],
         "checklist": [str(c) for c in (item.get("QueueChecklist") or [])],
-        "skipReasons": _skip_reasons(item),
+        "releaseReasons": _release_reasons(item),
     }
 
 
@@ -6049,15 +6052,15 @@ def update_test_set_queue(args):
         if len(items) > 20:
             raise ValueError("checklist has at most 20 items")
         values["checklist"] = items
-    if data.get("skipReasons"):
+    if data.get("releaseReasons"):
         reasons = list(
             dict.fromkeys(
-                str(r).strip()[:200] for r in data["skipReasons"] if str(r).strip()
+                str(r).strip()[:200] for r in data["releaseReasons"] if str(r).strip()
             )
         )
         if not reasons or len(reasons) > 20:
-            raise ValueError("skipReasons lists 1 to 20 reasons")
-        values["skipReasons"] = reasons
+            raise ValueError("releaseReasons lists 1 to 20 reasons")
+        values["releaseReasons"] = reasons
     if not values:
         raise ValueError("Nothing to update")
     # Before the write, so a listed user who isn't an Annotator refuses the save.

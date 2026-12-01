@@ -41,6 +41,7 @@ from .draft_diff import leaf_values
 from .exceptions import ReviewConflict
 from .finalize import apply_corrections
 from .models import REVIEW_KEY, DraftRecord, ReviewItemRecord
+from .review_results import latest_and_earlier
 from .routing import recognize_finalize
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ __all__ = [
 ]
 
 #: The record's format version.
-REVIEW_RECORD_VERSION = 1
+REVIEW_RECORD_VERSION = 2
 #: A record names at most this many changed paths, each at most this long.
 MAX_CHANGED_PATHS = 200
 MAX_CHANGED_PATH_BYTES = 256
@@ -89,6 +90,25 @@ def _bounded(paths: Sequence[str]) -> Tuple[List[str], bool]:
     return kept, len(kept) != len(paths)
 
 
+def _review_result_fields(item: ReviewItemRecord) -> Dict[str, Any]:
+    """The latest review result, flat, and the earlier ones (version 2).
+
+    ``reviewed_by`` and ``reviewed_at`` are the record's own (the disposition),
+    so they are not repeated here.
+    """
+    latest, earlier = latest_and_earlier(item)
+    flat = latest.model_dump(exclude_none=False) if latest is not None else {}
+    return {
+        "review_result": flat.get("review_result"),
+        "review_reason": flat.get("review_reason"),
+        "review_reason_label": flat.get("review_reason_label"),
+        "review_target": flat.get("review_target"),
+        "review_note": flat.get("review_note"),
+        "review_queue": flat.get("review_queue"),
+        "review_results": [e.model_dump(exclude_none=False) for e in earlier],
+    }
+
+
 def review_record(
     item: ReviewItemRecord, draft: Optional[DraftRecord] = None
 ) -> Dict[str, Any]:
@@ -112,6 +132,7 @@ def review_record(
         "changed_paths_truncated": bool(
             cut or (draft is not None and draft.changed_fields_truncated)
         ),
+        **_review_result_fields(item),
     }
 
 
@@ -141,6 +162,7 @@ def extracted_review_record(
         "changed_paths": changed,
         "changed_paths_truncated": changed_cut or left_cut,
         "unapplied_paths": left,
+        **_review_result_fields(item),
     }
 
 

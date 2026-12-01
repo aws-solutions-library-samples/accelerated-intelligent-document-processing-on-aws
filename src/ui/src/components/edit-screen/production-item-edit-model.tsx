@@ -7,8 +7,9 @@
 // continues from there; a section added or changed by regrouping is extracted again
 // first), or send the document back to be processed again (the corrections and any page
 // regrouping are discarded). The server decides where each run starts, and the dialog
-// shows what it will do. Reject ends the review with the document rejected, and
-// Skip gives the item back to its queue (the draft is kept). Cancel leaves without
+// shows what it will do. Complete may reroute the document with a reroute reason (routing
+// then decides where it goes). Reject ends the review with the document rejected, and
+// Release gives the item back to its queue (the draft is kept). Cancel leaves without
 // finishing. The page grouping can be changed during the review, except in BDA mode,
 // where one section cannot be extracted alone. Only the assignee edits. Any Annotator
 // listed on the item's queue can open it read-only, and Claim an unassigned item to work
@@ -344,13 +345,14 @@ const messages = defineMessages<{
   },
   skipHeader: {
     id: 'editScreen.productionItem.skipHeader',
-    defaultMessage: 'Skip this item',
-    description: "Title of the dialog that Skip opens on a review queue item's edit page, which asks why the item is skipped.",
+    defaultMessage: 'Release this item',
+    description:
+      "Title of the dialog that Release opens on a review queue item's edit page, which asks why the item is handed back to its queue.",
   },
   skipBody: {
     id: 'editScreen.productionItem.skipBody',
     defaultMessage: 'It goes back to its queue, unassigned and not finished. Your saved edits are kept for whoever picks it up next.',
-    description: "Text of the dialog that Skip opens on a review queue item's edit page: what skipping the item does.",
+    description: "Text of the dialog that Release opens on a review queue item's edit page: what releasing the item does.",
   },
   rejectHeader: {
     id: 'editScreen.productionItem.rejectHeader',
@@ -675,7 +677,7 @@ export const useProductionItemEditModel = (
       bar: {
         primaryDisabledReason: lockedReason ?? (saving ? savingLatest : undefined),
         primaryHint: intl.formatMessage(messages.primaryHint),
-        // Skip gives the item back to its queue: only its holder can.
+        // Release gives the item back to its queue: only its holder can.
         showSkip: assignedToMe,
         skipDisabledReason: dirty ? savingLatest : undefined,
         // Reject ends the review: offered to whoever may finish it, as Process Changes is.
@@ -750,16 +752,16 @@ export const useProductionItemEditModel = (
         },
       },
       history: { reviewActivity: detail.history },
-      skip: {
+      release: {
         header: intl.formatMessage(messages.skipHeader),
-        reasons: detail.skipReasons,
+        reasons: detail.releaseReasons,
         body: (
           <Box>
             <FormattedMessage {...messages.skipBody} />
           </Box>
         ),
-        run: async (reason, note) => {
-          await releaseItem(item, reason, note);
+        run: async (reason, reviewNote) => {
+          await releaseItem(item, reason, reviewNote);
           return { to: leavePath(queuePath), message: intl.formatMessage(editScreenSharedMessages.returnedToQueue, { name }), workItemId };
         },
       },
@@ -772,30 +774,37 @@ export const useProductionItemEditModel = (
           </Box>
         ),
         confirmLabel: intl.formatMessage(messages.rejectConfirm),
-        run: async (reason, note) => {
+        run: async (reason, reviewNote) => {
           // Only a held item can be rejected: an Admin on an unassigned one is assigned it first.
           if (!(await ensureAssigned())) throw new AssignedElsewhere();
-          await rejectItem(item, reason, note);
+          await rejectItem(item, reason, reviewNote);
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.rejected, { name }), workItemId };
         },
       },
       sendBack: {
         // The server allows the holder, and an Admin on an unassigned item without assigning it.
-        // It also decides where the run starts: nothing but the note is sent.
-        run: async (note) => {
-          await sendBackItem(item, note);
+        // It also decides where the run starts: nothing but the review note is sent.
+        run: async (reviewNote) => {
+          await sendBackItem(item, reviewNote);
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.sentBack, { name }), workItemId };
         },
       },
       process: {
-        // Asked first: complete the review, or send the document back. The dialog reads what each ending runs.
-        confirm: { kind: 'review-completion', objectKey: item.objectKey, cycleId: item.cycleId },
-        run: async () => {
+        // Asked first: complete the review (accepted, or rerouted with a reroute reason), or send the
+        // document back. The dialog reads what each ending runs.
+        confirm: {
+          kind: 'review-completion',
+          objectKey: item.objectKey,
+          cycleId: item.cycleId,
+          acceptedReasons: detail.acceptedReasons,
+          reroutedReasons: detail.reroutedReasons,
+        },
+        run: async (ending) => {
           if (!(await ensureAssigned())) throw new AssignedElsewhere();
           // The latest edits are saved as a draft first, so the finalize run applies them.
           const editor = session.controllerRef.current;
           if (editor?.isDirty() && !(await editor.save())) throw new EditPageError({ descriptor: messages.latestEditsNotSaved });
-          await adapter.complete();
+          await adapter.complete(ending);
           return {
             to: leavePath(queuePath),
             message: intl.formatMessage(messages.processing, { name }),

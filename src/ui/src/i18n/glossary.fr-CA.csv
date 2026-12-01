@@ -1,4 +1,5 @@
 en,fr-CA,note
+accepted reasons,motifs d’acceptation,"Noun phrase, plural; a queue's reasons for a completed review."
 access key,clé d’accès,Noun.
 admin,administrateur,Role name; masculine generic. Alternative: administrateur ou administratrice.
 administrator,administrateur,Noun; masculine generic. Inclusive alternative: administrateur ou administratrice.
@@ -58,6 +59,7 @@ document viewer,visionneuse de documents,"Noun phrase (the viewer component, not
 downstream processing,traitement en aval,Noun phrase.
 e-mail,courriel,Noun; OQLF. Alternative: adresse courriel for e-mail address.
 e-mail address,adresse courriel,Noun phrase.
+earlier reviews,révisions précédentes,"Noun phrase, plural."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 error message,message d’erreur,Noun phrase.
@@ -113,9 +115,15 @@ queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
 reason code,code de motif,Noun phrase; alternative: code de raison.
 Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
+release reasons,motifs de libération,"Noun phrase, plural; Release hands an item back to its queue."
+reroute reasons,motifs de réacheminement,"Noun phrase, plural."
 review history,historique des révisions,Noun phrase.
+review information,informations de révision,Noun phrase; the review screen panel title.
 review management,gestion des révisions,Noun phrase.
+review note,note de révision,Noun phrase; feminine.
 review queue,file d’attente de révision,Noun phrase; alternative: file de révision.
+review reason,motif de la révision,Noun phrase; a key from the queue's reason list.
+review result,résultat de la révision,"Noun phrase; never a bare Résultat, which clashes with the routing outcome."
 Review Studio,Studio de révision,Feature name. Team decides between translation and keeping English name Review Studio.
 review studio documents,documents du Studio de révision,Noun phrase; follows Review Studio decision.
 reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often means copy editor: vérificateur or personne chargée de la vérification are team options.
@@ -123,6 +131,7 @@ reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
 rule validation,validation des règles,Noun phrase.
+sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
 secret,secret,Noun (Secrets Manager); alternative: clé secrète.
 section,section,Noun (document section).
 sections,sections,"Noun, plural."

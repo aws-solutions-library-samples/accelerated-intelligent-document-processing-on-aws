@@ -113,6 +113,14 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # ruleId is empty when the table's default outcome applied. reason is what the
   # reviewer reads, and policyFailures the first policy rules the document failed.
   ReviewRoutedBy: AWSJSON
+  # The latest review result of the document's current processing (no note: a
+  # listing carries none). ReviewResult is accepted, rejected, rerouted, released,
+  # skipped, sent_back or moved; ReviewReason is the reason's key in the queue's
+  # list, ReviewReasonLabel what the reviewer chose, ReviewTarget a reroute's target.
+  ReviewResult: String
+  ReviewReason: String
+  ReviewReasonLabel: String
+  ReviewTarget: String
   ConfidenceAlertCount: Int
   # Required fields (JSON Schema `required` in each section's class schema) that
   # extraction left absent, summed over sections. Counted separately from
@@ -355,6 +363,11 @@ type ConfigurationResponse @aws_cognito_user_pools @aws_iam {
   Schema: AWSJSON
   Default: AWSJSON
   Custom: AWSJSON
+  # Policy rules of the effective configuration that may hold values from one
+  # document: {findings: [{policyType, rule, description, triggers: [{kind, text}],
+  # reviewed, message}], error}. error is CHECK_FAILED when the check could not run.
+  # Not returned to an Annotator.
+  policyRuleFindings: AWSJSON
   error: ConfigurationError
 }
 
@@ -706,6 +719,10 @@ type DiscoveryJobListItem @aws_cognito_user_pools @aws_iam {
   # class ({instance_count, class_name, already_multi_instance, message}); the
   # class setting itself is never changed by discovery.
   multiInstanceHint: String
+  # Policy Discovery warnings as JSON [{code, rule, text, message}]: code is
+  # SAMPLE_INPUT (the upload looks like a sample, not a policy) or
+  # DOCUMENT_SPECIFIC_RULE (a saved rule may hold values from one document).
+  warnings: AWSJSON
   # Multi-document discovery fields
   jobType: String
   currentStep: String
@@ -957,6 +974,10 @@ type DiscoveryJob @aws_cognito_user_pools @aws_iam {
   discoveredClassName: String
   statusMessage: String
   multiInstanceHint: String
+  # Policy Discovery warnings as JSON [{code, rule, text, message}]: code is
+  # SAMPLE_INPUT (the upload looks like a sample, not a policy) or
+  # DOCUMENT_SPECIFIC_RULE (a saved rule may hold values from one document).
+  warnings: AWSJSON
   # Multi-document discovery fields
   jobType: String
   currentStep: String
@@ -1543,8 +1564,8 @@ type TestSetQueueSummary @aws_cognito_user_pools {
   priority: Int
   eligibleAnnotators: [String!]
   checklist: [String!]
-  # What an Annotator chooses from to give a document back unfinished (Skip).
-  skipReasons: [String!]
+  # What an Annotator chooses from to give a document back unfinished (Release).
+  releaseReasons: [String!]
   claimLeaseMinutes: Int
   queueCountsAt: AWSDateTime
   updatedAt: AWSDateTime
@@ -1571,11 +1592,11 @@ type TestSetSectionDraft @aws_cognito_user_pools {
   updatedBy: String
 }
 
-# The result of skipping a test-set document (skipTestSetDocument).
-type TestSetDocumentSkipResult @aws_cognito_user_pools {
+# The result of releasing a test-set document (releaseTestSetDocument).
+type TestSetDocumentReleaseResult @aws_cognito_user_pools {
   testSetId: String!
   objectKey: String!
-  skipped: Boolean!
+  released: Boolean!
 }
 
 # A test set's queue settings (HITL › Queue Management › Settings).
@@ -1588,7 +1609,7 @@ type TestSetQueueSettings @aws_cognito_user_pools {
   # Annotators who work this queue; empty means none (Admins only).
   eligibleAnnotators: [String!]!
   checklist: [String!]!
-  skipReasons: [String!]!
+  releaseReasons: [String!]!
 }
 
 input TestSetQueueSettingsInput {
@@ -1599,7 +1620,7 @@ input TestSetQueueSettingsInput {
   eligibleAnnotators: [String!]
   checklist: [String!]
   # Omitted, the set keeps its list (the review queues' defaults until one is saved).
-  skipReasons: [String!]
+  releaseReasons: [String!]
 }
 
 # A Test Studio document assigned to the caller (My Work › Tasks).
@@ -1624,8 +1645,13 @@ type ReviewQueueDefinition @aws_cognito_user_pools {
   priority: Int!
   checklist: [String!]!
   rejectReasons: [String!]!
-  # Why an Annotator gives an item back unfinished (Skip); one is required to skip.
-  skipReasons: [String!]!
+  # Why an Annotator gives an item back unfinished (Release); one is required.
+  releaseReasons: [String!]!
+  # Reasons a reviewer may give on Complete; empty means none is asked.
+  acceptedReasons: [ReviewReasonEntry!]!
+  # Reasons a reviewer may give to reroute on Complete, each with a target (a queue
+  # or a named external team); empty means the queue offers no reroute.
+  reroutedReasons: [ReviewReasonEntry!]!
   # An assigned item still open after this long sends its Annotator a reminder.
   timeLimitMinutes: Int!
   # Annotators (by email) who work this queue; empty means none (Admins only).
@@ -1636,6 +1662,34 @@ type ReviewQueueDefinition @aws_cognito_user_pools {
   # Bumped by every write. Send it back with updateReviewQueue so a save built from
   # a definition someone has since changed is refused instead of overwriting it.
   version: Int
+}
+
+# One entry of a queue's reason list. key is stable: routing rules test it as
+# review_reason. target is set on a reroute reason.
+type ReviewReasonEntry @aws_cognito_user_pools {
+  key: String!
+  label: String!
+  target: String
+}
+
+input ReviewReasonEntryInput {
+  key: String!
+  label: String!
+  target: String
+}
+
+# How one review ended. reviewResult is accepted, rejected, rerouted, released,
+# skipped, sent_back or moved. reviewQueue is the queue the review ended in (for
+# moved, the queue the item left).
+type ReviewResultEntry @aws_cognito_user_pools {
+  reviewResult: String!
+  reviewReason: String
+  reviewReasonLabel: String
+  reviewTarget: String
+  reviewNote: String
+  reviewedBy: String
+  reviewedAt: AWSDateTime!
+  reviewQueue: String
 }
 
 type ReviewQueueDefinitionPage @aws_cognito_user_pools {
@@ -1675,9 +1729,12 @@ input ReviewQueueDefinitionInput {
   description: String
   priority: Int
   checklist: [String!]
+  # Each reason list: an update keeps the stored list when it is omitted, and a new
+  # queue gets the defaults (empty for accepted and rerouted reasons).
   rejectReasons: [String!]
-  # An update keeps the stored list when omitted; a new queue gets the defaults.
-  skipReasons: [String!]
+  releaseReasons: [String!]
+  acceptedReasons: [ReviewReasonEntryInput!]
+  reroutedReasons: [ReviewReasonEntryInput!]
   timeLimitMinutes: Int
   eligibleAnnotators: [String!]
   # A new queue defaults to true, an update keeps the stored value when omitted.
@@ -1696,8 +1753,8 @@ type AnnotationQueue @aws_cognito_user_pools @aws_iam {
   # The set's time limit in minutes: an assigned document still open after this
   # long sends its Annotator a reminder. Assignments do not expire.
   claimLeaseMinutes: Int
-  # What a Skip may give as its reason (skipTestSetDocument).
-  skipReasons: [String!]
+  # What a Release may give as its reason (releaseTestSetDocument).
+  releaseReasons: [String!]
   # BUILDING while the set's document summaries are built in the background
   # (documents listed so far are returned meanwhile); READY once current.
   summaryStatus: String
@@ -2001,11 +2058,11 @@ type ReviewItem @aws_cognito_user_pools {
   draftUpdatedAt: AWSDateTime
   draftUpdatedBy: String
   escalated: Boolean!
-  escalationNote: String
-  disposition: String
-  disposedBy: String
-  disposedAt: AWSDateTime
-  rejectReason: String
+  # The latest review result (no note: see ReviewItemDetail.reviewResult).
+  reviewResult: String
+  reviewReason: String
+  reviewReasonLabel: String
+  reviewTarget: String
   version: Int!
   # Set on an item created by Send to review: why, and by whom.
   sentToReview: ReviewSendInfo
@@ -2145,7 +2202,7 @@ input BulkSkipAllReviewsInput {
   submittedFrom: String
   submittedTo: String
   reason: String!
-  note: String
+  reviewNote: String
   resubmit: Boolean
   dryRun: Boolean
   clientRequestId: String
@@ -2185,7 +2242,7 @@ type BulkReviewJob @aws_cognito_user_pools {
   submittedFrom: String
   submittedTo: String
   reason: String!
-  note: String
+  reviewNote: String
   resubmit: Boolean!
   requestedBy: String!
   total: Int!
@@ -2242,7 +2299,13 @@ type ReviewItemDetail @aws_cognito_user_pools {
   sections: [ReviewSectionDetail!]!
   checklist: [String!]!
   rejectReasons: [String!]!
-  skipReasons: [String!]!
+  releaseReasons: [String!]!
+  acceptedReasons: [ReviewReasonEntry!]!
+  reroutedReasons: [ReviewReasonEntry!]!
+  # The latest review result of the document's current processing, note included,
+  # and the earlier ones, oldest first.
+  reviewResult: ReviewResultEntry
+  reviewResults: [ReviewResultEntry!]!
   claimCap: Int!
   myClaimCount: Int!
   history: [ReviewHistoryEntry!]!
@@ -2413,6 +2476,7 @@ type Mutation {
     discoveredClassName: String
     statusMessage: String
     multiInstanceHint: String
+    warnings: AWSJSON
     jobType: String
     currentStep: String
     totalDocuments: Int
@@ -2762,10 +2826,10 @@ type Mutation {
   # Annotators may save only documents assigned to them; an Author only authored ground truth.
   saveTestSetDocumentSectionDraft(testSetId: String!, objectKey: String!, sectionId: String!, data: AWSJSON!, baseRevision: Int): TestSetSectionDraft
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
-  # Hand a test-set document back to its queue: the assignment ends and the document
-  # is unassigned again, not completed. Annotators may skip only documents assigned
-  # to them.
-  skipTestSetDocument(testSetId: String!, objectKey: String!, reason: String!, note: String): TestSetDocumentSkipResult
+  # Hand a test-set document back to its queue (Release): the assignment ends and the
+  # document is unassigned again, not completed. Annotators may release only
+  # documents assigned to them.
+  releaseTestSetDocument(testSetId: String!, objectKey: String!, reason: String!, reviewNote: String): TestSetDocumentReleaseResult
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Annotator"])
   # An Annotator listed on a set's queue takes one of its unassigned, unreviewed
   # documents: it is assigned to them and appears in My Work › Tasks.
@@ -2835,7 +2899,7 @@ type Mutation {
   # HITL review queues (ReviewQueuesResolverFunction). Annotators work the queues
   # that list them, and Reviewers every Production queue: they claim an item
   # (assigning it to themselves), work their own items (saveReviewDraft,
-  # completeReviewItem, rejectReviewItem) and release one (Skip). Queue management,
+  # completeReviewItem, rejectReviewItem) and release one (Release). Queue management,
   # assignment and supervision are Admin only.
   claimReviewItem(objectKey: String!, cycleId: String!): ReviewItem
     @aws_cognito_user_pools(
@@ -2849,7 +2913,7 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )
-  releaseReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String): ReviewItem
+  releaseReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -2857,11 +2921,13 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], note: String): ReviewItem
+  # reviewResult is accepted (the default) or rerouted; reason is a key of the
+  # queue's accepted or rerouted list, required when that list has entries.
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String): ReviewItem
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -2869,13 +2935,14 @@ type Mutation {
   # classification (the beginning in BDA mode). The review is withdrawn and its
   # corrections are not kept. For the holder of the item, and for an Admin on an
   # item that is open or assigned.
-  sendBackReviewItem(objectKey: String!, cycleId: String!, note: String): ReprocessDocumentResult!
+  sendBackReviewItem(objectKey: String!, cycleId: String!, reviewNote: String): ReprocessDocumentResult!
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  # Takes an OPEN or assigned item out of review: the document completes with its
-  # machine results and its review status object is removed.
-  removeReviewItem(objectKey: String!, cycleId: String!, note: String): ReviewItem
+  # Skip review: takes an OPEN or assigned item out of review. The document completes
+  # with its machine results and its review status object says not_reviewed. reason
+  # is one of the Skip All Reviews reasons.
+  skipReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )
@@ -2893,7 +2960,7 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )
-  moveReviewItem(objectKey: String!, cycleId: String!, targetQueue: String!): ReviewItem
+  moveReviewItem(objectKey: String!, cycleId: String!, targetQueue: String!, reviewNote: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

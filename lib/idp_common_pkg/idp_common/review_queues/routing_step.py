@@ -52,15 +52,16 @@ from idp_common.config.routing_reason import (
     format_value,
     render_reason,
 )
-from idp_common.config.routing_validation import routing_input
+from idp_common.config.routing_validation import REVIEW_RESULT_CHOICES, routing_input
 from idp_common.decision_tables import evaluate
 from idp_common.decision_tables.models import DecisionResult
 from idp_common.decision_tables.sfeel import display_values
 
 from .api_models import RoutingTestResult
-from .models import PolicyFailure, ReviewItemRecord, RoutedBy
+from .models import PolicyFailure, ReviewItemRecord, ReviewResultEntry, RoutedBy
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, production_queue_lookup
 from .reasons import build_reasons, hitl_threshold
+from .review_results import carried_results, latest_and_earlier
 from .routing import (
     _is_finalize_run,
     _iso,
@@ -471,7 +472,21 @@ def test_table(
     table = routing_table(config)
     fallback = default_queue(store)
     fallback_id = fallback.id if fallback is not None else DEFAULT_QUEUE_ID
-    reader = InputReader(document, config, mode, s3, MAX_WORKERS)
+    # A document whose review was just completed is tested with that review's
+    # result, as its run would read it.
+    item = store.get_item(document.input_key) if store is not None else None
+    finished = item is not None and item.state in (
+        QueueItemState.FINALIZING.value,
+        QueueItemState.COMPLETE.value,
+    )
+    reader = InputReader(
+        document,
+        config,
+        mode,
+        s3,
+        MAX_WORKERS,
+        review_result=_just_finished(item) if finished else None,
+    )
     built = build_inputs(document, config, table, mode=mode, reader=reader)
     try:
         result = evaluate_table(table, built.values)
@@ -549,6 +564,14 @@ def test_table(
 # The name says what the operation does. This keeps pytest from collecting it as
 # a test case in a test module that imports it by name.
 test_table.__test__ = False  # type: ignore[attr-defined]
+
+
+def _just_finished(item: Optional[ReviewItemRecord]) -> Optional[ReviewResultEntry]:
+    """The latest result of ``item`` when routing may read it (accepted, rerouted)."""
+    latest, _ = latest_and_earlier(item)
+    if latest is not None and latest.review_result in REVIEW_RESULT_CHOICES:
+        return latest
+    return None
 
 
 def _done(
@@ -664,8 +687,16 @@ def decide(
 
     table = routing_table(config)
     # One reader for the whole decision: what the table reads also serves the
-    # reason's placeholders and the failed policy rules.
-    reader = InputReader(document, config, mode, s3, MAX_WORKERS)
+    # reason's placeholders and the failed policy rules. On the run after a
+    # completed review it also reads that review's result (accepted or rerouted).
+    reader = InputReader(
+        document,
+        config,
+        mode,
+        s3,
+        MAX_WORKERS,
+        review_result=_just_finished(item) if finalizing else None,
+    )
     values: Mapping[str, Any] = {}
     rule: Optional[RoutingRule] = None
     fallback_reason = ""
@@ -725,6 +756,14 @@ def decide(
         item is not None
         and item.state == QueueItemState.HOLDING.value
         and item.phase1_execution_arn == execution_arn
+    )
+    # The review results the new cycle carries (D27): the finished review's on its
+    # finalize run, the same ones on a retry, a send-back's; none otherwise.
+    recorded = carried_results(
+        item,
+        finalizing=finalizing,
+        retried=retried,
+        run_kind=(run_plan or {}).get("kind"),
     )
     if retried and item is not None:
         placement_count = item.placement_count
@@ -795,6 +834,8 @@ def decide(
         placement_count=placement_count,
         carried_metering_json=carried,
         previous_event="rerouted" if finalizing else "superseded",
+        recorded_results=recorded,
+        status_sequence=item.status_sequence if item is not None else 0,
         s3=s3,
         output_bucket=out_bucket,
         now=now,

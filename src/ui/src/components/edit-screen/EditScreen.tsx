@@ -8,7 +8,7 @@
 //
 // The bar is one row, left to right: Edit | View (the source document, where it can be
 // shown); the Reports menu (History, Summary, Policy Rule Validation Summary, Processing
-// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Skip, Reject
+// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Release, Reject
 // (a review item), Cancel, Save and
 // Process Changes, the primary action, last (or Claim, for an Annotator viewing an
 // unassigned item, with the view switch, Reports and Refresh only). A button that does not apply is left out;
@@ -125,14 +125,14 @@ const barMessages = defineMessages<{
   },
   skip: {
     id: 'editScreen.bar.skip',
-    defaultMessage: 'Skip',
+    defaultMessage: 'Release',
     description:
-      "Button of the edit page's action bar that gives the item back to its queue, and the confirm button of the dialog that asks why.",
+      "Button of the edit page's action bar that gives the item back to its queue, unfinished (Release), and the confirm button of the dialog that asks why.",
   },
   skipHint: {
     id: 'editScreen.bar.skipHint',
     defaultMessage: 'Give this item back to its queue, unassigned and not finished.',
-    description: 'Hover text of Skip while it is available.',
+    description: 'Hover text of Release while it is available.',
   },
   reject: {
     id: 'editScreen.bar.reject',
@@ -167,7 +167,7 @@ const barMessages = defineMessages<{
   },
 });
 
-/** Skip's label, which the edit page's skip reason dialog also uses for its confirm button. */
+/** Release's label, which the edit page's release reason dialog also uses for its confirm button. */
 export const skipMessage = barMessages.skip;
 
 /**
@@ -210,7 +210,7 @@ export interface EditActionsProps {
   /** Offer Refresh: re-read the document (asking first when there are unsaved edits). */
   showRefresh?: boolean;
   refreshDisabledReason?: string;
-  /** Offer Skip: give the item back to its queue, unassigned and not finished. */
+  /** Offer Release: give the item back to its queue, unassigned and not finished. */
   showSkip?: boolean;
   skipDisabledReason?: string;
   /** Offer Reject: end the review with the document rejected, for a reason from the queue's list. */

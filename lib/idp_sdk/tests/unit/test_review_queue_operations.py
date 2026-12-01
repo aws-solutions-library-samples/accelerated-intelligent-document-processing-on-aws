@@ -25,6 +25,7 @@ from idp_sdk import (
     IDPValidationError,
     ReviewQueueDefinition,
     ReviewQueuePage,
+    ReviewReasonEntry,
 )
 from idp_sdk._core import resolver_invoke
 from idp_sdk.operations.review_queues import REVIEW_QUEUES_OUTPUT
@@ -44,7 +45,9 @@ def _view(queue_id: str, **fields) -> dict:
         "priority": 50,
         "checklist": [],
         "rejectReasons": ["Illegible"],
-        "skipReasons": ["Not mine"],
+        "releaseReasons": ["Not mine"],
+        "acceptedReasons": [],
+        "reroutedReasons": [],
         "timeLimitMinutes": 120,
         "eligibleAnnotators": [],
         "isDefaultQueue": queue_id == "default",
@@ -95,6 +98,8 @@ class TestList:
             False,
         )
         assert claims.reject_reasons == ["Illegible"]
+        assert claims.release_reasons == ["Not mine"]
+        assert claims.accepted_reasons == [] and claims.rerouted_reasons == []
         assert claims.time_limit_minutes == 120
         assert default.is_default_queue is True and page[1] is default
         assert stack.lookups == [(STACK, "apiresolver", REVIEW_QUEUES_OUTPUT)]
@@ -215,6 +220,57 @@ class TestCreate:
 
         resolver.done()
 
+    def test_reason_lists_for_each_result_are_sent_under_the_api_names(
+        self, queues, resolver
+    ):
+        resolver.answers(
+            "createReviewQueue",
+            {
+                "input": {
+                    "id": "claims",
+                    "releaseReasons": ["Out of time"],
+                    "acceptedReasons": [{"key": "verified", "label": "Verified"}],
+                    "reroutedReasons": [
+                        {
+                            "key": "fraud_team",
+                            "label": "Reroute to Fraud team",
+                            "target": "Fraud team",
+                        }
+                    ],
+                }
+            },
+            _view(
+                "claims",
+                acceptedReasons=[{"key": "verified", "label": "Verified"}],
+                reroutedReasons=[
+                    {
+                        "key": "fraud_team",
+                        "label": "Reroute to Fraud team",
+                        "target": "Fraud team",
+                    }
+                ],
+            ),
+        )
+
+        created = queues.create(
+            {
+                "id": "claims",
+                "release_reasons": ["Out of time"],
+                "accepted_reasons": [{"key": "verified", "label": "Verified"}],
+                "rerouted_reasons": [
+                    ReviewReasonEntry(
+                        key="fraud_team",
+                        label="Reroute to Fraud team",
+                        target="Fraud team",
+                    )
+                ],
+            }
+        )
+
+        resolver.done()
+        assert created.rerouted_reasons[0].target == "Fraud team"
+        assert created.accepted_reasons[0].key == "verified"
+
     def test_what_a_read_adds_is_not_sent_back(self, queues, resolver):
         """A definition read with ``list`` carries ``version`` and
         ``is_default_queue``; neither is part of what a create sends."""
@@ -253,6 +309,18 @@ class TestCreate:
 
 
 class TestUpdate:
+    def test_an_empty_list_is_sent_to_clear_it(self, queues, resolver):
+        """Left out, a reason list keeps its stored value; ``[]`` clears it."""
+        resolver.answers(
+            "updateReviewQueue",
+            {"input": {"id": "claims", "acceptedReasons": []}},
+            _view("claims", version=2),
+        )
+
+        queues.update({"id": "claims", "accepted_reasons": []})
+
+        resolver.done()
+
     def test_the_definition_replaces_the_stored_one(self, queues, resolver):
         resolver.answers(
             "updateReviewQueue",

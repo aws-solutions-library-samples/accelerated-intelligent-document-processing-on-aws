@@ -30,7 +30,13 @@ from idp_common.utils.transient_errors import reraise_if_transient
 
 from . import keys
 from .finalize import apply_corrections
-from .models import ReviewDecision, ReviewItemRecord, ReviewReason, RoutedBy
+from .models import (
+    ReviewDecision,
+    ReviewItemRecord,
+    ReviewReason,
+    ReviewResultEntry,
+    RoutedBy,
+)
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, QueueDefStore
 from .reasons import MAX_REASONS, build_reasons, failed_extraction_issue
 from .statuses import LIVE_ITEM_STATES, MACHINE_RESULT_DISPOSITIONS, QueueItemState
@@ -274,6 +280,8 @@ def place_for_review(
     placement_count: int = 1,
     carried_metering_json: Optional[str] = None,
     previous_event: str = "superseded",
+    recorded_results: Optional[list[ReviewResultEntry]] = None,
+    status_sequence: int = 0,
     s3: Any,
     output_bucket: str,
     now: datetime,
@@ -290,6 +298,12 @@ def place_for_review(
     confidence alert. The sections in review are then every processed section,
     so the reviewer can work on any of them. With ``routed_by``, the new cycle's
     history gets a ``routed`` entry.
+
+    ``recorded_results`` are the review results the new cycle carries (a reroute,
+    a send-back, a retry; see ``review_results.carried_results``), and
+    ``status_sequence`` the sequence the document's status object has reached, so
+    the next one published is later. A reroute keeps the earlier status object
+    until activation publishes the next one; any other replacement deletes it.
 
     The tracker activates the item when the run succeeds.
     """
@@ -336,6 +350,8 @@ def place_for_review(
         processing_mode=mode,
         carried_metering_json=carried_metering_json,
         placed_layout=layout_of(document),
+        recorded_results=list(recorded_results or []),
+        status_sequence=status_sequence,
     )
     history = None
     if supersede is not None:
@@ -343,6 +359,9 @@ def place_for_review(
         if previous_event == "rerouted":
             details["queue"] = queue_name
             details["rule_id"] = routed_by.rule_id if routed_by else ""
+            latest = supersede.recorded_results[-1:] if supersede else []
+            if latest:
+                details["result"] = latest[0].review_result
         history = store.history_txn_item(
             doc_key,
             supersede.cycle_id,
@@ -377,7 +396,7 @@ def place_for_review(
             )
         except Exception:  # noqa: BLE001 — the item records the rule; history is extra
             logger.warning("event=review_history_put_failed", exc_info=True)
-    if supersede is not None and output_bucket:
+    if supersede is not None and output_bucket and previous_event != "rerouted":
         from . import status_object
 
         try:

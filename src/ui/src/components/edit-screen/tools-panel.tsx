@@ -77,8 +77,9 @@ const messages = defineMessages<{
   },
   buttonSkip: {
     id: 'editScreen.toolsPanel.button.skip',
-    defaultMessage: '<b>Skip</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.',
-    description: "Help panel note on the edit page's action bar. <b>Skip</b> is the label of a button on the bar, in bold.",
+    defaultMessage:
+      '<b>Release</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.',
+    description: "Help panel note on the edit page's action bar. <b>Release</b> is the label of a button on the bar, in bold.",
   },
   buttonCancel: {
     id: 'editScreen.toolsPanel.button.cancel',

@@ -147,6 +147,10 @@ X_AWS_IDP_POLICY_TYPE = "x-aws-idp-policy-type"
 # older hand-written configs use it; readers accept it as a fallback so such a
 # class is matched rather than silently ignored. Writers emit POLICY_TYPE.
 X_AWS_IDP_RULE_TYPE = "x-aws-idp-rule-type"
+# On a policy rule property: {"name": <rule key>, "description": <text>}, written by
+# "Mark as reviewed" on the Policy Schema tab. The document-specific check
+# (config.rule_specificity) stops flagging the rule while both still match.
+X_AWS_IDP_SPECIFICITY_REVIEWED = "x-aws-idp-specificity-reviewed"
 # The user-named policy group a discovered policy class accumulates. Policy
 # Discovery uploads that name the same group append their rules to the one class
 # carrying this key instead of each creating a class of its own (#608). Unknown to

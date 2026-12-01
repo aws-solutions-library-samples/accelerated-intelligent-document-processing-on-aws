@@ -3,6 +3,8 @@
 
 """Document operations for IDP SDK."""
 
+import json
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Union
@@ -31,6 +33,31 @@ from idp_sdk.models import (
     RerunStep,
     ReviewInfo,
 )
+from idp_sdk.models.document import with_status_object
+
+logger = logging.getLogger(__name__)
+
+
+def _read_status_object(status_uri: Optional[str], region: Optional[str]):
+    """``review/status.json`` as a dict, or None (best-effort, caller's credentials).
+
+    It carries the review note, the queue and the earlier review results, which
+    the tracking row (and so the lookup function) leaves out.
+    """
+    if not status_uri:
+        return None
+    try:
+        from idp_common.utils import parse_s3_uri
+
+        bucket, key = parse_s3_uri(status_uri)
+        body = boto3.client("s3", region_name=region).get_object(
+            Bucket=bucket, Key=key
+        )["Body"]
+        status = json.loads(body.read())
+        return status if isinstance(status, dict) else None
+    except Exception:  # noqa: BLE001 - the lookup values stand without it
+        logger.debug("review status object not read", exc_info=True)
+        return None
 
 
 def _review_store(resources, region):
@@ -161,6 +188,14 @@ class DocumentOperation:
                         start_time = None
                     if end_time == "":
                         end_time = None
+                    review = ReviewInfo.from_lookup(doc.get("review"))
+                    if review is not None:
+                        review = with_status_object(
+                            review,
+                            _read_status_object(
+                                review.status_uri, self._client._region
+                            ),
+                        )
                     return DocumentStatus(
                         document_id=doc.get("document_id", ""),
                         status=doc.get("status", "UNKNOWN"),
@@ -170,7 +205,7 @@ class DocumentOperation:
                         num_pages=doc.get("num_pages"),
                         num_sections=doc.get("num_sections"),
                         error=doc.get("error"),
-                        review=ReviewInfo.from_lookup(doc.get("review")),
+                        review=review,
                         review_status=(doc.get("review") or {}).get("status"),
                         bucket=DocumentBucket(category),
                     )

@@ -323,7 +323,8 @@ to compare, so this gate says nothing about it.
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
 | `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
 | `class_settings.py` | `carry_forward_authored_settings()` — preserve a class's hand-authored class-level `x-aws-idp-*` keys when a generator (Discovery, BDA blueprint optimization) regenerates that class. See [Regenerating a class](#regenerating-a-class). |
-| `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`). |
+| `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`, `x-aws-idp-specificity-reviewed`). |
+| `rule_specificity.py` | `find_document_specific_rules()`, `rule_triggers()`, `is_reviewed()`: the deterministic check for policy rules that hold values from one document (amounts with cents, dates, account and long numbers, references, personal titles; the limits and cut-off dates a policy states are exempt). Standard library only, plus `schema_constants`. Policy Discovery warns on its findings and `getConfigVersion` returns them as `policyRuleFindings`. A rule property's `x-aws-idp-specificity-reviewed` (`{name, description}`) marks a finding reviewed while both still match. See the [discovery README](../discovery/README.md). |
 | `schema_utils.py` | `deref_schema()` — resolve a local `#/$defs/<name>` `$ref` against a class schema. See [Dereferencing `$ref` subschemas](#dereferencing-ref-subschemas). |
 | `system_defaults/` | Packaged default configuration YAML used as the merge base. |
 
@@ -971,7 +972,12 @@ and the server agree.
 `choices` are the values a guided control offers for an input with a fixed set of
 them: `VERDICT_CHOICES` for `policy_rule_verdict` (the verdicts of
 `rule_validation.orchestrator.VERDICTS`, restated because importing
-`rule_validation` loads the solver) and `MODE_CHOICES` for `processing_mode`.
+`rule_validation` loads the solver), `MODE_CHOICES` for `processing_mode`, and
+`REVIEW_RESULT_CHOICES` (`accepted`, `rerouted`) for `review_result`, kept equal
+to those `review_queues.statuses.ReviewResult` values by a test. `review_result`
+and `review_reason` (a free string: a reason key from the queue's lists) have a
+value only on the finalize run of a review whose latest result is accepted or
+rerouted; a rejected or skipped review returns before the table is read.
 `policy_input(name)` is true for an input that reads a result of policy rule
 validation. `class_present` (`PATH_CLASS`, boolean) is true when a processed
 section has the class its path names; it is the condition for a package that lacks

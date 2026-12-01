@@ -16,6 +16,7 @@ import { getDocument as getDocumentQuery } from '../../graphql/generated';
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import usePolling from '../../hooks/use-polling';
 import { completeItem, fetchReviewItem, reviewErrorCode, saveDraft } from '../review-queues/review-api';
+import type { ReviewEnding } from './edit-model';
 import { EditPageError, failedActionMessages } from './edit-messages';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -65,7 +66,7 @@ export interface ProductionItemEditModel {
   clearNotice: () => void;
   loadSection: (sectionId: string) => Promise<LoadedSection>;
   saveSection: (sectionId: string, data: Record<string, unknown>) => Promise<void>;
-  complete: (checklist?: boolean[]) => Promise<void>;
+  complete: (ending?: ReviewEnding, checklist?: boolean[]) => Promise<void>;
 }
 
 /** The page images of a document read. */
@@ -234,9 +235,9 @@ export const useProductionItemEdit = (
   );
 
   const complete = useCallback(
-    async (checklist?: boolean[]): Promise<void> => {
+    async (ending?: ReviewEnding, checklist?: boolean[]): Promise<void> => {
       if (!item) return;
-      await completeItem(item, checklist);
+      await completeItem(item, checklist, ending);
     },
     [item],
   );

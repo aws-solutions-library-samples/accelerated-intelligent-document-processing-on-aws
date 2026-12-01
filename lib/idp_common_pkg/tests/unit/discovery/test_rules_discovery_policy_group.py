@@ -554,3 +554,107 @@ class TestTheDiscoveryJobCarriesTheGroup:
         calls, statuses = self._handle(monkeypatch, {})
         assert calls["run"]["policy_group"] is None
         assert "appended to policy_classes" in statuses[-1]["status_message"]
+
+
+_SAMPLE_WARNING = {"code": "SAMPLE_INPUT", "message": rd.SAMPLE_INPUT_MESSAGE}
+_RULE_WARNING = {
+    "code": "DOCUMENT_SPECIFIC_RULE",
+    "rule": "balance_matches",
+    "text": "$5,657.47",
+    "message": "Rule 'balance_matches' may hold values from one document: $5,657.47",
+}
+
+
+@pytest.mark.unit
+class TestTheDiscoveryJobCarriesStructuredWarnings:
+    """The job's ``warnings`` attribute (FR-4); ``statusMessage`` keeps its text."""
+
+    def _complete(self, monkeypatch, result: Dict[str, Any]):
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        module = _load_processor(monkeypatch)
+        statuses: List[Dict[str, Any]] = []
+
+        class FakeRulesDiscovery:
+            version = "rules-profile"
+
+            def __init__(self, **kwargs):
+                pass
+
+            def discovery_rules_from_document(self, **kwargs):
+                return result
+
+        monkeypatch.setattr(module, "RulesDiscovery", FakeRulesDiscovery)
+        monkeypatch.setattr(module, "_wait_for_s3_object", lambda *a, **k: None)
+        monkeypatch.setattr(
+            module, "update_job_status", lambda *a, **k: statuses.append(k)
+        )
+        body = {
+            "jobId": "j1",
+            "documentKey": "document/statement.pdf",
+            "bucket": DOCS,
+            "version": "rules-profile",
+            "discoveryType": "rules",
+        }
+        out = module.handler(
+            {"Records": [{"messageId": "m1", "body": json.dumps(body)}]}, None
+        )
+        assert out["batchItemFailures"] == []
+        return statuses[-1]
+
+    @staticmethod
+    def _result(**extra) -> Dict[str, Any]:
+        return {
+            "status": "SUCCESS",
+            "rules": [
+                {
+                    "x-aws-idp-policy-type": "statement_abc",
+                    "rule_properties": {"balance_matches": {}},
+                }
+            ],
+            "warnings": [],
+            **extra,
+        }
+
+    def test_completed_job_writes_structured_warnings(self, monkeypatch):
+        final = self._complete(
+            monkeypatch,
+            self._result(discoveryWarnings=[_SAMPLE_WARNING, _RULE_WARNING]),
+        )
+        assert json.loads(final["warnings"]) == [_SAMPLE_WARNING, _RULE_WARNING]
+
+    def test_status_message_text_unchanged(self, monkeypatch):
+        plain = self._complete(monkeypatch, self._result())
+        warned = self._complete(
+            monkeypatch, self._result(discoveryWarnings=[_SAMPLE_WARNING])
+        )
+        assert plain["warnings"] is None
+        assert warned["status_message"] == plain["status_message"]
+        assert plain["status_message"] == (
+            "Extracted 1 rules — appended to policy_classes in version "
+            "'rules-profile'. View in Configuration → Policy Schema."
+        )
+
+    def test_already_saved_writes_no_warnings(self, monkeypatch):
+        final = self._complete(
+            monkeypatch,
+            self._result(alreadySaved=True, discoveryWarnings=[_SAMPLE_WARNING]),
+        )
+        assert final["warnings"] is None
+        assert "already saved" in final["status_message"]
+
+    def test_direct_update_sets_warnings_only_when_given(self, monkeypatch):
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        module = _load_processor(monkeypatch)
+        calls: List[Dict[str, Any]] = []
+
+        class Table:
+            def update_item(self, **kwargs):
+                calls.append(kwargs)
+
+        monkeypatch.setenv("DISCOVERY_TRACKING_TABLE", "jobs")
+        monkeypatch.setattr(module.dynamodb, "Table", lambda name: Table())
+        module.update_job_status_direct("j1", "COMPLETED", warnings='[{"code":"X"}]')
+        module.update_job_status_direct("j2", "COMPLETED")
+        assert ", warnings = :warnings" in calls[0]["UpdateExpression"]
+        assert calls[0]["ExpressionAttributeValues"][":warnings"] == '[{"code":"X"}]'
+        assert "warnings" not in calls[1]["UpdateExpression"]

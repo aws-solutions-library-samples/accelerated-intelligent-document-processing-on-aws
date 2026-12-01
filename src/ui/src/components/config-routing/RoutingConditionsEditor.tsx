@@ -430,6 +430,8 @@ const inputMessages = defineMessages<{
   policyRuleVerdict: NoMessageValues;
   failedPolicyRuleCount: NoMessageValues;
   reviewed: NoMessageValues;
+  reviewResult: NoMessageValues;
+  reviewReason: NoMessageValues;
   processingMode: NoMessageValues;
 }>({
   documentClass: {
@@ -496,6 +498,17 @@ const inputMessages = defineMessages<{
     id: 'routing.input.reviewed',
     defaultMessage: 'Reviewed',
     description: 'Routing input: whether a review of the document has been completed.',
+  },
+  reviewResult: {
+    id: 'routing.input.reviewResult',
+    defaultMessage: 'Review result',
+    description:
+      'Routing input: how the review that just ended finished (accepted, or rerouted with a reroute reason). Read on the run after a completed review.',
+  },
+  reviewReason: {
+    id: 'routing.input.reviewReason',
+    defaultMessage: 'Review reason',
+    description: "Routing input: the key of the reason the reviewer chose from the queue's list when the review ended.",
   },
   processingMode: {
     id: 'routing.input.processingMode',

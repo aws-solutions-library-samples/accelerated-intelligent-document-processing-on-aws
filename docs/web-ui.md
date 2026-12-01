@@ -207,7 +207,9 @@ its details, beside **Review Owner** and **Review Completed By**: **Review queue
 the queue's name with the routing rule under it (**Routed by rule: …**, or **Routed
 by the default outcome**), and **Routing reason**, the reason that routing rule gave
 the reviewer, with this document's values in it. A long reason shows its beginning,
-with **Show more**.
+with **Show more**. Once a review has ended, the details also show **Review
+result**, **Review reason** and, for a reroute, **Review target**: the latest
+[review result](review-queues.md#review-results), without its note.
 
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
@@ -574,6 +576,22 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
+### Policy rules that may hold document values
+
+On the **Policy Schema** tab, a policy rule that looks specific to one document
+(an amount, a date, an account, card, invoice or reference number, or a person's
+name, rather than a limit the policy states) is flagged: a warning badge on the
+rule, and in its inspector a notice listing the text that triggered it, with
+**Mark as reviewed**. A summary notice at the top of the tab counts the flagged
+rules, and an error notice says when the check could not run. The check is the
+same one Policy Discovery runs (see
+[Policy Discovery](policy-discovery.md#document-specific-rules)); it runs when the
+profile loads and after each save, and changes nothing. **Mark as reviewed** keeps
+the rule as it is and silences its flag; the mark is saved with the profile, and
+the flag returns when the rule's name or description changes. Policy Discovery
+jobs show their warnings (a sample upload, rules that may hold document values)
+in a warning notice on the job.
+
 ## Routing Rules Tab
 
 The **Routing Rules** tab on the Configuration page, after **Policy Schema**, holds
@@ -599,6 +617,10 @@ rule's label opens it.
   value.
 - Other roles see the table read-only and can open a routing rule to read it: only
   Admins can change routing rules.
+- The inputs include **Review result** (`accepted` or `rerouted`) and **Review
+  reason** (a key from the queue's reason lists, typed as text), which have a value
+  on the run after a completed review: a routing rule on them sends a rerouted
+  document to another queue (see [Inputs](review-routing.md#inputs)).
 - The tab warns when **Review Routing** is off for the profile (with **Open
   Processing Settings**, where the switch is), when the Default review queue is off
   (Admins), when a routing rule reads a policy rule result while policy rule
@@ -859,14 +881,14 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   **Routing rules that use this queue**. Deleting a queue moves its
   items to Default; Default itself can't be deleted. On each queue's page, Admins
   select items and **Assign** them to an Annotator, **Unassign** them, **Move** them
-  to another queue, or **Remove from queue** (the document completes with
-  its machine output).
+  to another queue with an optional review note, or **Skip review** (with a Skip
+  All Reviews reason: the document completes with its machine output).
 - **Home › Queues** lists the queues you're listed on. On a queue's page you can
   open any item read-only and **Claim** one nobody holds, which assigns it to you.
 - **Home › Tasks** lists everything assigned to you, both Production review items
   and Test Studio documents, with their document, source, queue and age. Selecting
-  one opens it. The **Tasks** badge counts them; completing or skipping an item
-  removes it from the list and the count straight away (**Skip** gives the item back
+  one opens it. The **Tasks** badge counts them; completing or releasing an item
+  removes it from the list and the count straight away (**Release** gives the item back
   to its queue, unassigned and not finished), and work assigned to you by an Admin
   appears within about 30 seconds.
 - **The edit page** is the same for every edit, whether you open a queue item from
@@ -896,7 +918,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   field link, gets the role's usual trail: Review Management for an Admin's queue item,
   Tasks for an Annotator, Test Studio for an Author's test set item, and the document
   page for a direct edit. The title is the document's name with its status in
-  parentheses, over the full object key; a queue item's **Review Reason** follows, then
+  parentheses, over the full object key; a queue item's **Review information** panel follows, then
   the **Document Editor** panel. Its own buttons are right of its title: **Show
   Evaluation** (where the document has an evaluation baseline), the **Section**
   dropdown, **Show Fields** (all fields, confidence alerts only, or evaluation mismatches
@@ -910,7 +932,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   document passed and failed with the reason for each; **Processing Report**; each in a
   dialog of the same width); **More Actions** (**Use As Evaluation
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
-  are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
+  are unsaved edits); then **Release** (queue items, for the assignee, with a reason), **Reject**
   (Production queue items: ends the document as rejected, with a reason), **Cancel**
   (leave, discarding unsaved edits after asking), **Save** and **Process Changes**. A
   menu item that doesn't apply yet, such as Summary before a document is finished, or
@@ -919,7 +941,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   processes the corrected document again from the step the changes need; the steps
   before it are not repeated. It finishes a queue item. What it asks first depends on
   where you are: on a Production queue item it opens **Finish the review**, where you
-  choose **Complete review** or **Send back** (see
+  choose **Complete review**, **Reroute** or **Send back** (see
   [Finishing a review](#finishing-a-review)); on a direct edit it saves the
   edits and asks you to confirm the reprocessing (**Confirm Reprocessing**, which lists
   the steps the run will do; see
@@ -935,7 +957,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   the notice for an item nobody holds (*View only. Claim this item to work on it; it is
   then assigned to you and shows in Home › Tasks.*), or, for an Admin, **Take over** on
   an item assigned to someone else (*Assigned to {name}. Take over to edit it and process
-  its changes.*). Each alert under **Review Reason** is a link that moves to its field,
+  its changes.*). Each alert under **Review information** is a link that moves to its field,
   and **Next alert** in its header steps through them (see
   [Why a document is in review](#why-a-document-is-in-review)). A direct edit also shows the evaluation
   baseline when the document has one: the class comparison, **Show Evaluation** to
@@ -957,7 +979,7 @@ it, or a generated sentence when the routing rule has no reason (see
 
 | Where | What it shows |
 |---|---|
-| The **Review Reason** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages** |
+| The **Review information** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages**. **Earlier reviews (n)** lists the document's earlier review results (result, by, when, queue, reason and review note), or **No earlier reviews** |
 | **Home › Tasks** and a queue's **Documents** table | The **Reason** column: the routing rule's reason, otherwise the first alert, then how many policy rules the document failed. A long reason is shortened, and choosing it shows the whole text |
 | **Reports › History › Review Activity** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
 | The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** (see [Document Details](#document-details)) |
@@ -971,8 +993,13 @@ described in the [Annotator guide](review-queues.md#annotator-guide).
 **Process Changes** on a Production queue item saves your latest edits and opens
 **Finish the review**. The dialog asks **How does this review end?** and offers
 **Complete the review** (your corrections are kept and processing continues with
-them) and **Send back for reprocessing** (the document is processed again without
-this review, and can return to a review queue). There is no step to choose: the
+them), **Reroute** (completes the review with a reroute reason, so a routing rule
+can send the document to another queue or team; offered when the queue has reroute
+reasons) and **Send back for reprocessing** (the document is processed again
+without this review, and can return to a review queue). When the queue lists
+reasons for the ending, a reason is required, and each reroute reason shows its
+target. Every ending takes an optional **Review note**, recorded with the
+[review result](review-queues.md#review-results). There is no step to choose: the
 system decides where the run starts.
 
 **Steps of the run**, under the choice, shows what the ending you chose will run
@@ -982,13 +1009,12 @@ processing mode in order, each marked **Runs**, **Skipped** or **Not enabled**, 
 result*) when the page grouping was changed during the review. If the list cannot
 be read, the dialog says so with **Retry**, and the review can still be finished.
 
-- **Complete review** starts at **Apply Review Changes**, or at **Extraction** for
+- **Complete review** and **Reroute** start at **Apply Review Changes**, or at **Extraction** for
   the sections that were added or whose pages were changed, with Apply Review
   Changes after it. Policy rule validation, Review Routing, summarization and
   evaluation follow.
 - **Send back** starts at **Classification** (the beginning in BDA mode). The
-  dialog warns that the corrections and any page regrouping are discarded, and
-  takes an optional note for the review history.
+  dialog warns that the corrections and any page regrouping are discarded.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
 

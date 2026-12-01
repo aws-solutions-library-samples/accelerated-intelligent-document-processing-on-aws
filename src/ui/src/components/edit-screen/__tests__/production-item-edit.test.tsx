@@ -505,6 +505,21 @@ describe('finishing a review', () => {
     expect(setErrorMessage).not.toHaveBeenCalled();
   });
 
+  it('completes with the ending chosen in the dialog: a reroute, its reason and the review note', async () => {
+    server.detail = { ...mine(), reroutedReasons: [{ key: 'fraud_team', label: 'Reroute to Fraud team', target: 'Fraud team' }] };
+    renderScreen();
+    await openCompletion();
+    act(() => completion()!.findContent().findRadioGroup()!.findInputByValue('reroute')!.click());
+    act(() => completion()!.findContent().findSelect()!.openDropdown());
+    act(() => completion()!.findContent().findSelect()!.selectOptionByValue('fraud_team'));
+    act(() => completion()!.findContent().findTextarea()!.setTextareaValue('Payee does not match'));
+    completionButton('Complete review').click();
+
+    await waitFor(() =>
+      expect(complete).toHaveBeenCalledWith({ result: 'rerouted', reason: 'fraud_team', reviewNote: 'Payee does not match' }),
+    );
+  });
+
   it('keeps the dialog open with the reason when the server refuses the send-back', async () => {
     const { SendBackRefused } = await vi.importActual<typeof import('../../review-queues/review-api')>('../../review-queues/review-api');
     server.detail = mine();
@@ -639,7 +654,7 @@ describe('an Admin on an item assigned to someone else', () => {
       .find((a) => a.getElement().textContent?.includes('Take over to edit it'))!;
     expect(notice.findActionSlot()!.findButton()!.getElement().textContent).toBe('Take over');
     expect(button('Process Changes').isDisabled()).toBe(true);
-    expect(buttons()).not.toContain('Skip');
+    expect(buttons()).not.toContain('Release');
   });
 
   it('takes the item over, after which it can be edited', async () => {
@@ -670,7 +685,7 @@ describe('the actions', () => {
   it('put Reject between Skip and Cancel', () => {
     server.detail = mine();
     renderScreen();
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Reject', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Reject', 'Cancel', 'Save', 'Process Changes']);
   });
 
   it('ask why before rejecting, and reject with that reason and note', async () => {
@@ -761,15 +776,15 @@ describe('the actions', () => {
   it('offer Skip only on an item assigned to me, describing what it does', () => {
     server.detail = mine();
     renderScreen();
-    expect(buttons()).toContain('Skip');
-    expect(button('Skip').getElement().closest('span[title]')?.getAttribute('title')).toBe(
+    expect(buttons()).toContain('Release');
+    expect(button('Release').getElement().closest('span[title]')?.getAttribute('title')).toBe(
       'Give this item back to its queue, unassigned and not finished.',
     );
     expect(buttons()).not.toContain('Take over');
     document.body.innerHTML = '';
     server.detail = detailFor({});
     renderScreen();
-    expect(buttons()).not.toContain('Skip');
+    expect(buttons()).not.toContain('Release');
   });
 
   it('open History, with the review activity, which is not on the screen otherwise', () => {
@@ -1039,10 +1054,10 @@ describe('the actions', () => {
   });
 
   it('ask why before skipping, and skip with that reason', async () => {
-    server.detail = { ...mine(), skipReasons: ['Out of time', 'Needs expert review'] } as ReviewItemDetail;
+    server.detail = { ...mine(), releaseReasons: ['Out of time', 'Needs expert review'] } as ReviewItemDetail;
     releaseItem.mockResolvedValue({});
     renderScreen();
-    button('Skip').click();
+    button('Release').click();
     // Nothing is released until a reason is chosen.
     expect(releaseItem).not.toHaveBeenCalled();
     const modal = createWrapper(document.body).findModal()!;
@@ -1053,7 +1068,7 @@ describe('the actions', () => {
     modal
       .findFooter()!
       .findAllButtons()
-      .find((b) => b.getElement().textContent === 'Skip')!
+      .find((b) => b.getElement().textContent === 'Release')!
       .click();
     await waitFor(() => expect(releaseItem).toHaveBeenCalledTimes(1));
     expect(releaseItem.mock.calls[0].slice(1)).toEqual(['Needs expert review', 'tax schedule']);
@@ -1097,7 +1112,7 @@ describe('the actions', () => {
     server.detail = detailFor({ state: 'CLAIMED', ownerEmail: ANN, isMine: true });
     renderScreen();
     expect(readOnly()).toBe(false);
-    expect(buttons()).toEqual(expect.arrayContaining(['Skip', 'Save', 'Process Changes']));
+    expect(buttons()).toEqual(expect.arrayContaining(['Release', 'Save', 'Process Changes']));
     expect(regroupItem()).toMatchObject({ disabled: false });
   });
 });

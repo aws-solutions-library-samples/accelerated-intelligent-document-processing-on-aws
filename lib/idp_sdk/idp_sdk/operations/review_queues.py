@@ -134,9 +134,10 @@ class ReviewQueueOperation:
     ) -> ReviewQueueDefinition:
         """Replace a review queue's definition.
 
-        The definition replaces the stored one: a field left out is reset to its
-        default, except ``enabled`` and ``skip_reasons``, which keep their stored
-        values. To change one setting, read the queue with ``list``, change the
+        The definition replaces the stored one. A reason list left out keeps its
+        stored value; other fields reset (``enabled`` also keeps its stored
+        value). An empty ``accepted_reasons`` or ``rerouted_reasons`` clears that
+        list. To change one setting, read the queue with ``list``, change the
         field and send the whole definition back.
 
         Args:

@@ -30,7 +30,7 @@ const defaultQueue = {
   priority: 50,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: ['a@example.com', 'b@example.com'],
   isDefaultQueue: true,

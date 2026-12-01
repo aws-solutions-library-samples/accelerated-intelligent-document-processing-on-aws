@@ -220,7 +220,7 @@ _INPUT_FIELDS = {
     "submittedFrom": "submitted_from",
     "submittedTo": "submitted_to",
     "reason": "reason",
-    "note": "note",
+    "reviewNote": "review_note",
     "resubmit": "resubmit",
     "dryRun": "dry_run",
     "clientRequestId": "client_request_id",

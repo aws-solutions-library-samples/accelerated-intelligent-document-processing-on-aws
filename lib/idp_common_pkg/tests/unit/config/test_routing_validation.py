@@ -251,8 +251,15 @@ class TestAcceptedTables:
         assert routing_input("policy_rule_verdict").choices == VERDICT_CHOICES
         assert routing_input("processing_mode").choices == MODE_CHOICES
         assert MODE_CHOICES == ("pipeline", "bda")
+        assert routing_input("review_result").choices == ("accepted", "rerouted")
+        # A reason key is a queue's own: entered freely, not offered from a list.
+        assert routing_input("review_reason").choices == ()
         with_choices = {entry.name for entry in ROUTING_INPUTS if entry.choices}
-        assert with_choices == {"policy_rule_verdict", "processing_mode"}
+        assert with_choices == {
+            "policy_rule_verdict",
+            "processing_mode",
+            "review_result",
+        }
 
     def test_the_verdict_choices_are_the_verdicts_of_policy_rule_validation(self):
         """Restated in the routing module, which must not load the solver."""

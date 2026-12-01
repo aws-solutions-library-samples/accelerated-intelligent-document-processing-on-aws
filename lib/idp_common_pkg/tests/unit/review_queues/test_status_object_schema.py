@@ -22,15 +22,17 @@ from idp_common.review_queues.models import (
     PolicyFailure,
     ReviewItemRecord,
     ReviewReason,
+    ReviewResultEntry,
     RoutedBy,
     RunRef,
     StatusObject,
     StatusPolicyFailure,
     StatusReason,
+    StatusReviewResult,
     StatusRoutedBy,
     StatusTimestamps,
 )
-from idp_common.review_queues.statuses import ReviewStatus
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus
 
 pytestmark = pytest.mark.unit
 
@@ -75,6 +77,19 @@ def _status(item, status=ReviewStatus.IN_REVIEW) -> dict:
         now=NOW,
     )
     return built.model_dump(mode="json")
+
+
+def _result(result, *, target=None, note=None) -> ReviewResultEntry:
+    return ReviewResultEntry(
+        review_result=result,
+        review_reason="fraud_team" if target else None,
+        review_reason_label="Reroute to Fraud team" if target else None,
+        review_target=target,
+        review_note=note,
+        reviewed_by="ann@example.com",
+        reviewed_at="2026-11-16T09:20:00.000Z",
+        review_queue="default",
+    )
 
 
 def _failures() -> list[PolicyFailure]:
@@ -282,6 +297,36 @@ class TestAStatusObjectValidates:
 
         jsonschema.validate(_status(item, status), schema)
 
+    def test_not_reviewed_validates(self, schema):
+        item = _item(
+            state="finalizing",
+            disposition="skipped",
+            disposed_by="admin@example.com",
+            disposed_at="2026-11-16T09:30:00.000Z",
+            recorded_results=[_result("skipped")],
+        )
+        document = _status(item, ReviewStatus.NOT_REVIEWED)
+
+        assert document["status"] == "not_reviewed"
+        jsonschema.validate(document, schema)
+
+    def test_review_results_validate(self, schema):
+        item = _item(
+            recorded_results=[
+                _result("rerouted", target="Fraud team", note="looks forged"),
+                _result("moved"),
+                _result("released", note="out of time"),
+            ]
+        )
+        document = _status(item)
+
+        assert document["review_result"] == "released"
+        assert [r["review_result"] for r in document["review_results"]] == [
+            "rerouted",
+            "moved",
+        ]
+        jsonschema.validate(document, schema)
+
     def test_an_object_the_schema_does_not_describe_is_refused(self, schema):
         document = _status(_item())
         document["schema_version"] = "1.0"
@@ -295,7 +340,7 @@ class TestTheSchemaAndTheModelsAgree:
         assert schema["properties"]["schema_version"] == {
             "const": status_object.SCHEMA_VERSION
         }
-        assert status_object.SCHEMA_VERSION == "1.1"
+        assert status_object.SCHEMA_VERSION == "1.2"
         assert StatusObject.model_fields["schema_version"].default == (
             status_object.SCHEMA_VERSION
         )
@@ -319,6 +364,7 @@ class TestTheSchemaAndTheModelsAgree:
             (StatusPolicyFailure, lambda s: s["$defs"]["policyFailure"]["properties"]),
             (RunRef, lambda s: s["$defs"]["runRef"]["properties"]),
             (StatusTimestamps, lambda s: s["properties"]["timestamps"]["properties"]),
+            (StatusReviewResult, lambda s: s["$defs"]["reviewResult"]["properties"]),
         ],
     )
     def test_every_field_is_a_property_and_every_property_a_field(
@@ -328,6 +374,25 @@ class TestTheSchemaAndTheModelsAgree:
 
     def test_the_statuses(self, schema):
         assert schema["properties"]["status"]["enum"] == [s.value for s in ReviewStatus]
+        assert "not_reviewed" in schema["properties"]["status"]["enum"]
+
+    def test_review_results_entry_parity(self, schema):
+        """A review result is the same in the item, an entry and the root fields."""
+        values = [r.value for r in ReviewResult]
+        definition = schema["$defs"]["reviewResult"]
+        assert definition["properties"]["review_result"]["enum"] == values
+        assert schema["properties"]["review_result"]["enum"] == [None, *values]
+        assert set(definition["required"]) == {"review_result", "reviewed_at"}
+        assert set(StatusReviewResult.model_fields) == set(
+            ReviewResultEntry.model_fields
+        )
+        # The latest result is flat on the object, with the same names.
+        assert set(StatusReviewResult.model_fields) <= set(StatusObject.model_fields)
+        assert schema["properties"]["review_results"] == {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"$ref": "#/$defs/reviewResult"},
+        }
 
     def test_a_failed_policy_rule_is_the_same_in_the_item_and_the_status(self, schema):
         """The status copies the item's record field by field."""

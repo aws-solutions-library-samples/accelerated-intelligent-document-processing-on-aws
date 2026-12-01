@@ -46,7 +46,7 @@ describe('documentReviewHistory', () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].event).toBe('skip_all');
-    expect(eventLabel('skip_all')).toBe('Skipped (Skip All Reviews)');
+    expect(eventLabel('skip_all')).toBe('Review skipped (Skip All Reviews)');
     expect(rows[0].actor).toBe('user-1');
     expect(JSON.parse(rows[0].details as string)).toEqual({
       reason: 'Duplicate document',

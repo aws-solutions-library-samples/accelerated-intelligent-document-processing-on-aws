@@ -52,9 +52,9 @@ from idp_common.review_queues.api_models import (
     ReassignArgs,
     RejectArgs,
     ReleaseArgs,
-    RemoveArgs,
     SaveDraftArgs,
     SendBackArgs,
+    SkipReviewArgs,
     TestRoutingArgs,
     UpdateQueueArgs,
     clamp_limit,
@@ -102,7 +102,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "rejectReviewItem": _WORKERS,
     # Home › Queues: an Annotator lists the queues that list them, a Reviewer every
     # Production queue; either opens their items, claims one (assigning it to
-    # themselves) and releases it (Skip). The service limits each to the queues the
+    # themselves) and releases it (Release). The service limits each to the queues the
     # caller works (`QueueDirectory.is_member`).
     "getMyReviewQueues": _WORKERS,
     "listReviewQueueItems": _WORKERS,
@@ -116,7 +116,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     # and for an Admin while the item is open or assigned: the service checks it.
     "getReviewCompletionPlan": _WORKERS,
     "renewReviewLease": _ADMIN,
-    "removeReviewItem": _ADMIN,
+    "skipReviewItem": _ADMIN,
     "getReviewQueuesOverview": _ADMIN,
     "forceReleaseReviewItem": _ADMIN,
     "reassignReviewItem": _ADMIN,
@@ -241,7 +241,7 @@ def _renew(c, args):
 
 def _release(c, args):
     a = ReleaseArgs.model_validate(args)
-    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.note))
+    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.review_note))
 
 
 def _save_draft(c, args):
@@ -255,7 +255,17 @@ def _save_draft(c, args):
 
 def _complete(c, args):
     a = CompleteArgs.model_validate(args)
-    return _dump(_SERVICE.complete(c, a.object_key, a.cycle_id, a.checklist, a.note))
+    return _dump(
+        _SERVICE.complete(
+            c,
+            a.object_key,
+            a.cycle_id,
+            a.checklist,
+            review_result=a.review_result,
+            reason=a.reason,
+            review_note=a.review_note,
+        )
+    )
 
 
 def _completion_plan(c, args):
@@ -267,12 +277,21 @@ def _completion_plan(c, args):
 
 def _reject(c, args):
     a = RejectArgs.model_validate(args)
-    return _dump(_SERVICE.reject(c, a.object_key, a.cycle_id, a.reason, a.note))
+    return _dump(_SERVICE.reject(c, a.object_key, a.cycle_id, a.reason, a.review_note))
 
 
-def _remove(c, args):
-    a = RemoveArgs.model_validate(args)
-    return _dump(_SERVICE.remove(c, a.object_key, a.cycle_id, a.note))
+def _skip_review(c, args):
+    """An Admin's Skip review: Skip All Reviews on one queue item."""
+    a = SkipReviewArgs.model_validate(args)
+    view, _sent = _SERVICE.skip_all_reviews(
+        c,
+        a.object_key,
+        a.cycle_id,
+        reason=a.reason,
+        review_note=a.review_note,
+        source="review_queue",
+    )
+    return _dump(view)
 
 
 def _overview(c, args):
@@ -297,7 +316,9 @@ def _take_over(c, args):
 
 def _move(c, args):
     a = MoveArgs.model_validate(args)
-    return _dump(_SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue))
+    return _dump(
+        _SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue, a.review_note)
+    )
 
 
 # ------------------------------------------------- system-wide queue definitions
@@ -311,7 +332,9 @@ def _queue_view(d: QueueDefinition) -> dict:
         "priority": d.priority,
         "checklist": list(d.checklist),
         "rejectReasons": list(d.reject_reasons),
-        "skipReasons": list(d.skip_reasons),
+        "releaseReasons": list(d.release_reasons),
+        "acceptedReasons": [r.model_dump() for r in d.accepted_reasons],
+        "reroutedReasons": [r.model_dump() for r in d.rerouted_reasons],
         "timeLimitMinutes": d.time_limit_minutes,
         "eligibleAnnotators": list(d.eligible_annotators),
         "isDefaultQueue": d.id == DEFAULT_QUEUE_ID,
@@ -383,7 +406,9 @@ def _send_back(c, args):
                 "kind": "sent_back",
                 "actor": c.email,
                 "cycleId": item.cycle_id,
-                "note": a.note or "",
+                # The reprocess payload's key keeps its name (the run's origin
+                # note); the API argument is reviewNote.
+                "note": a.review_note or "",
             },
         },
     }
@@ -486,7 +511,7 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "completeReviewItem": _complete,
     "getReviewCompletionPlan": _completion_plan,
     "rejectReviewItem": _reject,
-    "removeReviewItem": _remove,
+    "skipReviewItem": _skip_review,
     "getReviewQueuesOverview": _overview,
     "forceReleaseReviewItem": _force_release,
     "reassignReviewItem": _reassign,

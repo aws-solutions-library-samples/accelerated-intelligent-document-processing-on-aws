@@ -6,9 +6,11 @@
  * "Create Queue"; the fields in the two columns each carry a one-line description so
  * the inputs line up; a production queue has no confidence threshold, and its Enabled
  * switch is prefilled and sent on save; and a Test Studio queue, which has no switch,
- * saves without it. The dialog has no reject-reasons
- * editor: an existing queue's stored list is sent back unchanged and a new queue gets
- * the backend's defaults.
+ * saves without it. Every reason list is edited with the shared ReasonListEditor: a
+ * production queue's accepted, reroute, reject and release reasons, all four sent on
+ * save; a Test Studio queue's release reasons only. A new queue's empty reject and
+ * release lists are left out so it gets the backend's defaults; an existing queue keeps
+ * at least one of each.
  */
 
 import React from 'react';
@@ -38,8 +40,10 @@ const queue = (over: Partial<ReviewQueueDefinition> = {}): ReviewQueueDefinition
   description: '',
   priority: 1,
   checklist: [],
-  rejectReasons: [],
-  skipReasons: ['Out of time'],
+  rejectReasons: ['Wrong document type'],
+  releaseReasons: ['Out of time'],
+  acceptedReasons: [],
+  reroutedReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: [],
   isDefaultQueue: false,
@@ -164,7 +168,7 @@ describe("a save over someone else's change (#1727)", () => {
         priority: 7,
         description: 'Their note',
         eligibleAnnotators: ['b@example.com'],
-        skipReasons: ['Busy'],
+        releaseReasons: ['Busy'],
         timeLimitMinutes: 15,
         enabled: true,
         version: 2,
@@ -189,7 +193,7 @@ describe("a save over someone else's change (#1727)", () => {
         priority: 7,
         timeLimitMinutes: 15,
         eligibleAnnotators: ['b@example.com'],
-        skipReasons: ['Busy'],
+        releaseReasons: ['Busy'],
         enabled: true,
         version: 2,
       }),
@@ -365,7 +369,7 @@ describe('the queue dialog', () => {
 
   it('leaves the switch off a Test Studio queue, which has none', async () => {
     const onSaved = open({
-      testSet: { testSetId: 'ts-1', name: 'Invoices', priority: 0, claimLeaseMinutes: 30, skipReasons: ['Out of time'] },
+      testSet: { testSetId: 'ts-1', name: 'Invoices', priority: 0, claimLeaseMinutes: 30, releaseReasons: ['Out of time'] },
     });
     const labels = createWrapper(document.body)
       .findAllFormFields()
@@ -377,47 +381,86 @@ describe('the queue dialog', () => {
     const sent = updateTestSetQueue.mock.calls[0][0] as Record<string, unknown>;
     expect(sent).not.toHaveProperty('confidenceThreshold');
     expect(sent).not.toHaveProperty('enabled');
-    // A Test Studio queue has skip reasons too, saved with its settings.
-    expect(sent.skipReasons).toEqual(['Out of time']);
-  });
-
-  it('has no reject-reasons editor, and an edit keeps the stored list', async () => {
-    const onSaved = open({ queue: queue({ rejectReasons: ['Illegible', 'Wrong document'] }) });
-    const labels = createWrapper(document.body)
-      .findAllFormFields()
-      .map((f) => f.findLabel()?.getElement().textContent);
+    // A Test Studio queue has release reasons only, saved with its settings.
+    expect(sent.releaseReasons).toEqual(['Out of time']);
+    expect(sent).not.toHaveProperty('skipReasons');
+    expect(labels).toEqual(expect.arrayContaining(['Release reasons']));
     expect(labels).not.toContain('Reject reasons');
-    expect(modal().findContent().getElement().textContent).not.toMatch(/reject reason/i);
-    clickSave();
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(updateReviewQueue).toHaveBeenCalledWith(expect.objectContaining({ rejectReasons: ['Illegible', 'Wrong document'] }));
+    expect(labels).not.toContain('Accepted reasons');
+    expect(labels).not.toContain('Reroute reasons');
   });
 
-  it('edits the skip reasons one per line, trimmed and without duplicates', async () => {
-    const onSaved = open({ queue: queue({ skipReasons: ['Out of time'] }) });
-    const textarea = field('Skip reasons').findControl()!.findTextarea()!;
-    expect(textarea.getTextareaValue()).toBe('Out of time');
-    textarea.setTextareaValue(' Out of time \n\nNeeds a specialist\nOut of time');
+  /** The editor under a list's label. */
+  const editor = (label: string) => field(label).findControl()!.findAttributeEditor()!;
+  const rowInput = (label: string, row: number, column: number) =>
+    editor(label).findRow(row)!.findField(column)!.findControl()!.findInput()!;
+
+  it('edits the reject reasons, which an edit sends back with the other lists', async () => {
+    const onSaved = open({ queue: queue({ rejectReasons: ['Illegible', 'Wrong document'] }) });
+    expect(rowInput('Reject reasons', 1, 1).getInputValue()).toBe('Illegible');
+    rowInput('Reject reasons', 2, 1).setInputValue('Wrong document type');
     clickSave();
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(updateReviewQueue).toHaveBeenCalledWith(expect.objectContaining({ skipReasons: ['Out of time', 'Needs a specialist'] }));
+    expect(updateReviewQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rejectReasons: ['Illegible', 'Wrong document type'],
+        releaseReasons: ['Out of time'],
+        acceptedReasons: [],
+        reroutedReasons: [],
+      }),
+    );
   });
 
-  it('refuses to save an existing queue with no skip reasons', async () => {
+  it('sends all four lists: accepted and reroute reasons with their keys, a reroute with its target', async () => {
+    const onSaved = open({
+      queue: queue({
+        acceptedReasons: [{ key: 'verified', label: 'Verified against source', target: null }],
+        reroutedReasons: [{ key: 'fraud_team', label: 'Reroute to Fraud team', target: 'Fraud team' }],
+      }),
+    });
+    // A saved key cannot be changed: routing rules name it.
+    expect(rowInput('Accepted reasons', 1, 2).findNativeInput().getElement().disabled).toBe(true);
+    fireEvent.click(editor('Reroute reasons').findAddButton().getElement());
+    rowInput('Reroute reasons', 2, 1).setInputValue('Needs a second look');
+    editor('Reroute reasons').findRow(2)!.findField(3)!.findControl()!.findAutosuggest()!.setInputValue('second_look');
+    clickSave();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(updateReviewQueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acceptedReasons: [{ key: 'verified', label: 'Verified against source' }],
+        reroutedReasons: [
+          { key: 'fraud_team', label: 'Reroute to Fraud team', target: 'Fraud team' },
+          { key: 'needs_a_second_look', label: 'Needs a second look', target: 'second_look' },
+        ],
+      }),
+    );
+  });
+
+  it('refuses a reroute reason with no target', async () => {
     open({ queue: queue() });
-    field('Skip reasons').findControl()!.findTextarea()!.setTextareaValue('  \n ');
+    fireEvent.click(editor('Reroute reasons').findAddButton().getElement());
+    rowInput('Reroute reasons', 1, 1).setInputValue('Fraud team');
     clickSave();
-    await waitFor(() => expect(field('Skip reasons').findError()?.getElement().textContent).toBe('Enter at least one reason.'));
+    await waitFor(() => expect(modal().findContent().getElement().textContent).toContain('Enter where this reason sends the document.'));
     expect(updateReviewQueue).not.toHaveBeenCalled();
   });
 
-  it('sends no skip reasons for a new queue left empty, so it gets the defaults', async () => {
+  it('refuses to save an existing queue with no release reasons', async () => {
+    open({ queue: queue() });
+    fireEvent.click(editor('Release reasons').findRow(1)!.findRemoveButton()!.getElement());
+    clickSave();
+    await waitFor(() => expect(modal().findContent().getElement().textContent).toContain('Enter at least one reason.'));
+    expect(updateReviewQueue).not.toHaveBeenCalled();
+  });
+
+  it('sends no release reasons for a new queue left empty, so it gets the defaults', async () => {
     const onCreated = open();
     setInput('Queue id', 'claims');
     setInput('Name', 'Claims');
     clickSave();
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect((createReviewQueue.mock.calls[0][0] as Record<string, unknown>).skipReasons).toBeUndefined();
+    expect((createReviewQueue.mock.calls[0][0] as Record<string, unknown>).releaseReasons).toBeUndefined();
+    expect((createReviewQueue.mock.calls[0][0] as Record<string, unknown>).acceptedReasons).toEqual([]);
   });
 
   it('sends no reject reasons for a new queue, so it gets the defaults', async () => {

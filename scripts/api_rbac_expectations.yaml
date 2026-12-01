@@ -908,14 +908,14 @@ operations:
     args: { testSetId: "nonexistent-test-set", objectKeys: ["__x__"] }
     note: >-
       Clears test-set document assignments and notifies the former assignee. Admin only.
-  skipTestSetDocument:
+  releaseTestSetDocument:
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
-    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)" }
+    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Hands a test-set document back to its queue, with a reason from the set's skip list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
+      Hands a test-set document back to its queue (Release), with a reason from the set's release list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
 
   claimTestSetDocument:
     groups: [Annotator]
@@ -1676,9 +1676,9 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Returns the caller's own item to its queue, keeping the draft (Skip), with a reason from the queue's skip list. Only the holder may release (NOT_LEASE_HOLDER).
+      Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
   saveReviewDraft:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1694,7 +1694,7 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Completes an item assigned to the caller (Admin: any held item) and starts its durable finalize run.
   rejectReviewItem:
@@ -1703,7 +1703,7 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
       Rejects an item assigned to the caller with a reason from the queue's list; the document ends REJECTED.
   sendBackReviewItem:
@@ -1712,16 +1712,16 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
-  removeReviewItem:
+  skipReviewItem:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", note: "rbac" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Takes an open or assigned item out of review so the document completes with its machine results (the assignee is notified). Admin only.
+      Skip review: takes an open or assigned item out of review, with a Skip All Reviews reason, so the document completes with its machine results and its status object says not_reviewed (the assignee is notified). Admin only.
   getReviewQueuesOverview:
     groups: [Admin]
     kind: read
@@ -1754,7 +1754,7 @@ operations:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__", reviewNote: "rbac" }
     note: >-
       Moves an item to another queue, e.g. Escalation (ends any assignment and notifies the former assignee). Admin only.
   listAnnotators:

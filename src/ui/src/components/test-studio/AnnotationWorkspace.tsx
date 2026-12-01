@@ -494,7 +494,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         claimLeaseMinutes: ref?.claimLeaseMinutes,
         eligibleAnnotators: ref?.eligibleAnnotators,
         checklist: ref?.checklist,
-        skipReasons: ref?.skipReasons,
+        releaseReasons: ref?.releaseReasons,
       });
     } catch (err) {
       setErrorMessage(describeApiError(err, 'load the queue settings'));

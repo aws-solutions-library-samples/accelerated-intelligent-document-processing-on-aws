@@ -70,6 +70,10 @@ query GetDocument($objectKey: ID!) {
     ReviewQueue
     ReviewQueueName
     ReviewRoutedBy
+    ReviewResult
+    ReviewReason
+    ReviewReasonLabel
+    ReviewTarget
     ConfigVersion
     ConfigRevision
     HITLCompleted

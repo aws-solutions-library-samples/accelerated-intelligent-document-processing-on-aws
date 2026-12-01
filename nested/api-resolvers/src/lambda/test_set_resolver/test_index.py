@@ -17,7 +17,7 @@ import yaml
 from moto import mock_aws
 
 from idp_common import testset_scope
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS
 
 TEST_SET_BUCKET = "test-set-bucket"
 TRACKING_TABLE = "tracking-table"
@@ -402,7 +402,7 @@ def test_an_admin_updates_the_queue_settings(queues):
         "eligibleAnnotators": [ANNOTATOR],
         "checklist": ["Check totals", "Check dates"],
         # Never saved for this set, so the review queues' defaults.
-        "skipReasons": list(DEFAULT_SKIP_REASONS),
+        "releaseReasons": list(DEFAULT_RELEASE_REASONS),
     }
     meta = _metadata(tracking)
     assert meta["QueuePriority"] == 70
@@ -416,7 +416,7 @@ def test_an_admin_updates_the_queue_settings(queues):
         ({"priority": 101}, "priority must be 0-100"),
         ({"eligibleAnnotators": ["not-an-email"]}, "must contain email addresses"),
         ({"checklist": [f"item {i}" for i in range(21)]}, "at most 20 items"),
-        ({"skipReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
+        ({"releaseReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
         ({}, "Nothing to update"),
     ],
 )
@@ -618,17 +618,17 @@ def test_a_claim_is_refused_to_anyone_not_listed_on_the_queue(
         {"testSetId": TEST_SET_ID},
     ],
 )
-def test_claim_and_skip_refuse_malformed_identifiers(queues, args):
+def test_claim_and_release_refuse_malformed_identifiers(queues, args):
     index, _, _ = queues
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
     with pytest.raises(ValueError, match="^Invalid"):
         index.claim_test_set_document(args, event)
     with pytest.raises(ValueError, match="^Invalid"):
-        index.skip_test_set_document(args, event)
+        index.release_test_set_document(args, event)
 
 
 @pytest.mark.unit
-def test_skipping_hands_the_document_back_to_the_queue(queues):
+def test_releasing_hands_the_document_back_to_the_queue(queues):
     index, hitl, tracking = queues
     _put_doc_item(hitl, "a.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -636,17 +636,17 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "a.pdf"}, event
     )
 
-    result = index.skip_test_set_document(
+    result = index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "a.pdf",
             "reason": "Out of time",
-            "note": "  back tomorrow  ",
+            "reviewNote": "  back tomorrow  ",
         },
         event,
     )
 
-    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "skipped": True}
+    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "released": True}
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#a.pdf"})["Item"]
     assert "Assignee" not in item and "OwnerPK" not in item
     # The skip is recorded with the document: who, why, and the note.
@@ -662,7 +662,7 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("reason", [None, "", "Lunch"])
-def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
+def test_a_release_needs_a_reason_from_the_sets_list(queues, reason):
     """Refused before the assignment ends."""
     index, hitl, _ = queues
     _put_doc_item(hitl, "b.pdf")
@@ -671,7 +671,7 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
         {"testSetId": TEST_SET_ID, "objectKey": "b.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "b.pdf", "reason": reason}, event
         )
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#b.pdf"})["Item"]
@@ -679,10 +679,10 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
 
 
 @pytest.mark.unit
-def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
+def test_a_set_with_its_own_release_reasons_checks_against_them(queues):
     index, hitl, _ = queues
     index.update_test_set_queue(
-        {"input": {"testSetId": TEST_SET_ID, "skipReasons": ["Needs a tax expert"]}}
+        {"input": {"testSetId": TEST_SET_ID, "releaseReasons": ["Needs a tax expert"]}}
     )
     _put_doc_item(hitl, "c.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -690,11 +690,11 @@ def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "c.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "c.pdf", "reason": "Out of time"},
             event,
         )
-    index.skip_test_set_document(
+    index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "c.pdf",

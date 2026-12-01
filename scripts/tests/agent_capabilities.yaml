@@ -694,8 +694,15 @@ entries:
       model call over the document, with no tools, which the discovery upload
       resolver (DiscoveryUploadResolverFunction) returns as page ranges with a type
       label per range; the labels are not cleaned, and the Discovery panel renders
-      them as React text. Declared because the derivation reads only tool-holding
-      constructions, and the result is saved into a profile and shown in the UI.
+      them as React text. Rule discovery also has the model judge whether the
+      document is a policy or a sample (input_kind on the rule-class object, read
+      and dropped before saving, never persisted), and runs the deterministic
+      document-specific check (config/rule_specificity.py) over the saved shape.
+      The job record carries both as structured warnings (code, the rule key, the
+      matched text, a message), which DiscoveryJobDetails and the Discovery panel
+      render as React text in a Cloudscape Alert. Declared because the derivation
+      reads only tool-holding constructions, and the result is saved into a
+      profile and shown in the UI.
     roles: [DiscoveryProcessorFunction, DiscoveryUploadResolverFunction]
     reads: [this_document]
     inputs: [document_content, configuration]
@@ -710,6 +717,12 @@ entries:
       - *clean_text_test
       - lib/idp_common_pkg/tests/unit/discovery/test_discovered_text.py::TestWiring::test_the_class_write_path_cleans_the_discovered_class_only
       - lib/idp_common_pkg/tests/unit/discovery/test_discovered_text.py::TestWiring::test_extracted_rules_are_cleaned_before_save
+      - lib/idp_common_pkg/tests/unit/discovery/test_rules_discovery.py::TestInputKindAndSpecificityWarnings::test_sample_input_kind_adds_notice
+      - lib/idp_common_pkg/tests/unit/discovery/test_rules_discovery.py::TestInputKindAndSpecificityWarnings::test_specific_rule_adds_warning_with_rule_and_text
+      - lib/idp_common_pkg/tests/unit/discovery/test_rules_discovery.py::TestInputKindAndSpecificityWarnings::test_input_kind_not_persisted
+      - lib/idp_common_pkg/tests/unit/discovery/test_rules_discovery.py::TestInputKindAndSpecificityWarnings::test_agentic_input_kind_reaches_result
+      - lib/idp_common_pkg/tests/unit/discovery/test_rules_discovery.py::TestInputKindAndSpecificityWarnings::test_specificity_log_holds_no_rule_text
+      - lib/idp_common_pkg/tests/unit/discovery/test_rule_discovery_shipped_defaults.py::test_prompts_ask_for_general_rules_and_input_kind
       - *safe_markdown_test
 
   agentic-extraction:

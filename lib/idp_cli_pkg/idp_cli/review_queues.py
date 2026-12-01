@@ -75,7 +75,11 @@ def _definition(
     annotators: tuple,
     checklist: tuple,
     reject_reasons: tuple,
-    skip_reasons: tuple,
+    release_reasons: tuple,
+    accepted_reasons: tuple,
+    rerouted_reasons: tuple,
+    no_accepted_reasons: bool,
+    no_rerouted_reasons: bool,
     enabled: Optional[bool],
 ) -> dict:
     """The definition a command was given: a file, with the options laid over it.
@@ -93,7 +97,13 @@ def _definition(
         "eligible_annotators": list(annotators) or None,
         "checklist": list(checklist) or None,
         "reject_reasons": list(reject_reasons) or None,
-        "skip_reasons": list(skip_reasons) or None,
+        "release_reasons": list(release_reasons) or None,
+        "accepted_reasons": _entries(
+            accepted_reasons, ("key", "label"), clear=no_accepted_reasons
+        ),
+        "rerouted_reasons": _entries(
+            rerouted_reasons, ("key", "label", "target"), clear=no_rerouted_reasons
+        ),
         "enabled": enabled,
     }
     for field, value in given.items():
@@ -104,6 +114,19 @@ def _definition(
     if not definition.get("id"):
         _fail("A queue id is required: give --id, or a --file that has one")
     return definition
+
+
+def _entries(given: tuple, names: tuple, *, clear: bool) -> Optional[list]:
+    """``--accepted-reason``/``--rerouted-reason`` values as reason entries.
+
+    ``[]`` when the list is to be cleared, ``None`` when nothing was given (the
+    stored list, or the file's, is kept).
+    """
+    if clear:
+        if given:
+            _fail("A reason list can't be both given and cleared")
+        return []
+    return [dict(zip(names, values)) for values in given] or None
 
 
 def _api_name(field: str) -> str:
@@ -150,10 +173,39 @@ def _definition_options(command):
             help="A reason a reviewer can reject a document for (repeat)",
         ),
         click.option(
-            "--skip-reason",
-            "skip_reasons",
+            "--release-reason",
+            "release_reasons",
             multiple=True,
-            help="A reason a reviewer can skip a document for (repeat)",
+            help="A reason a reviewer can release a document back to the queue for (repeat)",
+        ),
+        click.option(
+            "--accepted-reason",
+            "accepted_reasons",
+            nargs=2,
+            multiple=True,
+            metavar="KEY LABEL",
+            help="A reason a reviewer can give on Complete (repeat)",
+        ),
+        click.option(
+            "--rerouted-reason",
+            "rerouted_reasons",
+            nargs=3,
+            multiple=True,
+            metavar="KEY LABEL TARGET",
+            help=(
+                "A reason a reviewer can reroute a document for, with its target "
+                "queue or team (repeat)"
+            ),
+        ),
+        click.option(
+            "--no-accepted-reasons",
+            is_flag=True,
+            help="Clear the accepted reasons (no reason is asked on Complete)",
+        ),
+        click.option(
+            "--no-rerouted-reasons",
+            is_flag=True,
+            help="Clear the reroute reasons (the queue offers no reroute)",
         ),
         click.option(
             "--enabled/--disabled",
@@ -173,6 +225,28 @@ def _show(queue) -> None:
         f"priority: {queue.priority}  enabled: {queue.enabled}  "
         f"version: {queue.version}"
     )
+    lists = (
+        ("Accepted reasons", queue.accepted_reasons),
+        ("Reroute reasons", queue.rerouted_reasons),
+        ("Reject reasons", queue.reject_reasons),
+        ("Release reasons", queue.release_reasons),
+    )
+    for title, entries in lists:
+        err_console.print(f"  {title}: {escape(_reasons_text(entries))}")
+
+
+def _reasons_text(entries) -> str:
+    """A reason list on one line: ``key (label → target)`` or the plain text."""
+    if not entries:
+        return "none"
+    parts = []
+    for entry in entries:
+        if isinstance(entry, str):
+            parts.append(entry)
+            continue
+        label = entry.label + (f" → {entry.target}" if entry.target else "")
+        parts.append(f"{entry.key} ({label})")
+    return "; ".join(parts)
 
 
 @click.group(name="review-queues")
@@ -291,8 +365,9 @@ def update_queue(
     """Replace a review queue's definition.
 
     The definition replaces the stored one: a setting left out goes back to its
-    default, except whether the queue is enabled and its skip reasons, which are
-    kept. To change one setting, write the whole definition to a file
+    default, except whether the queue is enabled and its reason lists, which are
+    kept (--no-accepted-reasons and --no-rerouted-reasons clear those two). To
+    change one setting, write the whole definition to a file
     (review-queues list --json shows it) and give the file with the change.
     """
     from idp_sdk import IDPError

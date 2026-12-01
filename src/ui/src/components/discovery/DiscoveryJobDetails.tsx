@@ -32,12 +32,14 @@ import { generateClient } from '../../api/client-shim';
 
 import { getConfigVersion, listDiscoveryJobs, onDiscoveryJobStatusChange, updateConfiguration } from '../../graphql/generated';
 import { applyMultiInstance, parseMultiInstanceHint } from './multiInstanceHint';
+import { discoveryWarningMessages, hasSampleInput, parseDiscoveryWarnings } from './discovery-warnings';
 import { DISCOVERY_PATH, CONFIGURATION_PATH } from '../../routes/constants';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
+import { useIntl } from 'react-intl';
 
 const client = generateClient();
 
@@ -65,6 +67,8 @@ interface DiscoveryJob {
   pageRange?: string;
   // #765: JSON suggestion when the sample held several records of the class
   multiInstanceHint?: string;
+  // Policy Discovery warnings as JSON [{code, rule, text, message}]
+  warnings?: string | null;
   jobType?: string;
   currentStep?: string;
   totalDocuments?: number;
@@ -130,6 +134,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
   const navigate = useNavigate();
   const { versions } = useConfigurationVersions();
   const { formatDateTime } = useFormatters();
+  const intl = useIntl();
   // #765 apply-state hooks live here, above the early returns, so the hook
   // order is identical on every render.
   const [applyState, setApplyState] = useState<'idle' | 'applying' | 'applied' | 'unchanged' | 'error'>('idle');
@@ -250,6 +255,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
   // configuration version, flags the class, writes the full classes list back
   // (updateConfiguration replaces lists wholesale), and reports what changed.
   const multiInstanceHint = parseMultiInstanceHint(job.multiInstanceHint);
+  const discoveryWarnings = parseDiscoveryWarnings(job.warnings);
   const applyMultiInstanceHint = async (): Promise<void> => {
     if (!multiInstanceHint || !job.version) return;
     setApplyState('applying');
@@ -496,6 +502,20 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
               <Box fontSize="body-s" color="text-body-secondary">
                 {job.statusMessage}
               </Box>
+            )}
+            {discoveryWarnings.length > 0 && (
+              <Alert
+                type="warning"
+                header={intl.formatMessage(
+                  hasSampleInput(discoveryWarnings) ? discoveryWarningMessages.sampleHeader : discoveryWarningMessages.rulesHeader,
+                )}
+              >
+                <ul>
+                  {discoveryWarnings.map((warning) => (
+                    <li key={`${warning.code}-${warning.message}`}>{warning.message}</li>
+                  ))}
+                </ul>
+              </Alert>
             )}
             {multiInstanceHint && (
               <Alert

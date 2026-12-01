@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The review item's history for this cycle, opened from the edit screen's
-// History button: who claimed, skipped, completed or rejected it, and why. A skip or
-// reject reason and its note are shown with the event, so the next reviewer can see
-// why the item came back. The routing events say which routing rule placed the document
+// History button: who claimed, released, completed or rejected it, and why. A release or
+// reject reason and its note are shown with the event, with the review result it
+// recorded, so the next reviewer can see why the item came back. ReviewResultsTable
+// lists the review results of the document's earlier reviews (the Review information
+// panel's Earlier reviews). The routing events say which routing rule placed the document
 // in which queue and the reason it gave; a completed review the step the next run starts
 // at and the sections it extracts again; and a send-back the step the document is
 // processed again from. Kept off the screen itself, which stays on the review.
@@ -23,10 +25,13 @@ import {
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime } from '../../utils/date-time';
+import { reviewResultLabel } from '../common/review-status';
+import TruncatedText from '../common/TruncatedText';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import { routedByFallbackText } from './RoutedBy';
 
 type HistoryEntry = ReviewItemDetail['history'][number];
+type ReviewResultEntry = ReviewItemDetail['reviewResults'][number];
 
 const messages = defineMessages<{
   columnWhen: NoMessageValues;
@@ -36,6 +41,12 @@ const messages = defineMessages<{
   empty: NoMessageValues;
   title: { readonly count: number };
   close: NoMessageValues;
+  columnResult: NoMessageValues;
+  columnQueue: NoMessageValues;
+  columnReviewReason: NoMessageValues;
+  columnReviewNote: NoMessageValues;
+  reasonWithTarget: { readonly reason: string; readonly target: string };
+  noEarlierReviews: NoMessageValues;
 }>({
   columnWhen: {
     id: 'reviewQueues.reviewHistory.column.when',
@@ -72,6 +83,38 @@ const messages = defineMessages<{
     defaultMessage: 'Close',
     description: "Button that closes the review item's history dialog.",
   },
+  columnResult: {
+    id: 'reviewQueues.reviewHistory.column.result',
+    defaultMessage: 'Review result',
+    description: 'Column header of the table of earlier reviews: how each review ended, such as Accepted or Rerouted.',
+  },
+  columnQueue: {
+    id: 'reviewQueues.reviewHistory.column.queue',
+    defaultMessage: 'Queue',
+    description:
+      'Column header of the table of earlier reviews: the review queue the review ended in (for a move, the queue the item left).',
+  },
+  columnReviewReason: {
+    id: 'reviewQueues.reviewHistory.column.reviewReason',
+    defaultMessage: 'Review reason',
+    description: "Column header of the table of earlier reviews: the reason the reviewer chose from the queue's list.",
+  },
+  columnReviewNote: {
+    id: 'reviewQueues.reviewHistory.column.reviewNote',
+    defaultMessage: 'Review note',
+    description: 'Column header of the table of earlier reviews: the free-text review note the reviewer wrote, as written.',
+  },
+  reasonWithTarget: {
+    id: 'reviewQueues.reviewHistory.reasonWithTarget',
+    defaultMessage: '{reason} → {target}',
+    description:
+      'A reroute reason in the table of earlier reviews, with where it sent the document. {reason} is the reason as the queue words it, {target} a review queue or a named team.',
+  },
+  noEarlierReviews: {
+    id: 'reviewQueues.reviewHistory.noEarlierReviews',
+    defaultMessage: 'No earlier reviews',
+    description: 'Shown in the table of earlier reviews when the document has had no review before this one.',
+  },
 });
 
 /** The label of each history event the backend records, in the Event column. */
@@ -107,8 +150,8 @@ const eventMessages = defineMessages<{
   },
   released: {
     id: 'reviewQueues.reviewHistory.event.released',
-    defaultMessage: 'Skipped',
-    description: "Event in a review item's history: its Annotator gave the item back to its queue unfinished (Skip).",
+    defaultMessage: 'Released',
+    description: "Event in a review item's history: its reviewer gave the item back to its queue unfinished (Release).",
   },
   forceReleased: {
     id: 'reviewQueues.reviewHistory.event.forceReleased',
@@ -147,12 +190,13 @@ const eventMessages = defineMessages<{
   },
   removed: {
     id: 'reviewQueues.reviewHistory.event.removed',
-    defaultMessage: 'Removed from review',
-    description: "Event in a review item's history: an Admin took the item out of review, so the document kept its machine results.",
+    defaultMessage: 'Review skipped',
+    description:
+      "Event in a review item's history: an Admin skipped the item's review (Skip review, formerly Remove from queue), so the document kept its machine results.",
   },
   skippedAll: {
     id: 'reviewQueues.reviewHistory.event.skippedAll',
-    defaultMessage: 'Skipped (Skip All Reviews)',
+    defaultMessage: 'Review skipped (Skip All Reviews)',
     description:
       "Event in a review item's history: its review was finished without checking, with Skip All Reviews. Skip All Reviews names an action of the app.",
   },
@@ -268,6 +312,7 @@ const detailMessages = defineMessages<{
   restartSections: { readonly sections: string };
   startStep: { readonly step: string };
   limit: { readonly limit: number };
+  result: { readonly result: string };
 }>({
   queue: {
     id: 'reviewQueues.reviewHistory.detail.queue',
@@ -312,6 +357,11 @@ const detailMessages = defineMessages<{
     defaultMessage: 'Limit: {limit, number} in a row',
     description: 'Review history detail: how many times in a row a document may be placed in a review queue.',
   },
+  result: {
+    id: 'reviewQueues.reviewHistory.detail.result',
+    defaultMessage: 'Review result: {result}',
+    description: 'Review history detail of an event that ended a review: the review result it recorded, such as Accepted or Released.',
+  },
 });
 
 const camel = (value: string): string => value.replace(/_([a-z0-9])/g, (_match, letter: string) => letter.toUpperCase());
@@ -344,6 +394,8 @@ interface EntryDetails {
   startStep?: string;
   /** A placement limit: how many placements in a row the profile allows. */
   limit?: number;
+  /** An event that ended a review: the review result it recorded. */
+  result?: string;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
@@ -372,6 +424,7 @@ export const entryDetails = (entry: HistoryEntry): EntryDetails => {
       restartSections: texts(parsed.restart_sections),
       startStep: text(parsed.start_step),
       limit: typeof parsed.limit === 'number' ? parsed.limit : undefined,
+      result: text(parsed.result) || undefined,
     };
   } catch {
     return {};
@@ -409,6 +462,7 @@ export const entryDetailLines = (intl: IntlShape, entry: HistoryEntry): string[]
   }
   if (details.startStep) lines.push(intl.formatMessage(detailMessages.startStep, { step: stepName(intl, details.startStep) }));
   if (details.limit !== undefined) lines.push(intl.formatMessage(detailMessages.limit, { limit: details.limit }));
+  if (details.result) lines.push(intl.formatMessage(detailMessages.result, { result: reviewResultLabel(details.result, intl) }));
   if (details.reason) lines.push(details.reason);
   return lines;
 };
@@ -453,6 +507,48 @@ export const ReviewHistoryTable = ({ history }: { history: ReviewItemDetail['his
       empty={
         <Box color="text-body-secondary">
           <FormattedMessage {...messages.empty} />
+        </Box>
+      }
+    />
+  );
+};
+
+/** A review result's reason as it reads: the queue's label, with a reroute's target. */
+const reviewReasonText = (intl: IntlShape, entry: ReviewResultEntry): string => {
+  const reason = entry.reviewReasonLabel || entry.reviewReason;
+  if (!reason) return '-';
+  return entry.reviewTarget ? intl.formatMessage(messages.reasonWithTarget, { reason, target: entry.reviewTarget }) : reason;
+};
+
+/**
+ * The review results of the document's earlier reviews, oldest first, as stored: how each
+ * ended, who ended it, in which queue, the reason chosen and the review note. The same
+ * Table pattern as ReviewHistoryTable.
+ */
+export const ReviewResultsTable = ({ results }: { results: readonly ReviewResultEntry[] }): React.JSX.Element => {
+  const intl = useIntl();
+  const { locale } = useFormatters();
+  return (
+    <Table
+      variant="embedded"
+      wrapLines
+      items={[...results]}
+      trackBy={(entry) => `${entry.reviewedAt}-${entry.reviewResult}`}
+      columnDefinitions={[
+        { id: 'at', header: intl.formatMessage(messages.columnWhen), cell: (entry) => formatDateTime(entry.reviewedAt, locale) },
+        { id: 'result', header: intl.formatMessage(messages.columnResult), cell: (entry) => reviewResultLabel(entry.reviewResult, intl) },
+        { id: 'by', header: intl.formatMessage(messages.columnBy), cell: (entry) => entry.reviewedBy || '-' },
+        { id: 'queue', header: intl.formatMessage(messages.columnQueue), cell: (entry) => entry.reviewQueue || '-' },
+        { id: 'reason', header: intl.formatMessage(messages.columnReviewReason), cell: (entry) => reviewReasonText(intl, entry) },
+        {
+          id: 'note',
+          header: intl.formatMessage(messages.columnReviewNote),
+          cell: (entry) => (entry.reviewNote ? <TruncatedText>{entry.reviewNote}</TruncatedText> : '-'),
+        },
+      ]}
+      empty={
+        <Box color="text-body-secondary">
+          <FormattedMessage {...messages.noEarlierReviews} />
         </Box>
       }
     />

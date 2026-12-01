@@ -39,7 +39,7 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_common.review_queues.statuses import ReviewStatus
-from idp_sdk import IDPClient
+from idp_sdk import IDPClient, ReviewResult
 from idp_sdk.exceptions import (
     IDPProcessingError,
     IDPResourceNotFoundError,
@@ -52,7 +52,9 @@ from idp_sdk.models import (
     DocumentUploadResult,
     ReviewInfo,
     ReviewPolicyFailure,
+    ReviewResultEntry,
 )
+from idp_sdk.models.document import with_status_object
 
 pytestmark = pytest.mark.unit
 
@@ -412,7 +414,9 @@ class TestGetStatus:
         """The lookup function's camelCase ``review`` block becomes a typed
         ``ReviewInfo`` with snake_case fields, and ``review_status`` mirrors it.
         A field-name mismatch here would silently drop who reviewed the document
-        and why it was rejected."""
+        and why it was rejected. ``disposedAt`` is what a lookup function deployed
+        before review results answers; it is read as ``reviewed_at``. The status
+        object is not there (no bucket), so the lookup values stand."""
         _patch_monitor(
             monkeypatch,
             _status_summary(
@@ -430,7 +434,9 @@ class TestGetStatus:
                             "statusUri": "s3://out/batch-1/claim.pdf/review/status.json",
                             "reviewedBy": "reviewer@example.com",
                             "disposedAt": "2024-01-15T11:00:00Z",
-                            "rejectReason": "illegible",
+                            "reviewResult": "rejected",
+                            "reviewReason": "illegible",
+                            "reviewReasonLabel": "illegible",
                             "queueName": "Claims",
                             "routedBy": {
                                 "tableId": "review-routing",
@@ -445,8 +451,9 @@ class TestGetStatus:
             ),
         )
 
-        client = IDPClient(stack_name=STACK_NAME, region="us-east-1")
-        status = client.document.get_status("batch-1/claim.pdf")
+        with mock_aws():
+            client = IDPClient(stack_name=STACK_NAME, region="us-east-1")
+            status = client.document.get_status("batch-1/claim.pdf")
 
         assert isinstance(status.review, ReviewInfo)
         assert status.review.queue_name == "Claims"
@@ -464,9 +471,89 @@ class TestGetStatus:
             status.review.status_uri == "s3://out/batch-1/claim.pdf/review/status.json"
         )
         assert status.review.reviewed_by == "reviewer@example.com"
-        assert status.review.disposed_at == "2024-01-15T11:00:00Z"
-        assert status.review.reject_reason == "illegible"
+        assert status.review.reviewed_at == "2024-01-15T11:00:00Z"
+        assert status.review.review_result == ReviewResult.REJECTED
+        assert status.review.review_reason == "illegible"
+        assert status.review.review_note is None
+        assert status.review.review_results == []
         assert status.review_status == ReviewStatus.REJECTED
+
+    def test_single_document_status_reads_the_note_and_earlier_results(
+        self, aws_credentials, monkeypatch
+    ):
+        """The note, the queue and the earlier results are not on the tracking
+        row: ``get_status`` reads them from ``review/status.json`` (schema 1.2)
+        with the caller's credentials, in the client's region."""
+        key = "batch-1/claim.pdf/review/status.json"
+        _patch_monitor(
+            monkeypatch,
+            _status_summary(
+                completed=[
+                    {
+                        "document_id": "batch-1/claim.pdf",
+                        "status": "COMPLETED",
+                        "start_time": "",
+                        "end_time": "",
+                        "duration": 0,
+                        "review": {
+                            "status": "complete",
+                            "queue": "fraud",
+                            "statusUri": f"s3://out/{key}",
+                            "reviewedBy": "second@example.com",
+                            "reviewedAt": "2026-12-01T10:00:00Z",
+                            "reviewResult": "accepted",
+                        },
+                    }
+                ]
+            ),
+        )
+        earlier = {
+            "review_result": "rerouted",
+            "review_reason": "fraud_team",
+            "review_reason_label": "Reroute to Fraud team",
+            "review_target": "Fraud team",
+            "review_note": "Signature looks altered",
+            "reviewed_by": "first@example.com",
+            "reviewed_at": "2026-12-01T09:00:00Z",
+            "review_queue": "default",
+        }
+        with mock_aws():
+            s3 = boto3.client("s3", region_name="us-east-1")
+            s3.create_bucket(Bucket="out")
+            s3.put_object(
+                Bucket="out",
+                Key=key,
+                Body=json.dumps(
+                    {
+                        "schema_version": "1.2",
+                        "review_result": "accepted",
+                        "review_reason": "verified",
+                        "review_reason_label": "Verified with the customer",
+                        "review_note": "Called the customer",
+                        "reviewed_by": "second@example.com",
+                        "reviewed_at": "2026-12-01T10:00:00Z",
+                        "review_queue": "fraud",
+                        "review_results": [earlier, {"not": "a result"}],
+                    }
+                ),
+            )
+            client = IDPClient(stack_name=STACK_NAME, region="us-east-1")
+            review = client.document.get_status("batch-1/claim.pdf").review
+
+        assert review.review_result == ReviewResult.ACCEPTED
+        assert review.review_reason == "verified"
+        assert review.review_note == "Called the customer"
+        assert review.review_queue == "fraud"
+        assert [r.model_dump(mode="json") for r in review.review_results] == [earlier]
+        assert isinstance(review.review_results[0], ReviewResultEntry)
+
+    def test_an_unreadable_status_object_keeps_the_lookup_values(self):
+        info = ReviewInfo.from_lookup(
+            {"status": "in_review", "reviewResult": "moved", "reviewTarget": None}
+        )
+        assert with_status_object(info, None) is info
+        assert with_status_object(info, {"schema_version": "1.1"}) is info
+        assert info.review_result == ReviewResult.MOVED
 
     def test_a_review_block_from_a_stack_without_routing_has_no_routing_fields(self):
         """A stack that does not record what placed the document sends neither

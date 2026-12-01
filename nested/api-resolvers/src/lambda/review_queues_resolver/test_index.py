@@ -27,7 +27,7 @@ from idp_common.review_queues import (
 )
 from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.api_models import MyReviewQueues
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS, QueueDefinition
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS, QueueDefinition
 
 #: The operations a queue worker (Admin, Annotator or Reviewer) calls, and the Admin-only
 #: rest. Pinned here, so a change to either set is a deliberate edit to this list.
@@ -50,7 +50,7 @@ _WORKER_FIELDS = dict.fromkeys(
 _ADMIN_FIELDS = dict.fromkeys(
     [
         "renewReviewLease",
-        "removeReviewItem",
+        "skipReviewItem",
         "getReviewQueuesOverview",
         "forceReleaseReviewItem",
         "reassignReviewItem",
@@ -150,7 +150,7 @@ class TestGroupGate:
             "createReviewQueue",
             "deleteReviewQueue",
             "reassignReviewItem",
-            "removeReviewItem",
+            "skipReviewItem",
             "takeOverReviewItem",
         ],
     )
@@ -353,7 +353,9 @@ class TestQueueDefinitions:
             "priority": 70,
             "checklist": [],
             "rejectReasons": ["Blurry"],
-            "skipReasons": list(DEFAULT_SKIP_REASONS),
+            "releaseReasons": list(DEFAULT_RELEASE_REASONS),
+            "acceptedReasons": [],
+            "reroutedReasons": [],
             "timeLimitMinutes": 15,
             "eligibleAnnotators": ["a@x.com"],
             "isDefaultQueue": False,
@@ -419,30 +421,56 @@ class TestQueueDefinitions:
         )
         assert result["enabled"] is True
 
-    def test_update_keeps_the_stored_skip_reasons_when_omitted(self, module):
-        """The queue dialog saves without the lists it does not show."""
+    def test_update_keeps_the_stored_reason_lists_when_omitted(self, module):
+        """A save that leaves a list out keeps it; it never resets to the defaults."""
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(
-            id="claims", skip_reasons=["Needs a specialist"]
+            id="claims",
+            release_reasons=["Needs a specialist"],
+            reject_reasons=["Blurry"],
+            rerouted_reasons=[{"key": "fraud", "label": "Fraud", "target": "Fraud"}],
         )
         result = module.handler(
             _event("updateReviewQueue", {"input": {"id": "claims"}}), None
         )
-        assert result["skipReasons"] == ["Needs a specialist"]
+        assert result["releaseReasons"] == ["Needs a specialist"]
+        assert result["rejectReasons"] == ["Blurry"]
+        assert result["reroutedReasons"] == [
+            {"key": "fraud", "label": "Fraud", "target": "Fraud"}
+        ]
 
-    def test_update_sets_the_skip_reasons_given(self, module):
+    def test_update_sets_the_release_reasons_given(self, module):
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(id="claims")
         result = module.handler(
             _event(
                 "updateReviewQueue",
-                {"input": {"id": "claims", "skipReasons": [" Busy ", "Busy", "Other"]}},
+                {
+                    "input": {
+                        "id": "claims",
+                        "releaseReasons": [" Busy ", "Busy", "Other"],
+                        "acceptedReasons": [{"key": "checked", "label": "Checked"}],
+                    }
+                },
             ),
             None,
         )
-        assert result["skipReasons"] == ["Busy", "Other"]
+        assert result["releaseReasons"] == ["Busy", "Other"]
+        assert result["acceptedReasons"] == [
+            {"key": "checked", "label": "Checked", "target": None}
+        ]
+
+    def test_skip_reasons_is_refused(self, module):
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(
+                _event(
+                    "updateReviewQueue",
+                    {"input": {"id": "claims", "skipReasons": ["Busy"]}},
+                ),
+                None,
+            )
 
     def test_skip_requires_a_reason(self, module):
         with pytest.raises(ValueError, match="BAD_ARGUMENT"):
@@ -455,7 +483,7 @@ class TestQueueDefinitions:
             )
         module._SERVICE.release.assert_not_called()
 
-    def test_skip_passes_its_reason_and_note_to_the_service(self, module):
+    def test_release_passes_its_reason_and_note_to_the_service(self, module):
         module._SERVICE.release.return_value = _model({"state": "OPEN"})
         module.handler(
             _event(
@@ -464,7 +492,7 @@ class TestQueueDefinitions:
                     "objectKey": "a.pdf",
                     "cycleId": "0" * 21,
                     "reason": "Out of time",
-                    "note": "back tomorrow",
+                    "reviewNote": "back tomorrow",
                 },
             ),
             None,
@@ -495,18 +523,91 @@ class TestQueueDefinitions:
         with pytest.raises(ValueError, match="QUEUE_FINALIZING"):
             module.handler(_event("deleteReviewQueue", {"id": "claims"}), None)
 
-    def test_remove_passes_the_note(self, module):
-        module._SERVICE.remove.return_value = _model({"objectKey": "a.pdf"})
+    def test_skip_review_is_skip_all_reviews_on_one_item(self, module):
+        module._SERVICE.skip_all_reviews.return_value = (
+            _model({"objectKey": "a.pdf"}),
+            True,
+        )
         result = module.handler(
             _event(
-                "removeReviewItem",
-                {"objectKey": "a.pdf", "cycleId": "0" * 21, "note": "dup"},
+                "skipReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reason": "Duplicate document",
+                    "reviewNote": "dup",
+                },
             ),
             None,
         )
         assert result == {"objectKey": "a.pdf"}
-        (_caller, key, cycle, note), _ = module._SERVICE.remove.call_args
-        assert (key, cycle, note) == ("a.pdf", "0" * 21, "dup")
+        (_caller, key, cycle), kwargs = module._SERVICE.skip_all_reviews.call_args
+        assert (key, cycle) == ("a.pdf", "0" * 21)
+        assert kwargs == {
+            "reason": "Duplicate document",
+            "review_note": "dup",
+            "source": "review_queue",
+        }
+
+    def test_complete_passes_the_result_reason_and_note(self, module):
+        module._SERVICE.complete.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "completeReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reviewResult": "rerouted",
+                    "reason": "fraud_team",
+                    "reviewNote": "forged",
+                },
+            ),
+            None,
+        )
+        _args, kwargs = module._SERVICE.complete.call_args
+        assert kwargs == {
+            "review_result": "rerouted",
+            "reason": "fraud_team",
+            "review_note": "forged",
+        }
+
+    def test_move_passes_the_note(self, module):
+        module._SERVICE.move.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "moveReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "targetQueue": "fraud",
+                    "reviewNote": "for the fraud team",
+                },
+            ),
+            None,
+        )
+        args = module._SERVICE.move.call_args.args
+        assert args[1:] == ("a.pdf", "0" * 21, "fraud", "for the fraud team")
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "releaseReviewItem",
+            "completeReviewItem",
+            "rejectReviewItem",
+            "skipReviewItem",
+            "moveReviewItem",
+        ],
+    )
+    def test_note_is_not_an_alias(self, module, field):
+        args = {
+            "objectKey": "a.pdf",
+            "cycleId": "0" * 21,
+            "reason": "Other (see note)",
+            "targetQueue": "fraud",
+            "note": "n",
+        }
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event(field, args), None)
 
     def test_take_over_routes_to_the_service_with_the_admin_caller(self, module):
         module._SERVICE.take_over.return_value = _model({"objectKey": "a.pdf"})

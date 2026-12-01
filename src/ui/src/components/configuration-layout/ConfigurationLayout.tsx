@@ -345,6 +345,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
     mergedConfig,
     defaultConfig,
     customConfig,
+    policyRuleFindings,
     loading,
     refreshing,
     error,
@@ -2901,6 +2902,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     }
                   }}
                   ruleSchema={ruleSchema}
+                  policyRuleFindings={policyRuleFindings}
                   highlightClassName={highlightClassName}
                   onRuleSchemaChange={(schemaData: unknown, isDirty: boolean) => {
                     setRuleSchema(schemaData as unknown[] | null);

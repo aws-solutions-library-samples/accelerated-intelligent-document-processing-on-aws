@@ -51,12 +51,18 @@ class TestSkipAllReviews:
     def test_a_reviewer_skips_an_open_item(self, service):  # noqa: F811
         _seed(service, "a.pdf")
         view, sent = service.skip_all_reviews(
-            REV, "a.pdf", CYCLE, reason=REASON, note="noise", job_id="brj-1"
+            REV, "a.pdf", CYCLE, reason=REASON, review_note="noise", job_id="brj-1"
         )
         stored = service.store.get_item("a.pdf")
         assert (stored.state, stored.disposition) == ("FINALIZING", "skipped")
         assert stored.skip_job_id == "brj-1" and stored.disposed_by == REV.email
-        assert sent is True and view.disposition == "skipped"
+        assert sent is True and view.review_result == "skipped"
+        latest = stored.recorded_results[-1]
+        assert (latest.review_result, latest.review_reason, latest.review_note) == (
+            "skipped",
+            REASON,
+            "noise",
+        )
         assert _history_events(service, "a.pdf") == ["skipped"]
         [entry] = service.store.list_history("a.pdf", CYCLE)
         assert entry.details == {
@@ -64,6 +70,7 @@ class TestSkipAllReviews:
             "note": "noise",
             "source": "ui",
             "jobId": "brj-1",
+            "result": "skipped",
         }
         service.notify.claim_released.assert_not_called()
 
@@ -134,7 +141,7 @@ class TestSkipAllReviews:
 
 @pytest.mark.unit
 class TestSkippedFinalizeRun:
-    def test_completes_with_machine_results_and_deletes_the_status_object(
+    def test_skipped_publishes_not_reviewed_and_keeps_status_uri(
         self,
         service,  # noqa: F811
     ):
@@ -159,11 +166,17 @@ class TestSkippedFinalizeRun:
             document_service=documents,
             retention_days=30,
         )
-        s3.delete_content.assert_called_once_with("out", "s.pdf/review/status.json")
-        s3.write_content.assert_not_called()
+        s3.delete_content.assert_not_called()
+        [write] = s3.write_content.call_args_list
+        assert write.args[0]["status"] == "not_reviewed"
+        assert write.args[0]["review_result"] == "skipped"
         assert (
             "ReviewStatusUri"
-            in documents.update_review_attributes.call_args.kwargs["remove_attrs"]
+            not in documents.update_review_attributes.call_args.kwargs["remove_attrs"]
+        )
+        assert (
+            documents.update_review_attributes.call_args.args[1]["ReviewStatusUri"]
+            == "s3://out/s.pdf/review/status.json"
         )
         done = service.store.get_item("s.pdf")
         assert (done.state, done.disposition) == (

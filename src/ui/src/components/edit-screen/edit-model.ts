@@ -137,11 +137,12 @@ export interface EditBoard {
   };
 }
 
-export interface EditSkip {
+/** Release: give the item back to its queue unfinished, for a reason from its release list. */
+export interface EditRelease {
   header: string;
   reasons: string[];
   body: React.ReactNode;
-  run: (reason: string, note?: string) => Promise<EditExit>;
+  run: (reason: string, reviewNote?: string) => Promise<EditExit>;
 }
 
 /** Reject: end the review with the document rejected, for a reason from the queue's list. */
@@ -151,12 +152,29 @@ export interface EditReject {
   body: React.ReactNode;
   /** The label of the button that confirms the reason. */
   confirmLabel: string;
-  run: (reason: string, note?: string) => Promise<EditExit>;
+  run: (reason: string, reviewNote?: string) => Promise<EditExit>;
 }
 
 /** Send back: discard the review and process the document again. The server decides where the run starts. */
 export interface EditSendBack {
-  run: (note?: string) => Promise<EditExit>;
+  run: (reviewNote?: string) => Promise<EditExit>;
+}
+
+/** One entry of a queue's accepted or rerouted reason list; `target` is a reroute's target. */
+export interface ReviewReasonChoice {
+  key: string;
+  label: string;
+  target?: string | null;
+}
+
+/**
+ * How a review ends on Complete: accepted, or rerouted with a reroute reason (routing then
+ * decides where the document goes), with the reason's key and a review note.
+ */
+export interface ReviewEnding {
+  result: 'accepted' | 'rerouted';
+  reason?: string;
+  reviewNote?: string;
 }
 
 /**
@@ -170,12 +188,21 @@ export interface EditSendBack {
 export type EditProcessConfirm =
   | { kind: 'reprocess' }
   | { kind: 'version' }
-  | { kind: 'review-completion'; objectKey: string; cycleId: string };
+  | {
+      kind: 'review-completion';
+      objectKey: string;
+      cycleId: string;
+      /** The queue's accepted reasons; empty = none asked. */
+      acceptedReasons: readonly ReviewReasonChoice[];
+      /** The queue's reroute reasons; empty = no reroute offered. */
+      reroutedReasons: readonly ReviewReasonChoice[];
+    };
 
 export interface EditProcess {
   /** Ask first; omitted = run at once. */
   confirm?: EditProcessConfirm;
-  run: () => Promise<EditExit | null>;
+  /** `ending`: how a review ends, from the review-completion dialog; other modes ignore it. */
+  run: (ending?: ReviewEnding) => Promise<EditExit | null>;
 }
 
 export interface EditFailures {
@@ -197,7 +224,7 @@ export interface EditReady {
   editor: EditEditor | null;
   board: EditBoard | null;
   history: { reviewActivity: ReviewActivity; baseline?: Record<string, unknown> | null };
-  skip?: EditSkip;
+  release?: EditRelease;
   /** Production: reject the document. Offered with the bar's Reject. */
   reject?: EditReject;
   /** Production: send the document back, from the review-completion dialog. */

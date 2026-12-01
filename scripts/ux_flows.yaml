@@ -233,7 +233,7 @@ flows:
       - The run is listed under Home › Jobs with its status, counts and a
         working results table.
       - The queue page shows only Assign to… and Unassign as buttons; Move,
-        Remove from queue and both Skip All Reviews actions are in More actions.
+        Skip review and both Skip All Reviews actions are in More actions.
       - Review Activity lists the skip as Skipped (Skip All Reviews), with its
         reason and who skipped it, for a legacy document as well as a queue item.
     ux_watch:
@@ -365,30 +365,34 @@ flows:
         new queue receives nothing until a routing rule names it?
 
   - id: 'RR.3'
-    title: End a review by completing it, sending it back or rejecting it
+    title: End a review by completing, rerouting, sending it back or rejecting it
     persona: Admin
     priority: p1
     paths:
       - src/ui/src/components/review-queues/ReviewCompletionModal.tsx
       - src/ui/src/components/review-queues/RoutedBy.tsx
       - src/ui/src/components/review-queues/ReviewTaskContext.tsx
+      - src/ui/src/components/review-queues/SupervisorModals.tsx
       - src/ui/src/components/run-plan/**
       - src/ui/src/components/edit-screen/production-item-edit-model.tsx
       - src/ui/src/components/edit-screen/EditPage.tsx
     setup:
-      - A document waiting in a production review queue.
-      - Cancel every dialog. Completing, sending back and rejecting all end the
-        review of a document other people may be looking at.
+      - A document waiting in a production review queue whose queue has at
+        least one reroute reason (the queue's Settings › Reroute reasons).
+      - Cancel every dialog. Completing, rerouting, sending back and rejecting
+        all end the review of a document other people may be looking at.
     steps:
       - Open the document from its queue's page.
-      - Read the Review Reason panel above the editor, which says which routing
-        rule placed the document and gives its reason, and lists any failed
-        policy rules and alerts.
-      - Choose Process Changes, read both endings and the steps of the run under
+      - Read the Review information panel above the editor, which says which
+        routing rule placed the document and gives its reason, lists any failed
+        policy rules and alerts, and shows Earlier reviews.
+      - Choose Process Changes, read the endings and the steps of the run under
         each, choose Send back for reprocessing, read its warning, and cancel.
+      - Choose Process Changes again, choose the reroute ending, pick a reroute
+        reason, read its target, type a review note, and cancel.
       - Choose Reject, read the dialog and its reasons, and cancel.
     expect:
-      - The Review Reason panel says which routing rule placed the item, or that
+      - The Review information panel says which routing rule placed the item, or that
         the default outcome did, with the reason for the reviewer, and why it is
         in the Default queue when the routing rule named another.
       - Failed policy rules are listed under the reason, each with the reason
@@ -401,13 +405,20 @@ flows:
       - Send back says that the review's corrections and any page regrouping
         are discarded and that processing starts again from classification.
       - Reject says what happens to the document and asks for a reason.
+      - The reroute ending is offered only when the queue has reroute reasons,
+        requires a reason, shows the reason's target, and takes a review note.
+      - Every ending offers a review note.
+      - Earlier reviews shows each earlier review result with its reason, note,
+        who and when, or says there are no earlier reviews.
     ux_watch:
       - Is the difference between completing, sending back and rejecting clear
         before the person commits to one?
       - Is it clear that a send-back loses the corrections made so far?
       - Can the person tell from the list of steps what the run will do, without
         knowing the pipeline?
-      - Does the Review Reason panel stay readable with a long reason and
+      - Is it clear that rerouting hands the document on rather than finishing
+        it for everyone?
+      - Does the Review information panel stay readable with a long reason and
         several failed policy rules?
 
   - id: 'RR.4'

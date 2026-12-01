@@ -3591,6 +3591,10 @@ def status(
 
             _client = _IDPClient(stack_name=stack_name, region=region)
             batch_status = _client.batch.get_status(identifier)
+            if document_id:
+                batch_status = _with_single_document_review(
+                    _client, batch_status, document_id
+                )
             status_data, stats = _batch_status_to_display_dicts(batch_status)
 
             if output_format == "json":
@@ -4706,6 +4710,30 @@ def _timestamp_for_display(value) -> str:
     return str(isoformat()) if callable(isoformat) else str(value)
 
 
+def _with_single_document_review(client, batch_status, document_id: str):
+    """``batch_status`` with the document's review read as single-document status.
+
+    The batch listing carries the latest review result without its note;
+    ``document.get_status`` adds the note and the earlier results from the
+    document's review status object. Best-effort: on any error the listing's
+    review stands.
+    """
+    listed = [doc for doc in batch_status.documents if doc.document_id == document_id]
+    if not listed or listed[0].review is None:
+        return batch_status
+    try:
+        review = client.document.get_status(document_id).review
+    except Exception:  # noqa: BLE001 - the listing's review is still shown
+        return batch_status
+    if review is None:
+        return batch_status
+    documents = [
+        doc.model_copy(update={"review": review}) if doc is listed[0] else doc
+        for doc in batch_status.documents
+    ]
+    return batch_status.model_copy(update={"documents": documents})
+
+
 def _batch_status_to_display_dicts(batch_status):
     """
     Convert a BatchStatus Pydantic model to the legacy dict format expected by display.py.
@@ -4753,6 +4781,9 @@ def _batch_status_to_display_dicts(batch_status):
             # What the reviewer reads, and the policy rules the document failed.
             if review.reason:
                 doc_dict["routing_reason"] = review.reason
+            # The latest review result, and (single-document status only) its
+            # note and the earlier results.
+            doc_dict.update(display.review_result_fields(review))
             if review.policy_failure_count or review.policy_failures:
                 doc_dict["policy_failures"] = [
                     failure.model_dump() for failure in review.policy_failures

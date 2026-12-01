@@ -284,7 +284,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "listTestSetQueues": "addDocumentsToTestSet",
     "saveTestSetDocumentSection": "addDocumentsToTestSet",
     "saveTestSetDocumentSectionDraft": "addDocumentsToTestSet",
-    "skipTestSetDocument": "addDocumentsToTestSet",
+    "releaseTestSetDocument": "addDocumentsToTestSet",
     "claimTestSetDocument": "addDocumentsToTestSet",
     "updateTestSetQueue": "addDocumentsToTestSet",
     # Single hop to a real SSM map entry (aliases do not chain). Advanced-tier
@@ -401,7 +401,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "saveReviewDraft": "getMyReviewQueues",
     "completeReviewItem": "getMyReviewQueues",
     "rejectReviewItem": "getMyReviewQueues",
-    "removeReviewItem": "getMyReviewQueues",
+    "skipReviewItem": "getMyReviewQueues",
     "getReviewQueuesOverview": "getMyReviewQueues",
     "forceReleaseReviewItem": "getMyReviewQueues",
     "reassignReviewItem": "getMyReviewQueues",

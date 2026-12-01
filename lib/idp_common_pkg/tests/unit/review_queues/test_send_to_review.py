@@ -18,7 +18,7 @@ from idp_common.review_queues.bulk_models import (
 )
 from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.exceptions import ReviewValidationError
-from idp_common.review_queues.models import CallerContext
+from idp_common.review_queues.models import CallerContext, ReviewResultEntry
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.send_to_review import SENT_EVENT, SendToReviewService
 from idp_common.review_queues.service import ReviewQueueService
@@ -245,6 +245,60 @@ class TestSend:
         assert _send(env, "twice.pdf").results[0].outcome is BulkOutcome.SENT
         again = env.store.get_item("twice.pdf")
         assert again.cycle_id != item.cycle_id and again.state == "OPEN"
+
+    def _finished_review(self, env, key, *, queued):
+        """A sent document whose review finished with a reroute; ``queued`` is the
+        tracking row's ``QueuedTime`` afterwards."""
+        _row(env, key, QueuedTime=queued)
+        _send(env, key)
+        item = env.store.get_item(key)
+        done = item.model_copy(
+            update={
+                "version": item.version + 1,
+                "state": "COMPLETE",
+                "finalized_at": "2026-11-30T11:00:00.000Z",
+                "status_sequence": 6,
+                "recorded_results": [
+                    ReviewResultEntry(
+                        review_result="rerouted",
+                        review_reason="fraud_team",
+                        review_reason_label="Reroute to Fraud team",
+                        review_target="Fraud team",
+                        review_note="forged",
+                        reviewed_at="2026-11-30T10:59:00.000Z",
+                    )
+                ],
+            }
+        )
+        env.store.replace_item(done, expected_version=item.version)
+        env.table.update_item(
+            Key={"PK": f"doc#{key}", "SK": "none"},
+            UpdateExpression="SET HITLStatus = :s",
+            ExpressionAttributeValues={":s": "complete"},
+        )
+        return done
+
+    def test_carries_after_finished_review(self, env):
+        done = self._finished_review(
+            env, "carry.pdf", queued="2026-11-30T08:00:00.000000+00:00"
+        )
+        assert _send(env, "carry.pdf").results[0].outcome is BulkOutcome.SENT
+        again = env.store.get_item("carry.pdf")
+        assert again.recorded_results == done.recorded_results
+        # The next status object is later than the last one.
+        assert again.status_sequence > done.status_sequence
+        row = _tracking(env, "carry.pdf")
+        assert (row["ReviewResult"], row["ReviewTarget"]) == ("rerouted", "Fraud team")
+        assert "ReviewNote" not in row and "forged" not in str(row)
+
+    def test_resets_after_later_reprocess(self, env):
+        self._finished_review(
+            env, "reset.pdf", queued="2026-11-30T12:00:00.000000+00:00"
+        )
+        assert _send(env, "reset.pdf").results[0].outcome is BulkOutcome.SENT
+        again = env.store.get_item("reset.pdf")
+        assert again.recorded_results == []
+        assert "ReviewResult" not in _tracking(env, "reset.pdf")
 
 
 @pytest.mark.unit

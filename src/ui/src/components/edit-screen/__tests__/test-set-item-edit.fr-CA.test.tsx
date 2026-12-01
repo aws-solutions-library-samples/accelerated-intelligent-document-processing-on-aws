@@ -111,7 +111,7 @@ const queueReply = () => ({
     getAnnotationQueue: {
       testSetId: 'ts-1',
       name: 'Set A',
-      skipReasons: ['Out of time'],
+      releaseReasons: ['Out of time'],
       draftVersion: 2,
       baseVersion: 1,
       documents: [

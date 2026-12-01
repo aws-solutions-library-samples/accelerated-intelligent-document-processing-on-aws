@@ -120,7 +120,7 @@ const detailFor = (over: Partial<ReviewItem>): ReviewItemDetail =>
     sections: [{ sectionId: '1', documentClass: 'W2', resultUri: 's3://b/r', draftUri: null, pageIds: [] }],
     checklist: [],
     rejectReasons: [],
-    skipReasons: [],
+    releaseReasons: [],
     claimCap: 10,
     myClaimCount: 0,
     history: [],

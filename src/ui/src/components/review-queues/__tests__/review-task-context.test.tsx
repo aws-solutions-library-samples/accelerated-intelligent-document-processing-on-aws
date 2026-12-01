@@ -18,7 +18,7 @@
 
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import userEvent from '@testing-library/user-event';
@@ -49,11 +49,11 @@ const shownReasons = () => screen.queryAllByRole('button', { name: /^Low confide
 const chipBadge = (button: HTMLElement) => createWrapper(button).findBadge();
 
 describe('ReviewTaskContext reasons', () => {
-  it('is headed Review Reason and shows no checklist', () => {
+  it('is headed Review information and shows no checklist', () => {
     renderWithIntl(
       <ReviewTaskContext detail={{ ...detail(3, 3), checklist: ['Check every highlighted field'] } as unknown as ReviewItemDetail} />,
     );
-    expect(screen.getByRole('heading', { name: /Review Reason/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Review information/ })).toBeInTheDocument();
     expect(screen.queryByText('Check every highlighted field')).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
@@ -205,15 +205,77 @@ describe('ReviewTaskContext sent to review', () => {
 });
 
 describe('ReviewTaskContext escalation', () => {
-  it('shows the note of an escalated item under Escalated', () => {
+  it('shows no escalation alert, even for an item still marked escalated', () => {
     const escalated = {
-      item: { reasons: [], reasonCount: 0, escalated: true, escalationNote: 'Needs a second pair of eyes' },
+      item: { reasons: [], reasonCount: 0, escalated: true },
       checklist: [],
     } as unknown as ReviewItemDetail;
     renderWithIntl(<ReviewTaskContext detail={escalated} />);
-    const [alert] = createWrapper(document.body).findAllAlerts();
-    expect(alert.findHeader()!.getElement().textContent).toBe('Escalated');
-    expect(alert.findContent().getElement().textContent).toBe('Needs a second pair of eyes');
+    expect(createWrapper(document.body).findAllAlerts()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('Escalated');
+  });
+});
+
+describe('ReviewTaskContext earlier reviews', () => {
+  const REROUTE = {
+    reviewResult: 'rerouted',
+    reviewReason: 'fraud_team',
+    reviewReasonLabel: 'Reroute to Fraud team',
+    reviewTarget: 'Fraud team',
+    reviewNote: 'Payee name does not match the account holder',
+    reviewedBy: 'first@example.com',
+    reviewedAt: '2026-11-30T10:00:00Z',
+    reviewQueue: 'default',
+  };
+  const RELEASE = {
+    reviewResult: 'released',
+    reviewReason: 'Out of time',
+    reviewReasonLabel: 'Out of time',
+    reviewTarget: null,
+    reviewNote: null,
+    reviewedBy: 'early@example.com',
+    reviewedAt: '2026-11-30T09:00:00Z',
+    reviewQueue: 'default',
+  };
+  const withResults = (over: Record<string, unknown>) =>
+    ({
+      item: { reasons: [], reasonCount: 0, escalated: false },
+      checklist: [],
+      reviewResults: [],
+      reviewResult: null,
+      ...over,
+    }) as unknown as ReviewItemDetail;
+  const section = () => createWrapper(document.body).findExpandableSection()!;
+  const open = () => act(() => section().findExpandButton().click());
+
+  it('says there are none when the document has had no review before', () => {
+    renderWithIntl(<ReviewTaskContext detail={withResults({})} />);
+    expect(section().findHeaderText()!.getElement().textContent).toBe('Earlier reviews (0)');
+    open();
+    expect(section().findContent().getElement().textContent).toContain('No earlier reviews');
+  });
+
+  it('lists every earlier result, oldest first, with its reason, target, reviewer and review note', () => {
+    renderWithIntl(<ReviewTaskContext detail={withResults({ reviewResults: [RELEASE], reviewResult: REROUTE })} />);
+    expect(section().findHeaderText()!.getElement().textContent).toBe('Earlier reviews (2)');
+    open();
+    const rows = section().findContent().findTable()!.findRows();
+    expect(rows).toHaveLength(2);
+    const cells = (i: number) =>
+      section()
+        .findContent()
+        .findTable()!
+        .findRows()
+        [i].findAll('td')
+        .map((c) => c.getElement().textContent);
+    expect(cells(0).slice(1)).toEqual(['Released', 'early@example.com', 'default', 'Out of time', '-']);
+    expect(cells(1).slice(1)).toEqual([
+      'Rerouted',
+      'first@example.com',
+      'default',
+      'Reroute to Fraud team → Fraud team',
+      'Payee name does not match the account holder',
+    ]);
   });
 });
 
@@ -279,12 +341,10 @@ describe('ReviewTaskContext routing rule', () => {
     expect(alerts()).toHaveLength(0);
   });
 
-  it('comes first, before an escalation note and a send-to-review note', () => {
+  it('comes first, before a send-to-review note', () => {
     renderWithIntl(
       <ReviewTaskContext
         detail={routed({ ...RULE, reason: 'Invoice total 1250.00 is over 1000.' }, 1, {
-          escalated: true,
-          escalationNote: 'Needs a second pair of eyes',
           sentToReview: { reason: 'Spot check', note: null, requestedBy: 'admin@example.com', requestedAt: '2026-11-01T00:00:00Z' },
         })}
       />,
@@ -292,13 +352,11 @@ describe('ReviewTaskContext routing rule', () => {
 
     expect(alerts().map((alert) => alert.findHeader()!.getElement().textContent)).toEqual([
       'Routed by rule: Claims over 1000',
-      'Escalated',
       'Sent to review: Spot check',
     ]);
-    // Why the document is in review is a warning notice; the escalation note is an info one.
+    // Why the document is in review is a warning notice.
     expect(alerts().map((alert) => /type-([a-z]+)/.exec(alert.findRootElement().getElement().className)?.[1])).toEqual([
       'warning',
-      'info',
       'warning',
     ]);
   });

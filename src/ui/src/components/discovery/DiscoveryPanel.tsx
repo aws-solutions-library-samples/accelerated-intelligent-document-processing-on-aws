@@ -49,6 +49,7 @@ import type { PageRange } from './PdfPageSelector';
 import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
 import { useIntl } from 'react-intl';
+import { discoveryWarningMessages, parseDiscoveryWarnings } from './discovery-warnings';
 import { isGroupWithReplace, normalizePolicyGroup, policyGroupMessages, policyGroupProblem, uploadGroupVariables } from './policyGroup';
 import PolicyGroupField from './PolicyGroupField';
 import PolicyGroupChangeField from './PolicyGroupChangeField';
@@ -77,6 +78,8 @@ interface DiscoveryJob {
   statusMessage?: string;
   pageRange?: string;
   multiInstanceHint?: string;
+  // Policy Discovery warnings as JSON [{code, rule, text, message}]
+  warnings?: string | null;
 }
 
 /**
@@ -549,6 +552,14 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     }
   };
 
+  /** A completed Policy Discovery job's warnings, as a count; null when it has none. */
+  const renderWarningCount = (item: DiscoveryJob): React.JSX.Element | null => {
+    const count = parseDiscoveryWarnings(item.warnings).length;
+    return count > 0 ? (
+      <StatusIndicator type="warning">{intl.formatMessage(discoveryWarningMessages.count, { count })}</StatusIndicator>
+    ) : null;
+  };
+
   /** Render the Result / Details column — the key UX improvement. */
   const renderResultCell = (item: DiscoveryJob): React.JSX.Element => {
     // SUCCESS: show discovered class name prominently
@@ -558,6 +569,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         <SpaceBetween direction="horizontal" size="xs">
           <Badge color="green">{item.discoveredClassName}</Badge>
           {hint && <Badge color="blue">{`${hint.instance_count} records in sample`}</Badge>}
+          {renderWarningCount(item)}
         </SpaceBetween>
       );
     }

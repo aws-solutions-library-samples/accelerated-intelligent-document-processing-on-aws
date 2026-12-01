@@ -79,6 +79,13 @@ PATH_CLASS = "class"
 VERDICT_CHOICES = ("pass", "fail", "not_found", "unknown")
 MODE_CHOICES = ("pipeline", "bda")
 
+#: The review results a routing rule can test (``review_result``): the two that
+#: reach table evaluation, on the run after a completed review. A rejected or
+#: skipped review returns before the table is read. Kept equal to those two
+#: ``review_queues.statuses.ReviewResult`` values by a test (this module stays
+#: free of review_queues imports).
+REVIEW_RESULT_CHOICES = ("accepted", "rerouted")
+
 #: Unary-test literal kinds (``decision_tables.sfeel``) each value type accepts.
 _LITERALS_FOR_TYPE = {
     TYPE_STRING: frozenset({"string"}),
@@ -168,6 +175,15 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         True,
     ),
     RoutingInput("reviewed", "Reviewed", TYPE_BOOLEAN, False, False),
+    RoutingInput(
+        "review_result",
+        "Review result",
+        TYPE_STRING,
+        False,
+        False,
+        choices=REVIEW_RESULT_CHOICES,
+    ),
+    RoutingInput("review_reason", "Review reason", TYPE_STRING, False, False),
     RoutingInput(
         "processing_mode",
         "Processing mode",

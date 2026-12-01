@@ -205,6 +205,8 @@ that says which field, policy rule, policy type or class they read.
 | `policy_rule_verdict` | `policy_type.rule_key` | The verdict of one policy rule: `pass`, `fail`, `not_found` or `unknown`; no value when the policy rule was not evaluated | `policy_rule_verdict` path `invoice_controls.total_matches_lines` test `"fail"` |
 | `failed_policy_rule_count` | policy type, or empty for all | Policy rules whose verdict is `fail` | `failed_policy_rule_count` test `> 0` |
 | `reviewed` | — | True when every section of the document has been confirmed by a completed review | `reviewed` test `false` |
+| `review_result` | — | How the review that just ended finished: `accepted` (Complete) or `rerouted` (Complete with a reroute reason). Empty on any other run | `review_result` test `"rerouted"` |
+| `review_reason` | — | The key of the reason the reviewer chose from the queue's accepted or reroute reasons. Empty on any other run, and when no reason was chosen | `review_reason` test `"fraud_team"` |
 | `processing_mode` | — | `pipeline` or `bda` | `processing_mode` test `"bda"` |
 
 Notes on the values:
@@ -226,6 +228,15 @@ Notes on the values:
   alerts: each field against its own threshold, otherwise against
   `hitl.confidence_threshold` (see
   [Extraction and Confidence](./extraction-and-confidence.md)).
+- `review_result` and `review_reason` have a value only on the run after a
+  completed review, the one that evaluates the routing table again. A rejected or
+  skipped review ends before the table is read, so those results never reach it.
+  The reason is a key from the queue's list (see
+  [Creating a queue](./review-queues.md#creating-a-queue)); the rule editor takes it
+  as free text. A routing rule on `review_result = "rerouted"` and
+  `review_reason = "fraud_team"` holds a rerouted document in another queue, which
+  is how a reviewer hands a document to another team (see
+  [Review results](./review-queues.md#review-results)).
 - An input the document has no value for is empty. This is the case for
   `document_class` on a document with no sections, and for `policy_rule_verdict`
   when policy rule validation did not run. [Tests](#tests) says how an empty
@@ -443,7 +454,8 @@ Two things keep this from looping:
   to 10, default 3) limits how many times in a row a document can be placed: the
   first time, and each time a routing rule sends the reviewed document to a queue
   again. Above the limit the document continues without another review, and the
-  event is recorded in its review history.
+  event is recorded in its review history. A reroute that a routing rule holds
+  again counts toward the limit like any other placement.
 
 **A review completed after the page grouping was changed.** When the reviewer added
 a section or changed a section's pages, the run after the review extracts those
@@ -456,8 +468,11 @@ The built-in routing rules can therefore hold the document a second time, and th
 placement counts toward the limit.
 
 A review that ends in **Reject** ends the document as `REJECTED` and evaluates
-nothing. A review that an Admin removes, or that is skipped, lets the document
-continue without being held again. A document that is **sent back** is processed
+nothing. A review an Admin skips (**Skip review**, **Skip All Reviews**) lets the
+document continue without being held again. A **rerouted** review is evaluated like
+a completed one: when no routing rule holds it, the document ends `COMPLETED`
+with `review_result: rerouted` and the reroute's `review_target` published, so a
+downstream team can act on it. A document that is **sent back** is processed
 again from classification (from the beginning in BDA mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
 false, and its placements are counted from one again.

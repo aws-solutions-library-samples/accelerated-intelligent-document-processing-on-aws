@@ -117,7 +117,7 @@ the Annotator role.
 
 - **What an Annotator can call.**
   - Their queues: `getMyReviewQueues`, `listReviewQueueItems`, `claimReviewItem`,
-    `claimNextReviewItem` and `releaseReviewItem` (Skip) for Production queues, and
+    `claimNextReviewItem` and `releaseReviewItem` (Release) for Production queues, and
     `listTestSetQueues` and `claimTestSetDocument` for Test Studio queues. Each is
     limited to the queues that list the caller (otherwise `NOT_A_MEMBER` or
     `NOT_ELIGIBLE`), and only the holder may release an item (`NOT_LEASE_HOLDER`).
@@ -153,7 +153,7 @@ the Annotator role.
     in its `allowedTestSets`. A test-set save, made with `updateTestSetDocumentSections`,
     `completeSectionReview`, `saveTestSetDocumentSection` (documents with no review
     copy, such as authored ground truth) or `saveTestSetDocumentSectionDraft` (a draft,
-    which is not reviewed and starts nothing), and a `skipTestSetDocument`, are
+    which is not reviewed and starts nothing), and a `releaseTestSetDocument`, are
     accepted only from the document's assignee; Admins and Authors are exempt. An
     Author is refused a draft of a document with a review copy, whose completion
     (`completeSectionReview`) excludes Authors.
@@ -176,7 +176,7 @@ the Annotator role.
   - Assignment: `reassignReviewItem` (assign), `takeOverReviewItem` (take an item
     assigned to someone else), `forceReleaseReviewItem` (unassign),
     `assignTestSetDocuments`, `unassignTestSetDocuments`.
-  - `moveReviewItem`, `removeReviewItem` and `renewReviewLease`.
+  - `moveReviewItem`, `skipReviewItem` (Skip review) and `renewReviewLease`.
 - **What scopes it.**
   - A queue's **Eligible Annotators** list is its membership: an Annotator sees,
     claims and is assigned only in queues that list them. An empty list means no
@@ -1110,7 +1110,7 @@ enforcement itself is Layer 2.
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
 | `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job) | Admin, Reviewer |
 | `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document) |
-| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author drafts authored ground truth only) |
+| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `releaseTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author drafts authored ground truth only) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |

@@ -1621,7 +1621,14 @@ FINAL STATUS: COMPLETED | Duration: 125.4s | Exit Code: 0
 
 `review_queue`, `routed_by`, `routing_reason`, `policy_failures` and
 `policy_failure_count` are present only for a document that was placed in a review
-queue and has that value. `policy_failures` lists the first failed policy rules and
+queue and has that value. Once a review has ended, the status also shows the latest
+[review result](./review-queues.md#review-results): the review result, the review
+reason (with a reroute's target), the review note, who reviewed it and when, and the
+earlier reviews. The note and the earlier reviews come from the document's review
+status object, so they appear for a single document only. In `--format json` these
+are `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+`review_note`, `reviewed_by`, `reviewed_at` and `review_results` (each earlier
+result carries its own `review_queue`). `policy_failures` lists the first failed policy rules and
 `policy_failure_count` counts all of them.
 
 **Scripting Examples:**
@@ -3303,15 +3310,23 @@ idp-cli review-queues create --stack-name my-stack \
 # Replace a queue's definition from a file; options given with it override it
 idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disabled
 
+# Give a queue a reroute reason, so a reviewer can hand a document to another team
+idp-cli review-queues update --stack-name my-stack --id approvals \
+    --rerouted-reason fraud_team "Reroute to Fraud team" "Fraud team"
+
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
 ```
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
-`--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
-both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled and the skip reasons.
+`--checklist-item`, `--reject-reason`, `--release-reason`, `--accepted-reason KEY LABEL`,
+`--rerouted-reason KEY LABEL TARGET`, `--no-accepted-reasons`, `--no-rerouted-reasons`,
+`--enabled` / `--disabled`), or both; the reason options repeat. Only the id is
+required to create a queue. An update replaces the definition: a setting left out is
+reset to its default, except Enabled and the reason lists, which keep their stored
+values. `--no-accepted-reasons` and `--no-rerouted-reasons` clear those lists. See
+[Creating a queue](./review-queues.md#creating-a-queue) for what each list does.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces

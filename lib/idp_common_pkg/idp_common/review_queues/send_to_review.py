@@ -43,6 +43,7 @@ from .bulk_models import (
 from .exceptions import ReviewValidationError
 from .legacy_skip import tracking_key
 from .models import ManualRequest, ReviewItemRecord
+from .review_results import carried_for_manual_send
 from .review_skip import in_scope, is_test_studio
 from .statuses import (
     FINISHED_HITL_STATUSES,
@@ -51,6 +52,7 @@ from .statuses import (
     ReviewStatus,
     is_legacy_review_pending,
 )
+from .tracker import RESULT_ATTRIBUTES, result_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +234,11 @@ class SendToReviewService:
             ),
             placed_layout=layout_of(document),
             history_count=1,
+            # The finished review's results, when the document has not been queued
+            # again since (a Reprocess or re-upload starts from none).
+            recorded_results=carried_for_manual_send(old, row),
+            # So the next status object published is later than the last one.
+            status_sequence=old.status_sequence if old else 0,
         )
         history = self.store.history_txn_item(
             key,
@@ -302,16 +309,24 @@ class SendToReviewService:
         return DocumentOutcome(object_key=key, outcome=BulkOutcome.SENT, kind="queue")
 
     def _mark_tracking(self, record: ReviewItemRecord) -> bool:
-        """Step 2: the commit point. ``False`` when the row no longer qualifies."""
+        """Step 2: the commit point. ``False`` when the row no longer qualifies.
+
+        The latest carried review result is shown on the row; with none carried,
+        an earlier one is removed.
+        """
         finished = {f":sf{i}": v for i, v in enumerate(FINISHED_HITL_STATUSES)}
+        result_set, result_remove = result_attributes(record)
+        result_values = {f":rr{i}": v for i, v in enumerate(result_set.values())}
+        sets = "".join(f", {name} = :rr{i}" for i, name in enumerate(result_set))
+        removes = "".join(f", {name}" for name in result_remove)
         try:
             self.tracking_table.update_item(
                 Key=tracking_key(record.doc_key),
                 UpdateExpression=(
                     "SET HITLStatus = :inrev, ReviewQueue = :q, ReviewCycleId = :c, "
-                    "ReviewStatusUri = :uri REMOVE HITLReviewedBy, HITLReviewedByEmail, "
-                    "ReviewDisposedAt, ReviewRejectReason, HITLPendingReview, "
-                    "HITLCompleted"
+                    f"ReviewStatusUri = :uri{sets} REMOVE HITLReviewedBy, "
+                    "HITLReviewedByEmail, ReviewDisposedAt, ReviewRejectReason, "
+                    f"HITLPendingReview, HITLCompleted{removes}"
                 ),
                 ConditionExpression=(
                     "attribute_exists(PK) AND ObjectStatus = :done AND "
@@ -329,6 +344,7 @@ class SendToReviewService:
                     ":na": "N/A",
                     ":empty": "",
                     **finished,
+                    **result_values,
                 },
             )
         except Exception as e:
@@ -386,7 +402,12 @@ class SendToReviewService:
         if prior is not None and prior.prior_hitl_completed is not None:
             sets.append("HITLCompleted = :pc")
             values[":pc"] = prior.prior_hitl_completed
-        removes = ["ReviewQueue", "ReviewCycleId", "ReviewStatusUri"]
+        removes = [
+            "ReviewQueue",
+            "ReviewCycleId",
+            "ReviewStatusUri",
+            *RESULT_ATTRIBUTES,
+        ]
         if prior is None or not prior.prior_hitl_status:
             removes.append("HITLStatus")
         expression = (

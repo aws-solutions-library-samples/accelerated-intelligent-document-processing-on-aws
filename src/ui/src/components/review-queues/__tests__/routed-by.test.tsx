@@ -102,13 +102,13 @@ describe('how many policy rules a document failed', () => {
 });
 
 describe('rejectItem', () => {
-  it('sends the item, the reason and the note, and returns the item', async () => {
+  it('sends the item, the reason and the review note, and returns the item', async () => {
     graphql.mockResolvedValue({ data: { rejectReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
 
     const item = await rejectItem(ITEM, 'Illegible', 'page 2');
 
     expect(sent().query).toBe(rejectReviewItem);
-    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reason: 'Illegible', note: 'page 2' });
+    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reason: 'Illegible', reviewNote: 'page 2' });
     expect(item).toMatchObject({ state: 'FINALIZING' });
   });
 
@@ -120,13 +120,13 @@ describe('rejectItem', () => {
 });
 
 describe('sendBackItem', () => {
-  it('sends the item and the note, and no start step: the server decides where the run starts', async () => {
+  it('sends the item and the review note, and no start step: the server decides where the run starts', async () => {
     graphql.mockResolvedValue({ data: { sendBackReviewItem: { objectKey: 'in/w2.pdf', status: 'QUEUED', startStep: 'classification' } } });
 
     await expect(sendBackItem(ITEM, 'wrong prompt')).resolves.toBeUndefined();
 
     expect(sent().query).toBe(sendBackReviewItem);
-    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', note: 'wrong prompt' });
+    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reviewNote: 'wrong prompt' });
     expect(sent().variables).not.toHaveProperty('startStep');
   });
 

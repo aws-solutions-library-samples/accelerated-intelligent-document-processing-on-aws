@@ -51,8 +51,7 @@ const history = (): ReviewItemDetail['history'] => [
 
 /** The strings the assertions read; the rest fall back to English, as the app's error policy allows. */
 const FR = {
-  'reviewQueues.taskContext.title': 'Motif de la révision',
-  'reviewQueues.taskContext.escalated': 'Escaladé',
+  'reviewQueues.taskContext.title': 'Informations de révision',
   'reviewQueues.taskContext.moreAlerts': '+{count, plural, one {# autre alerte} other {# autres alertes}}',
   'reviewQueues.taskContext.showFewer': 'Afficher moins',
   'reviewQueues.reasons.lowConfidenceField': 'Confiance faible : {field} {score, number, ::.00} < {threshold, number, ::.00}',
@@ -91,12 +90,10 @@ const eventCells = () => {
 };
 
 describe('Review Reason under fr-CA', () => {
-  it('reads its title, the Escalated header and a reason chip in French; the note stays as written', async () => {
-    renderWithIntl(<ReviewTaskContext detail={detail(3, { escalated: true, escalationNote: 'Customer called twice' })} />, FR_CA);
+  it('reads its title and a reason chip in French', async () => {
+    renderWithIntl(<ReviewTaskContext detail={detail(3)} />, FR_CA);
     // Awaited: the catalog arrives asynchronously, as the chunk does in the browser.
-    expect(await screen.findByRole('heading', { name: /Motif de la révision/ })).toBeInTheDocument();
-    expect(screen.getByText('Escaladé')).toBeInTheDocument();
-    expect(screen.getByText('Customer called twice')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Informations de révision/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confiance faible : Field 0 0,10 < 0,80' })).toBeInTheDocument();
   });
 
@@ -132,11 +129,9 @@ describe('the review history under fr-CA', () => {
 });
 
 describe('Review Reason under en', () => {
-  it('reads the inline English for its title, the Escalated header and a reason chip', () => {
-    renderWithIntl(<ReviewTaskContext detail={detail(3, { escalated: true, escalationNote: 'Customer called twice' })} />);
-    expect(screen.getByRole('heading', { name: /Review Reason/ })).toBeInTheDocument();
-    expect(screen.getByText('Escalated')).toBeInTheDocument();
-    expect(screen.getByText('Customer called twice')).toBeInTheDocument();
+  it('reads the inline English for its title and a reason chip', () => {
+    renderWithIntl(<ReviewTaskContext detail={detail(3)} />);
+    expect(screen.getByRole('heading', { name: /Review information/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Low confidence: Field 0 0.10 < 0.80' })).toBeInTheDocument();
   });
 
@@ -160,7 +155,7 @@ describe('the review history under en', () => {
     renderWithIntl(<ReviewHistoryModal history={history()} onDismiss={() => undefined} />);
     expect(modal().findHeader().getElement().textContent).toBe('Review history (3)');
     expect(columnHeaders()).toContain('Event');
-    expect(eventCells()).toEqual(['Something new', 'Skipped', 'Claimed']);
+    expect(eventCells()).toEqual(['Something new', 'Released', 'Claimed']);
   });
 
   it('says that nothing has happened yet', () => {

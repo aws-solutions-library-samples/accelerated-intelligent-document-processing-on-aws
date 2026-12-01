@@ -4,8 +4,9 @@
 """The consumer-facing review status object, ``<docKey>/review/status.json``.
 
 The contract (canonical in ``README.md``): only routed documents have one;
-``in_review`` is written before the item is claimable; ``complete`` / ``rejected``
-is written after the tracking status, reporting rows and final manifest; deletion
+``in_review`` is written before the item is claimable, and again whenever a
+review result is recorded; ``complete`` / ``rejected`` / ``not_reviewed`` is
+written after the tracking status, reporting rows and final manifest; deletion
 means the review was withdrawn. Events are at-least-once and unordered, so
 consumers read the object and use ``sequence``.
 """
@@ -18,18 +19,21 @@ from typing import Any, Optional
 
 from .models import (
     ReviewItemRecord,
+    ReviewResultEntry,
     RunRef,
     StatusObject,
     StatusPolicyFailure,
     StatusReason,
+    StatusReviewResult,
     StatusRoutedBy,
     StatusTimestamps,
 )
-from .statuses import ReviewStatus
+from .review_results import latest_and_earlier
+from .statuses import ReviewResult, ReviewStatus
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 STATUS_SEGMENT = "review/status.json"
 
 
@@ -39,6 +43,10 @@ def status_key(doc_key: str) -> str:
 
 def _iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def _status_result(entry: ReviewResultEntry) -> StatusReviewResult:
+    return StatusReviewResult(**entry.model_dump())
 
 
 def build_status(
@@ -51,8 +59,15 @@ def build_status(
     final_ref: Optional[RunRef],
     now: datetime,
 ) -> StatusObject:
-    final = status in (ReviewStatus.COMPLETE, ReviewStatus.REJECTED)
+    final = status in (
+        ReviewStatus.COMPLETE,
+        ReviewStatus.REJECTED,
+        ReviewStatus.NOT_REVIEWED,
+    )
+    reviewed = status in (ReviewStatus.COMPLETE, ReviewStatus.REJECTED)
     routed_by = item.routed_by
+    latest, earlier = latest_and_earlier(item)
+    rejected = latest is not None and latest.result is ReviewResult.REJECTED
     return StatusObject(
         document_key=item.doc_key,
         status=status.value,
@@ -62,15 +77,19 @@ def build_status(
         queue=item.queue,
         run_id=run_id,
         machine_output=machine_ref,
-        final_output=final_ref if status == ReviewStatus.COMPLETE else None,
+        final_output=(
+            final_ref
+            if status in (ReviewStatus.COMPLETE, ReviewStatus.NOT_REVIEWED)
+            else None
+        ),
         reasons=[StatusReason(**r.model_dump()) for r in item.reasons],
         reason_count=item.reason_count,
         sections_in_review=list(item.sections),
         escalated=item.escalated,
-        disposition=item.disposition if final else None,
-        reviewer=item.disposed_by if final else None,
-        reject_reason=item.reject_reason if status == ReviewStatus.REJECTED else None,
-        reject_note=item.reject_note if status == ReviewStatus.REJECTED else None,
+        disposition=item.disposition if reviewed else None,
+        reviewer=item.disposed_by if reviewed else None,
+        reject_reason=latest.review_reason_label if rejected and latest else None,
+        reject_note=latest.review_note if rejected and latest else None,
         routed_by=(
             StatusRoutedBy(
                 table_id=routed_by.table_id,
@@ -89,6 +108,15 @@ def build_status(
             if routed_by is not None
             else None
         ),
+        review_result=latest.result if latest else None,
+        review_reason=latest.review_reason if latest else None,
+        review_reason_label=latest.review_reason_label if latest else None,
+        review_target=latest.review_target if latest else None,
+        review_note=latest.review_note if latest else None,
+        reviewed_by=latest.reviewed_by if latest else None,
+        reviewed_at=latest.reviewed_at if latest else None,
+        review_queue=latest.review_queue if latest else None,
+        review_results=[_status_result(e) for e in earlier],
         timestamps=StatusTimestamps(
             enqueued_at=item.enqueued_at,
             disposed_at=item.disposed_at if final else None,
@@ -115,7 +143,8 @@ def publish(
     The sequence is taken under the item's ``Version`` (the item is written
     whole elsewhere, so an unversioned counter would be overwritten); a race
     re-reads the item and retries. The object is written after the sequence is
-    taken, so its ``sequence`` is always the latest.
+    taken, so its ``sequence`` is always the latest. A review action that already
+    bumped the sequence in its own item write calls :func:`write` instead.
     """
     from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 
@@ -134,7 +163,32 @@ def publish(
             if fresh is None or fresh.cycle_id != item.cycle_id or attempt == 4:
                 raise
             current = fresh
-    item = current
+    return write(
+        s3,
+        bucket,
+        current,
+        status,
+        sequence=sequence,
+        run_id=run_id,
+        machine_ref=machine_ref,
+        final_ref=final_ref,
+        now=now,
+    )
+
+
+def write(
+    s3: Any,
+    bucket: str,
+    item: ReviewItemRecord,
+    status: ReviewStatus,
+    *,
+    sequence: int,
+    run_id: Optional[str],
+    machine_ref: Optional[RunRef],
+    final_ref: Optional[RunRef] = None,
+    now: datetime,
+) -> StatusObject:
+    """Write the object at ``sequence``, which the caller has already taken."""
     obj = build_status(
         item,
         status,
@@ -144,6 +198,7 @@ def publish(
         final_ref=final_ref,
         now=now,
     )
+    latest, _ = latest_and_earlier(item)
     s3.write_content(
         obj.model_dump(mode="json"),
         bucket,
@@ -153,6 +208,8 @@ def publish(
             "review-status": status.value,
             "review-cycle-id": item.cycle_id,
             "review-schema-version": SCHEMA_VERSION,
+            # The value only: never a reason label or a note.
+            **({"review-result": latest.review_result} if latest else {}),
         },
     )
     logger.info(

@@ -1,15 +1,17 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Why the document is in review: first the routing rule that sent it to its queue, with
-// the reason the routing rule gives and the policy rules the document failed; then any
-// escalation or send-to-review note; then the reason chips. The one panel above the
-// editor, kept to what the reviewer needs to review.
+// Review information: why the document is in review, and its earlier reviews. First the
+// routing rule that sent it to its queue, with the reason the routing rule gives and the
+// policy rules the document failed; then any send-to-review note; then the reason chips;
+// then Earlier reviews, the review results of the document's earlier reviews (for
+// example the reroute that sent it here, with its reason and review note). The one panel
+// above the editor, kept to what the reviewer needs to review.
 //
 // The reason the document is in review (the routing notice, or the note of whoever sent
 // it to review) is a warning alert: the yellow notice this UI uses wherever something
 // needs the reader's attention before they act (the Test Studio editor's notices, the
-// dialogs' cautions). An escalation note adds to the reason and stays an info alert.
+// dialogs' cautions).
 //
 // The panel stays short. A long routing reason and a long list of failed policy rules
 // are shortened, with the rest one click away (RoutedBy.tsx). The counter in the header
@@ -23,19 +25,20 @@
 // keyboard. Its details are on the popover, and Next alert steps through the stored
 // reasons in order.
 import React, { useState } from 'react';
-import { Alert, Badge, Box, Button, Container, Header, Popover, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Badge, Box, Button, Container, ExpandableSection, Header, Popover, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import { sharedLabelMessages } from '../common/labels';
 import { EXTRACTION_FAILED_KIND, MISSING_REQUIRED_KIND, reasonText } from './review-api';
+import { ReviewResultsTable } from './ReviewHistoryModal';
 import { PolicyFailureList, RoutedByReason, policyFailureTotal, routedByFallbackText, routedByText } from './RoutedBy';
 import { useFormatters } from '../../i18n/format';
 
 const messages = defineMessages<{
   title: NoMessageValues;
   counter: { readonly count: number };
-  escalated: NoMessageValues;
+  earlierReviews: { readonly count: number };
   sentToReview: { readonly reason: string };
   sentBy: { readonly requestedBy: string };
   sentByWithNote: { readonly requestedBy: string; readonly note: string };
@@ -51,20 +54,21 @@ const messages = defineMessages<{
 }>({
   title: {
     id: 'reviewQueues.taskContext.title',
-    defaultMessage: 'Review Reason',
+    defaultMessage: 'Review information',
     description:
-      'Heading of the panel above the editor of a review item that says why the document is in review: the routing notice first, then one chip per reason.',
+      "Heading of the panel above the editor of a review item that says why the document is in review (the routing notice first, then one chip per reason) and lists the document's earlier reviews.",
   },
   counter: {
     id: 'reviewQueues.taskContext.counter',
     defaultMessage: '({count, number})',
     description:
-      'Counter beside the Review Reason heading. {count} is how many things the panel lists: the routing notice, the alerts and the failed policy rules.',
+      'Counter beside the Review information heading. {count} is how many things the panel lists: the routing notice, the alerts and the failed policy rules.',
   },
-  escalated: {
-    id: 'reviewQueues.taskContext.escalated',
-    defaultMessage: 'Escalated',
-    description: "Header of the info alert on an escalated review item; the alert's text is the escalation note, as written.",
+  earlierReviews: {
+    id: 'reviewQueues.taskContext.earlierReviews',
+    defaultMessage: 'Earlier reviews ({count, number})',
+    description:
+      "Header of the expandable section of the Review information panel that lists the document's earlier reviews: how each ended, by whom, the reason and the review note. {count} is how many.",
   },
   extractionFailed: {
     id: 'reviewQueues.taskContext.extractionFailed',
@@ -158,6 +162,10 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
   const { routedBy } = item;
   // What the panel lists: the routing notice, the alerts and the failed policy rules.
   const listed = (routedBy ? 1 : 0) + item.reasonCount + policyFailureTotal(routedBy);
+  // Every review result recorded for the document's current processing: the earlier ones
+  // and the latest. While this review is under way they are all earlier reviews; once it
+  // has ended, the latest is its own.
+  const earlier = [...(detail.reviewResults ?? []), ...(detail.reviewResult ? [detail.reviewResult] : [])];
 
   const handleNextAlert = () => {
     if (!onReasonClick || item.reasons.length === 0) return;
@@ -192,11 +200,6 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
               {routedByFallbackText(intl, routedBy)}
               <PolicyFailureList failures={routedBy.policyFailures ?? []} count={policyFailureTotal(routedBy)} />
             </SpaceBetween>
-          </Alert>
-        )}
-        {item.escalated && item.escalationNote && (
-          <Alert type="info" header={intl.formatMessage(messages.escalated)}>
-            {item.escalationNote}
           </Alert>
         )}
         {item.sentToReview && (
@@ -285,6 +288,9 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
             </Button>
           )}
         </SpaceBetween>
+        <ExpandableSection headerText={intl.formatMessage(messages.earlierReviews, { count: earlier.length })}>
+          <ReviewResultsTable results={earlier} />
+        </ExpandableSection>
       </SpaceBetween>
     </Container>
   );

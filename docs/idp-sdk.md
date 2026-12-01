@@ -338,11 +338,13 @@ Get processing status for a single document.
 - `document_id` (str, required): Document identifier (S3 key format: batch-id/filename)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete` or `rejected`), the queue (`queue`, `queue_name`), the reviewer, and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
+**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete`, `rejected` or `not_reviewed`), the queue (`queue`, `queue_name`), the reviewer, the latest [review result](review-queues.md#review-results) (`review_result`, a `ReviewResult`; `review_reason`, `review_reason_label`, `review_target` and `reviewed_at`), and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
 
 - `reason` (str or `None`): the routing rule's [reason](review-routing.md#the-reason) with the document's values filled in, or the generated reason when the routing rule has none. It can hold extracted values, so treat it as document content.
 - `policy_failures` (list of `ReviewPolicyFailure`): the first policy rules the document failed, whichever routing rule placed it. Each has `rule_id` (`<policy type>.<rule key>`), `policy`, `name`, `reason` (the explanation policy rule validation gave) and `pages`.
 - `policy_failure_count` (int): how many policy rules the document failed in all; `policy_failures` may list fewer. See [Failed policy rules](review-routing.md#failed-policy-rules).
+
+`document.get_status` also reads the document's review status object (`review/status.json`) with your credentials, and fills `review_note`, `review_queue` and `review_results` (a list of `ReviewResultEntry`, the earlier results, oldest first) from it. Those appear on single-document status only: `batch.get_status` and other listings carry the result, the reason and the target without the note. A review note is free text and may hold personal data. When the object can't be read, the fields from the tracking record are kept.
 
 ```python
 status = client.document.get_status(document_id="batch-123/invoice.pdf")
@@ -356,6 +358,12 @@ if status.review and status.review.reason:
     print(f"Reason: {status.review.reason}")
     for failure in status.review.policy_failures:
         print(f"  {failure.rule_id}: {failure.reason} (pages {failure.pages})")
+
+# How its reviews ended
+if status.review and status.review.review_result:
+    print(status.review.review_result.value, status.review.review_target, status.review.review_note)
+    for earlier in status.review.review_results:
+        print(f"  {earlier.reviewed_at} {earlier.review_result} {earlier.review_note}")
 ```
 
 ### document.download_results()
@@ -2573,7 +2581,7 @@ reviews) is done in the web UI.
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled` and `skip_reasons`. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A reason list left out keeps its stored value; other fields reset to their defaults, except `enabled`, which is kept too. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
 
 ```python
@@ -2584,6 +2592,23 @@ queue = client.review_queues.create(
 page = client.review_queues.list()
 for q in page.queues:
     print(q.id, q.name, q.enabled)
+```
+
+A definition carries a reason list for each review result: `reject_reasons` and
+`release_reasons` (lists of strings, 1 to 20) and `accepted_reasons` and
+`rerouted_reasons` (lists of `ReviewReasonEntry`: `key`, `label`, and for a reroute
+reason a `target`; empty by default). An explicit empty list clears the accepted or
+rerouted reasons. See [Creating a queue](review-queues.md#creating-a-queue).
+
+```python
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "rerouted_reasons": [
+            {"key": "fraud_team", "label": "Reroute to Fraud team", "target": "Fraud team"}
+        ],
+    }
+)
 ```
 
 A queue receives documents once a routing rule of a configuration profile names it;

@@ -102,7 +102,7 @@ _How a document moves through review: processing decides whether it is queued, a
 
 | Persona | What they do in review |
 |---|---|
-| **Admin** | Manages the queues in **Review Studio › Review Management**: their settings, their **Eligible Annotators**, and their items (**Assign to…**, **Unassign**, **Move…**, **Remove from queue…**). Can open any item, work an unassigned one, and **Take over** one assigned to someone else. |
+| **Admin** | Manages the queues in **Review Studio › Review Management**: their settings, their **Eligible Annotators**, and their items (**Assign to…**, **Unassign**, **Move…**, **Skip review…**). Can open any item, work an unassigned one, and **Take over** one assigned to someone else. |
 | **Reviewer** | Works **every** Production queue, with no Admin assignment: claims items, corrects them, and finishes or skips them. Works Production queues only: Test Studio queues are for Annotators, Admins and Authors. A Reviewer is never assigned work; they claim their own. |
 | **Annotator** | Works the queues that list them in **Eligible Annotators**: claims their items, or is assigned them by an Admin, and finishes or skips them. Also works the test sets in their `allowedTestSets`. |
 | **Author**, **Viewer** | Don't work review queues. A document in review opens read-only for them, saying it is edited in its queue. |
@@ -174,7 +174,7 @@ When the review ends, the document finishes:
 | **Process Changes** › **Complete review** | `COMPLETED`, with the corrected data, after the run that applies the review. A routing rule can place the document in a queue again |
 | **Process Changes** › **Send back** | Processed again from classification (from the beginning in BDA mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
 | **Reject** | `REJECTED`, with the machine output unchanged |
-| An Admin's **Remove from queue…** | `COMPLETED`, with the machine output unchanged |
+| An Admin's **Skip review…** | `COMPLETED`, with the machine output unchanged; the review status object says `not_reviewed` |
 
 See [How a review ends](review-queues.md#how-a-review-ends).
 
@@ -242,12 +242,20 @@ are never held in a Production queue.
    the review ends, and lists the steps the ending you choose will run. **Complete
    review** keeps your corrections: the item leaves your Tasks, the queue counts it as
    completed, and the document ends `COMPLETED` unless a routing rule places it in a
-   queue again. **Send back** discards your corrections and has the document
-   processed again from classification (from the beginning in BDA mode). You choose
-   no step for either. **Reject**, in the action bar, ends the document as rejected.
-5. **Or give it back.** If you can't finish it, choose **Skip** and pick a reason from
-   the queue's skip list, with an optional note. The item goes back to its queue,
-   unassigned and unfinished, and its draft is kept for whoever claims it next.
+   queue again. **Reroute**, offered when the queue has reroute reasons, completes
+   the review with a reroute reason (for example "Reroute to Fraud team"), so a
+   routing rule can place the document in another queue. **Send back** discards
+   your corrections and has the document processed again from classification (from
+   the beginning in BDA mode). You choose no step for any of them. When the queue
+   lists reasons for the ending, pick one, and add an optional **Review note** on
+   every ending: the result, reason and note are recorded as the
+   [review result](review-queues.md#review-results), which the next reviewer and
+   downstream systems read. **Reject**, in the action bar, ends the document as
+   rejected.
+5. **Or give it back.** If you can't finish it, choose **Release** and pick a reason
+   from the queue's release reasons, with an optional review note. The item goes back
+   to its queue, unassigned and unfinished, and its draft is kept for whoever claims
+   it next.
 
 #### What changed for Reviewers in v0.6.13
 
@@ -287,8 +295,9 @@ and work in both flows.
   choosing **Process Changes** on it, assigns it to you. An item assigned to someone
   else is view-only, with **Take over**, which assigns it to you, keeps its draft and
   tells the former assignee.
-- **Take an item out of review.** **Remove from queue…** ends the document `COMPLETED`
-  with its machine output, applying no draft; an assignee is told.
+- **Take an item out of review.** **Skip review…**, with a Skip All Reviews reason,
+  ends the document `COMPLETED` with its machine output, applying no draft; an
+  assignee is told.
 - **Reminders.** An assignment doesn't expire. When a queue's time limit passes on an
   open item, its assignee gets one **still to complete** reminder in the Inbox.
 
@@ -337,8 +346,8 @@ review.
 corrections and any page regrouping are discarded, and the document is processed
 again from classification, which keeps the page text and splits the document into
 sections again. In BDA mode, and for a document whose page text is missing, the run
-starts at the beginning. The reviewer chooses no step and may add a note, which is
-kept in the review history. When the new run reaches the Review Routing step the
+starts at the beginning. The reviewer chooses no step and may add a review note, which is
+kept with the `sent_back` review result. When the new run reaches the Review Routing step the
 document is routed as one that was never reviewed, so it can return to a queue. See
 [How a review ends](review-queues.md#how-a-review-ends).
 
@@ -441,8 +450,8 @@ object key under it. The actions are in one bar at the top:
 | Reports | **Processing Report** | How the open section was extracted |
 | More Actions | **Use As Evaluation Baseline** | Copies the finished document's results into the evaluation baseline (Admin, Author) |
 | Document Editor panel | **Edit Page Grouping** | Opens the page-grouping board, where each section's pages are changed (the item's holder) |
-| Button | **Skip** | Gives the item back to its queue, with a reason |
-| Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject list, with an optional note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run. Unavailable, with the reason on hover, when the queue lists no reject reasons |
+| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note |
+| Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject reasons, with an optional review note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run |
 | Button | **Cancel** | Leaves the item without finishing it; asks before discarding unsaved edits, and keeps the saved draft |
 | Button | **Save** | Saves the draft now (it is also saved as you type) |
 | Button | **Process Changes** | Saves your latest edits and opens **Finish the review**, which asks how the review ends and lists the steps that ending runs |
@@ -521,12 +530,12 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 - **Claim before editing**: claim an item (or use **Next item**) so nobody else works it
   at the same time
-- **Skip rather than abandon**: if you can't finish an item, **Skip** it with a reason so
+- **Release rather than abandon**: if you can't finish an item, **Release** it with a reason so
   it goes back to the queue for someone else
 - **Keep the Default queue staffed**: list Annotators on it, or give reviewers the
   Reviewer role, so queued documents don't wait
 - **Consistent standards**: agree correction guidelines across reviewers, and use the
-  queue's skip reasons to record why work was handed back
+  queue's release reasons to record why work was handed back
 - **Quality checks**: spot-check finished items through **Reports › History**
 
 ### Threshold Optimization
@@ -590,8 +599,11 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 ### Review History
 
-Each item's history records who claimed it, was assigned it, skipped it (with the
-reason and note) and completed it, with timestamps. It is shown in the edit page's
+Each item's history records who claimed it, was assigned it, released, rejected or
+completed it, with the result, the reason and the review note of each, and
+timestamps. The **Review information** panel's **Earlier reviews** lists the review
+results of the document's earlier cycles (a reroute, a send-back or a routing hold
+starts a new one), so the next reviewer sees the earlier results and notes. It is shown in the edit page's
 **Reports › History › Review Activity**, and the document records **Review Owner** and
 **Review Completed By**.
 

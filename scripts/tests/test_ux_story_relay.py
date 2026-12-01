@@ -2092,7 +2092,8 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "ReextractTestSetDocument": (Shipped(_SLOTS, "Re-extract", source="'Re-extract'"),),
     "RejectReviewItem": (Shipped(_FRAME, "Reject"),),
     "ReleaseReview": (Shipped(_REVIEW_MENU, "Release Review", role="menuitem"),),
-    "ReleaseReviewItem": (Shipped(_FRAME, "Skip"),),
+    "ReleaseReviewItem": (Shipped(_FRAME, "Release"),),
+    "ReleaseTestSetDocument": (Shipped(_FRAME, "Release"),),
     "RemoveDocumentsFromTestSet": (
         Shipped(
             "components/test-studio/RemoveDocumentsModal.tsx",
@@ -2101,11 +2102,6 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         ),
         Shipped(
             _ANNOTATE, "Delete", source='header="Delete document"', inside_dialog=True
-        ),
-    ),
-    "RemoveReviewItem": (
-        Shipped(
-            _SUPERVISOR, "Remove", source="defaultMessage: 'Remove'", inside_dialog=True
         ),
     ),
     "ReprocessDocument": (
@@ -2182,7 +2178,14 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "SkipAllSectionsReview": (
         Shipped(_DETAIL_ACTIONS, "Skip All Reviews", inside_dialog=True),
     ),
-    "SkipTestSetDocument": (Shipped(_FRAME, "Skip"),),
+    "SkipReviewItem": (
+        Shipped(
+            _SUPERVISOR,
+            "Skip review",
+            source="defaultMessage: 'Skip review'",
+            inside_dialog=True,
+        ),
+    ),
     "StartMultiDocDiscovery": (
         Shipped(
             "components/discovery/MultiDocDiscoveryPanel.tsx",

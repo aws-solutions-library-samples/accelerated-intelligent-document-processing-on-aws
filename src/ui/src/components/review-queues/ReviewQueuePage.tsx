@@ -73,7 +73,7 @@ const claimNextReasons = defineMessages<Record<'EMPTY' | 'CONTENDED' | 'CAP_REAC
   },
   CAP_REACHED: {
     id: 'reviewQueues.queuePage.claimNext.capReached',
-    defaultMessage: 'You hold as many items from this queue as you may. Finish or skip one first.',
+    defaultMessage: 'You hold as many items from this queue as you may. Finish or release one first.',
     description:
       "Error after an Annotator chose Next item on a review queue's page while already holding as many of the queue's items as it allows one person.",
   },
@@ -163,14 +163,14 @@ const messages = defineMessages<{
   },
   removeFromQueue: {
     id: 'reviewQueues.queuePage.removeFromQueue',
-    defaultMessage: 'Remove from queue…',
+    defaultMessage: 'Skip review…',
     description:
-      'More actions item that takes the selected items out of the review queues (opens a dialog). The count of removable items is appended in parentheses.',
+      'More actions item that skips the review of the selected items (Skip review, opens a dialog): they complete with their machine results, not reviewed. The count of items whose review can be skipped is appended in parentheses.',
   },
   selectToRemove: {
     id: 'reviewQueues.queuePage.selectToRemove',
     defaultMessage: 'Select items waiting for review or assigned',
-    description: 'Why the Remove from queue… item is disabled: no selected item is waiting for review or assigned.',
+    description: 'Why the Skip review… item is disabled: no selected item is waiting for review or assigned.',
   },
   skipGroup: {
     id: 'reviewQueues.queuePage.skipGroup',
@@ -190,7 +190,7 @@ const messages = defineMessages<{
   adminDescription: {
     id: 'reviewQueues.queuePage.adminDescription',
     defaultMessage:
-      'Select items to assign them to an Annotator or unassign them. More actions moves them to another queue, removes them from the queues or skips their reviews. Edit opens an item without changing its assignment.',
+      'Select items to assign them to an Annotator or unassign them. More actions moves them to another queue or skips their reviews. Edit opens an item without changing its assignment.',
     description:
       'Description under the Items table header of a review queue, for an Admin. "More actions" and "Edit" name the table\'s menu and row action.',
   },

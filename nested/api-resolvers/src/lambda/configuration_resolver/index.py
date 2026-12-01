@@ -43,6 +43,7 @@ from idp_common.config.routing_references import (
     DEFAULT_PROFILES_PER_PAGE,
     find_queue_references,
 )
+from idp_common.config.rule_specificity import find_document_specific_rules
 from idp_common.config.tenants import (
     TenantConflict,
     TenantStore,
@@ -866,6 +867,32 @@ def handle_convert_routing_dmn(args):
     raise ValueError(f"BAD_ARGUMENT: direction must be '{_TO_DMN}' or '{_FROM_DMN}'")
 
 
+def _policy_rule_findings(default_cfg, custom_cfg) -> dict:
+    """The policy rules of the effective configuration that may hold values from
+    one document (``policyRuleFindings``).
+
+    The effective list is the version's ``policy_classes`` when it sets the key,
+    otherwise Default's. A failure of the check is reported as ``CHECK_FAILED``
+    rather than as no findings, so the Policy Schema tab never shows a silent pass.
+    """
+    try:
+        custom = custom_cfg if isinstance(custom_cfg, dict) else {}
+        default = default_cfg if isinstance(default_cfg, dict) else {}
+        classes = (
+            custom.get("policy_classes")
+            if "policy_classes" in custom
+            else default.get("policy_classes")
+        )
+        findings = find_document_specific_rules(
+            classes if isinstance(classes, list) else []
+        )
+        return {"findings": [f.to_dict() for f in findings], "error": None}
+    except Exception:  # noqa: BLE001 — reported in the response, never fatal
+        # No rule text in the log: a rule may quote a document's values.
+        logger.warning("policy rule check failed", exc_info=True)
+        return {"findings": [], "error": "CHECK_FAILED"}
+
+
 def handle_get_configuration(manager, version: str):
     """
     Handle the getConfiguration GraphQL query
@@ -928,6 +955,9 @@ def handle_get_configuration(manager, version: str):
             "Default": default_dict,
             "Custom": {} if version == "default" else version_dict,
         }
+        result["policyRuleFindings"] = json.dumps(
+            _policy_rule_findings(result["Default"], result["Custom"])
+        )
 
         logger.info("Returning configuration (default=full, Version=deltas only)")
         return result

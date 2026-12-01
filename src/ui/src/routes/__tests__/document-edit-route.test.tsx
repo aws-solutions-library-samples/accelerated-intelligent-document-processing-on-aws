@@ -111,7 +111,7 @@ const DETAIL = {
   queueName: 'Default',
   sections: [{ sectionId: '1', documentClass: 'W2', resultUri: 's3://out/a/b.pdf/sections/1/result.json', draftUri: null, pageIds: [] }],
   history: [],
-  skipReasons: [],
+  releaseReasons: [],
   rejectReasons: [],
 };
 const resolved = (decision: unknown): EditModeState => ({ status: 'resolved', decision, document: DOC, retry: vi.fn() }) as EditModeState;

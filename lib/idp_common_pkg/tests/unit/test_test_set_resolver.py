@@ -11774,7 +11774,7 @@ class TestTestSetQueueClaims:
             ("unlisted", "secret.pdf"),
         ]
 
-    def test_skip_puts_the_document_back_unassigned_and_not_complete(
+    def test_release_puts_the_document_back_unassigned_and_not_complete(
         self, queue_claim_env
     ):
         _, store = queue_claim_env
@@ -11782,7 +11782,7 @@ class TestTestSetQueueClaims:
             "listed", "mine.pdf", "ann@example.com", assigned_by="a", time_limit=5
         )
 
-        test_set_index.skip_test_set_document(
+        test_set_index.release_test_set_document(
             {"testSetId": "listed", "objectKey": "mine.pdf", "reason": "Out of time"},
             _caller("ann@example.com", "Annotator"),
         )
@@ -12029,10 +12029,10 @@ class TestSectionDrafts:
             "newValue": "2",
         }
 
-    def test_skip_keeps_the_drafts(self, drafts_env):
+    def test_release_keeps_the_drafts(self, drafts_env):
         _table, s3, store, _label = drafts_env
         test_set_index.handler(_draft_event(["Annotator"]), None)
-        test_set_index.skip_test_set_document(
+        test_set_index.release_test_set_document(
             {"testSetId": "ts1", "objectKey": "a.pdf", "reason": "Out of time"},
             _caller("ann@example.com", "Annotator"),
         )

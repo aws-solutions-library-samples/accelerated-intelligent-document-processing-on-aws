@@ -7,10 +7,12 @@
 // doesn't have: its documents come from the set, not from the pipeline). Queues have
 // no confidence threshold: the routing rules of a configuration profile decide which
 // queue a document goes to, and name the queue by its id. With no queue the dialog
-// creates one: Review Management opens it that way from its Create queue button. Every
-// queue's skip reasons, which an Annotator
-// picks from when giving an item back, are edited here one per line. A queue's stored
-// checklist and reject reasons are kept as they are; the dialog doesn't edit them.
+// creates one: Review Management opens it that way from its Create queue button. A
+// production queue's reason lists, one per review result, are edited here with the
+// shared ReasonListEditor: accepted reasons and reroute reasons (each with a stable key
+// that routing rules test, and for a reroute the target it sends the document to), and
+// reject and release reasons. A Test Studio queue has release reasons only. A queue's
+// stored checklist is kept as it is; the dialog doesn't edit it.
 //
 // A save sends back the version of the definition the form was filled from. If another
 // Admin saved the queue in the meantime the API refuses it (QUEUE_CHANGED) rather than
@@ -33,12 +35,11 @@ import {
   Toggle,
 } from '@cloudscape-design/components';
 
+import ReasonListEditor, { keyedReasonItems, plainReasonItems, reasonListErrors, type ReasonListItem } from '../common/ReasonListEditor';
+
 import type { ReviewQueueDefinition, ReviewQueueDefinitionInput } from '../../graphql/generated/operation-types';
 import { describeApiError, extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { createReviewQueue, listReviewQueues, updateReviewQueue, updateTestSetQueue } from './reviewer-assignment';
-
-/** The server's limit on a queue's skip list. */
-const MAX_SKIP_REASONS = 20;
 
 /** A Test Studio queue (one test set) whose settings are edited. */
 export interface TestSetQueueTarget {
@@ -49,7 +50,7 @@ export interface TestSetQueueTarget {
   claimLeaseMinutes?: number | null;
   eligibleAnnotators?: readonly string[] | null;
   checklist?: readonly string[] | null;
-  skipReasons?: readonly string[] | null;
+  releaseReasons?: readonly string[] | null;
 }
 
 /** The backend's queue id rule. */
@@ -74,8 +75,6 @@ const messages = defineMessages<{
   nameRequired: NoMessageValues;
   priorityWhole: NoMessageValues;
   timeLimitRange: Max;
-  tooManyReasons: Max;
-  reasonRequired: NoMessageValues;
   createTitle: NoMessageValues;
   settingsTitle: Name;
   cancel: NoMessageValues;
@@ -106,9 +105,16 @@ const messages = defineMessages<{
   enabledOn: NoMessageValues;
   enabledOff: NoMessageValues;
   descriptionLabel: NoMessageValues;
-  skipReasonsLabel: NoMessageValues;
-  skipReasonsDescription: NoMessageValues;
-  skipReasonsConstraint: NoMessageValues;
+  releaseReasonsLabel: NoMessageValues;
+  releaseReasonsDescription: NoMessageValues;
+  defaultReasonsConstraint: NoMessageValues;
+  rejectReasonsLabel: NoMessageValues;
+  rejectReasonsDescription: NoMessageValues;
+  acceptedReasonsLabel: NoMessageValues;
+  acceptedReasonsDescription: NoMessageValues;
+  reroutedReasonsLabel: NoMessageValues;
+  reroutedReasonsDescription: NoMessageValues;
+  defaultReasonsApply: NoMessageValues;
   annotatorsLabel: NoMessageValues;
   annotatorsTestSetDescription: NoMessageValues;
   annotatorsProductionDescription: NoMessageValues;
@@ -170,16 +176,6 @@ const messages = defineMessages<{
     id: 'reviewQueues.queueSettings.timeLimitRange',
     defaultMessage: 'Enter a whole number of minutes from 1 to {max}.',
     description: 'Error under the Time limit field of the Queue Settings dialog. {max} is the longest time limit allowed, in minutes.',
-  },
-  tooManyReasons: {
-    id: 'reviewQueues.queueSettings.tooManyReasons',
-    defaultMessage: 'Keep it to {max} reasons.',
-    description: 'Error under the Skip reasons field of the Queue Settings dialog. {max} is how many reasons a queue may have.',
-  },
-  reasonRequired: {
-    id: 'reviewQueues.queueSettings.reasonRequired',
-    defaultMessage: 'Enter at least one reason.',
-    description: 'Error under the Skip reasons field of the Queue Settings dialog when an existing queue would have none.',
   },
   createTitle: {
     id: 'reviewQueues.queueSettings.createTitle',
@@ -336,20 +332,59 @@ const messages = defineMessages<{
     defaultMessage: 'Description',
     description: "Label of the Queue Settings dialog's field for the queue's description.",
   },
-  skipReasonsLabel: {
+  releaseReasonsLabel: {
     id: 'reviewQueues.queueSettings.skipReasons.label',
-    defaultMessage: 'Skip reasons',
-    description: "Label of the Queue Settings dialog's field for the reasons an Annotator can give when handing an item back.",
+    defaultMessage: 'Release reasons',
+    description:
+      "Label of the Queue Settings dialog's list of the reasons a reviewer can give when handing an item back to its queue unfinished (Release).",
   },
-  skipReasonsDescription: {
+  releaseReasonsDescription: {
     id: 'reviewQueues.queueSettings.skipReasons.description',
-    defaultMessage: "An Annotator who gives an item back unfinished chooses one; it is kept in the item's review history. One per line.",
-    description: 'Description of the Skip reasons field. Annotator is a user role.',
+    defaultMessage: 'A reviewer who gives an item back unfinished (Release) chooses one; it is kept with the review result.',
+    description: 'Description of the Release reasons list of the Queue Settings dialog.',
   },
-  skipReasonsConstraint: {
+  defaultReasonsConstraint: {
     id: 'reviewQueues.queueSettings.skipReasons.constraint',
     defaultMessage: 'Leave empty to use the default reasons.',
-    description: 'Text under the Skip reasons field when a queue is being created.',
+    description: 'Text under the Reject reasons and Release reasons lists when a queue is being created.',
+  },
+  rejectReasonsLabel: {
+    id: 'reviewQueues.queueSettings.rejectReasons.label',
+    defaultMessage: 'Reject reasons',
+    description: "Label of the Queue Settings dialog's list of the reasons a reviewer can give when rejecting a document.",
+  },
+  rejectReasonsDescription: {
+    id: 'reviewQueues.queueSettings.rejectReasons.description',
+    defaultMessage: 'A reviewer who rejects a document chooses one; it is kept with the review result.',
+    description: 'Description of the Reject reasons list of the Queue Settings dialog.',
+  },
+  acceptedReasonsLabel: {
+    id: 'reviewQueues.queueSettings.acceptedReasons.label',
+    defaultMessage: 'Accepted reasons',
+    description: "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review.",
+  },
+  acceptedReasonsDescription: {
+    id: 'reviewQueues.queueSettings.acceptedReasons.description',
+    defaultMessage:
+      'Optional. With reasons listed, a reviewer who completes a review chooses one. Routing rules can test its key as the review reason.',
+    description: 'Description of the Accepted reasons list of the Queue Settings dialog.',
+  },
+  reroutedReasonsLabel: {
+    id: 'reviewQueues.queueSettings.reroutedReasons.label',
+    defaultMessage: 'Reroute reasons',
+    description:
+      "Label of the Queue Settings dialog's list of the reasons a reviewer can give to reroute a document to another queue or team on Complete.",
+  },
+  reroutedReasonsDescription: {
+    id: 'reviewQueues.queueSettings.reroutedReasons.description',
+    defaultMessage:
+      'Optional. With reasons listed, a reviewer can reroute a document for one of them. Routing rules decide the queue from its key; the target tells downstream systems where it goes.',
+    description: 'Description of the Reroute reasons list of the Queue Settings dialog.',
+  },
+  defaultReasonsApply: {
+    id: 'reviewQueues.queueSettings.defaultReasonsApply',
+    defaultMessage: 'No reasons: the default reasons apply.',
+    description: 'Shown in place of the Reject reasons or Release reasons list of a new queue when it is left empty.',
   },
   annotatorsLabel: {
     id: 'reviewQueues.queueSettings.annotators.label',
@@ -429,8 +464,12 @@ const QueueDefinitionModal = ({
   const [eligible, setEligible] = useState<readonly MultiselectProps.Option[]>([]);
   // Not edited here; saved back unchanged.
   const [checklist, setChecklist] = useState<string[]>([]);
-  // One reason per line. Left empty on a new queue, the server's defaults apply.
-  const [skipReasonsText, setSkipReasonsText] = useState('');
+  // The reason lists. A new queue's reject and release lists left empty get the server's
+  // defaults; its accepted and reroute lists start empty.
+  const [rejectReasons, setRejectReasons] = useState<ReasonListItem[]>([]);
+  const [releaseReasons, setReleaseReasons] = useState<ReasonListItem[]>([]);
+  const [acceptedReasons, setAcceptedReasons] = useState<ReasonListItem[]>([]);
+  const [reroutedReasons, setReroutedReasons] = useState<ReasonListItem[]>([]);
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -452,7 +491,10 @@ const QueueDefinitionModal = ({
     setEnabled(from?.enabled ?? true);
     setEligible((testSet?.eligibleAnnotators ?? from?.eligibleAnnotators ?? []).map((e) => ({ value: e, label: e })));
     setChecklist([...(testSet?.checklist ?? from?.checklist ?? [])]);
-    setSkipReasonsText((testSet?.skipReasons ?? from?.skipReasons ?? []).join('\n'));
+    setReleaseReasons(plainReasonItems(testSet?.releaseReasons ?? from?.releaseReasons));
+    setRejectReasons(plainReasonItems(testSet ? [] : from?.rejectReasons));
+    setAcceptedReasons(keyedReasonItems(testSet ? [] : from?.acceptedReasons));
+    setReroutedReasons(keyedReasonItems(testSet ? [] : from?.reroutedReasons));
     setSubmitted(false);
     setError(null);
     setChanged(false);
@@ -499,20 +541,19 @@ const QueueDefinitionModal = ({
     Number.isInteger(timeLimitNumber) && timeLimitNumber >= 1 && timeLimitNumber <= MAX_TIME_LIMIT_MINUTES
       ? undefined
       : intl.formatMessage(messages.timeLimitRange, { max: MAX_TIME_LIMIT_MINUTES });
-  const skipReasons = [
-    ...new Set(
-      skipReasonsText
-        .split('\n')
-        .map((r) => r.trim())
-        .filter(Boolean),
-    ),
-  ];
-  const skipReasonsError =
-    creating || skipReasons.length > 0
-      ? skipReasons.length > MAX_SKIP_REASONS
-        ? intl.formatMessage(messages.tooManyReasons, { max: MAX_SKIP_REASONS })
-        : undefined
-      : intl.formatMessage(messages.reasonRequired);
+  // An existing queue keeps at least one reject and one release reason; a new one may
+  // leave them empty for the defaults.
+  const plainRequired = !creating;
+  const reasonsError =
+    reasonListErrors('plain', releaseReasons, { required: plainRequired }, intl) ??
+    (testSet
+      ? undefined
+      : (reasonListErrors('plain', rejectReasons, { required: plainRequired }, intl) ??
+        reasonListErrors('keyed', acceptedReasons, {}, intl) ??
+        reasonListErrors('keyed-target', reroutedReasons, {}, intl)));
+  const texts = (items: readonly ReasonListItem[]) => items.map((r) => r.label.trim());
+  const entries = (items: readonly ReasonListItem[], withTarget: boolean) =>
+    items.map((r) => ({ key: r.key, label: r.label.trim(), ...(withTarget ? { target: (r.target ?? '').trim() } : {}) }));
 
   const annotatorOptions: MultiselectProps.Option[] = [
     ...annotators.map((e) => ({ value: e, label: e })),
@@ -522,7 +563,7 @@ const QueueDefinitionModal = ({
 
   const save = async () => {
     setSubmitted(true);
-    if (idError || nameError || priorityError || timeLimitError || skipReasonsError) return;
+    if (idError || nameError || priorityError || timeLimitError || reasonsError) return;
     setSaving(true);
     setError(null);
     if (testSet) {
@@ -535,7 +576,7 @@ const QueueDefinitionModal = ({
           timeLimitMinutes: timeLimitNumber,
           eligibleAnnotators,
           checklist,
-          skipReasons,
+          releaseReasons: texts(releaseReasons),
         });
         onSaved(undefined, {
           ...testSet,
@@ -543,7 +584,7 @@ const QueueDefinitionModal = ({
           priority: priorityNumber,
           claimLeaseMinutes: timeLimitNumber,
           eligibleAnnotators,
-          skipReasons,
+          releaseReasons: texts(releaseReasons),
         });
       } catch (err) {
         setError({ action: messages.saveSettingsAction, cause: err });
@@ -560,9 +601,11 @@ const QueueDefinitionModal = ({
       timeLimitMinutes: timeLimitNumber,
       eligibleAnnotators: eligible.map((o) => o.value as string),
       checklist,
-      // Not edited here: an existing queue keeps its list; a new one gets the defaults.
-      rejectReasons: base?.rejectReasons ?? undefined,
-      skipReasons: skipReasons.length > 0 ? skipReasons : undefined,
+      // A new queue's empty reject or release list is left out, so the defaults apply.
+      rejectReasons: rejectReasons.length > 0 ? texts(rejectReasons) : undefined,
+      releaseReasons: releaseReasons.length > 0 ? texts(releaseReasons) : undefined,
+      acceptedReasons: entries(acceptedReasons, false),
+      reroutedReasons: entries(reroutedReasons, true),
       enabled,
       // The version this form was filled from, so a save over someone else's change is
       // refused. Left out when the API did not report one.
@@ -697,14 +740,61 @@ const QueueDefinitionModal = ({
           <FormField label={intl.formatMessage(messages.descriptionLabel)} stretch>
             <Textarea value={description} rows={2} onChange={({ detail }) => setDescription(detail.value)} />
           </FormField>
+          {!testSet && (
+            <FormField
+              label={intl.formatMessage(messages.acceptedReasonsLabel)}
+              description={intl.formatMessage(messages.acceptedReasonsDescription)}
+              stretch
+            >
+              <ReasonListEditor kind="keyed" items={acceptedReasons} onChange={setAcceptedReasons} showErrors={submitted} />
+            </FormField>
+          )}
+          {!testSet && (
+            <FormField
+              label={intl.formatMessage(messages.reroutedReasonsLabel)}
+              description={intl.formatMessage(messages.reroutedReasonsDescription)}
+              stretch
+            >
+              <ReasonListEditor
+                kind="keyed-target"
+                items={reroutedReasons}
+                onChange={setReroutedReasons}
+                queueOptions={existingIds.filter((q) => q !== (base?.id ?? id)).map((q) => ({ id: q, name: q }))}
+                showErrors={submitted}
+              />
+            </FormField>
+          )}
+          {!testSet && (
+            <FormField
+              label={intl.formatMessage(messages.rejectReasonsLabel)}
+              description={intl.formatMessage(messages.rejectReasonsDescription)}
+              constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
+              stretch
+            >
+              <ReasonListEditor
+                kind="plain"
+                items={rejectReasons}
+                onChange={setRejectReasons}
+                required={plainRequired}
+                showErrors={submitted}
+                emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
+              />
+            </FormField>
+          )}
           <FormField
-            label={intl.formatMessage(messages.skipReasonsLabel)}
-            description={intl.formatMessage(messages.skipReasonsDescription)}
-            constraintText={creating ? intl.formatMessage(messages.skipReasonsConstraint) : undefined}
-            errorText={submitted ? skipReasonsError : undefined}
+            label={intl.formatMessage(messages.releaseReasonsLabel)}
+            description={intl.formatMessage(messages.releaseReasonsDescription)}
+            constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
             stretch
           >
-            <Textarea value={skipReasonsText} rows={4} onChange={({ detail }) => setSkipReasonsText(detail.value)} />
+            <ReasonListEditor
+              kind="plain"
+              items={releaseReasons}
+              onChange={setReleaseReasons}
+              required={plainRequired}
+              showErrors={submitted}
+              emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
+            />
           </FormField>
           <FormField
             label={intl.formatMessage(messages.annotatorsLabel)}

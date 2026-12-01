@@ -428,7 +428,21 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewResult",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reason",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -1939,6 +1953,13 @@
           "name": "targetQueue",
           "non_null": true,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2209,7 +2230,7 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -2252,7 +2273,39 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "releaseTestSetDocument": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "testSetId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reason",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -2283,31 +2336,6 @@
           "is_list": false,
           "name": "featureId",
           "non_null": true,
-          "type": "String"
-        }
-      ]
-    },
-    "removeReviewItem": {
-      "args": [
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "objectKey",
-          "non_null": true,
-          "type": "String"
-        },
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "cycleId",
-          "non_null": true,
-          "type": "String"
-        },
-        {
-          "elem_non_null": false,
-          "is_list": false,
-          "name": "note",
-          "non_null": false,
           "type": "String"
         }
       ]
@@ -2680,7 +2708,7 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -2875,19 +2903,19 @@
         }
       ]
     },
-    "skipTestSetDocument": {
+    "skipReviewItem": {
       "args": [
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "testSetId",
+          "name": "objectKey",
           "non_null": true,
           "type": "String"
         },
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "objectKey",
+          "name": "cycleId",
           "non_null": true,
           "type": "String"
         },
@@ -2901,7 +2929,7 @@
         {
           "elem_non_null": false,
           "is_list": false,
-          "name": "note",
+          "name": "reviewNote",
           "non_null": false,
           "type": "String"
         }
@@ -3315,6 +3343,13 @@
           "name": "multiInstanceHint",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "warnings",
+          "non_null": false,
+          "type": "AWSJSON"
         },
         {
           "elem_non_null": false,
@@ -3882,7 +3917,7 @@
       {
         "elem_non_null": false,
         "is_list": false,
-        "name": "note",
+        "name": "reviewNote",
         "non_null": false,
         "type": "String"
       },
@@ -4511,9 +4546,23 @@
       {
         "elem_non_null": true,
         "is_list": true,
-        "name": "skipReasons",
+        "name": "releaseReasons",
         "non_null": false,
         "type": "String"
+      },
+      {
+        "elem_non_null": true,
+        "is_list": true,
+        "name": "acceptedReasons",
+        "non_null": false,
+        "type": "ReviewReasonEntryInput"
+      },
+      {
+        "elem_non_null": true,
+        "is_list": true,
+        "name": "reroutedReasons",
+        "non_null": false,
+        "type": "ReviewReasonEntryInput"
       },
       {
         "elem_non_null": false,
@@ -4542,6 +4591,29 @@
         "name": "version",
         "non_null": false,
         "type": "Int"
+      }
+    ],
+    "ReviewReasonEntryInput": [
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "key",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "label",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "target",
+        "non_null": false,
+        "type": "String"
       }
     ],
     "SectionInput": [
@@ -4722,7 +4794,7 @@
       {
         "elem_non_null": true,
         "is_list": true,
-        "name": "skipReasons",
+        "name": "releaseReasons",
         "non_null": false,
         "type": "String"
       }

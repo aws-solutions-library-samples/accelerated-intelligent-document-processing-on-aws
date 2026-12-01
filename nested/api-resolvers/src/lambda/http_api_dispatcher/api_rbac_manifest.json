@@ -598,12 +598,14 @@
       "Annotator",
       "Reviewer"
     ],
+    "releaseTestSetDocument": [
+      "Admin",
+      "Annotator",
+      "Author"
+    ],
     "removeDocumentsFromTestSet": [
       "Admin",
       "Author"
-    ],
-    "removeReviewItem": [
-      "Admin"
     ],
     "renewReviewLease": [
       "Admin"
@@ -703,10 +705,8 @@
       "Admin",
       "Reviewer"
     ],
-    "skipTestSetDocument": [
-      "Admin",
-      "Annotator",
-      "Author"
+    "skipReviewItem": [
+      "Admin"
     ],
     "startMultiDocDiscovery": [
       "Admin",

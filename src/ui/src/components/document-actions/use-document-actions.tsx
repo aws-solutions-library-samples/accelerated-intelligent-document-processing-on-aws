@@ -810,7 +810,9 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
               <FormattedMessage {...messages.resubmitLabel} />
             </Checkbox>
           }
-          onConfirm={(reason, note) => void skipAll(reason, note)}
+          onConfirm={(reason, note) => {
+            if (reason) void skipAll(reason, note);
+          }}
         >
           <SpaceBetween size="s">
             <Alert type="warning">

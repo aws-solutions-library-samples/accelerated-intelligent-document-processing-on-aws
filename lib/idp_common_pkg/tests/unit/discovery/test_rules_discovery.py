@@ -765,3 +765,203 @@ class TestIsMaxTokensError:
             "throttled",
         ):
             assert not _is_max_tokens_error(Exception(message)), message
+
+
+_LITERAL_RULE = (
+    "Does the checking account balance of $5,657.47 equal the previous balance "
+    "($41,982.42) minus checks ($1,177.33)?"
+)
+_GENERAL_RULE = "Does the new balance equal the previous balance minus withdrawals?"
+
+
+def _rule_class(rules: dict, input_kind=None) -> dict:
+    rc = {"x-aws-idp-rule-type": "statement_rules", "rule_properties": rules}
+    if input_kind is not None:
+        rc["input_kind"] = input_kind
+    return rc
+
+
+@pytest.mark.unit
+class TestInputKindAndSpecificityWarnings:
+    """The policy-or-sample judgment and the document-specific check (FR-2, FR-3)."""
+
+    @pytest.fixture(autouse=True)
+    def _s3(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.utils.s3util.S3Util.get_bytes",
+            staticmethod(lambda bucket, key: b"%PDF-1.4 stub"),
+        )
+
+    def _run(self, discovery, rules):
+        with patch.object(discovery, "_extract_rules", return_value=rules):
+            return discovery.discovery_rules_from_document(
+                input_bucket="b", input_prefix="uploads/statement.pdf"
+            )
+
+    def test_sample_input_kind_adds_notice(self, discovery):
+        result = self._run(
+            discovery,
+            [_rule_class({"balance_ok": {"description": _GENERAL_RULE}}, " Sample ")],
+        )
+        assert result["inputKind"] == "sample"
+        assert result["discoveryWarnings"] == [
+            {
+                "code": "SAMPLE_INPUT",
+                "message": rules_discovery_module.SAMPLE_INPUT_MESSAGE,
+            }
+        ]
+
+    def test_specific_rule_adds_warning_with_rule_and_text(self, discovery):
+        result = self._run(
+            discovery,
+            [
+                _rule_class(
+                    {
+                        "balance_matches": {"description": _LITERAL_RULE},
+                        "balance_ok": {"description": _GENERAL_RULE},
+                    }
+                )
+            ],
+        )
+        assert result["inputKind"] == "policy"
+        [warning] = result["discoveryWarnings"]
+        assert warning["code"] == "DOCUMENT_SPECIFIC_RULE"
+        assert warning["rule"] == "balance_matches"
+        assert "$5,657.47" in warning["text"]
+        assert warning["message"].startswith(
+            "Rule 'balance_matches' may hold values from one document: "
+        )
+        # Flagged, not refused: the rule is still in the result.
+        assert set(result["rules"][0]["rule_properties"]) == {
+            "balance_matches",
+            "balance_ok",
+        }
+
+    def test_reviewed_rule_adds_no_warning(self, discovery):
+        mark = {"name": "balance_matches", "description": _LITERAL_RULE}
+        result = self._run(
+            discovery,
+            [
+                _rule_class(
+                    {
+                        "balance_matches": {
+                            "description": _LITERAL_RULE,
+                            "x-aws-idp-specificity-reviewed": mark,
+                        }
+                    }
+                )
+            ],
+        )
+        assert result["discoveryWarnings"] == []
+
+    def test_check_reads_the_saved_shape_and_the_raw_shape_alike(self):
+        from idp_common.config.rule_specificity import find_document_specific_rules
+
+        raw = _rule_class({"balance_matches": {"description": _LITERAL_RULE}})
+        saved = to_policy_class(raw, "statement_rules")
+        assert [f.to_dict() for f in find_document_specific_rules([raw])] == [
+            f.to_dict() for f in find_document_specific_rules([saved])
+        ]
+
+    def test_rule_warnings_are_bounded(self, discovery):
+        rules = {
+            f"rule_{i}": {"description": f"Was check #{1000 + i} cleared?"}
+            for i in range(25)
+        }
+        result = self._run(discovery, [_rule_class(rules)])
+        warnings = result["discoveryWarnings"]
+        assert len(warnings) == rules_discovery_module.MAX_RULE_WARNINGS + 1
+        assert warnings[-1] == {
+            "code": "DOCUMENT_SPECIFIC_RULE",
+            "message": "…and 5 more rules may hold values from one document.",
+        }
+
+    def test_input_kind_not_persisted(self, discovery, tmp_path):
+        result = self._run(
+            discovery,
+            [_rule_class({"balance_ok": {"description": _GENERAL_RULE}}, "sample")],
+        )
+        assert all("input_kind" not in rc for rc in result["rules"])
+
+        policy = tmp_path / "policy.pdf"
+        policy.write_bytes(b"%PDF-1.4 stub")
+        with patch.object(
+            discovery,
+            "_extract_rules",
+            return_value=[
+                _rule_class({"balance_ok": {"description": _GENERAL_RULE}}, "sample")
+            ],
+        ):
+            local = discovery.discovery_rules_from_document_local(str(policy))
+        assert all("input_kind" not in rc for rc in local["rules"])
+
+    @pytest.mark.parametrize("value", [None, 1, ["sample"], {"k": "sample"}, "policy"])
+    def test_non_string_input_kind_reads_policy(self, discovery, value):
+        rules = [_rule_class({"balance_ok": {"description": _GENERAL_RULE}})]
+        rules[0]["input_kind"] = value
+        result = self._run(discovery, rules)
+        assert result["inputKind"] == "policy"
+        assert result["discoveryWarnings"] == []
+
+    def test_already_saved_result_carries_no_discovery_warnings(self, discovery):
+        result = discovery._already_saved_result(
+            {"x-aws-idp-policy-type": "p"}, {"uploadId": "u", "rules": ["a"]}
+        )
+        assert result["discoveryWarnings"] == []
+
+    def test_specificity_log_holds_no_rule_text(self, discovery, caplog):
+        caplog.set_level(logging.DEBUG, logger="idp_common.discovery.rules_discovery")
+        self._run(
+            discovery,
+            [
+                _rule_class(
+                    {"balance_matches": {"description": _LITERAL_RULE}}, "sample"
+                )
+            ],
+        )
+        lines = [
+            r.getMessage()
+            for r in caplog.records
+            if "rules_discovery_specificity" in r.getMessage()
+        ]
+        assert lines == [
+            "event=rules_discovery_specificity input_kind=sample flagged=1"
+        ]
+        logged = "\n".join(r.getMessage() for r in caplog.records)
+        assert "5,657.47" not in logged
+        assert "balance_matches" not in logged
+
+    def test_agentic_input_kind_reaches_result(self, monkeypatch):
+        from idp_common.discovery.models import (
+            PolicyRuleClass,
+            RuleDiscoveryOutput,
+            RuleProperty,
+        )
+
+        monkeypatch.setattr(rules_discovery_module, "AGENTIC_AVAILABLE", True)
+        cfg = IDPConfig()
+        cfg.discovery.rules.agentic.enabled = True
+        d = RulesDiscovery(input_bucket="b", input_prefix="k.pdf", config=cfg)
+        d.bedrock_client = MagicMock()
+        structured = RuleDiscoveryOutput(
+            rule_classes=[
+                PolicyRuleClass(
+                    rule_properties={
+                        "balance_ok": RuleProperty(description=_GENERAL_RULE)
+                    },
+                    input_kind="sample",
+                )
+            ]
+        )
+        with patch(
+            "idp_common.discovery.rules_discovery.structured_output",
+            create=True,
+            return_value=(structured, {"response": {"stopReason": "end_turn"}}),
+        ) as called:
+            result = d.discovery_rules_from_document(
+                input_bucket="b", input_prefix="uploads/statement.pdf"
+            )
+        assert called.called
+        assert result["inputKind"] == "sample"
+        assert [w["code"] for w in result["discoveryWarnings"]] == ["SAMPLE_INPUT"]
+        assert all("input_kind" not in rc for rc in result["rules"])
