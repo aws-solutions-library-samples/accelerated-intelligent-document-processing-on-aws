@@ -257,8 +257,13 @@ That is what makes a throttled OCR retry cheap — and it is also why uploading 
 **different** document under an **existing** filename used to produce the
 previous document's extraction ([#719](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/719)).
 Two paths now purge before processing: the queue sender removes `<key>/pages/`
-on every upload event, and the **Reprocess** action removes everything under
-`<key>/` except `<key>/runs/` (matching its "start over" intent).
+and `<key>/summary/` on every upload event, and the **Reprocess** action removes
+everything under `<key>/` except `<key>/runs/` (matching its "start over" intent).
+`summary/` holds the previous document's summary and the full text that Chat with
+Document caches there; summarization writes both again when it runs, so removing
+them only matters for a run that does not summarize. Neither path removes the
+outputs of another document stored beneath the key (an upload at
+`<key>/summary/x.pdf`, for example).
 
 This failure is quiet in the same way the concurrency leak is: if the purge only
 partly succeeds, the document processes, reports success, and silently carries

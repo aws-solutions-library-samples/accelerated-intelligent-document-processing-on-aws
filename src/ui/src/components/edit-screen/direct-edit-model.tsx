@@ -190,6 +190,8 @@ export const MIRROR_LAG_REASON = String(messages.mirrorLagReason.defaultMessage)
 /** Renders a `<b>...</b>` element value. */
 const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
 
+/** The record a reprocess writes when it replaces a finished review (`SUPERSEDED_BY_REPROCESS` in idp_common.run_plan.reprocess). */
+const SUPERSEDED_BY_REPROCESS = 'superseded_by_reprocess';
 /** The legacy record of a whole-document skip; any other legacy record is one section's review. */
 const SKIP_ALL_SECTION = 'ALL_SKIPPED';
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
@@ -198,6 +200,9 @@ const historyMessages = defineMessages<{
   section: { readonly sectionId: string };
   notResubmitted: NoMessageValues;
   job: { readonly jobId: string };
+  supersededReviewBy: { readonly reviewer: string };
+  requestedViaMcp: NoMessageValues;
+  requestedViaDirectInvoke: NoMessageValues;
 }>({
   section: {
     id: 'editScreen.reviewActivity.section',
@@ -216,13 +221,58 @@ const historyMessages = defineMessages<{
     defaultMessage: 'Job {jobId}',
     description: 'Part of a Review Activity note: the bulk job that made the review event. {jobId} is the job id.',
   },
+  supersededReviewBy: {
+    id: 'editScreen.reviewActivity.supersededReviewBy',
+    defaultMessage: 'The superseded review was finished by {reviewer}',
+    description:
+      'Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name.',
+  },
+  requestedViaMcp: {
+    id: 'editScreen.reviewActivity.requestedViaMcp',
+    defaultMessage: 'Requested through the MCP server',
+    description:
+      'Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column.',
+  },
+  requestedViaDirectInvoke: {
+    id: 'editScreen.reviewActivity.requestedViaDirectInvoke',
+    defaultMessage: 'Requested through the SDK or the CLI',
+    description:
+      'Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known.',
+  },
 });
+
+/** What a reprocess that replaced a finished review notes: who finished it, and how the request arrived. */
+const supersededNotes = (e: Record<string, unknown>, intl: IntlShape): (string | undefined)[] => {
+  const reviewer = text(e.supersededReviewBy);
+  return [
+    reviewer ? intl.formatMessage(historyMessages.supersededReviewBy, { reviewer }) : undefined,
+    e.requestedVia === 'mcp' ? intl.formatMessage(historyMessages.requestedViaMcp) : undefined,
+    e.requestedVia === 'direct_invoke' ? intl.formatMessage(historyMessages.requestedViaDirectInvoke) : undefined,
+  ];
+};
+
+/**
+ * Two review histories as one, oldest first, the order History's Review Activity reads
+ * (it lists the newest first). A review queue item's cycle and the document's own records
+ * (HITLReviewHistory) are each in order, but neither comes wholly before the other: a
+ * reprocess that replaced a finished queue review is recorded after that cycle's events.
+ * Times are compared as instants, since the two writers format them differently; an entry
+ * whose time does not parse sorts as the oldest, and entries at the same instant keep their order.
+ */
+export const mergeReviewActivity = <T extends { at: string }>(...histories: readonly (readonly T[])[]): T[] => {
+  const instant = (entry: T): number => {
+    const ms = Date.parse(entry.at);
+    return Number.isNaN(ms) ? 0 : ms;
+  };
+  return histories.flat().sort((a, b) => instant(a) - instant(b));
+};
 
 /**
  * The document's HITL review events, in the shape History's Review Activity lists. The
  * legacy review writes `reviewedAt` and `reviewedBy`/`reviewedByEmail` (a finished section
  * has no `action`; Skip All Reviews is `skip_all`); `timestamp`, `user` and `action` are
- * read as well, for records in that shape.
+ * read as well, for records in that shape. A reprocess that replaced a finished review
+ * (`superseded_by_reprocess`) is such a record, with the step it started at.
  */
 export const documentReviewHistory = (
   events: DirectEditDocument['hitlReviewHistory'],
@@ -239,15 +289,18 @@ export const documentReviewHistory = (
       sectionId && sectionId !== SKIP_ALL_SECTION ? intl.formatMessage(historyMessages.section, { sectionId }) : undefined,
       e.resubmitted === false ? intl.formatMessage(historyMessages.notResubmitted) : undefined,
       text(e.jobId) ? intl.formatMessage(historyMessages.job, { jobId: e.jobId as string }) : undefined,
+      ...(event === SUPERSEDED_BY_REPROCESS ? supersededNotes(e, intl) : []),
     ]
       .filter(Boolean)
       .join(' · ');
+    // The step a reprocess started at; shown as the history's "Start step" line.
+    const startStep = text(e.startStep);
     return [
       {
         at,
         event,
         actor: text(e.user) ?? text(e.reviewedByEmail) ?? text(e.reviewedBy) ?? null,
-        details: reason || note ? JSON.stringify({ reason, note: note || undefined }) : null,
+        details: reason || note || startStep ? JSON.stringify({ reason, note: note || undefined, start_step: startStep }) : null,
       },
     ];
   });
@@ -468,9 +521,9 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
           return message;
         },
       },
-      // A finished queue review's activity, then the document's own review events.
+      // A finished queue review's activity and the document's own review events, in time order.
       history: {
-        reviewActivity: [...(seed?.reviewActivity ?? []), ...documentReviewHistory(doc.hitlReviewHistory, intl)],
+        reviewActivity: mergeReviewActivity(seed?.reviewActivity ?? [], documentReviewHistory(doc.hitlReviewHistory, intl)),
         baseline: evaluation.baseline,
       },
       process: {

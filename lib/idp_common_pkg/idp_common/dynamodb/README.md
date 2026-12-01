@@ -95,7 +95,18 @@ profile head record, which is where it went wrong.
 ### DocumentDynamoDBService
 
 High-level service for document operations:
-- `create_document()` - Create new documents with list partitioning
+- `create_document(document, expires_after=None, *, review_history=None)` - Create
+  new documents with list partitioning. The row is written whole, so a caller that
+  recreates the row of a document with a review history (a reprocess from the
+  beginning) passes it as `review_history`, or it is gone
+- `read_review_record(object_key)` - A consistent read of the row's review
+  attributes, none of which is on the `Document` model: `HITLReviewHistory`,
+  `HITLStatus`, who finished the last review and its queue cycle and queue
+  (`REVIEW_RECORD_ATTRIBUTES`). Empty when there is no row
+- `append_review_history(object_key, entries)` - Append entries to
+  `HITLReviewHistory` with `list_append`, as every writer of it does, so a
+  concurrent append is not lost. Requires the row to exist. A reprocess that
+  supersedes a finished review records it this way (`idp_common.run_plan.reprocess`)
 - `update_document(document, expected_status=None, unless_status=None)` - Update
   existing documents. With `expected_status`, the write lands only if the stored
   `ObjectStatus` is still that value; with `unless_status`, it lands unless the

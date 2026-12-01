@@ -432,8 +432,6 @@
     "src/lambda/chat_stream_processor/tests/test_stream_processor.py",
     "src/lambda/chat_stream_processor/tests/test_vendored_in_sync.py",
     "src/lambda/chat_stream_processor/vendored/agent_chat_processor.py",
-    "src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py",
-    "src/lambda/chat_with_document_processor/index.py",
     "src/lambda/chat_with_document_processor/tests/conftest.py",
     "src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py",
     "src/lambda/circuit_breaker_manager/index.py",
@@ -480,6 +478,6 @@
   "highWaterMark": {
     "lintDebtFiles": 70,
     "lintFindings": 170,
-    "formatDebtFiles": 150
+    "formatDebtFiles": 148
   }
 }

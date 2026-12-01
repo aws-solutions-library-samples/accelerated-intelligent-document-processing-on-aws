@@ -486,7 +486,9 @@ order:
    `PermissionError`. Steps 1 to 3 finish for the whole request before anything
    is queued, so a call that raises has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
-   bucket; withdraw a live review; clear and write the tracking row; `send_run`.
+   bucket; read the tracking row's review record (`read_review_record`) when the
+   row is recreated or the run supersedes a finished review; withdraw a live
+   review; clear and write the tracking row; `send_run`.
    A send-back withdraws the review with a `sent_back` history entry (who sent it
    back, the start step and the note) and only for the review cycle the reviewer
    acted on: when that review has been replaced, the document is refused with
@@ -499,7 +501,7 @@ order:
 
 | Start | Tracking row | Output in S3 | Message body |
 |---|---|---|---|
-| `beginning` | Recreated: no pages, no sections, status `QUEUED`. It keeps `submission_source` and `test_set_id`, so a Test Studio document stays one, and the caller-supplied attributes of the original intake (`Document.attributes`, #1851) with the warning that intake dropped some. When no row is left, the attributes are read from the input object by the intake rules (`document_attributes.read_object_attributes`) | Everything under `<key>/` is deleted, except `<key>/runs/` | The document's JSON |
+| `beginning` | Recreated: no pages, no sections, status `QUEUED`. It keeps `submission_source` and `test_set_id`, so a Test Studio document stays one, its review history (`HITLReviewHistory`), and the caller-supplied attributes of the original intake (`Document.attributes`, #1851) with the warning that intake dropped some. When no row is left, the attributes are read from the input object by the intake rules (`document_attributes.read_object_attributes`) | Everything under `<key>/` is deleted, except `<key>/runs/` | The document's JSON |
 | A later step | Kept and updated: status `QUEUED`, no start time, completion time or execution ARN. The attributes `clear_for_start` names are removed | What `clear_for_start` deletes | A reference to the document in the working bucket, when the service has one |
 
 **The configuration a run is pinned to:**
@@ -516,6 +518,38 @@ sections to extract again when `resume` chose them. `reviewed` is true for a
 reprocess or a restart that starts at policy rule validation or later on a
 document whose review was completed. A send-back never sets it: it asks for the
 review again.
+
+**A run that supersedes a finished review is recorded.** Reprocessing a document
+whose review has finished is allowed, from every route, and when the run does not
+leave the review standing (`reviewed` is false) the service adds an entry to the
+document's review history, the tracking row's `HITLReviewHistory`. A finished
+review is a legacy review completed or skipped, or a queue review that ended
+complete or rejected (`review_queues.statuses.is_review_finished`). The entry is in
+the shape of the legacy review's own entries, which the web UI's Review Activity
+lists:
+
+| Key | Holds |
+|---|---|
+| `action` | `superseded_by_reprocess` (`SUPERSEDED_BY_REPROCESS`) |
+| `timestamp` | When the run was queued, ISO 8601 UTC |
+| `user` | Who asked (`ReprocessOrigin.actor`); left out when not known |
+| `requestedVia` | How the request arrived (`ReprocessOrigin.requested_via`): `api` (the REST API the web UI calls), `mcp` or `direct_invoke` (the SDK and the CLI) |
+| `runKind` | The origin's kind (`ReprocessOrigin.kind`). In practice `reprocess` or `restart_failed`: a send-back acts on a review that is still live, which is not a finished one |
+| `startStep` | The step the run starts at |
+| `supersededStatus` | The review's `HITLStatus` |
+| `supersededReviewBy`, `supersededCycleId`, `supersededQueue` | Who finished it and, for a queue review, its cycle and queue, when the row has them |
+
+The reprocess resolver fills `actor` and `requested_via` for every request: the
+verified identity on the REST route, the principal the MCP server acts for, or the
+`requestedBy` argument of another direct invoke (the SDK sends the ARN of its AWS
+principal). A run from the beginning recreates the tracking row with a whole-item
+write, so the service passes the row's history, with the new entry at its end, to
+`create_document(..., review_history=...)`: the history survives a reprocess from
+the beginning whether or not it supersedes anything. A later start appends the
+entry (`append_review_history`) before the row is written for the run. The record
+is part of the run: when the review record cannot be read or the entry cannot be
+written, the document is `FAILED` and nothing is queued, and the read comes before
+the purge and the withdrawal so that such a failure changes nothing.
 
 `options(object_keys, *, version=None, revision=None, allowed_versions=None)`
 reads only. For each document it returns `objectKey`, `mode`, `defaultStep`

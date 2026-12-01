@@ -452,6 +452,14 @@ stack's reprocess resolver function, and `cloudformation:DescribeStackResources`
 (an output of the nested API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
 
+**Who asked.** The SDK reads the ARN of the AWS principal it runs as
+(`sts:GetCallerIdentity`, which needs no permission) and sends it with the request.
+When a reprocess replaces a document's finished review, the document's review
+history records it as the requester (see
+[Review History](./human-review.md#review-history)). When STS cannot be reached the
+request is sent without it, and the history says only that the reprocess came
+through the SDK or the CLI.
+
 ### document.reprocess_options()
 
 List the steps documents can be reprocessed from. Reads only.

@@ -6927,9 +6927,21 @@
     "message": "Non soumis à nouveau pour traitement en aval",
     "sourceHash": "8bd13245f775615d"
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "message": "Demandé au moyen du SDK ou de l’interface de ligne de commande",
+    "sourceHash": "e0b75e1d499a3d0b"
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "message": "Demandé au moyen du serveur MCP",
+    "sourceHash": "e4e565af18bfe7fc"
+  },
   "editScreen.reviewActivity.section": {
     "message": "Section {sectionId}",
     "sourceHash": "dd091722d1e9a519"
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "message": "La révision remplacée avait été terminée par {reviewer}",
+    "sourceHash": "55d221ae73aff1a1"
   },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
@@ -11130,6 +11142,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "message": "Remplacé",
     "sourceHash": "e5830d265452f1ed"
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "message": "Révision terminée remplacée par un retraitement",
+    "sourceHash": "855cd738d5d7514e"
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "message": "Pris en charge",
