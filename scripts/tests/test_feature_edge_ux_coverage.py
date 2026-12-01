@@ -65,11 +65,13 @@ HOST_UI_PREFIX = "src/ui/src/"
 EXTENSION_UI_MARKER = "/feature-ui/src/"
 EXTENSION_UI_CONTRACTS = frozenset({"host-api", "shared-ui"})
 
-#: How the rule classifies three UI edges of today's tree, measured when this was
-#: written: one covered by a docs section alone (it cites nothing), one whose only match
-#: is a flow's paths and that so declares a gap, and one with neither. A matching rule
-#: that stops firing on the real tree changes one of these.
+#: How the rule classifies four UI edges of today's tree, measured when this was
+#: written: one covered by citing a story and a flow, one covered by a docs section alone
+#: (it cites nothing), one whose only match is a flow's paths and that so declares a gap,
+#: and one with neither. A matching rule that stops firing on the real tree changes one
+#: of these.
 MEASURED_EDGES = (
+    ("tour-follows-navigation", "covered by citation"),
     ("user-management-provisions-annotators", "covered by docs"),
     ("host-ui-calls-generator-api", "gap, with a path candidate"),
     ("anonymizer-pairs-profiles", "gap"),
@@ -83,6 +85,8 @@ MAX_UX_GAPS = 3
 
 #: The suffix each derived route gives a coverage or candidate entry.
 ROUTES = ("(docs)", "(ui_paths)", "(paths)")
+#: The prefix the citation route gives a coverage entry.
+CITED = "cited "
 
 
 @functools.lru_cache(maxsize=1)
@@ -176,7 +180,7 @@ def candidates_of(
 
 def state_of(coverage: List[str], candidates: List[str]) -> str:
     """A UI edge's classification, as :data:`MEASURED_EDGES` spells it."""
-    if any(entry.startswith("cited ") for entry in coverage):
+    if any(entry.startswith(CITED) for entry in coverage):
         return "covered by citation"
     if coverage:
         return "covered by docs"
@@ -225,6 +229,8 @@ def test_every_route_still_matches_the_real_tree() -> None:
         for entry in edge["coverage"] + edge["candidates"]
     ]
     silent = [route for route in ROUTES if not any(e.endswith(route) for e in entries)]
+    if not any(e.startswith(CITED) for e in entries):
+        silent.append("a citation")
     assert not silent, f"no UI edge is matched through {silent} any more"
 
 
