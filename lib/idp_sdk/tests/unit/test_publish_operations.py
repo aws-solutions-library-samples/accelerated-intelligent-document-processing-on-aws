@@ -1245,3 +1245,24 @@ class TestUploadVariantTemplate:
             IDPClient(region="us-west-2").publish.upload_variant_template(
                 self._template(tmp_path), "full", region="us-west-2"
             )
+
+    def test_no_resolvable_region_is_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("idp_sdk._core.region.resolve_region", lambda _r: None)
+        with pytest.raises(IDPConfigurationError, match="Region is required"):
+            IDPClient().publish.upload_variant_template(
+                self._template(tmp_path), "headless"
+            )
+
+    def test_a_failed_upload_raises_an_sdk_error_naming_the_object(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        region = "us-west-2"
+        with mock_aws():
+            with pytest.raises(
+                IDPStackError,
+                match=r"s3://idp-accelerator-artifacts-123456789012-us-west-2/"
+                r"idp-cli/idp-govcloud\.yaml failed",
+            ):
+                IDPClient(region=region).publish.upload_variant_template(
+                    str(tmp_path / "does-not-exist.yaml"), "govcloud", region=region
+                )
