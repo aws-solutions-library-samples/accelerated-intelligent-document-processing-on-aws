@@ -342,22 +342,59 @@ def _allowed_versions(event, field):
     return caller.scope
 
 
+#: The longest ``requestedBy`` a direct invoke may name. It is recorded in the
+#: document's review history, and an IAM role session ARN fits well inside it.
+_REQUESTED_BY_MAX = 512
+
+
+def _requester(event, args):
+    """Who asked for the run, and how the request arrived: ``(actor, via)``.
+
+    Recorded in the review history when the run supersedes a finished review.
+
+    * **The REST route** (``api``): the identity the dispatcher verified, by its
+      email claim, else its username. A ``requestedBy`` argument is ignored, so a
+      caller cannot record the request as someone else's.
+    * **The MCP server** (``mcp``): the principal it resolved (``actingCaller``).
+    * **Any other direct invoke** (``direct_invoke``): the SDK and the CLI. The
+      event carries no identity, so the caller names itself in ``requestedBy``
+      (the SDK sends its AWS principal's ARN). It is admitted by IAM on this
+      function, as the rest of a direct invoke is, and is recorded as given.
+    """
+    if not is_direct_invoke(event):
+        caller = _get_caller_info(event)
+        return caller["email"] or caller["username"] or "", "api"
+    acting = event.get("actingCaller")
+    if isinstance(acting, dict):
+        caller = Caller.from_payload(acting)
+        return caller.name or caller.id or "", "mcp"
+    named = args.get("requestedBy")
+    if named is not None and not isinstance(named, str):
+        raise ValueError("BAD_ARGUMENT: requestedBy must be a string")
+    return (named or "").strip()[:_REQUESTED_BY_MAX], "direct_invoke"
+
+
 def _origin(event, args):
-    """Why the run is asked for, when a trusted caller says so.
+    """Why the run is asked for, and by whom.
 
     Only a direct invoke may name an origin: the review queues resolver does,
     for a send-back it has authorised. On the REST route the argument is
     ignored, so a caller cannot record a reprocess as someone's send-back.
+
+    Every origin names who asked and how the request arrived (``_requester``);
+    a send-back keeps the reviewer it names as the actor.
     """
+    actor, via = _requester(event, args)
     raw = args.get("origin")
     if raw is None or not is_direct_invoke(event):
-        return None
+        return ReprocessOrigin(actor=actor, requested_via=via)
     if not isinstance(raw, dict):
         raise ValueError("BAD_ARGUMENT: origin must be an object")
     try:
         return ReprocessOrigin(
             kind=raw.get("kind"),
-            actor=raw.get("actor") or "",
+            actor=raw.get("actor") or actor,
+            requested_via=via,
             cycle_id=raw.get("cycleId") or "",
             note=raw.get("note") or "",
         )

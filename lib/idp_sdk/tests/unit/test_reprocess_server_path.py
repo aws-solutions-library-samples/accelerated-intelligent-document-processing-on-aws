@@ -64,10 +64,23 @@ def _refused(key: str, reason: str, message: str) -> dict:
     }
 
 
+#: The real lookup, kept before the fixture below replaces it.
+_PRINCIPAL_ARN = server._principal_arn
+
+
 @pytest.fixture(autouse=True)
 def stack(resolver_stack):
     resolver_stack.has(server.REPROCESS_OUTPUT)
     return resolver_stack
+
+
+@pytest.fixture(autouse=True)
+def no_principal(monkeypatch):
+    """STS is not asked, so the requests below name no requester.
+
+    ``TestTheRequester`` covers the ``requestedBy`` argument and the lookup.
+    """
+    monkeypatch.setattr(server, "_principal_arn", lambda region: None)
 
 
 @pytest.fixture
@@ -240,6 +253,69 @@ class TestOneDocument:
 
 
 # ------------------------------------------------------------------ what is refused before a request
+
+
+class TestTheRequester:
+    """The SDK names its AWS principal, which a direct invoke cannot carry.
+
+    The resolver records it in the review history of a run that supersedes a
+    finished review.
+    """
+
+    ARN = "arn:aws:sts::123456789012:assumed-role/Operator/session"
+
+    def test_the_principal_is_sent_as_requested_by(self, client, resolver, monkeypatch):
+        monkeypatch.setattr(server, "_principal_arn", lambda region: self.ARN)
+        resolver.answers(
+            "reprocessDocument",
+            {
+                "objectKeys": ["a.pdf"],
+                "startStep": "beginning",
+                "requestedBy": self.ARN,
+            },
+            {"queued": 1, "results": [_queued("a.pdf", "beginning")]},
+        )
+
+        client.document.reprocess("a.pdf")
+
+        resolver.done()
+
+    def _sts(self, monkeypatch, *, error=None):
+        """STS behind a ``Stubber``, answering one ``GetCallerIdentity``."""
+        import boto3
+        from botocore.stub import Stubber
+
+        sts = boto3.client("sts", region_name=REGION)
+        stubber = Stubber(sts)
+        if error:
+            stubber.add_client_error("get_caller_identity", service_error_code=error)
+        else:
+            stubber.add_response(
+                "get_caller_identity",
+                {"UserId": "AROAEXAMPLE", "Account": "123456789012", "Arn": self.ARN},
+            )
+        stubber.activate()
+        made = []
+
+        def client(service, region_name=None, **_kwargs):
+            made.append((service, region_name))
+            return sts
+
+        monkeypatch.setattr(boto3, "client", client)
+        monkeypatch.setattr(server, "_PRINCIPALS", {})
+        return made
+
+    def test_the_principal_is_read_from_sts_once_per_region(self, monkeypatch):
+        made = self._sts(monkeypatch)
+
+        assert _PRINCIPAL_ARN(REGION) == self.ARN
+        assert _PRINCIPAL_ARN(REGION) == self.ARN
+        assert made == [("sts", REGION)]
+
+    def test_a_failed_lookup_names_no_requester(self, monkeypatch):
+        self._sts(monkeypatch, error="AccessDenied")
+
+        assert _PRINCIPAL_ARN(REGION) is None
 
 
 class TestValidation:

@@ -15,6 +15,7 @@ rule, which the MCP reprocess tool follows too.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 
 from idp_common.run_plan.resolver_requests import (
@@ -34,6 +35,8 @@ from idp_sdk.models import (
     ReprocessStepOption,
     RerunStep,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The nested API resolver stack output that holds the reprocess resolver's ARN.
 REPROCESS_OUTPUT = "ReprocessDocumentResolverFunctionArn"
@@ -92,6 +95,31 @@ def _profile_arguments(
     return arguments
 
 
+#: Region to the ARN of the AWS principal the SDK runs as, looked up once.
+_PRINCIPALS: Dict[Optional[str], Optional[str]] = {}
+
+
+def _principal_arn(region: Optional[str]) -> Optional[str]:
+    """The ARN of the AWS principal making the request, or ``None``.
+
+    Sent as ``requestedBy``: the resolver records it in a document's review
+    history when the run supersedes a finished review, because a direct invoke
+    carries no identity the function could read. ``None`` when STS cannot be
+    asked, which does not stop the request: the record then says only that it
+    came through a direct invoke.
+    """
+    if region not in _PRINCIPALS:
+        try:
+            import boto3
+
+            identity = boto3.client("sts", region_name=region).get_caller_identity()
+            _PRINCIPALS[region] = identity.get("Arn") or None
+        except Exception as error:  # noqa: BLE001 — the request goes ahead
+            logger.info("Could not read the caller's AWS principal: %s", error)
+            _PRINCIPALS[region] = None
+    return _PRINCIPALS[region]
+
+
 def _result(entry: Any, step: str) -> DocumentReprocessResult:
     if not isinstance(entry, dict) or not entry.get("objectKey"):
         raise IDPProcessingError(
@@ -143,6 +171,9 @@ def reprocess(
     arguments["startStep"] = step
     if skip:
         arguments["skipSteps"] = list(skip)
+    principal = _principal_arn(region)
+    if principal:
+        arguments["requestedBy"] = principal
 
     def send(request: Dict[str, Any]) -> Any:
         return invoke_api_resolver(

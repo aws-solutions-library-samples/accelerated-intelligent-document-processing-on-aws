@@ -601,6 +601,18 @@ Reviews** (**Skipped (Skip All Reviews)**), with who did it, when, the reason an
 the bulk job it ran in, and whether the document was resubmitted for downstream
 processing.
 
+**Reprocessing a document whose review has finished is recorded.** It is allowed:
+an Admin or Author may reprocess a document after its review was completed,
+skipped or rejected, from the web UI, the SDK, the CLI or the MCP server. When the
+run replaces the review's result (it starts before policy rule validation, or the
+review was not completed), Review Activity lists **Finished review superseded by
+reprocessing**, with who asked for it (for the SDK and CLI, the AWS principal they
+ran as), when, the step the run starts at, and who had finished the review. This
+applies to queue reviews and to reviews outside the queues alike, and a reprocess
+from the beginning keeps the document's earlier review entries. A reprocess that
+starts at policy rule validation or later leaves a completed review standing, and
+records nothing.
+
 ## Skip All Reviews for many documents
 
 **Skip All Reviews** finishes a review without anyone checking it. Besides the one

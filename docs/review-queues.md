@@ -307,7 +307,10 @@ can no longer be loaded and offers **Load from the start**.
     (**Routing rule: …**, **Routing reason: …**), for a completed review the step
     the run after it starts at and the sections it extracts again (**Run starts
     at: …**, **Sections extracted again: …**), a send-back with its start step and
-    note, and a document that reached the placement limit.
+    note, and a document that reached the placement limit. Before the item's own
+    entries it lists the document's earlier records, such as a reprocess that
+    replaced a finished review (**Finished review superseded by reprocessing**; see
+    [Review History](./human-review.md#review-history)).
   - **Policy Rule Validation Summary** shows the policy rules the document passed
     and failed, with the reason for each. It is the whole report; the Review Reason
     panel lists the failed policy rules only.

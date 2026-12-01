@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { createIntl } from 'react-intl';
 
 import { documentReviewHistory } from '../direct-edit-model';
-import { eventLabel } from '../../review-queues/ReviewHistoryModal';
+import { entryDetailLines, eventLabel } from '../../review-queues/ReviewHistoryModal';
 
 const intl = createIntl({ locale: 'en' });
 
@@ -58,6 +58,48 @@ describe('documentReviewHistory', () => {
     expect(documentReviewHistory([{ action: 'skip_all', timestamp: '2026-11-03T00:00:00Z', user: 'u@example.com' }], intl)).toEqual([
       { at: '2026-11-03T00:00:00Z', event: 'skip_all', actor: 'u@example.com', details: null },
     ]);
+  });
+
+  it('lists a reprocess that replaced a finished review: who asked, the step, and who had finished the review', () => {
+    const rows = documentReviewHistory(
+      [
+        {
+          action: 'superseded_by_reprocess',
+          timestamp: '2026-11-04T09:00:00+00:00',
+          user: 'author@example.com',
+          requestedVia: 'api',
+          runKind: 'reprocess',
+          startStep: 'extraction',
+          supersededStatus: 'Review Completed',
+          supersededReviewBy: 'rev@example.com',
+        },
+      ],
+      intl,
+    );
+    expect(rows).toEqual([
+      {
+        at: '2026-11-04T09:00:00+00:00',
+        event: 'superseded_by_reprocess',
+        actor: 'author@example.com',
+        details: JSON.stringify({ note: 'The superseded review was finished by rev@example.com', start_step: 'extraction' }),
+      },
+    ]);
+    expect(eventLabel(rows[0].event)).toBe('Finished review superseded by reprocessing');
+    const lines = entryDetailLines(intl, rows[0]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^Start step: /);
+  });
+
+  it.each([
+    ['direct_invoke', 'Requested through the SDK or the CLI'],
+    ['mcp', 'Requested through the MCP server'],
+  ])('says a reprocess arrived through %s', (requestedVia, note) => {
+    const [row] = documentReviewHistory(
+      [{ action: 'superseded_by_reprocess', timestamp: '2026-11-04T09:00:00Z', requestedVia, startStep: 'beginning' }],
+      intl,
+    );
+    expect(row.actor).toBeNull();
+    expect(JSON.parse(row.details as string)).toEqual({ note, start_step: 'beginning' });
   });
 
   it('drops a record with no time, or with neither an action nor a section', () => {

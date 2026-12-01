@@ -49,6 +49,7 @@ import type { EditAction } from './EditScreen';
 import { EditPageError, editPageErrorText, editScreenSharedMessages, failedActionMessages } from './edit-messages';
 import type { EditModel, EditNavigation } from './edit-model';
 import { itemFailedModel, notAMemberModel } from './edit-mode-states';
+import { documentReviewHistory } from './direct-edit-model';
 import { AUTOSAVE_MS, useProductionItemEdit } from './production-item-edit-adapter';
 import { useLeavePath } from './use-edit-exit';
 import type { RawDocument } from './use-edit-mode';
@@ -749,7 +750,8 @@ export const useProductionItemEditModel = (
           return message;
         },
       },
-      history: { reviewActivity: detail.history },
+      // The document's own records first: they come before the cycle under review.
+      history: { reviewActivity: [...documentReviewHistory(adapter.documentReviewHistory, intl), ...detail.history] },
       skip: {
         header: intl.formatMessage(messages.skipHeader),
         reasons: detail.skipReasons,

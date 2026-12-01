@@ -29,7 +29,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewItem, ReviewItemDetail } from '../../../graphql/generated/operation-types';
 
 // ---------------------------------------------------------------- the server
-const server: { detail: ReviewItemDetail | null; ruleValidationResultUri: string | null } = { detail: null, ruleValidationResultUri: null };
+const server: {
+  detail: ReviewItemDetail | null;
+  ruleValidationResultUri: string | null;
+  documentReviewHistory?: Record<string, unknown>[];
+} = { detail: null, ruleValidationResultUri: null };
 const saveSection = vi.fn();
 const complete = vi.fn();
 const claimItem = vi.fn();
@@ -89,6 +93,7 @@ vi.mock('../production-item-edit-adapter', () => ({
       summaryReportUri: 's3://out/in/w2.pdf/summary/summary.md',
       ruleValidationResultUri: server.ruleValidationResultUri,
       evaluationStatus: null,
+      documentReviewHistory: server.documentReviewHistory ?? [],
       reloadToken: 0,
       loadSection: vi.fn(),
       saveSection: (...a: unknown[]) => saveSection(...a),
@@ -787,6 +792,28 @@ describe('the actions', () => {
     expect(tabs.findTabLinks().map((t) => t.getElement().textContent)).toEqual(['Field Edits', 'Review Activity']);
     tabs.findTabLinkByIndex(2)!.click();
     expect(modal.findContent().getElement().textContent).toContain('Claimed');
+  });
+
+  it("list the document's own review records in History before the cycle's: a reprocess that replaced a finished review", () => {
+    server.detail = {
+      ...mine(),
+      history: [{ at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, details: null }],
+    } as ReviewItemDetail;
+    server.documentReviewHistory = [
+      { action: 'superseded_by_reprocess', timestamp: '2026-10-19T09:00:00+00:00', user: 'author@example.com', startStep: 'beginning' },
+    ];
+    try {
+      renderScreen();
+      chooseMenuItem('Reports', 'History');
+      createWrapper(document.body).findTabs()!.findTabLinkByIndex(2)!.click();
+      const content = createWrapper(document.body).findModal()!.findContent().getElement().textContent ?? '';
+      expect(content).toContain('Finished review superseded by reprocessing');
+      expect(content).toContain('author@example.com');
+      // The table lists newest first: the cycle's claim, then the earlier reprocess.
+      expect(content.indexOf('Claimed')).toBeLessThan(content.indexOf('Finished review superseded by reprocessing'));
+    } finally {
+      server.documentReviewHistory = undefined;
+    }
   });
 
   it("offer Edit | View first in the bar, showing the source in the editor's place", async () => {

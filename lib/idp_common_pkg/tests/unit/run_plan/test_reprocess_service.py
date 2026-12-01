@@ -69,6 +69,10 @@ class _Documents:
         self.created = []
         self.updated = []
         self.removed = []
+        #: The review attributes of each row (``read_review_record``).
+        self.records = {}
+        self.unreadable_records = set()
+        self.unwritable_records = set()
         self._events = events if events is not None else []
 
     def add(self, document):
@@ -83,10 +87,33 @@ class _Documents:
             raise RuntimeError("ProvisionedThroughputExceededException")
         return self.rows.get(key)
 
-    def create_document(self, document, expires_after=None):
+    def create_document(self, document, expires_after=None, *, review_history=None):
         self._events.append("create")
         self.created.append((document, expires_after))
+        # The row is written whole: the history is what this call carries.
+        self.records[document.input_key] = {
+            **self.records.get(document.input_key, {}),
+            "HITLReviewHistory": list(review_history or []),
+        }
         return document.input_key
+
+    def read_review_record(self, key):
+        self._events.append("read_review_record")
+        if key in self.unreadable_records:
+            raise RuntimeError("ProvisionedThroughputExceededException")
+        return dict(self.records.get(key, {}))
+
+    def append_review_history(self, key, entries):
+        self._events.append("append_review_history")
+        if key in self.unwritable_records:
+            raise RuntimeError("ConditionalCheckFailedException")
+        record = self.records.setdefault(key, {})
+        record["HITLReviewHistory"] = list(record.get("HITLReviewHistory") or []) + [
+            dict(e) for e in entries
+        ]
+
+    def history(self, key):
+        return list(self.records.get(key, {}).get("HITLReviewHistory") or [])
 
     def update_document(self, document):
         self._events.append("update")
@@ -1967,6 +1994,146 @@ class TestReviewed:
         )
 
         assert harness.queue.plan().reviewed is False
+
+
+class TestASupersededReviewIsRecorded:
+    """A run that supersedes a finished review records it in the review history.
+
+    The run is allowed, as before; what changes is that the document's review
+    history says who asked, when, from which step, and which review it
+    superseded. A finished review is a legacy review completed or skipped, or a
+    queue review that ended complete or rejected.
+    """
+
+    ASKED = ReprocessOrigin(actor="author@example.com", requested_via="api")
+    EARLIER = {"sectionId": "1", "reviewedBy": "rev", "reviewedAt": "2026-01-02"}
+
+    def _superseding(self, history):
+        return [e for e in history if e.get("action") == "superseded_by_reprocess"]
+
+    @pytest.mark.parametrize(
+        "status", ["Review Completed", "Completed", "Review Skipped", "complete"]
+    )
+    def test_a_run_from_the_beginning_records_it_and_keeps_the_history(
+        self, harness, status
+    ):
+        harness.documents.add(_document(hitl_status=status))
+        harness.documents.records[KEY] = {
+            "HITLStatus": status,
+            "HITLReviewHistory": [self.EARLIER],
+            "HITLReviewedByEmail": "reviewer@example.com",
+        }
+
+        (outcome,) = harness.service.reprocess([KEY], origin=self.ASKED)
+
+        assert outcome.status == QUEUED
+        history = harness.documents.history(KEY)
+        assert history[0] == self.EARLIER
+        (entry,) = self._superseding(history)
+        assert history[-1] == entry
+        assert {k: v for k, v in entry.items() if k != "timestamp"} == {
+            "action": "superseded_by_reprocess",
+            "user": "author@example.com",
+            "requestedVia": "api",
+            "runKind": "reprocess",
+            "startStep": "beginning",
+            "supersededStatus": status,
+            "supersededReviewBy": "reviewer@example.com",
+        }
+        assert entry["timestamp"].startswith("20")
+
+    def test_a_queue_review_names_its_cycle_and_queue(self, harness):
+        harness.documents.add(_document(hitl_status="rejected"))
+        harness.documents.records[KEY] = {
+            "HITLStatus": "rejected",
+            "HITLReviewedBy": "reviewer",
+            "ReviewCycleId": "cycle-1",
+            "ReviewQueue": "claims",
+        }
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        (entry,) = self._superseding(harness.documents.history(KEY))
+        assert (
+            entry["supersededStatus"],
+            entry["supersededReviewBy"],
+            entry["supersededCycleId"],
+            entry["supersededQueue"],
+        ) == ("rejected", "reviewer", "cycle-1", "claims")
+
+    def test_a_later_start_that_extracts_again_appends_it(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], start="extraction", origin=self.ASKED)
+
+        history = harness.documents.history(KEY)
+        assert history[0] == self.EARLIER
+        (entry,) = self._superseding(history)
+        assert entry["startStep"] == "extraction"
+        # Recorded before the row is written for the run.
+        events = harness.events
+        assert events.index("append_review_history") < events.index("update")
+
+    def test_a_later_start_that_keeps_the_review_records_nothing(self, harness):
+        """A run from summarization leaves a completed review standing."""
+        harness.documents.add(_document(hitl_status="Review Completed"))
+
+        harness.service.reprocess([KEY], start="summarization", origin=self.ASKED)
+
+        assert harness.queue.plan().reviewed is True
+        assert harness.documents.history(KEY) == []
+        assert "append_review_history" not in harness.events
+
+    @pytest.mark.parametrize("status", [None, "PendingReview", "in_review"])
+    def test_a_review_that_is_not_finished_is_not_recorded(self, harness, status):
+        harness.documents.add(_document(hitl_status=status))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        # The history is still carried into the recreated row.
+        assert harness.documents.history(KEY) == [self.EARLIER]
+
+    def test_a_request_naming_no_requester_says_how_it_arrived(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+
+        harness.service.reprocess(
+            [KEY], origin=ReprocessOrigin(requested_via="direct_invoke")
+        )
+
+        (entry,) = self._superseding(harness.documents.history(KEY))
+        assert "user" not in entry
+        assert entry["requestedVia"] == "direct_invoke"
+
+    def test_an_unreadable_record_queues_nothing_and_changes_nothing(
+        self, harness, purge
+    ):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.unreadable_records.add(KEY)
+
+        (outcome,) = harness.service.reprocess([KEY], origin=self.ASKED)
+
+        assert outcome.status == FAILED
+        assert harness.queue.sent == []
+        assert harness.documents.created == []
+        purge.assert_not_called()
+
+    def test_an_append_that_fails_queues_nothing(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.unwritable_records.add(KEY)
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", origin=self.ASKED
+        )
+
+        assert outcome.status == FAILED
+        assert harness.queue.sent == []
+        assert harness.documents.updated == []
+
+    def test_an_unknown_route_is_refused(self):
+        with pytest.raises(ValueError):
+            ReprocessOrigin(requested_via="email")
 
 
 # ----- options ---------------------------------------------------------------
