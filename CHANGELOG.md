@@ -27,7 +27,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **The web UI build no longer carries a vulnerable `ws`.** A HIGH advisory against `ws` 8.21.3, a development-time dependency of the GraphQL code generator, failed the dependency audit for every change; `src/ui` now overrides it to 8.23.0.
+- **The web UI build no longer carries a vulnerable `ws`.** A HIGH advisory against `ws` 8.21.3, a development-time dependency of the GraphQL code generator, failed the dependency audit for every change; `src/ui` now overrides it to 8.23.0. A second HIGH advisory, against `react-router` 6, is recorded as not reachable: the web UI routes with `HashRouter` in the user's own browser, so a crafted path can only stall that user's tab, and its fix needs a major-version migration.
 
 - **Copying a document to the evaluation baseline, deleting or reprocessing it, and deleting one of its versions act only on that document's own objects.** These operations no longer reach other documents stored beneath the document's key. Copy-to-baseline in the web UI and the API refuses a key with no document, a document still processing and a Test Studio run's document, and changes only the document's evaluation status. See [Save as Evaluation Baseline](docs/creating-custom-test-sets.md#save-as-evaluation-baseline) and [How it works](docs/document-versions.md#how-it-works) ([#2308](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2308)).
 
