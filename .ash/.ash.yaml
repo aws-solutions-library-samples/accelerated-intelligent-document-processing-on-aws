@@ -132,6 +132,13 @@ global_settings:
         SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
         cdn.sheetjs.com — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
+    - rule_id: 'GHSA-x8j4-g9rr-8j87'
+      path: 'src/ui/**'
+      reason: >-
+        react-router route-matching ReDoS. The web UI routes with HashRouter in
+        the signed-in user's own browser, so a crafted path can stall only that
+        user's tab. The fix is a major-version migration (7.18.3 or 8.3.1);
+        revisit with it, or if routing moves server-side.
 
 # NOT suppressed, deliberately:
 #
