@@ -1906,6 +1906,18 @@ class TestPreBuiltVariantTemplates:
         )
         assert result.exit_code == 0, result.output
         client.publish.ensure_artifacts_bucket.assert_called_once_with(bucket, REGION)
+        # A durable bucket in the user's account is not created silently.
+        assert f"Created artifacts bucket {bucket}" in result.output
+
+    @pytest.mark.parametrize(
+        "flag, variant", [("--headless", "headless"), ("--govcloud", "govcloud")]
+    )
+    def test_an_existing_artifacts_bucket_is_not_announced_as_created(
+        self, flag, variant
+    ):
+        result, _client, _http_get = self._run(flag, variant)
+        assert result.exit_code == 0, result.output
+        assert "Created artifacts bucket" not in result.output
 
     def test_the_govcloud_transform_lints_against_the_sdk_default_region(self):
         """The deploy region is commercial here, so the lint region is the default.

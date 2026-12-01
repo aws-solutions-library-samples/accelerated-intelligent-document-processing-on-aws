@@ -1343,7 +1343,11 @@ def deploy(
                 account_id = sts.get_caller_identity()["Account"]
                 bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
                 # The bucket does not exist on an account that has never published.
-                client_tmp.publish.ensure_artifacts_bucket(bucket_name, region)
+                if client_tmp.publish.ensure_artifacts_bucket(bucket_name, region):
+                    console.print(
+                        f"[green]✓ Created artifacts bucket {bucket_name} "
+                        f"(versioned, TLS-only); later deploys reuse it[/green]"
+                    )
                 s3 = _boto3.client("s3", region_name=region)
                 s3_key = "idp-cli/idp-govcloud.yaml"
                 s3.upload_file(
@@ -1361,7 +1365,8 @@ def deploy(
 
         # Handle headless mode for pre-built templates (no --from-code)
         elif headless and not template_url:
-            # Download default template, transform to headless, upload to temp bucket
+            # Download default template, transform to headless, upload to the
+            # account's artifacts bucket
             console.print("[bold cyan]Generating headless template...[/bold cyan]")
             if region in TEMPLATE_URLS:
                 source_url = TEMPLATE_URLS[region]
@@ -1408,7 +1413,11 @@ def deploy(
                 account_id = sts.get_caller_identity()["Account"]
                 bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
                 # The bucket does not exist on an account that has never published.
-                client_tmp.publish.ensure_artifacts_bucket(bucket_name, region)
+                if client_tmp.publish.ensure_artifacts_bucket(bucket_name, region):
+                    console.print(
+                        f"[green]✓ Created artifacts bucket {bucket_name} "
+                        f"(versioned, TLS-only); later deploys reuse it[/green]"
+                    )
                 s3 = _boto3.client("s3", region_name=region)
                 s3_key = "idp-cli/idp-headless.yaml"
                 s3.upload_file(

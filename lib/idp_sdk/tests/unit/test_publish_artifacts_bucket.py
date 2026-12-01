@@ -94,8 +94,12 @@ class TestEnsureArtifactsBucket:
             s3 = boto3.client("s3", region_name="us-west-2")
             assert len(_ssl_statement(s3, BUCKET)) == 1
 
-    def test_a_bucket_owned_by_someone_else_is_reported_not_created(self):
-        """A 403 from HeadBucket means the name exists elsewhere, so create would fail."""
+    def test_a_bucket_the_caller_cannot_inspect_is_used_as_it_is(self):
+        """A 403 from HeadBucket means the bucket exists; it is not created or changed.
+
+        A deploy role may hold ``s3:PutObject`` on the bucket without
+        ``s3:ListBucket``, which HeadBucket needs, and its upload would succeed.
+        """
         forbidden = ClientError(
             {"Error": {"Code": "403", "Message": "Forbidden"}}, "HeadBucket"
         )
@@ -107,7 +111,68 @@ class TestEnsureArtifactsBucket:
                     "idp_sdk.operations.publish.boto3.client",
                     lambda *a, **kw: _Raising(s3, forbidden),
                 )
+                assert publish.ensure_artifacts_bucket(BUCKET, "us-west-2") is False
+
+            # Nothing was created on the caller's behalf.
+            assert BUCKET not in [b["Name"] for b in s3.list_buckets()["Buckets"]]
+
+    def test_any_other_error_on_the_existence_check_is_an_idp_stack_error(self):
+        wrong_region = ClientError(
+            {"Error": {"Code": "301", "Message": "Moved Permanently"}}, "HeadBucket"
+        )
+        with mock_aws():
+            publish = IDPClient(region="us-west-2").publish
+            s3 = boto3.client("s3", region_name="us-west-2")
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(
+                    "idp_sdk.operations.publish.boto3.client",
+                    lambda *a, **kw: _Raising(s3, wrong_region),
+                )
                 with pytest.raises(IDPStackError, match="Cannot access"):
+                    publish.ensure_artifacts_bucket(BUCKET, "us-west-2")
+
+    @pytest.mark.parametrize("step", ["put_bucket_versioning", "put_bucket_policy"])
+    def test_a_bucket_that_cannot_be_secured_is_removed_so_a_retry_starts_clean(
+        self, step
+    ):
+        """Without the rollback a retry would find the bucket and skip its setup."""
+        failure = ClientError(
+            {"Error": {"Code": "InternalError", "Message": "try again"}}, step
+        )
+        with mock_aws():
+            publish = IDPClient(region="us-west-2").publish
+            real = boto3.client("s3", region_name="us-west-2")
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(
+                    "idp_sdk.operations.publish.boto3.client",
+                    lambda *a, **kw: _Raising(real, failure, method=step),
+                )
+                with pytest.raises(IDPStackError, match="deleted again"):
+                    publish.ensure_artifacts_bucket(BUCKET, "us-west-2")
+
+            assert BUCKET not in [b["Name"] for b in real.list_buckets()["Buckets"]]
+
+            # The retry creates the bucket again, with both settings.
+            assert publish.ensure_artifacts_bucket(BUCKET, "us-west-2") is True
+            assert real.get_bucket_versioning(Bucket=BUCKET).get("Status") == "Enabled"
+            assert len(_ssl_statement(real, BUCKET)) == 1
+
+    def test_a_failed_rollback_says_what_to_fix(self):
+        failure = ClientError(
+            {"Error": {"Code": "InternalError", "Message": "try again"}},
+            "PutBucketVersioning",
+        )
+        with mock_aws():
+            publish = IDPClient(region="us-west-2").publish
+            real = boto3.client("s3", region_name="us-west-2")
+            client = _Raising(real, failure, method="put_bucket_versioning")
+            client = _Raising(client, failure, method="delete_bucket")
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(
+                    "idp_sdk.operations.publish.boto3.client",
+                    lambda *a, **kw: client,
+                )
+                with pytest.raises(IDPStackError, match="could not delete it"):
                     publish.ensure_artifacts_bucket(BUCKET, "us-west-2")
 
     def test_a_failed_create_is_an_idp_stack_error(self):

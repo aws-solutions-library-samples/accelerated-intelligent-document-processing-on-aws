@@ -1752,7 +1752,7 @@ result = client.publish.transform_template_govcloud(
 
 ### publish.ensure_artifacts_bucket()
 
-Create the artifacts bucket if it does not exist. `idp-cli deploy --headless` and `--govcloud` without `--from-code` use it to hold the transformed template, and an account that has never published has no such bucket. A new bucket is versioned and carries the `EnforceSSLOnly` policy, as in `publish`. An existing bucket is left as it is, apart from the additive TLS-only statement, which is applied on a best-effort basis.
+Create the artifacts bucket if it does not exist. `idp-cli deploy --headless` and `--govcloud` without `--from-code` use it to hold the transformed template, and an account that has never published has no such bucket. A new bucket is versioned and carries the `EnforceSSLOnly` policy, as in `publish`; if either setting fails, the new bucket is deleted again so the next call starts clean. An existing bucket is not switched to versioning, but gets the additive TLS-only statement on a best-effort basis. If the caller may write to the bucket but not list it (HeadBucket answers 403), the bucket is used as it is and nothing is changed.
 
 **Parameters:**
 - `bucket` (str, required): Bucket name, for example `idp-accelerator-artifacts-<account>-<region>`
@@ -1760,7 +1760,7 @@ Create the artifacts bucket if it does not exist. `idp-cli deploy --headless` an
 
 **Returns:** `bool` - `True` if the bucket was created, `False` if it already existed
 
-**Raises:** `IDPStackError` if the bucket cannot be read, created or secured.
+**Raises:** `IDPStackError` if the existence check fails for a reason other than 404 or 403, or if a new bucket cannot be created or secured.
 
 ```python
 created = client.publish.ensure_artifacts_bucket(

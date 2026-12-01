@@ -8,6 +8,7 @@ This integrates the functionality of publish.py and generate_govcloud_template.p
 into the SDK.
 """
 
+import logging
 import os
 import re
 import shutil
@@ -19,6 +20,8 @@ import boto3
 
 from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 from idp_sdk.models.publish import PublishResult, TemplateTransformResult
+
+logger = logging.getLogger(__name__)
 
 # Default GovCloud region to lint the transformed template against when the
 # publish/deploy is being run from a commercial region (the common case: build
@@ -639,8 +642,15 @@ class PublishOperation:
         """Create the artifacts bucket if it does not exist yet.
 
         A new bucket gets versioning and the ``EnforceSSLOnly`` policy, the same
-        settings ``publish`` applies. A bucket that already exists is left as it
-        is, apart from the additive TLS-only statement, which is best effort.
+        settings ``publish`` applies. If either setting fails, the bucket just
+        created is deleted again, so a retry never finds it half set up and
+        mistakes it for an operator's bucket.
+
+        A bucket that already exists is not switched to versioning; it only gets
+        the additive TLS-only statement, which is best effort. A 403 on the
+        existence check means the bucket exists but the caller may not list it
+        (a role with ``s3:PutObject`` and no ``s3:ListBucket``, for example), so
+        it is left alone and the upload that follows reports any real problem.
 
         Args:
             bucket: Name of the bucket, for example
@@ -651,7 +661,7 @@ class PublishOperation:
             True if the bucket was created, False if it already existed.
 
         Raises:
-            IDPStackError: If the bucket cannot be read, created or secured.
+            IDPStackError: If the bucket cannot be checked, created or secured.
         """
         from botocore.exceptions import ClientError
 
@@ -661,7 +671,14 @@ class PublishOperation:
         try:
             s3.head_bucket(Bucket=bucket)
         except ClientError as e:
-            if e.response["Error"]["Code"] not in ("404", "NoSuchBucket"):
+            code = e.response["Error"]["Code"]
+            if code in ("403", "AccessDenied", "Forbidden"):
+                logger.warning(
+                    f"Artifacts bucket {bucket} exists but cannot be inspected "
+                    f"({code}); using it as it is"
+                )
+                return False
+            if code not in ("404", "NoSuchBucket"):
                 raise IDPStackError(
                     f"Cannot access artifacts bucket {bucket}: {e}"
                 ) from e
@@ -677,13 +694,31 @@ class PublishOperation:
                     Bucket=bucket,
                     CreateBucketConfiguration={"LocationConstraint": region},
                 )
+        except ClientError as e:
+            raise IDPStackError(
+                f"Failed to create artifacts bucket {bucket}: {e}"
+            ) from e
+
+        try:
             s3.put_bucket_versioning(
                 Bucket=bucket, VersioningConfiguration={"Status": "Enabled"}
             )
             apply_enforce_ssl_only(s3, bucket, region)
         except (ClientError, RuntimeError) as e:
+            # The bucket is empty and was created by this call, so deleting it
+            # loses nothing and leaves the next attempt to start clean.
+            try:
+                s3.delete_bucket(Bucket=bucket)
+            except ClientError as cleanup_error:
+                raise IDPStackError(
+                    f"Failed to secure the new artifacts bucket {bucket} ({e}), "
+                    f"and could not delete it ({cleanup_error}). Enable "
+                    f"versioning and a TLS-only policy on it, or delete it, "
+                    f"before deploying again."
+                ) from e
             raise IDPStackError(
-                f"Failed to create artifacts bucket {bucket}: {e}"
+                f"Failed to secure the new artifacts bucket {bucket}, so it was "
+                f"deleted again: {e}"
             ) from e
         return True
 

@@ -203,7 +203,7 @@ objects:
 
 | Bucket | Created by | Purpose |
 |---|---|---|
-| `<basename>-<region>` (default `idp-accelerator-artifacts-<account>-<region>`) | `idp-cli publish` | Build artifacts, templates, Lambda zips |
+| `<basename>-<region>` (default `idp-accelerator-artifacts-<account>-<region>`) | `idp-cli publish`; `idp-cli deploy --headless` or `--govcloud` without `--from-code` | Build artifacts, templates, Lambda zips; the transformed deploy template |
 | `idp-cli-config-<account>-<region>-<suffix>` | `idp-cli deploy` | Staging a `--custom-config` upload (30-day lifecycle) |
 
 The policy is merged additively — your own statements survive, and a stale
