@@ -159,6 +159,10 @@ def _dynamodb_resource(
 #: supplies it. The processor resolves the scope from the email in here.
 _VERIFIED_IDENTITY = {"claims": {"email": "scoped.user@example.com"}}
 
+#: A cached full text holding one page, shaped the way both writers write it, so a
+#: turn on a one-page document takes the cache-hit branch.
+_CACHED_ONE_PAGE = b"<page-number>1</page-number>\nFULL DOC TEXT\n"
+
 
 def _install_capture_sink(index, publishes: list[dict]) -> None:
     """Install an emission sink on the processor that records every event.
@@ -216,7 +220,7 @@ class TestProcessorHappyPath:
         # uses the cached fulltext and does not exercise the page-assembly branch.
         s3 = MagicMock()
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         # Bedrock mock: return a streaming response with several deltas.
@@ -297,7 +301,7 @@ class TestProcessorOpenAIResponses:
 
         s3 = MagicMock()
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         # converse_stream must NOT be called for OpenAI models.
@@ -402,7 +406,7 @@ def _run_scope_turn(
     # it completes, and "did Bedrock get called" is a clean signal either way.
     s3 = MagicMock()
     s3.get_object.return_value = {
-        "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
+        "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
     }
 
     env = {}
@@ -1574,13 +1578,45 @@ class TestProcessorFullTextCache:
         assert self._cache(s3) is None
 
     @pytest.mark.unit
-    def test_a_page_without_a_text_uri_is_not_cached(self, s3):
-        result, _, _ = self._turn(
-            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), {"Id": 2}]}
+    def test_a_finished_page_without_text_is_cached_once_and_reused(self, s3):
+        # On a COMPLETED document a page with no TextUri has no text; it must not
+        # make every later turn re-read every page.
+        document = {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), {"Id": 2}]}
+
+        result, _, _ = self._turn(s3, document)
+        assert result["ok"] is True
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=f"{_DOC_KEY}/pages/1/result.txt",
+            Body=b"CHANGED",
+        )
+        _, bedrock, publishes = self._turn(s3, document)
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "CHANGED" not in self._sent_text(bedrock)
+        # The second turn answered from the cache without assembling the pages.
+        assert not [
+            p for p in publishes if p["content"].startswith("Loading document text")
+        ]
+
+    @pytest.mark.unit
+    def test_a_short_copy_is_kept_while_the_missing_page_stays_unreadable(self, s3):
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE"),
+        )
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/2/result.txt")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
         )
 
         assert result["ok"] is True
-        assert self._cache(s3) is None
+        assert "SUMMARY ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) == self._summarization_copy("SUMMARY ONE")
 
     @pytest.mark.unit
     def test_a_finished_document_is_cached_once_with_every_page(self, s3):
@@ -1699,7 +1735,7 @@ class TestProcessorModelIdSuffixes:
 
         s3 = MagicMock()
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         bedrock = MagicMock()

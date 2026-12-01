@@ -14,8 +14,9 @@ budget:
   3. Loads the ``chat`` section from the document's config version via
      ``idp_common.config.get_config``.
   4. Fetches the full document text from S3 (cached per-document under
-     ``<objectKey>/summary/fulltext.txt``). An empty cached object, or one
-     written before the document's current run, counts as missing. A turn
+     ``<objectKey>/summary/fulltext.txt``). An empty cached object, one
+     written before the document's current run, or one missing pages counts as
+     missing. A turn
      writes the cache only for a ``COMPLETED`` document whose every page's text
      it read, with a conditional put that cannot overwrite a copy written in the
      meantime, and a turn with no readable page text says so instead of
@@ -523,21 +524,28 @@ def _caller_groups(identity: dict) -> list[str]:
 _PAGE_MARKER = "<page-number>"
 
 
+def _pages_with_text(document: dict) -> int:
+    """The number of the document's pages that name a text object."""
+    return sum(1 for page in document.get("Pages") or [] if page.get("TextUri"))
+
+
 def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, bool]:
     """Assemble the document's text from its per-page text objects.
 
-    Returns ``(text, complete)``. ``complete`` is true only when the document has
-    at least one page and every page has a ``TextUri`` whose object was read, which
-    is one of the conditions for caching the text (see ``_load_full_text``).
+    Returns ``(text, complete)``. ``complete`` is true only when at least one page
+    has a ``TextUri`` and every such page's object was read, which is one of the
+    conditions for caching the text (see ``_load_full_text``). A page with no
+    ``TextUri`` contributes nothing, as it does in the summarization step's copy;
+    caching also requires ``COMPLETED``, where such a page has no text rather
+    than text still to come.
     """
     pages = document.get("Pages") or []
     sorted_pages = sorted(pages, key=lambda p: p.get("Id", 0))
     parts: list[str] = []
-    complete = bool(sorted_pages)
+    complete = _pages_with_text(document) > 0
     for page in sorted_pages:
         text_uri = page.get("TextUri")
         if not text_uri:
-            complete = False
             continue
         text_key = text_uri.replace(f"s3://{bucket}/", "")
         try:
@@ -676,9 +684,9 @@ def _store_full_text(
     """Write the full-text cache with a conditional put, without failing the turn.
 
     A chat turn creates the cache only when no object exists (``IfNoneMatch``), or
-    replaces exactly the empty or previous-run object it read (``IfMatch``), so it
-    cannot overwrite text that the summarization step or another turn wrote in the
-    meantime. A put that loses that race, or fails for any other reason, is
+    replaces exactly the object it read and judged empty, from a previous run or
+    missing pages (``IfMatch``), so it cannot overwrite text that the
+    summarization step or another turn wrote in the meantime. A put that loses that race, or fails for any other reason, is
     logged, and the turn goes on with the text it assembled.
     """
     condition = {"IfMatch": replace_etag} if replace_etag else {"IfNoneMatch": "*"}
@@ -716,26 +724,34 @@ def _load_full_text(
     """The text a chat turn answers from: the cache, or the pages assembled now.
 
     A cached object written for the current run is used as it is when it holds
-    every page. One that is absent, empty, written before the current run, or
-    short of pages is treated as missing, and the text is assembled from the
-    per-page text objects. Both writers start each page with a ``<page-number>``
-    marker, so a copy with fewer markers than the document has pages is one a
-    page read failed for. The result is cached only when the document's status
-    is ``COMPLETED`` (when the turn starts and again just before the write, in
-    the same run), every page's text was read and the text is not empty, so a
-    turn that arrives while a run is in flight cannot leave an empty or partial
-    cache behind.
+    every page that has text. One that is absent, empty, written before the
+    current run, or short of pages is treated as missing, and the text is
+    assembled from the per-page text objects. Both writers start each page's text
+    with a ``<page-number>`` marker and skip a page with no ``TextUri``, so a copy
+    with fewer markers than the document has pages with a ``TextUri`` is one a
+    page read failed for. If that failure persists, so that the assembly holds no
+    more pages than the short copy, the turn answers from the copy and nothing is
+    written. The result is cached only when the document's status is
+    ``COMPLETED`` (when the turn starts and again just before the write, in the
+    same run), every page with a ``TextUri`` was read and the text is not empty,
+    so a turn that arrives while a run is in flight cannot leave an empty or
+    partial cache behind.
     """
     fulltext_key = object_key + "/summary/fulltext.txt"
     cached, etag, last_modified = _read_cached_full_text(bucket, fulltext_key)
     page_count = len(document.get("Pages") or [])
     stale = _predates_current_run(last_modified, document)
-    short = cached is not None and cached.count(_PAGE_MARKER) < page_count
-    if cached and cached.strip() and not stale and not short:
+    usable = bool(cached and cached.strip()) and not stale
+    short = (
+        usable
+        and cached is not None
+        and cached.count(_PAGE_MARKER) < _pages_with_text(document)
+    )
+    if usable and not short and cached is not None:
         return cached
     if stale:
         logger.info("Cached document text predates the current run; rebuilding it")
-    elif short and cached and cached.strip():
+    elif short:
         logger.info("Cached document text is missing pages; rebuilding it")
 
     _emit(
@@ -745,6 +761,15 @@ def _load_full_text(
         content=f"Loading document text ({page_count} pages)…",
     )
     content_str, complete = _get_full_text(bucket, object_key, document)
+    if (
+        short
+        and cached is not None
+        and content_str.count(_PAGE_MARKER) <= cached.count(_PAGE_MARKER)
+    ):
+        # The page read that the copy is missing still fails: the copy is as
+        # good as anything this turn can assemble.
+        logger.info("Page text is still incomplete; answering from the cached copy")
+        return cached
     cacheable = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
     has_text = bool(content_str.strip())
     if not (complete and cacheable and has_text):
@@ -756,7 +781,13 @@ def _load_full_text(
             page_count,
         )
     elif not _run_unchanged(object_key, document):
-        logger.info("Not caching document text: a new run started during the turn")
+        logger.info(
+            "Not caching document text: a new run started during the turn "
+            "(read status=%s queued=%s started=%s)",
+            document.get("ObjectStatus"),
+            document.get("QueuedTime"),
+            document.get("WorkflowStartTime"),
+        )
     else:
         _store_full_text(
             bucket, fulltext_key, content_str, etag if cached is not None else None
