@@ -1797,6 +1797,8 @@ edge_sweep:
       --since-last-sweep
       --scope "$IDP_EDGE_SWEEP_SCOPE"
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
+      --max-edges 25
+      --max-usd 50
       --artifact-dir edge-sweep
   artifacts:
     when: always
