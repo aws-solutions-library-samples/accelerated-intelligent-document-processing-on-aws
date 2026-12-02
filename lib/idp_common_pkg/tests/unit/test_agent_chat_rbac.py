@@ -27,6 +27,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Imported before any fixture stubs idp_common.agents.common.config, which this
+# package's __init__ imports from.
+from idp_common.agents.common.caller_context import current_claims
+
 _REPO_LAMBDA = os.path.join(
     os.path.dirname(__file__),
     "../../../../nested/api-resolvers/src/lambda",
@@ -281,12 +285,13 @@ def test_agent_chat_allows_direct_lambda_invocation(agent_chat_index):
 def test_agent_chat_forwards_only_the_group_claim_and_sub_to_the_processor(
     monkeypatch,
 ):
-    """The resolver must give the processor the groups and the sub, nothing else.
+    """The resolver gives the processor the groups, the email and the sub only.
 
     The processor needs the caller's groups to apply its own check and the sub to
-    know whose session and memory the turn is. It logs its whole event — so the
-    rest of the identity object (email, source IP, token-derived claims) must not
-    be forwarded.
+    know whose session and memory the turn is; the email and the sub together
+    resolve the configuration-profile scope the agents' tools apply, and an
+    unscoped user is found only by email. Nothing else from the identity object
+    (username, source IP, token-derived claims) is forwarded.
     """
     monkeypatch.setenv("CHAT_MESSAGES_TABLE", "test-messages")
     monkeypatch.setenv("CHAT_SESSIONS_TABLE", "test-sessions")
@@ -307,9 +312,13 @@ def test_agent_chat_forwards_only_the_group_claim_and_sub_to_the_processor(
 
     payload = json.loads(mock_client.return_value.invoke.call_args.kwargs["Payload"])
     assert payload["identity"] == {
-        "claims": {"cognito:groups": ["Author"], "sub": "sub-1"}
+        "claims": {
+            "cognito:groups": ["Author"],
+            "email": "a@example.com",
+            "sub": "sub-1",
+        }
     }
-    assert "email" not in json.dumps(payload["identity"])
+    assert "author-user" not in json.dumps(payload["identity"])
 
 
 @pytest.mark.unit
@@ -594,3 +603,90 @@ def test_processor_and_resolver_read_the_quick_start_flag_alike(
     assert (
         agent_chat_processor._quick_start_enabled() == resolver._quick_start_enabled()
     )
+
+
+# --- the caller reaches the agents' tools --------------------------------------
+# The agents' document, log and trace tools apply the limits of the user a turn
+# answers (idp_common.agents.common.caller_context), so both processors record
+# that user's verified claims around the agent run, and both entry points forward
+# them.
+
+
+@pytest.mark.unit
+def test_processor_records_the_verified_caller_for_the_agent_run(
+    agent_chat_processor, monkeypatch
+):
+    seen = {}
+
+    def _reached(*_a, **_k):
+        seen["claims"] = dict(current_claims())
+        raise _ReachedAgentWork("reached the agent work")
+
+    monkeypatch.setattr(agent_chat_processor, "get_cached_boto3_session", _reached)
+    # No sub, so the session-ownership check (tested above) is not what runs.
+    claims = {"cognito:groups": ["Viewer"], "email": "v@example.com"}
+    agent_chat_processor.handler(
+        {"identity": {"claims": claims}, "sessionId": "s1", "prompt": "hi"}, None
+    )
+    assert seen["claims"] == claims
+    # Recorded for the turn only: nothing is left behind for the next one.
+    with pytest.raises(PermissionError):
+        current_claims()
+
+
+@pytest.mark.unit
+def test_processor_records_no_caller_for_an_identity_less_invocation(
+    agent_chat_processor, monkeypatch
+):
+    refused = {}
+
+    def _reached(*_a, **_k):
+        try:
+            current_claims()
+        except PermissionError:
+            refused["yes"] = True
+        raise _ReachedAgentWork("reached the agent work")
+
+    monkeypatch.setattr(agent_chat_processor, "get_cached_boto3_session", _reached)
+    agent_chat_processor.handler({"sessionId": "s1", "prompt": "hi"}, None)
+    assert refused == {"yes": True}
+
+
+@pytest.mark.unit
+def test_submit_agent_query_forwards_the_callers_claims(agent_request_index):
+    module, _, lam = agent_request_index
+    module.handler(_agent_query("Viewer", ["Error-Analyzer-Agent"]), None)
+    payload = json.loads(lam.invoke.call_args.kwargs["Payload"])
+    assert payload["identity"] == {
+        "claims": {
+            "cognito:groups": ["Viewer"],
+            "email": "u@example.com",
+            "sub": "sub-u",
+        }
+    }
+
+
+@pytest.mark.unit
+def test_the_analytics_processor_runs_the_query_as_the_forwarded_caller(
+    analytics_processor, monkeypatch
+):
+    claims = {"cognito:groups": ["Viewer"], "sub": "s", "email": "v@example.com"}
+    seen = {}
+
+    def _query(*_a, **_k):
+        seen["claims"] = dict(current_claims())
+        return {"responseType": "text", "content": "ok"}
+
+    table = MagicMock()
+    table.get_item.return_value = {
+        "Item": {"query": "q", "agentIds": '["Error-Analyzer-Agent"]'}
+    }
+    monkeypatch.setattr(analytics_processor, "process_agent_query", _query)
+    monkeypatch.setattr(analytics_processor, "update_job_status", MagicMock())
+    monkeypatch.setattr(
+        analytics_processor, "dynamodb", MagicMock(Table=lambda _n: table)
+    )
+    analytics_processor.handler(
+        {"userId": "u1", "jobId": "j1", "identity": {"claims": claims}}, None
+    )
+    assert seen["claims"] == claims

@@ -747,9 +747,17 @@ Resources:
       Description: Lightweight AppSync resolver for Chat-with-Document mutation
       MemorySize: 256
       Timeout: 30
+      # idp_common.chat_models: the modelId of a turn is checked against the
+      # chat models the configuration offers before the processor is invoked.
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+          # The configuration schema's chat models, and the document's profile
+          # and its configured chat model, decide which modelId a turn may name.
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          TRACKING_TABLE_NAME: !Ref TrackingTableName
           # Read only: where this resolver recorded owners before
           # ChatSessionOwnersTable existed.
           CHAT_DOCUMENT_SESSIONS_TABLE: !Ref ChatDocumentSessionsTable
@@ -763,6 +771,12 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
+        # Read only: the Schema record and the document's profile (model check).
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
+        # Read only: the document's tracking row, for its profile name.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrackingTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatSessionOwnersTableName
         - DynamoDBReadPolicy:

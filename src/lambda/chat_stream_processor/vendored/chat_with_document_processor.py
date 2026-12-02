@@ -56,6 +56,10 @@ from idp_common.bedrock.client import (
 from idp_common.bedrock.guardrail import guardrail_config_from_env
 from idp_common.bedrock.model_utils import parse_model_id
 from idp_common.bedrock.openai_responses import is_openai_responses_model
+from idp_common.chat_models import (
+    check_requested_chat_model,
+    load_offered_chat_models,
+)
 from idp_common.config import get_config
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -1317,7 +1321,26 @@ def handler(event, _context):  # noqa: ANN001
 
         # --- 3. Resolve chat settings ---------------------------------------
         chat_settings = _resolve_chat_settings(config_version)
-        selected_model_id = ui_model_id or chat_settings["model_id"]
+        # The model the caller picked must be one the chat panel offers: the
+        # schema's chat models or the profile's own. The REST resolver and the
+        # streaming route refuse any other before the turn starts; this holds an
+        # invocation that reaches the processor another way to the same rule.
+        try:
+            requested_model_id = check_requested_chat_model(
+                ui_model_id,
+                offered=load_offered_chat_models,
+                configured=lambda: chat_settings["model_id"],
+            )
+        except ValueError:
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content="That model is not offered for document chat.",
+                is_processing=False,
+            )
+            return {"ok": False, "reason": "model_not_offered"}
+        selected_model_id = requested_model_id or chat_settings["model_id"]
 
         # --- 4. Assemble or load cached full text ---------------------------
         output_bucket = os.environ["OUTPUT_BUCKET"]

@@ -163,9 +163,31 @@ dispatching router tool between the model and the tools.
    - Argument: `document_id`
 
 9. **analyze_system_performance** (X-Ray)
-   - Analyzes stack-specific traces first, then general infrastructure, to
-     find system-wide performance degradation
-   - Arguments: `stack_name`, `hours_back`
+   - Analyzes this stack's traces and its part of the X-Ray service map, to
+     find system-wide performance degradation. Services belonging to anything
+     else in the account are left out
+   - Argument: `hours_back` (a `stack_name` argument is accepted and ignored;
+     the stack is always the one the agent runs in)
+
+**Each tool answers within the signed-in user's authority.** The tools run with
+the processor's role but apply the limits of the user the turn serves, the same
+as the REST API operations returning the same data:
+
+- A document's record, Step Functions history, trace and logs
+  (`fetch_document_record`, `retrieve_document_context`,
+  `analyze_workflow_execution`, `analyze_document_trace`, and
+  `search_cloudwatch_logs` with a `document_id`) are returned only for a document
+  the user may open: its configuration profile is in their scope, and a Test Studio
+  run's document is not returned to a user with none of the Admin, Author and
+  Annotator groups.
+- A read across every document of the stack (`fetch_recent_records`,
+  `search_cloudwatch_logs` with no `document_id`, and `search_performance_issues`)
+  is for Admins, Authors and Annotators with no configuration scope. A Viewer, or a
+  user scoped to some profiles, troubleshoots one named document at a time.
+- `fetch_pipeline_configuration` reads only a profile in the user's scope.
+
+A refused tool returns an `Unauthorized` error to the agent, which reports it.
+See [Agent tools answer as the caller](rbac.md#agent-tools-answer-as-the-caller).
 
 ### Query Classification Logic
 
@@ -390,8 +412,8 @@ omits it, the tool searches the last `lookback_hours` hours. When the model
 passes it — because the query asked for a window, as in "errors in the last
 hour" or "what failed yesterday" — the model's value is used instead. Both tools
 tell the model to omit the argument unless the user asked for a window. A
-configured value above 168 hours, the maximum the tools advertise, is treated as
-168.
+configured or requested value above 168 hours, the maximum the tools advertise, is
+treated as 168.
 
 Three things `lookback_hours` does not control. A document-specific
 `search_cloudwatch_logs` call searches a window derived from the document's
@@ -936,7 +958,8 @@ selected here.
 For a single question, ask for it in the query. The model passes `hours_back`,
 `max_log_events` and `max_log_groups` to the tools per call, so "check the last
 6 hours" or "show me more log events" changes the search directly, and a value
-the model passes always wins over configuration.
+the model passes wins over configuration up to the advertised maximum: 168 hours,
+50 log groups and 50 events per group.
 
 To change the default for every question, set
 [`lookback_hours`](#lookback_hours) for the log-search window,
@@ -1200,7 +1223,7 @@ that package's `__init__.py`, and is registered on the agent in
 | `retrieve_document_context` | `lambda_tool.py` | `(document_id)` |
 | `analyze_workflow_execution` | `stepfunction_tool.py` | `(document_id="")` |
 | `analyze_document_trace` | `xray_tool.py` | `(document_id)` |
-| `analyze_system_performance` | `xray_tool.py` | `(stack_name="", hours_back=1)` |
+| `analyze_system_performance` | `xray_tool.py` | `(stack_name="", hours_back=1)`; `stack_name` is ignored |
 
 #### search_cloudwatch_logs
 
