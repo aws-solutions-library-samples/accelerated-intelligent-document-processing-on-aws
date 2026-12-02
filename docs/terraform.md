@@ -1335,7 +1335,11 @@ A Terraform deployment runs the same functions with the same configuration as a
 CloudFormation deployment of the same version, but these things differ:
 
 - The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
-  install as their own CloudFormation stacks, beside the Terraform deployment.
+  install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is
+  still reported: the rollup queries feature stacks under
+  `aws:cloudformation:stack-name`, which such a stack carries whatever the host
+  deployment is, alongside the `idp:stack-name` query for the deployment's own
+  functions.
 - A headless or GovCloud module is published only by a publish that also produced
   that template variant (`idp-cli publish --terraform --headless --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that

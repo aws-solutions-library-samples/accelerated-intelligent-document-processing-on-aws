@@ -325,6 +325,10 @@ FIELD_ALIASES: Dict[str, str] = {
     "listConfigPrefixMappings": "deleteConfigVersion",
     "listConfigPrefixMappingHistory": "deleteConfigVersion",
     "putConfigPrefixMapping": "deleteConfigVersion",
+    # Config attribute mappings (#1851), served by the same resolver.
+    "listConfigAttributeMappings": "deleteConfigVersion",
+    "putConfigAttributeMapping": "deleteConfigVersion",
+    "deleteConfigAttributeMapping": "deleteConfigVersion",
     "deleteConfigPrefixMapping": "deleteConfigVersion",
     "resolveConfigPrefixMapping": "deleteConfigVersion",
     # Tenant declarations, served by the same configuration resolver.

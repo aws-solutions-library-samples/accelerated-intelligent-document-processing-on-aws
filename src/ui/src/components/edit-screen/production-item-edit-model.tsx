@@ -16,7 +16,7 @@
 // Changes, assigns it to them. An item assigned to someone else is view-only for an Admin
 // until they Take over.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router';
 import {
   defineMessages,
   FormattedMessage,

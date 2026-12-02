@@ -136,8 +136,14 @@ def test_the_default_template_leaves_long_prompts_out(pattern, features):
     assert any(len(v) > 50 for s in included for v in _prompts(defaults[s]).values())
     for section in included:
         assert all(len(v) <= 50 for v in _prompts(template[section]).values())
-        # Stripping removes long prompts and nothing else.
-        assert template[section] == _without_long_prompts(defaults[section])
+        # Stripping removes long prompts and nothing else, beside the empty lists
+        # the generator always leaves out (an uploaded empty list would replace a
+        # profile's own; see merge_utils._without_empty_lists).
+        from idp_common.config.merge_utils import _without_empty_lists
+
+        assert template[section] == _without_empty_lists(
+            _without_long_prompts(defaults[section])
+        )
 
 
 def _without_long_prompts(data):

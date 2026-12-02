@@ -351,6 +351,31 @@ export type ConfigAssignmentPreviewResponse = {
   success: Scalars['Boolean']['output'];
 };
 
+export type ConfigAttributeMapping = {
+  attributeKey: Scalars['String']['output'];
+  attributeValue: Scalars['AWSJSON']['output'];
+  configProfile: Scalars['String']['output'];
+  createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  createdBy?: Maybe<Scalars['String']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  enabled?: Maybe<Scalars['Boolean']['output']>;
+  updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  updatedBy?: Maybe<Scalars['String']['output']>;
+};
+
+export type ConfigAttributeMappingMutationResponse = {
+  error?: Maybe<ConfigurationError>;
+  mapping?: Maybe<ConfigAttributeMapping>;
+  message?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
+export type ConfigAttributeMappingsResponse = {
+  error?: Maybe<ConfigurationError>;
+  mappings?: Maybe<Array<Maybe<ConfigAttributeMapping>>>;
+  success: Scalars['Boolean']['output'];
+};
+
 export type ConfigBootstrapJob = {
   configVersion?: Maybe<Scalars['String']['output']>;
   errorMessage?: Maybe<Scalars['String']['output']>;
@@ -1080,6 +1105,7 @@ export type Mutation = {
   deleteAgentJob?: Maybe<Scalars['Boolean']['output']>;
   deleteBulkReviewJob?: Maybe<Scalars['Boolean']['output']>;
   deleteChatSession?: Maybe<Scalars['Boolean']['output']>;
+  deleteConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   deleteConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   deleteConfigProfileRevision?: Maybe<ConfigProfileRevisionMutationResponse>;
   deleteConfigVersion?: Maybe<UpdateConfigurationResponse>;
@@ -1106,6 +1132,7 @@ export type Mutation = {
   processChanges: ProcessChangesResponse;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
+  putConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   putConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   putTenant?: Maybe<TenantMutationResponse>;
   reassignReviewItem?: Maybe<ReviewItem>;
@@ -1396,6 +1423,12 @@ export type MutationDeleteChatSessionArgs = {
 };
 
 
+export type MutationDeleteConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+};
+
+
 export type MutationDeleteConfigPrefixMappingArgs = {
   prefix: Scalars['String']['input'];
 };
@@ -1529,6 +1562,15 @@ export type MutationPublishCircuitBreakerStatusArgs = {
 
 export type MutationPublishTestSetVersionArgs = {
   input: PublishTestSetVersionInput;
+};
+
+
+export type MutationPutConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+  configProfile: Scalars['String']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -2186,6 +2228,7 @@ export type Query = {
    */
   listCatalogFeatures?: Maybe<Array<CatalogFeature>>;
   listChatSessions?: Maybe<ChatSessionConnection>;
+  listConfigAttributeMappings?: Maybe<ConfigAttributeMappingsResponse>;
   listConfigPrefixMappingHistory?: Maybe<ConfigPrefixMappingHistoryResponse>;
   listConfigPrefixMappings?: Maybe<ConfigPrefixMappingsResponse>;
   listConfigProfileRevisions?: Maybe<ConfigProfileRevisionsResponse>;
@@ -2568,6 +2611,7 @@ export type QueryQueryKnowledgeBaseArgs = {
 
 
 export type QueryResolveConfigPrefixMappingArgs = {
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
   objectKey: Scalars['String']['input'];

@@ -76,6 +76,9 @@ participants:
   profile-scoping:
     name: Configuration-profile scoping
     docs: docs/rbac.md
+  reporting:
+    name: Reporting SQL layer (data mart)
+    docs: docs/reporting-sql-layer.md
   user-management:
     name: User Management
     docs: docs/rbac.md
@@ -557,6 +560,31 @@ edges:
       - draft-setup-from-a-description
     flows:
       - QS.1
+
+  reporting-prices-installed-extensions:
+    between: [feature-sdk, reporting]
+    summary: >-
+      The hourly rollup prices an installed extension's Lambdas. It finds them by
+      the stack name the feature CLI computes by default, and labels their cost
+      from the idp:feature-id tag the extension's own template stamps.
+      On a Terraform deployment the feature stacks are queried under the
+      CloudFormation key while the host's own functions are queried under
+      idp:stack-name, so both halves hold there. An extension installed under a
+      stack name that does not start with <host>-feature- is not found.
+    contract:
+      - kind: naming-convention
+        detail: the <host>-feature-<id> stack name idp-feature-cli defaults to
+      - kind: metadata-value
+        detail: the idp:feature-id tag a feature template applies to its resources
+    sides:
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/cli.py
+      reporting:
+        - src/lambda/data_mart_rollup/index.py
+    docs:
+      - docs/reporting-sql-layer.md#103-tagging-convention--controls
+    tests:
+      - scripts/tests/test_rollup_feature_stack_discovery.py
 
   test-studio-annotation-uses-review-queues:
     between: [test-studio, review-queues]

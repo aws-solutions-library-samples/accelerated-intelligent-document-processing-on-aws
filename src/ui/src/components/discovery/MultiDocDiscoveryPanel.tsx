@@ -45,7 +45,7 @@ import { generateClient } from '../../api/client-shim';
 import { uploadDiscoveryZip } from '../../api/discovery-zip-upload';
 
 import { startMultiDocDiscovery, listDiscoveryJobs, deleteDiscoveryJob } from '../../graphql/generated';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { DISCOVERY_JOB_PATH } from '../../routes/constants';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';

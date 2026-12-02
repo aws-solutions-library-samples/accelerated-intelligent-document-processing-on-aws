@@ -613,6 +613,13 @@ from the beginning keeps the document's earlier review entries. A reprocess that
 starts at policy rule validation or later leaves a completed review standing, and
 records nothing.
 
+**Saving edits to a document whose review has finished is recorded too.** Only an
+Admin may do it: on such a document **Process Changes** is refused to every other
+role. The Admin's saved edits change the result the review finished with, so Review
+Activity lists the same **Finished review superseded by reprocessing** entry, with
+the Admin who saved the edits, when, the step the run starts at and who had finished
+the review, whichever step that is.
+
 ## Skip All Reviews for many documents
 
 **Skip All Reviews** finishes a review without anyone checking it. Besides the one

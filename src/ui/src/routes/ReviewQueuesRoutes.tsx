@@ -8,7 +8,7 @@
 // items/:objectKey, redirects to the document's edit page (/documents/:objectKey/edit),
 // which opens the item while the document is in review.
 import React, { useCallback, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { defineMessages, useIntl } from 'react-intl';
 
 import GenAIIDPTopNavigation from '../components/genai-idp-top-navigation';

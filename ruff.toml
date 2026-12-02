@@ -134,7 +134,6 @@ exclude = [
     "src/lambda/agentcore_gateway_manager/index.py",
     "src/lambda/agentcore_mcp_handler/index.py",
     "src/lambda/agentcore_mcp_handler/tools/batch_reprocess.py",
-    "src/lambda/agentcore_mcp_handler/tools/batch_run.py",
     "src/lambda/agentcore_mcp_handler/tools/batch_status.py",
     "src/lambda/api_handler/index.py",
     "src/lambda/batch_pre_processor/index.py",

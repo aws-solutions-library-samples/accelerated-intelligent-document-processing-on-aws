@@ -6706,12 +6706,45 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
                 f"{other.get('type')} {other.get('physical_id') or other.get('logical_id')}"
             )
 
+    state_removed = destroyed
     if destroyed and terraform.state_bucket:
         gone = remove_terraform_state(stack_name, terraform)
         if gone:
             findings.append(gone)
+            state_removed = False
 
-    return findings + (cleanup_iam_resources(stack_name) if iam else [])
+    if not iam:
+        return findings
+    if not state_removed:
+        # The `-iam` pre-stack holds the deploy role and the boundary, which a
+        # later reap of the state still in the CI bucket assumes. Deleting it now
+        # would leave a state nothing can destroy.
+        findings.append(
+            f"{stack_name}-iam and its boundary were kept: the Terraform state is "
+            "not confirmed empty, and a later reap of it runs as that stack's "
+            "deploy role"
+        )
+        print(
+            f"[{stack_name}] ⏸️  IAM cleanup skipped — the Terraform state is not "
+            "confirmed empty, so the deploy role stays for the reaper"
+        )
+        return findings
+    return findings + cleanup_iam_resources(stack_name)
+
+
+def _deploy_role_is_gone(role_arn, iam=None):
+    """True only when IAM says the role does not exist. Any other answer
+    (reachable role, no permission to read it, an error) is False, so the caller
+    keeps the old behaviour of assuming it."""
+    if not role_arn:
+        return False
+    try:
+        client = iam or boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
+        client.get_role(RoleName=str(role_arn).rsplit("/", 1)[-1])
+    except Exception as e:  # noqa: BLE001
+        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+        return code == "NoSuchEntity"
+    return False
 
 
 def _terraform_state_listing(bucket, s3=None, prefix=None):
@@ -6776,12 +6809,23 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
                 ],
                 "timed_out": False,
             }
+        role_arn = record.get("role_arn")
+        if _deploy_role_is_gone(role_arn):
+            # The run's `-iam` pre-stack was deleted while its state still stood;
+            # assuming the role can only fail. Destroy with this build's own
+            # credentials instead; a destroy they cannot do is reported as a
+            # finding and counted toward abandoning the run.
+            print(
+                f"[{stack_name}] ⚠️ the deploy role {role_arn} no longer exists; "
+                "destroying with this build's own credentials"
+            )
+            role_arn = None
         terraform = TerraformRun(
             module_url=record.get("module_url", ""),
             directory=tmp,
             binary=ensure_terraform_binary(),
             state_bucket=bucket,
-            role_arn=record.get("role_arn"),
+            role_arn=role_arn,
         )
         init = run_command(
             f"{shlex.quote(terraform.binary)} -chdir={shlex.quote(tmp)} init -input=false",
@@ -13712,6 +13756,37 @@ def generate_migration_failure_summary(
         return f"⚠️ Failed to generate the migration failure analysis: {e}"
 
 
+def _migration_iam_kept_reason(new_name, bucket=None, client=None):
+    """Why this migration run's `-iam` pre-stack must stay, or None.
+
+    The pre-stack holds the deploy role a later reap of the run's mirror assumes.
+    The driver removes its mirror only once nothing is left, so a mirror that
+    stands (for a run that created something) means the state is not confirmed
+    empty. A mirror that cannot be read counts as standing: deleting the role
+    cannot be undone, keeping it can."""
+    try:
+        bucket = bucket or _terraform_state_bucket()
+        client = client or boto3.client("s3", config=_THROTTLE_RETRY_CONFIG)
+        runs = _terraform_state_listing(
+            bucket, s3=client, prefix=TERRAFORM_MIGRATION_STATE_PREFIX
+        )
+        run = runs.get(new_name)
+        if run is None:
+            return None
+        prefix = f"{TERRAFORM_MIGRATION_STATE_PREFIX}{new_name}/"
+        if not _migration_run_created_anything(client, bucket, prefix, run["keys"]):
+            return None
+    except Exception as e:  # noqa: BLE001
+        return (
+            f"could not confirm the run's Terraform state is empty ({e}); "
+            f"{new_name}-iam was kept"
+        )
+    return (
+        f"the run's Terraform state mirror still stands, so {new_name}-iam, which "
+        "holds the deploy role a reap of it runs as, was kept"
+    )
+
+
 def run_terraform_migration(stack_name, module_url, terraform_bin, started=None):
     """Run the migration driver under this run's TFDeployRole. Returns
     ``(success, summary_text)``; never raises. ``started`` is the build's
@@ -13801,8 +13876,12 @@ def run_terraform_migration(stack_name, module_url, terraform_bin, started=None)
     except Exception as e:  # noqa: BLE001 - reported as the run's result
         summary += f"❌ the migration run failed before the driver finished: {e}"
     finally:
-        for finding in cleanup_iam_resources(new_name):
-            summary += f"\n⚠️ IAM cleanup: {finding}"
+        kept = _migration_iam_kept_reason(new_name)
+        if kept:
+            summary += f"\n⚠️ IAM cleanup skipped: {kept}"
+        else:
+            for finding in cleanup_iam_resources(new_name):
+                summary += f"\n⚠️ IAM cleanup: {finding}"
     if not success:
         analysis = generate_migration_failure_summary(
             summary, migration_failure_evidence(work_dir)
@@ -14168,17 +14247,32 @@ def _reap_terraform_migration(new_name, bucket, keys, s3=None):
             "timed_out": False,
         }
     with tempfile.TemporaryDirectory(prefix="idp-tfmig-reap-") as tmp:
-        config_path = os.path.join(tmp, "aws-config")
-        with open(config_path, "w") as f:
-            f.write(render_migration_aws_config(record["role_arn"], record["region"]))
         env = dict(os.environ)
-        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-            env.pop(name, None)
-        env.update(
-            AWS_CONFIG_FILE=config_path,
-            AWS_PROFILE=TERRAFORM_MIGRATION_PROFILE,
-            AWS_SDK_LOAD_CONFIG="1",
-        )
+        if _deploy_role_is_gone(record["role_arn"]):
+            # The run's `-iam` pre-stack was deleted while its state still stood;
+            # assuming the role can only fail. Tear down with this build's own
+            # credentials, and let the driver's findings report what they cannot do.
+            print(
+                f"[{new_name}] ⚠️ the deploy role {record['role_arn']} no longer "
+                "exists; tearing down with this build's own credentials"
+            )
+        else:
+            config_path = os.path.join(tmp, "aws-config")
+            with open(config_path, "w") as f:
+                f.write(
+                    render_migration_aws_config(record["role_arn"], record["region"])
+                )
+            for name in (
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+            ):
+                env.pop(name, None)
+            env.update(
+                AWS_CONFIG_FILE=config_path,
+                AWS_PROFILE=TERRAFORM_MIGRATION_PROFILE,
+                AWS_SDK_LOAD_CONFIG="1",
+            )
         cmd = terraform_migration_driver_command(
             record["old_name"],
             new_name,
