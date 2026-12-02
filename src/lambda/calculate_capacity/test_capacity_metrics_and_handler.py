@@ -112,12 +112,10 @@ def aws(monkeypatch):
     for name, value in CAPACITY_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
     with mock_aws():
         yield
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
 
 
@@ -996,6 +994,27 @@ def test_a_second_request_for_the_same_pattern_is_served_from_the_cache(tracking
 
 
 @pytest.mark.unit
+def test_a_window_choice_is_not_served_to_a_caller_with_another_window(tracking):
+    """A request's history window does not decide what the next caller is given.
+
+    The first call asks for one hour and the second for the deployed default. The
+    table is emptied between them, so the second can only succeed by reading an
+    entry computed over the first call's window, which is what it must not do.
+    An explicit window equal to the default shares the default's entry.
+    """
+    put_metered(tracking, "doc-1", durations(OCR=61.6))
+    index.get_real_latency_metrics("pattern-2", 1)
+    tracking.delete_item(Key={"PK": "doc-1"})
+    with pytest.raises(ValueError, match="No processed documents found"):
+        index.get_real_latency_metrics("pattern-2")
+
+    put_metered(tracking, "doc-2", durations(OCR=61.6))
+    default = index.get_real_latency_metrics("pattern-2")
+    tracking.delete_item(Key={"PK": "doc-2"})
+    assert index.get_real_latency_metrics("pattern-2", 24) == default
+
+
+@pytest.mark.unit
 def test_the_cache_is_scoped_to_one_pattern(tracking):
     """A different pattern measures different steps and must be measured again."""
     put_metered(tracking, "doc-1", durations(OCR=61.6))
@@ -1010,7 +1029,8 @@ def test_an_expired_cache_is_not_served(tracking, monkeypatch):
     """Five minutes, so a plan made after new documents land sees them."""
     put_metered(tracking, "doc-1", durations(OCR=61.6))
     index.get_real_latency_metrics("pattern-2")
-    monkeypatch.setattr(index, "_cache_expiry", 0)
+    for entry in index._processing_times_cache.values():
+        entry["expires"] = 0
     tracking.delete_item(Key={"PK": "doc-1"})
     with pytest.raises(ValueError, match="No processed documents found"):
         index.get_real_latency_metrics("pattern-2")
@@ -2250,6 +2270,60 @@ def test_a_direct_invocation_returns_a_plan_with_totals_from_the_document_config
 
 
 @pytest.mark.unit
+def test_numbers_sent_as_text_are_computed_as_numbers(wired):
+    """Form fields arrive as text; the plan is the one the numbers describe.
+
+    A string multiplied by an integer is the string repeated, so a page count sent
+    as ``"3"`` against 60 documents an hour would be ``"333..."`` rather than 180.
+    The same plan as the happy path, every number as text, gives the same totals.
+    """
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    for field, value in list(payload["documentConfigs"][0].items()):
+        if field != "type":
+            payload["documentConfigs"][0][field] = str(value)
+    payload["timeSlots"] = json.dumps(
+        [{"hour": "9", "documentType": "invoice", "docsPerHour": "60"}]
+    )
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is True
+    assert result["metrics"] == [
+        {"label": "Total Docs", "value": "60"},
+        {"label": "Total Pages", "value": "180"},
+        {"label": "Total Tokens", "value": "0.36M"},
+    ]
+
+
+@pytest.mark.unit
+def test_a_small_request_cannot_choose_how_much_memory_the_estimate_takes(
+    wired, monkeypatch
+):
+    """A page count sent as long numeric text, at the largest permitted volume.
+
+    The request is a few hundred bytes. Multiplied as text by ten million documents
+    an hour it would ask for a string of hundreds of megabytes; it is refused as
+    too long to be a number, and the arithmetic never runs.
+    """
+    monkeypatch.setattr(
+        index,
+        "calculate_latency_distribution",
+        lambda *_a, **_k: pytest.fail("the calculation ran"),
+    )
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    payload["documentConfigs"][0]["avgPages"] = "1." + "0" * 58
+    payload["timeSlots"] = [
+        {"hour": 9, "documentType": "invoice", "docsPerHour": 10_000_000}
+    ]
+    assert len(json.dumps(payload)) < 1024
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is False
+    assert "documentConfigs[0].avgPages must be a number" in result["errorMessage"]
+
+
+@pytest.mark.unit
 def test_the_handler_costs_throughput_against_the_models_its_own_config_names(
     wired, monkeypatch
 ):
@@ -2757,25 +2831,22 @@ def test_the_granular_assessment_flag_defaults_to_on_and_is_honoured_when_off(
 
 
 @pytest.mark.unit
-def test_a_ui_supplied_time_range_overrides_the_configured_one_and_clears_the_cache(
+def test_a_ui_supplied_time_range_leaves_other_windows_cached_entries_alone(
     wired, monkeypatch
 ):
-    """The UI's range selector has to invalidate the five-minute timing cache.
+    """One request's window neither clears nor replaces another window's entry.
 
-    Without the reset, switching from "last 24 hours" to "last hour" would keep
-    showing the previous range's numbers: the cache is keyed by pattern alone, so
-    an entry computed over the old window is indistinguishable from one computed
-    over the new.
+    The cache is keyed by window, so a request for six hours has no reason to
+    touch the entry another caller's default window is served from.
     """
-    monkeypatch.setattr(
-        index, "_processing_times_cache", {"pattern-2": {"stale": True}}
-    )
+    other = {"expires": float("inf"), "result": {"other": True}}
+    monkeypatch.setattr(index, "_processing_times_cache", {("pattern-2", 24): other})
     payload = json.loads(json.dumps(HAPPY_INPUT))
     payload["latencyMetricsHours"] = 6
 
     index.lambda_handler(payload, None)
 
-    assert index._processing_times_cache == {}
+    assert index._processing_times_cache == {("pattern-2", 24): other}
 
 
 @pytest.mark.unit

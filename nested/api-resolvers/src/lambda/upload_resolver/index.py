@@ -12,6 +12,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from idp_common import s3_targets, testrun_documents
+from idp_common.api_adapter import caller_error_text
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
@@ -983,8 +984,11 @@ def _handle_list_sample_documents(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error listing sample documents: {str(e)}")
-        return {"success": False, "samples": None, "error": str(e)}
+        return {
+            "success": False,
+            "samples": None,
+            "error": caller_error_text(e, operation="listSampleDocuments", event=event),
+        }
 
 
 def _handle_upload_sample_document(event):
@@ -1104,5 +1108,10 @@ def _handle_upload_sample_document(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error uploading sample document: {str(e)}")
-        return {"success": False, "objectKeys": None, "error": str(e)}
+        return {
+            "success": False,
+            "objectKeys": None,
+            "error": caller_error_text(
+                e, operation="uploadSampleDocument", event=event
+            ),
+        }

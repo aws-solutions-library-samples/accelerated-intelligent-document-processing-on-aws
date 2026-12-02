@@ -2158,3 +2158,153 @@ def test_the_default_chat_model_is_the_one_the_swap_writes(
     else:
         monkeypatch.setenv("AWS_REGION", region)
     assert index._default_model_for_region() == expected
+
+
+#: An AWS SDK refusal as the model call reports it: the message names the
+#: processor's assumed role, the account and the resource it was refused on.
+_SDK_REFUSAL = ClientError(
+    {
+        "Error": {
+            "Code": "AccessDeniedException",
+            "Message": (
+                "User: arn:aws:sts::123456789012:assumed-role/stack-ChatRole/"
+                "stack-ChatFunction is not authorized to perform: "
+                "bedrock:InvokeModelWithResponseStream on resource: "
+                "arn:aws:bedrock:us-east-1:123456789012:foundation-model/x"
+            ),
+        }
+    },
+    "ConverseStream",
+)
+
+
+def _assert_names_nothing_internal(text: str) -> None:
+    assert "123456789012" not in text
+    assert "arn:aws" not in text
+    assert "assumed-role" not in text
+    assert "ChatRole" not in text
+    assert "Request ID: req-1" in text
+
+
+class TestUnexpectedFailureText:
+    """An unexpected failure reaches the caller as a request id, never SDK text.
+
+    Both delivery paths are covered: the streamed ``assistant_error`` event, and
+    the reply stored in ChatMessages that a polling client reads back.
+    """
+
+    def _turn(self, messages_table=None):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"}
+                ],
+            }
+        }
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
+        if messages_table is not None:
+            by_name = dyn_resource.Table.side_effect
+            dyn_resource.Table.side_effect = lambda name: (
+                messages_table if name == "chat-messages" else by_name(name)
+            )
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.side_effect = _SDK_REFUSAL
+        publishes: list[dict] = []
+        if messages_table is None:
+            _install_capture_sink(index, publishes)
+        else:
+            index.set_sink(None)
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(
+                index,
+                "_CHAT_MESSAGES_TABLE",
+                "chat-messages" if messages_table is not None else "",
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": "us.amazon.nova-lite-v1:0",
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                    "reasoning_effort": None,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/x.pdf",
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                MagicMock(aws_request_id="req-1"),
+            )
+        return result, publishes
+
+    @pytest.mark.unit
+    def test_the_streamed_error_carries_a_request_id_not_the_sdk_text(self):
+        result, publishes = self._turn()
+
+        errors = [p for p in publishes if p["method"] == "assistant_error"]
+        assert len(errors) == 1
+        _assert_names_nothing_internal(errors[0]["content"])
+        _assert_names_nothing_internal(result["error"])
+
+    @pytest.mark.unit
+    def test_the_stored_reply_carries_a_request_id_not_the_sdk_text(self):
+        messages = MagicMock()
+
+        self._turn(messages_table=messages)
+
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        _assert_names_nothing_internal(stored[1]["content"])
+
+    @pytest.mark.unit
+    def test_a_missing_document_is_still_reported_as_not_found(self):
+        import index
+
+        messages = MagicMock()
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {}
+        dyn_resource = MagicMock()
+        dyn_resource.Table.side_effect = lambda name: (
+            messages if name == "chat-messages" else tracking_table
+        )
+        index.set_sink(None)
+        with (
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(index, "_CHAT_MESSAGES_TABLE", "chat-messages"),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/missing.pdf",
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                MagicMock(aws_request_id="req-1"),
+            )
+
+        assert result == {"ok": False, "reason": "document_not_found"}
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert stored[1]["content"] == "This document was not found."

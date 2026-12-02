@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common.api_adapter import caller_error_text  # type: ignore
 from idp_common.review_queues.testset_docs import (  # type: ignore
     TestSetDocStore,
     mark_summaries_ready,
@@ -230,13 +231,19 @@ def handler(event, context):
             _build_summaries(test_set_id)
 
         except Exception as e:
-            logger.error(f"Error processing test set {test_set_id}: {str(e)}")
+            # The set's record is read back by the UI: a ValueError is a refusal
+            # written for the user and is stored as written; anything else (an S3
+            # or DynamoDB error, whose text names the role and the account) is
+            # logged in full and stored as a request id.
+            error_text = caller_error_text(
+                e, operation="test set file copy", context=context
+            )
             if "test_set_id" in locals() and "tracking_table" in locals():
                 _update_test_set_status(
                     tracking_table,
                     test_set_id,
                     "FAILED",
-                    error=str(e),
+                    error=error_text,
                     file_count=_recount_after_failure(test_set_id),
                 )
 

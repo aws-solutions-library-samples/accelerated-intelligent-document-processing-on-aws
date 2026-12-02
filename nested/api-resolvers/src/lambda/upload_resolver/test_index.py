@@ -196,6 +196,34 @@ def test_upload_sample_document_unknown_id(resolver):
 
 
 @pytest.mark.unit
+def test_an_s3_failure_listing_samples_is_reported_as_a_request_id(
+    resolver, monkeypatch
+):
+    """The S3 error's text names the role and the bucket; the result does not."""
+    from botocore.exceptions import ClientError
+
+    index, _ = resolver
+
+    def _refused(**_kwargs):
+        raise ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "User: arn:aws:sts::123456789012:assumed-role/R/fn",
+                }
+            },
+            "GetObject",
+        )
+
+    monkeypatch.setattr(index.s3_client, "get_object", _refused)
+    result = index.handler(_event("listSampleDocuments", groups=("Viewer",)))
+
+    assert result["success"] is False
+    assert result["error"].startswith("An unexpected server error occurred.")
+    assert "123456789012" not in result["error"]
+
+
+@pytest.mark.unit
 def test_upload_sample_document_denies_viewer(resolver):
     index, _ = resolver
     with pytest.raises(PermissionError):
