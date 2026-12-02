@@ -28,6 +28,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import unquote
 
 import boto3
 from botocore.exceptions import ClientError
@@ -39,8 +40,15 @@ SUPPORTED_REGIONS = ("us-east-1", "us-west-2", "eu-west-1")
 WAIT_TIMEOUT_SECONDS = 15 * 60
 POLL_SECONDS = 10
 
-#: The built-in ontology a Glue Data Catalog connection maps to.
+#: The built-in ontology a Glue Data Catalog connection maps to. On create it
+#: must be named by its AWS managed ARN, whose account segment is empty: a bare
+#: ``data`` is read as a custom ontology, which a Glue connection rejects.
 DATA_ONTOLOGY_ID = "data"
+
+
+def data_ontology_arn(partition: str, region: str) -> str:
+    return f"arn:{partition}:context:{region}::ontology/{DATA_ONTOLOGY_ID}"
+
 
 DEFAULT_STATE_FILE = "aws_context_demo_state.json"
 
@@ -248,7 +256,9 @@ def cmd_create(args: argparse.Namespace, session: boto3.session.Session) -> None
             {
                 "connectionId": connection["id"],
                 "type": "GLUE_DATA_CATALOG",
-                "ontologyMappings": [{"ontologyId": DATA_ONTOLOGY_ID}],
+                "ontologyMappings": [
+                    {"ontologyId": data_ontology_arn(partition, region)}
+                ],
                 "pathSegments": scope,
             }
         ],
@@ -304,6 +314,31 @@ def run_sql(context, state: Dict[str, Any], statement: str) -> None:
         print(" | ".join(cells))
 
 
+def short_ref(node_id: Optional[str]) -> str:
+    """``glueColumn:glueTable:arn%3A...%2F<db>%2F<table>:<column>`` as ``<table>.<column>``.
+
+    Node ids nest URL-encoded ARNs, so they are decoded until stable and the
+    table is the last path segment of the ARN.
+    """
+    if not node_id:
+        return ""
+    text = node_id
+    for _ in range(3):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    kind, _, rest = text.partition(":")
+    if kind == "glueColumn":
+        table_part, _, column = rest.rpartition(":")
+        return f"{table_part.rsplit('/', 1)[-1]}.{column}"
+    if kind == "glueTable" or rest.startswith("aws:glue"):
+        return rest.rsplit("/", 1)[-1]
+    if text.startswith("arn:") and "/" in text:
+        return text.rsplit("/", 1)[-1]
+    return text
+
+
 def run_search(context, state: Dict[str, Any], query: str, limit: int = 5) -> None:
     result = context.search_agent_context(
         agentContextId=state["agentContextId"],
@@ -314,7 +349,7 @@ def run_search(context, state: Dict[str, Any], query: str, limit: int = 5) -> No
     if not result["items"]:
         print("  (no results yet; metadata may still be arriving from Glue)")
     for item in result["items"]:
-        node = item.get("nodeId") or item.get("edgeId")
+        node = short_ref(item.get("nodeId")) or str(item.get("edgeId"))
         print(f"  {item['score']:.2f}  {node}")
         if item.get("summary"):
             print(f"        {item['summary']}")
@@ -330,11 +365,17 @@ def run_ask(context, state: Dict[str, Any], question: str) -> None:
         return
     print(result.get("answer") or "(no answer; showing the retrieved context)")
     for citation in result.get("citations", []):
-        refs = [
-            r.get("nodeId") or r.get("documentId") or str(r.get("edgeId"))
-            for r in citation["references"]
-        ]
-        print(f"  [{citation['startIndex']}-{citation['endIndex']}] {', '.join(refs)}")
+        refs = sorted(
+            {
+                short_ref(r.get("nodeId") or r.get("documentId"))
+                or str(r.get("edgeId"))
+                for r in citation["references"]
+            }
+        )
+        shown = ", ".join(refs[:4]) + (
+            f" and {len(refs) - 4} more" if len(refs) > 4 else ""
+        )
+        print(f"  [{citation['startIndex']}-{citation['endIndex']}] {shown}")
     if not result.get("answer"):
         for item in result.get("retrievedContext", []):
             print(f"  - {item.get('summary') or item.get('nodeId')}")
@@ -361,7 +402,16 @@ def cmd_demo(args: argparse.Namespace, session: boto3.session.Session) -> None:
             "the reporting database has no document_sections_* tables. Process "
             "a document through the stack first (see README.md)."
         )
-    sample = tables[0]
+    # Show the table whose extracted columns carry the most descriptions: a
+    # class with no attribute descriptions in its schema has nothing to show.
+    sample = max(
+        tables,
+        key=lambda t: sum(
+            1
+            for c in t["StorageDescriptor"]["Columns"]
+            if c["Name"].startswith("inference_result.") and c.get("Comment")
+        ),
+    )
     print(f"{sample['Name']}: {sample.get('Description', '')}")
     for column in sample["StorageDescriptor"]["Columns"]:
         if column["Name"].startswith("inference_result."):

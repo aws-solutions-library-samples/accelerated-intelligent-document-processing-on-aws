@@ -77,6 +77,18 @@ table's quoted Glue ARN, which is how `ExecuteSql` names tables, and lists the
 tables in the request. Quote every column name: column names are lowercase, and
 an unquoted identifier is upper-cased.
 
+⚠️ **A column whose attribute name has capital letters cannot be selected by
+name through `ExecuteSql`.** Glue stores column names in lowercase, and IDP's
+Parquet files keep the case of the class schema. AWS Context checks a query
+against the lowercase catalog name and then reads the file by that name, so
+`"inference_result.ytdgrosspay"` is not found in the file, and the Parquet
+spelling `"inference_result.YTDGrossPay"` is refused as not in the catalog.
+Classes with snake_case attribute names, such as `W2` and `Bank-Statement` in
+the lending preset, query normally, and so do IDP's own columns such as
+`document_id` and `config_version`. `SELECT *` returns every column whatever
+its case. Agentic retrieval (`ask`) falls back to it, so questions still get
+answered from the data. Athena ignores case, so this affects only AWS Context.
+
 ## Cost
 
 Creating and storing the context graph for Glue Data Catalog metadata has no
