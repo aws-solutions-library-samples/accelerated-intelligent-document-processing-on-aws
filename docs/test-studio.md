@@ -30,6 +30,7 @@ opens a modal to generate labeled synthetic documents (PDF + ground-truth JSON)
 existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
+Generation is available to users in the `Admin` or `Author` group.
 Generation runs as a background job; the resulting test set appears in the list
 when it completes. A new set's name whose id is already taken is refused when
 the job is submitted, with the same message Test Studio gives. Click a test set's

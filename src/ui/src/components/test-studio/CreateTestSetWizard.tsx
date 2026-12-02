@@ -148,7 +148,7 @@ const CreateTestSetWizard = ({
   const isGenerate = source === 'generate';
   const isEmpty = source === 'empty';
   // Matching a pattern searches a whole bucket, so that source is Admin-only.
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
 
   // Shared with the standalone deep-link modal so the two entry points cannot
@@ -422,7 +422,7 @@ const CreateTestSetWizard = ({
             setError('');
           }}
           items={CREATE_SOURCES.filter(
-            (s) => (s.value !== 'generate' || generatorAvailable) && (s.value !== 'existing-files' || isAdmin),
+            (s) => (s.value !== 'generate' || (generatorAvailable && canWrite)) && (s.value !== 'existing-files' || isAdmin),
           ).map((s) => ({
             value: s.value,
             label: s.label,
@@ -438,6 +438,11 @@ const CreateTestSetWizard = ({
       {!isAdmin && (
         <Box fontSize="body-s" color="text-body-secondary">
           Importing by file pattern from a bucket is available to administrators.
+        </Box>
+      )}
+      {generatorAvailable && !canWrite && (
+        <Box fontSize="body-s" color="text-body-secondary">
+          Generating synthetic documents is available to Admins and Authors.
         </Box>
       )}
     </SpaceBetween>

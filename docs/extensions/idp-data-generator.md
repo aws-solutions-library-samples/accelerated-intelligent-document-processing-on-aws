@@ -45,7 +45,8 @@ labels for evaluating OCR, classification, and extraction:
 
 ## Where to use it
 
-Once installed, the generator is reachable three ways:
+Once installed, the generator is reachable three ways, for users in the `Admin`
+or `Author` group:
 
 - **Test Studio → Test Sets → Generate Test Set** — a modal (shown only
   when this extension is installed) to generate from a description or a

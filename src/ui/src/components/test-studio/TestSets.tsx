@@ -128,7 +128,7 @@ const TestSets = (): React.JSX.Element => {
   const [testSets, setTestSets] = useState<TestSetItem[]>([]);
   const [selectedItems, setSelectedItems] = useState<TestSetItem[]>([]);
   // Importing by file pattern searches a whole bucket, so it is Admin-only.
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite } = useUserRole();
   const { formatDate } = useFormatters();
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -432,15 +432,17 @@ const TestSets = (): React.JSX.Element => {
   React.useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get('generate') !== '1') return;
-    const version = params.get('version') || undefined;
-    const className = params.get('className') || undefined;
-    setGenInitial({ tab: version ? 'config' : 'prompt', version, className });
-    setShowGenerateModal(true);
+    if (canWrite) {
+      const version = params.get('version') || undefined;
+      const className = params.get('className') || undefined;
+      setGenInitial({ tab: version ? 'config' : 'prompt', version, className });
+      setShowGenerateModal(true);
+    }
     params.delete('generate');
     params.delete('version');
     params.delete('className');
     navigate({ search: params.toString() }, { replace: true });
-  }, [location.search]);
+  }, [location.search, canWrite]);
 
   // Separate discovery polling for new test sets (less frequent)
   React.useEffect(() => {

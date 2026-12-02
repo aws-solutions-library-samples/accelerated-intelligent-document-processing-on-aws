@@ -1203,8 +1203,10 @@ const TestSetDetail = (): React.JSX.Element => {
                           {
                             id: 'add-generate',
                             text: 'Generate synthetic documents',
-                            disabled: !generatorAvailable,
-                            disabledReason: 'Install the Test Set Generator extension to generate documents.',
+                            disabled: !generatorAvailable || !canWrite,
+                            disabledReason: !generatorAvailable
+                              ? 'Install the Test Set Generator extension to generate documents.'
+                              : 'Admins and Authors only',
                           },
                         ]}
                         onItemClick={({ detail }) => {

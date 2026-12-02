@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import json
 import re
@@ -73,11 +74,12 @@ def _make_host_table(mod):
 
 
 def _post(mod, path, body, *, groups="[Admin]"):
+    claims = {} if groups is None else {"cognito:groups": groups}
     event = {
         "rawPath": path,
         "requestContext": {
             "http": {"method": "POST"},
-            "authorizer": {"jwt": {"claims": {"cognito:groups": groups}}},
+            "authorizer": {"jwt": {"claims": claims}},
         },
         "body": json.dumps(body),
     }
@@ -521,6 +523,101 @@ class TestRouteGroups:
         ("GET", "/jobs", "_handle_list_active_jobs"),
         ("GET", "/jobs/j1", "_handle_get_job"),
     ]
+    #: The feature-details route, tested on its own below.
+    DETAILS_ROUTE = ("GET", "/config")
+    GUARDS = {
+        "_require_write_group": WRITE_ROUTES,
+        "_require_test_studio_group": READ_ROUTES + [DETAILS_ROUTE],
+    }
+
+    @staticmethod
+    def _dispatch_branches():
+        """Each route branch of ``lambda_handler``: its test, and its first statement."""
+        tree = ast.parse((_HANDLER_DIR / "handler.py").read_text(encoding="utf-8"))
+        handler = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "lambda_handler"
+        )
+        dispatch = next(node for node in handler.body if isinstance(node, ast.Try))
+        branches = [node for node in dispatch.body if isinstance(node, ast.If)]
+        assert branches, "lambda_handler no longer dispatches with if-branches"
+        assert isinstance(dispatch.body[-1], ast.Return), "no fall-through response"
+        return branches
+
+    @staticmethod
+    def _matches(test, method, path):
+        """Whether a branch's test admits ``method`` and ``path``, for the shapes the
+        dispatch uses; any other shape fails, so this reading is updated with it."""
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            return all(
+                TestRouteGroups._matches(value, method, path) for value in test.values
+            )
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            left, op, right = test.left, test.ops[0], test.comparators[0]
+            if (
+                isinstance(op, ast.Eq)
+                and isinstance(left, ast.Name)
+                and left.id == "method"
+                and isinstance(right, ast.Constant)
+            ):
+                return method == right.value
+            if (
+                isinstance(op, ast.In)
+                and isinstance(left, ast.Constant)
+                and isinstance(right, ast.Name)
+                and right.id == "path"
+            ):
+                return left.value in path
+        if (
+            isinstance(test, ast.Call)
+            and isinstance(test.func, ast.Attribute)
+            and isinstance(test.func.value, ast.Name)
+            and test.func.value.id == "path"
+            and test.func.attr == "endswith"
+            and len(test.args) == 1
+            and isinstance(test.args[0], ast.Constant)
+        ):
+            return path.endswith(test.args[0].value)
+        raise AssertionError(
+            f"a route test this reading does not know: {ast.unparse(test)}"
+        )
+
+    @staticmethod
+    def _guard_of(branch):
+        first = branch.body[0]
+        call = first.value if isinstance(first, ast.Expr) else None
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
+            return call.func.id
+        return None
+
+    def test_every_route_checks_a_group_before_anything_else(self):
+        unguarded = [
+            ast.unparse(branch.test)
+            for branch in self._dispatch_branches()
+            if self._guard_of(branch) not in self.GUARDS
+        ]
+        assert not unguarded, (
+            "these routes in lambda_handler do not start with a group check: "
+            f"{unguarded}"
+        )
+
+    def test_every_route_is_tested_under_the_guard_it_has(self):
+        """Each branch is reached by a route these tests call, and with its guard."""
+        untested = []
+        for branch in self._dispatch_branches():
+            tested = {
+                guard
+                for guard, routes in self.GUARDS.items()
+                for method, path, *_ in routes
+                if self._matches(branch.test, method, path)
+            }
+            if tested != {self._guard_of(branch)}:
+                untested.append((ast.unparse(branch.test), tested))
+        assert not untested, (
+            "routes not tested, or tested under a different group check (add them "
+            f"to WRITE_ROUTES or READ_ROUTES): {untested}"
+        )
 
     @staticmethod
     def _call(mod, method, path, groups):
