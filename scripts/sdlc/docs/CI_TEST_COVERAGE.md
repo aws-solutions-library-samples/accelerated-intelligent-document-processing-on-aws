@@ -1990,6 +1990,15 @@ artifact, `edge-sweep/`.
   head is older than `--max-window-hours`: the sweep then refuses it and falls back
   to the last day, and the summary line ends `NOT SWEPT:` naming the head it refused,
   because what merged in between is not swept by any run.
+- **An unfixed finding stays listed.** `state.json` also remembers each edge's last
+  review: the head it read, when, its verdict and its text. A touched edge none of
+  whose sides changed since that head is not reviewed again; its earlier findings
+  are carried into the night's report under "Still open from earlier sweeps" and
+  counted in the summary line as carried forward, and it counts as covered. An edge
+  whose sides changed is reviewed again, and its new review replaces the old one, so
+  a finding leaves the list when the edge changes and the next review no longer
+  makes it, or when the weekly full sweep reviews the edge and no longer makes it.
+  Edges never reviewed, or changed since, are reviewed before any carried edge is.
 - **The weekly full sweep** reviews every edge, touched or not, on the UTC weekday
   `IDP_EDGE_SWEEP_FULL_WEEKDAY` names (`sun` by default; empty turns it off).
   `IDP_EDGE_SWEEP_SCOPE=all` on Run pipeline for `develop` does the same on demand.

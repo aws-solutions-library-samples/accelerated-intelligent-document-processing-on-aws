@@ -32,6 +32,20 @@ names, reviews every edge, touched ones first, up to ``--full-max-edges``. An ed
 that was touched but not reviewed (over the cap, out of budget, failed) leaves the
 recorded head at ``base``, so the next night covers its changes again.
 
+Memory (carry-forward)
+----------------------
+``state.json`` also remembers each edge's last review under ``edges``: the head it
+read, when, its verdict, and its text when it found something. A touched edge none
+of whose sides changed between that head and ``head`` (:func:`touched` over that
+range, the test the nightly range itself uses) is **carried**: not reviewed again,
+listed in the report under "Still open from earlier sweeps" when its review found
+something, and counted as covered. An edge that changed since is reviewed again and
+its new review replaces the entry; never-reviewed and changed edges are ranked before
+the carried ones, so none waits behind the cap. The weekly full sweep reviews every
+edge whatever the memory says, carried edges last. A state written before the memory
+existed has no ``edges`` and means no memory; review texts are dropped oldest first
+when the memory would not fit the state's size bound.
+
 Review (agentic)
 ----------------
 Each selected edge gets one ``claude -p`` session through ``ai_mr_review``'s own
@@ -52,7 +66,8 @@ Output
 ------
 Under ``--artifact-dir``: ``report.md`` (every edge's result and findings),
 ``edges/<edge>.md`` (one review each), ``summary.txt`` (one line, also printed),
-``summary.json``, ``plan.json`` and ``state.json`` (what the next night reads). Each
+``summary.json``, ``plan.json`` and ``state.json`` (what the next night reads: the
+covered head and the per-edge memory). Each
 review goes through ``ai_mr_review.publishable_review`` before it is written, so a
 review holding a credential shape, an internal hostname or image markup is replaced
 by a notice naming what it held.
@@ -131,7 +146,7 @@ HISTORY_REF = review.DEFAULT_TARGET_BRANCH
 DEFAULT_ARTIFACT_DIR = "edge-sweep"
 STATE_FILE = "state.json"
 STATE_VERSION = 1
-STATE_MAX_BYTES = 64 * 1024
+STATE_MAX_BYTES = 512 * 1024
 HISTORY_SECONDS = 120.0
 
 #: Where each edge's inputs are written, inside the review worktree.
@@ -143,6 +158,8 @@ VERDICTS = ("no drift found", "drift found", "could not tell")
 
 #: The statuses after which an edge's changes count as reviewed.
 REVIEWED_STATES = frozenset({"reviewed", "withheld"})
+#: Verdicts whose review text is kept in the memory and listed while it is carried.
+FINDING_VERDICTS = frozenset({"drift found", "could not tell"})
 
 WITHHELD_NOTE = (
     "**Verdict:** could not tell\n\nThis edge's review was withheld because its "
@@ -195,12 +212,24 @@ class Touch:
 
 @dataclass(frozen=True)
 class Plan:
-    """The edges to review, in order, and the ones the cap held back."""
+    """The edges to review, in order, the ones the cap held back, and the ones whose
+    earlier review still holds because no side changed since (``carried``)."""
 
     scope: str
     order: tuple[str, ...]
     over_cap: tuple[str, ...]
     touches: Mapping[str, Touch] = field(default_factory=dict)
+    carried: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Memory:
+    """An edge's last review: the head it read, when, its verdict, and its text."""
+
+    head: str
+    at: str
+    verdict: str | None
+    text: str = ""
 
 
 @dataclass(frozen=True)
@@ -213,18 +242,20 @@ class Bounds:
 
 @dataclass
 class Outcome:
-    """One edge's result: ``reviewed``, ``withheld``, ``failed`` or ``not run``."""
+    """One edge's result: ``reviewed``, ``withheld``, ``failed``, ``not run``, or
+    ``carried`` (an earlier review that still holds, not paid for again)."""
 
     edge: str
     status: str
     detail: str = ""
     cost_usd: float | None = None
     text: str = ""
+    known_verdict: str | None = None
 
     @property
     def verdict(self) -> str | None:
         match = _VERDICT.search(self.text)
-        return match.group(1).lower() if match else None
+        return match.group(1).lower() if match else self.known_verdict
 
 
 # ---------------------------------------------------------------------------
@@ -400,18 +431,34 @@ def sweep_scope(scope: str, full_weekday: str, today: datetime.date) -> str:
 
 
 def make_plan(
-    edge_names: Iterable[str], touches: Sequence[Touch], scope: str, max_edges: int
+    edge_names: Iterable[str],
+    touches: Sequence[Touch],
+    scope: str,
+    max_edges: int,
+    unchanged: Iterable[str] = (),
 ) -> Plan:
-    """The review order: touched edges by rank, then in ``all`` scope the rest by name."""
-    ranked = [touch.edge for touch in touches]
+    """The review order: touched edges by rank, then in ``all`` scope the rest by name.
+
+    ``unchanged`` names the edges whose last review still holds, because none of
+    their sides changed since the head it read. In the nightly scope they are not
+    reviewed again but carried; in ``all`` scope every edge is reviewed, and these
+    come last, after every edge that was never reviewed or changed since.
+    """
+    held = set(unchanged)
+    ranked = [touch.edge for touch in touches if touch.edge not in held]
+    carried: tuple[str, ...] = ()
     if scope == "all":
-        ranked += sorted(set(edge_names) - set(ranked))
+        rest = set(edge_names) - set(ranked)
+        ranked += sorted(rest - held) + sorted(rest & held)
+    else:
+        carried = tuple(sorted(held & set(edge_names)))
     cap = max(max_edges, 0)
     return Plan(
         scope,
         tuple(ranked[:cap]),
         tuple(ranked[cap:]),
         {touch.edge: touch for touch in touches},
+        carried,
     )
 
 
@@ -435,9 +482,9 @@ def choose_base(
 def covered_through(
     head: str, base: str, plan: Plan, outcomes: Sequence[Outcome]
 ) -> str:
-    """``head`` when every touched edge was reviewed, else ``base``."""
+    """``head`` when every touched edge was reviewed or carried, else ``base``."""
     done = {outcome.edge for outcome in outcomes if outcome.status in REVIEWED_STATES}
-    return head if set(plan.touches) <= done else base
+    return head if set(plan.touches) <= done | set(plan.carried) else base
 
 
 def stop_reason(spent: float | None, elapsed: float, bounds: Bounds) -> str | None:
@@ -454,8 +501,8 @@ def stop_reason(spent: float | None, elapsed: float, bounds: Bounds) -> str | No
     return None
 
 
-def recorded_head(raw: bytes | None) -> str | None:
-    """The ``coveredThrough`` head of one earlier ``state.json``, if it is one."""
+def read_state(raw: bytes | None) -> dict[str, Any] | None:
+    """One earlier ``state.json``, parsed, if it is one of this version."""
     if raw is None:
         return None
     try:
@@ -464,8 +511,76 @@ def recorded_head(raw: bytes | None) -> str | None:
         return None
     if not isinstance(data, dict) or data.get("version") != STATE_VERSION:
         return None
-    sha = data.get("coveredThrough")
+    return data
+
+
+def head_of(state: Mapping[str, Any] | None) -> str | None:
+    """The ``coveredThrough`` head a parsed state records, if it is a sha."""
+    sha = (state or {}).get("coveredThrough")
     return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
+
+
+def recorded_head(raw: bytes | None) -> str | None:
+    """The ``coveredThrough`` head of one earlier ``state.json``, if it is one."""
+    return head_of(read_state(raw))
+
+
+def memory_of(
+    state: Mapping[str, Any] | None, edge_names: Iterable[str]
+) -> dict[str, Memory]:
+    """The per-edge memory a parsed state carries, for edges the map still has.
+
+    A state written before the memory existed has no ``edges`` and means no memory.
+    An entry that does not read as one (no sha, a verdict this script never writes)
+    is left out rather than trusted.
+    """
+    names = set(edge_names)
+    raw = (state or {}).get("edges")
+    found: dict[str, Memory] = {}
+    if not isinstance(raw, Mapping):
+        return found
+    for name, entry in raw.items():
+        if name not in names or not isinstance(entry, Mapping):
+            continue
+        head, at = entry.get("head"), entry.get("at")
+        verdict, text = entry.get("verdict"), entry.get("text", "")
+        if not (isinstance(head, str) and _SHA.fullmatch(head) and isinstance(at, str)):
+            continue
+        if verdict is not None and verdict not in VERDICTS:
+            continue
+        found[name] = Memory(head, at, verdict, text if isinstance(text, str) else "")
+    return found
+
+
+def remembered(
+    memory: Mapping[str, Memory], outcomes: Sequence[Outcome], head: str, at: str
+) -> dict[str, Memory]:
+    """The memory after this run: each edge reviewed now replaces its entry."""
+    found = dict(memory)
+    for outcome in outcomes:
+        if outcome.status in REVIEWED_STATES:
+            verdict = outcome.verdict
+            found[outcome.edge] = Memory(
+                head, at, verdict, outcome.text if verdict in FINDING_VERDICTS else ""
+            )
+    return found
+
+
+def memory_document(memory: Mapping[str, Memory], budget: int) -> dict[str, Any]:
+    """``memory`` as ``state.json`` holds it, inside ``budget`` bytes.
+
+    Review texts are dropped oldest first until it fits; an entry without its text
+    still says which head its review read, so the edge is still carried.
+    """
+    entries = {
+        name: {"head": m.head, "at": m.at, "verdict": m.verdict, "text": m.text}
+        for name, m in sorted(memory.items())
+    }
+    for name in sorted(entries, key=lambda key: entries[key]["at"]):
+        if len(json.dumps(entries)) <= budget:
+            break
+        entries[name]["text"] = ""
+    return entries
 
 
 def kept_text(
@@ -529,6 +644,10 @@ def usable_base(sha: str, head: str, oldest: datetime.datetime) -> bool:
     when = _git("show", "-s", "--format=%ct", sha)
     stamp = when.stdout.strip()
     return when.returncode == 0 and stamp.isdigit() and int(stamp) >= oldest.timestamp()
+
+
+def is_ancestor(sha: str, head: str) -> bool:
+    return _git("merge-base", "--is-ancestor", sha, head).returncode == 0
 
 
 def changes_between(base: str, head: str) -> list[Change]:
@@ -597,15 +716,15 @@ def _pipeline_id(environ: Mapping[str, str]) -> int | None:
     return int(value) if value.isdigit() else None
 
 
-def recorded_heads(
+def recorded_states(
     environ: Mapping[str, str],
     api_url: str,
     project: str,
     *,
     forge: Callable[[str, str, str], Any] | None = None,
     clock: Callable[[], float] = time.monotonic,
-) -> tuple[list[str | None], str]:
-    """The heads earlier scheduled sweeps covered, newest first, and what was read.
+) -> tuple[list[dict[str, Any] | None], str]:
+    """Earlier scheduled sweeps' ``state.json``, parsed, newest first, and what was read.
 
     GET requests only, with ``GITLAB_REVIEW_TOKEN``: ``develop``'s newest scheduled
     pipelines but this one, and in each the newest finished :data:`JOB_NAME` job's
@@ -631,9 +750,82 @@ def recorded_heads(
         )
     except (review.Skip, review.Failure, ValueError, OSError) as error:
         return [], f"earlier sweeps could not be read: {error}"
-    heads = [recorded_head(raw) for _, raw in pairs]
-    found = sum(head is not None for head in heads)
-    return heads, f"{found} of {len(heads)} earlier sweep(s) recorded a head"
+    states = [read_state(raw) for _, raw in pairs]
+    found = sum(head_of(state) is not None for state in states)
+    return states, f"{found} of {len(states)} earlier sweep(s) recorded a head"
+
+
+def recorded_heads(
+    environ: Mapping[str, str],
+    api_url: str,
+    project: str,
+    *,
+    forge: Callable[[str, str, str], Any] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[list[str | None], str]:
+    """The heads earlier scheduled sweeps covered, newest first, and what was read."""
+    states, note = recorded_states(environ, api_url, project, forge=forge, clock=clock)
+    return [head_of(state) for state in states], note
+
+
+def unchanged_since_review(
+    edges: Mapping[str, Mapping[str, Any]],
+    memory: Mapping[str, Memory],
+    head: str,
+    touched_now: Iterable[str],
+) -> tuple[set[str], dict[str, Memory]]:
+    """The remembered edges none of whose sides changed since the head their review
+    read, and the memory worth keeping.
+
+    "Changed" is :func:`touched` over the range from that head to ``head``, the same
+    test the nightly range uses. An edge that changed and is touched now keeps its
+    entry until a review replaces it. An entry whose head is not an ancestor of
+    ``head``, or whose edge changed outside this range, describes code that is no
+    longer there, and is dropped.
+    """
+    now = set(touched_now)
+    unchanged: set[str] = set()
+    kept: dict[str, Memory] = {}
+    by_head: dict[str, list[str]] = {}
+    for name, entry in memory.items():
+        if name in edges:
+            by_head.setdefault(entry.head, []).append(name)
+    for reviewed_at, names in sorted(by_head.items()):
+        if not is_ancestor(reviewed_at, head):
+            continue
+        subset = {name: edges[name] for name in names}
+        changes = changes_between(reviewed_at, head)
+        moved = {
+            touch.edge
+            for touch in touched(
+                subset,
+                changes,
+                resource_changes(subset, changes, read_blob, reviewed_at, head),
+            )
+        }
+        for name in names:
+            if name not in moved:
+                unchanged.add(name)
+                kept[name] = memory[name]
+            elif name in now:
+                kept[name] = memory[name]
+    return unchanged, kept
+
+
+def carried_outcomes(plan: Plan, memory: Mapping[str, Memory]) -> list[Outcome]:
+    """One ``carried`` outcome per edge the plan carries, from its memory."""
+    return [
+        Outcome(
+            name,
+            "carried",
+            f"unchanged since `{memory[name].head[:12]}`, reviewed "
+            f"{memory[name].at[:10]}",
+            text=memory[name].text,
+            known_verdict=memory[name].verdict,
+        )
+        for name in plan.carried
+        if name in memory
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -912,6 +1104,9 @@ SWEEP_LIMITS = (
     "belongs to a feature that has an edge.",
     "Each review states what it did not check; an edge with no findings is not an "
     "edge shown to be correct.",
+    "A finding listed as still open is an earlier review's reading, not checked "
+    "again: it stays listed until a side of its edge changes or the weekly full "
+    "sweep reviews the edge.",
 )
 
 
@@ -935,7 +1130,28 @@ def _result(outcome: Outcome | None) -> str:
         return "not run: over the cap"
     if outcome.status in REVIEWED_STATES:
         return f"{outcome.status}: {outcome.verdict or 'no verdict line'}"
+    if outcome.status == "carried":
+        return f"carried: {outcome.verdict or 'no verdict line'}, {outcome.detail}"
     return f"{outcome.status}: {outcome.detail}"
+
+
+def still_open(outcomes: Sequence[Outcome]) -> list[Outcome]:
+    """The carried outcomes whose earlier review found something."""
+    return [
+        o for o in outcomes if o.status == "carried" and o.verdict in FINDING_VERDICTS
+    ]
+
+
+def carried_section(outcome: Outcome) -> str:
+    body = outcome.text.strip() or (
+        "The review's text was not kept; it is in the report of the sweep that "
+        "found it."
+    )
+    return (
+        f"### `{outcome.edge}`\n\n"
+        f"{outcome.verdict or 'no verdict line'}, {outcome.detail}; none of its sides "
+        f"has changed since.\n\n{body}\n"
+    )
 
 
 def edge_section(outcome: Outcome) -> str:
@@ -973,6 +1189,7 @@ def compose_report(
     if notes:
         lines.append("")
     rows = list(plan.order) + list(plan.over_cap)
+    rows += [name for name in plan.carried if name in plan.touches]
     if not rows:
         lines += ["No edge was touched by the range, so nothing was reviewed.", ""]
     else:
@@ -996,6 +1213,17 @@ def compose_report(
         lines += ["## Findings", ""]
         for outcome in reviewed:
             lines += [edge_section(outcome)]
+    carried = still_open(outcomes)
+    if carried:
+        lines += [
+            "## Still open from earlier sweeps",
+            "",
+            "Earlier reviews of edges none of whose sides has changed since, so they "
+            "were not reviewed again.",
+            "",
+        ]
+        for outcome in carried:
+            lines += [carried_section(outcome)]
     lines += ["## What this sweep did not check", ""]
     lines += [f"- {item}" for item in SWEEP_LIMITS]
     return "\n".join(lines).rstrip() + "\n"
@@ -1011,7 +1239,11 @@ def summary_line(
     counts: dict[str, int] = {}
     for outcome in outcomes:
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
-    drift = sum(1 for o in outcomes if o.verdict == "drift found")
+    drift = sum(
+        1
+        for o in outcomes
+        if o.status in REVIEWED_STATES and o.verdict == "drift found"
+    )
     total = sum(o.cost_usd or 0.0 for o in outcomes)
     held = len(plan.over_cap)
     parts = [
@@ -1026,6 +1258,9 @@ def summary_line(
     ]
     if held:
         parts.append(f"{held} over the cap")
+    carried = len(still_open(outcomes))
+    if carried:
+        parts.append(f"{carried} carried forward")
     line = (
         f"Edge sweep {base[:8]}..{head[:8]} ({plan.scope}): "
         + ", ".join(parts)
@@ -1045,6 +1280,8 @@ def write_artifacts(
     model: str,
     notes: Sequence[str],
     gap: str | None = None,
+    memory: Mapping[str, Memory] | None = None,
+    at: str = "",
 ) -> str:
     """Write every artifact and return the summary line."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -1096,6 +1333,10 @@ def write_artifacts(
                 "coveredThrough": covered,
                 "scope": plan.scope,
                 "reviewed": [o.edge for o in outcomes if o.status in REVIEWED_STATES],
+                "edges": memory_document(
+                    remembered(memory or {}, outcomes, head, at),
+                    STATE_MAX_BYTES // 2,
+                ),
             },
             indent=2,
         )
@@ -1113,6 +1354,7 @@ def plan_document(base: str, head: str, how: str, plan: Plan) -> dict[str, Any]:
         "scope": plan.scope,
         "order": list(plan.order),
         "overCap": list(plan.over_cap),
+        "carried": list(plan.carried),
         "touched": {
             name: {
                 "weight": touch.weight,
@@ -1220,16 +1462,18 @@ def _choose_range(
     now: datetime.datetime,
     environ: Mapping[str, str],
     notes: list[str],
-) -> tuple[str, str, str | None]:
-    """The base, how it was chosen, and what no sweep will cover when a recorded head
-    was refused."""
+) -> tuple[str, str, str | None, dict[str, Any] | None]:
+    """The base, how it was chosen, what no sweep will cover when a recorded head
+    was refused, and the newest earlier state that could be read."""
     if args.since:
-        return rev_parse(args.since), f"since `{args.since}`", None
+        return rev_parse(args.since), f"since `{args.since}`", None, None
     fallback = window_base(head, args.since_hours, now)
     if not args.since_last_sweep:
-        return fallback, f"over the last {args.since_hours:g} hours", None
-    recorded, read = recorded_heads(environ, args.api_url, args.project)
+        return fallback, f"over the last {args.since_hours:g} hours", None, None
+    states, read = recorded_states(environ, args.api_url, args.project)
     notes.append(f"Earlier sweeps: {read}.")
+    newest = next((state for state in states if state is not None), None)
+    recorded = [head_of(state) for state in states]
     oldest = now - datetime.timedelta(hours=args.max_window_hours)
     base, kind = choose_base(
         recorded, lambda sha: usable_base(sha, head, oldest), fallback
@@ -1242,6 +1486,7 @@ def _choose_range(
                 kind
             ],
             None,
+            newest,
         )
     stale = next(sha for sha in recorded if sha is not None)
     return (
@@ -1254,6 +1499,7 @@ def _choose_range(
             f"the last sweep covered through {stale[:8]}, which this sweep refused, "
             f"so what merged between it and {base[:8]} is not swept by any run"
         ),
+        newest,
     )
 
 
@@ -1273,7 +1519,7 @@ def main(
     notes: list[str] = []
     try:
         head = rev_parse(args.head)
-        base, how, gap = _choose_range(args, head, now, environ, notes)
+        base, how, gap, newest = _choose_range(args, head, now, environ, notes)
         if gap:
             notes.append(f"Not swept: {gap}.")
         map_text = read_blob(head, MAP_PATH)
@@ -1285,12 +1531,17 @@ def main(
         touches = touched(
             edges, changes, resource_changes(edges, changes, read_blob, base, head)
         )
+        unchanged, memory = unchanged_since_review(
+            edges, memory_of(newest, edges), head, [t.edge for t in touches]
+        )
     except review.Failure as failure:
         print(f"FAILED: {failure}")
         return 1
     scope = sweep_scope(args.scope, args.full_sweep_weekday, now.date())
     bounds = bounds_for(scope, args)
-    plan = make_plan(edges, touches, scope, bounds.max_edges)
+    plan = make_plan(edges, touches, scope, bounds.max_edges, unchanged)
+    carried = carried_outcomes(plan, memory)
+    at = now.astimezone(datetime.timezone.utc).isoformat(timespec="minutes")
     args.artifact_dir.mkdir(parents=True, exist_ok=True)
     (args.artifact_dir / "plan.json").write_text(
         json.dumps(plan_document(base, head, how, plan), indent=2) + "\n",
@@ -1301,6 +1552,7 @@ def main(
         print(note)
     print(f"Touched: {[t.edge for t in touches]}")
     print(f"To review: {list(plan.order)}; over the cap: {list(plan.over_cap)}")
+    print(f"Carried from earlier reviews: {[o.edge for o in still_open(carried)]}")
     if args.plan_only:
         return 0
 
@@ -1315,12 +1567,14 @@ def main(
             model=args.model,
             notes=notes,
             gap=gap,
+            memory=memory,
+            at=at,
         )
         print(f"\n{line}")
         return line
 
     if not plan.order:
-        finish([])
+        finish(carried)
         return 0
 
     try:
@@ -1334,19 +1588,21 @@ def main(
             raise review.Skip("the `claude` CLI is not on PATH")
     except review.Skip as skip:
         notes.append(f"Not run: {skip}.")
-        finish([Outcome(name, "not run", str(skip)) for name in plan.order])
+        finish([Outcome(name, "not run", str(skip)) for name in plan.order] + carried)
         print(f"SKIPPED: {skip}")
         return 1 if args.fail_on_skip else 0
     except review.Failure as failure:
         notes.append(f"Not run: {failure}")
-        finish([Outcome(name, "not run", str(failure)) for name in plan.order])
+        finish(
+            [Outcome(name, "not run", str(failure)) for name in plan.order] + carried
+        )
         print(f"FAILED: {failure}")
         return 1
 
     try:
         worktree = prepared_worktree(head)
     except review.Failure as failure:
-        finish([Outcome(name, "failed", str(failure)) for name in plan.order])
+        finish([Outcome(name, "failed", str(failure)) for name in plan.order] + carried)
         print(f"FAILED: {failure}")
         return 1
     try:
@@ -1365,7 +1621,7 @@ def main(
         )
     finally:
         remove_worktree(worktree)
-    finish(outcomes)
+    finish(outcomes + carried)
     if any(o.status == "failed" for o in outcomes):
         print("A review failed to run. This gates nothing.")
         return 1
