@@ -1,0 +1,916 @@
+{
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "region": "us-east-1",
+  "source": "Test Studio runs DocSplit-Poly-Seq-20261113-192327, DocSplit-Poly-Seq-20261113-192328, DocSplit-Poly-Seq-20261113-192329, DocSplit-Poly-Seq-20261113-192706, DocSplit-Poly-Seq-20261113-192708, DocSplit-Poly-Seq-20261113-192711, DocSplit-Poly-Seq-20261113-194400, DocSplit-Poly-Seq-20261113-194401, DocSplit-Poly-Seq-20261113-194402, DocSplit-Poly-Seq-20261113-195220, DocSplit-Poly-Seq-20261113-195216, DocSplit-Poly-Seq-20261113-195221 (4 failed documents left out of the scores)",
+  "verdict": "Yes, once a Claude model classifies. With Claude Sonnet 5, holistic classification got 0.89 of DocSplit sections exactly right, against 0.70 page by page, for about 15% fewer tokens (see SC-11). With the default, Amazon Nova 2 Lite, it is a trade: holistic grouped pages into documents far better (grouping score 0.90 against 0.66) but gave the wrong class to more pages (page accuracy 0.70 against 0.82), and the two tied on sections exactly right (0.55 against 0.52).",
+  "cells": {
+    "docsplit|Page by page, one call (default)|weighted_accuracy": {
+      "mean": 0.31768,
+      "se": 0.036241
+    },
+    "docsplit|Page by page, one call (default)|classification_tokens": {
+      "mean": 2859.035294,
+      "se": 8.205679
+    },
+    "docsplit|Page by page, one call (default)|extraction_tokens": {
+      "mean": 7260.580646,
+      "se": 7.787948
+    },
+    "docsplit|Page by page, one call (default)|scoring_tokens": {
+      "mean": 4702.708281,
+      "se": 14.946997
+    },
+    "docsplit|Page by page, one call (default)|total_tokens": {
+      "mean": 14822.324221,
+      "se": 28.886133
+    },
+    "docsplit|Page by page, one call (default)|median_seconds": {
+      "mean": 137.330155,
+      "se": 5.088025
+    },
+    "docsplit|Page by page, one call (default)|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page, one call (default)|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page, one call (default)|calibration_error": {
+      "mean": 0.956347,
+      "se": 0.004306
+    },
+    "docsplit|Page by page, one call (default)|errors_caught_30": {
+      "mean": 0.298708,
+      "se": 0.000536
+    },
+    "docsplit|Page by page, one call (default)|errors_caught_30_random": {
+      "mean": 0.298708,
+      "se": 0.000536
+    },
+    "docsplit|Page by page, one call (default)|page_accuracy": {
+      "mean": 0.816117,
+      "se": 0.009104
+    },
+    "docsplit|Page by page, one call (default)|section_accuracy": {
+      "mean": 0.516558,
+      "se": 0.01167
+    },
+    "docsplit|Page by page, one call (default)|grouping_score": {
+      "mean": 0.657715,
+      "se": 0.008834
+    },
+    "docsplit|Page by page, one call (default)|boundary_accuracy": {
+      "mean": 0.509069,
+      "se": 0.009578
+    },
+    "docsplit|Page by page, one call (default)|label_accuracy": {
+      "mean": 0.921297,
+      "se": 0.005426
+    },
+    "docsplit|Holistic, one call|weighted_accuracy": {
+      "mean": 0.323336,
+      "se": 0.039484
+    },
+    "docsplit|Holistic, one call|classification_tokens": {
+      "mean": 1132.66443,
+      "se": 0.326494
+    },
+    "docsplit|Holistic, one call|extraction_tokens": {
+      "mean": 6526.379195,
+      "se": 7.692013
+    },
+    "docsplit|Holistic, one call|scoring_tokens": {
+      "mean": 4197.99217,
+      "se": 40.348299
+    },
+    "docsplit|Holistic, one call|total_tokens": {
+      "mean": 11857.035794,
+      "se": 48.093855
+    },
+    "docsplit|Holistic, one call|median_seconds": {
+      "mean": 155.417978,
+      "se": 4.475631
+    },
+    "docsplit|Holistic, one call|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic, one call|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic, one call|calibration_error": {
+      "mean": 0.962293,
+      "se": 0.003634
+    },
+    "docsplit|Holistic, one call|errors_caught_30": {
+      "mean": 0.298714,
+      "se": 0.000347
+    },
+    "docsplit|Holistic, one call|errors_caught_30_random": {
+      "mean": 0.298714,
+      "se": 0.000347
+    },
+    "docsplit|Holistic, one call|page_accuracy": {
+      "mean": 0.695749,
+      "se": 0.017365
+    },
+    "docsplit|Holistic, one call|section_accuracy": {
+      "mean": 0.548148,
+      "se": 0.022529
+    },
+    "docsplit|Holistic, one call|grouping_score": {
+      "mean": 0.904113,
+      "se": 0.005003
+    },
+    "docsplit|Holistic, one call|boundary_accuracy": {
+      "mean": 0.668295,
+      "se": 0.025671
+    },
+    "docsplit|Holistic, one call|label_accuracy": {
+      "mean": 0.863196,
+      "se": 0.027333
+    },
+    "docsplit|Detect sections first (page by page), then classify|weighted_accuracy": {
+      "mean": 0.300136,
+      "se": 0.03996
+    },
+    "docsplit|Detect sections first (page by page), then classify|classification_tokens": {
+      "mean": 2820.951151,
+      "se": 14.141441
+    },
+    "docsplit|Detect sections first (page by page), then classify|extraction_tokens": {
+      "mean": 6953.707365,
+      "se": 9.880858
+    },
+    "docsplit|Detect sections first (page by page), then classify|scoring_tokens": {
+      "mean": 4633.535638,
+      "se": 43.058401
+    },
+    "docsplit|Detect sections first (page by page), then classify|total_tokens": {
+      "mean": 14408.194154,
+      "se": 57.884252
+    },
+    "docsplit|Detect sections first (page by page), then classify|median_seconds": {
+      "mean": 135.778208,
+      "se": 7.568354
+    },
+    "docsplit|Detect sections first (page by page), then classify|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Detect sections first (page by page), then classify|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Detect sections first (page by page), then classify|calibration_error": {
+      "mean": 0.963056,
+      "se": 0.002993
+    },
+    "docsplit|Detect sections first (page by page), then classify|errors_caught_30": {
+      "mean": 0.299374,
+      "se": 0.000154
+    },
+    "docsplit|Detect sections first (page by page), then classify|errors_caught_30_random": {
+      "mean": 0.299374,
+      "se": 0.000154
+    },
+    "docsplit|Detect sections first (page by page), then classify|page_accuracy": {
+      "mean": 0.812714,
+      "se": 0.010302
+    },
+    "docsplit|Detect sections first (page by page), then classify|section_accuracy": {
+      "mean": 0.652723,
+      "se": 0.007012
+    },
+    "docsplit|Detect sections first (page by page), then classify|grouping_score": {
+      "mean": 0.804378,
+      "se": 0.004515
+    },
+    "docsplit|Detect sections first (page by page), then classify|boundary_accuracy": {
+      "mean": 0.675373,
+      "se": 0.007099
+    },
+    "docsplit|Detect sections first (page by page), then classify|label_accuracy": {
+      "mean": 0.91695,
+      "se": 0.002162
+    },
+    "docsplit|Detect sections first (holistic), then classify|weighted_accuracy": {
+      "mean": 0.313503,
+      "se": 0.030853
+    },
+    "docsplit|Detect sections first (holistic), then classify|classification_tokens": {
+      "mean": 1741.410249,
+      "se": 13.101538
+    },
+    "docsplit|Detect sections first (holistic), then classify|extraction_tokens": {
+      "mean": 6495.551658,
+      "se": 5.464686
+    },
+    "docsplit|Detect sections first (holistic), then classify|scoring_tokens": {
+      "mean": 4112.982111,
+      "se": 8.57002
+    },
+    "docsplit|Detect sections first (holistic), then classify|total_tokens": {
+      "mean": 12349.944017,
+      "se": 21.052967
+    },
+    "docsplit|Detect sections first (holistic), then classify|median_seconds": {
+      "mean": 159.055463,
+      "se": 13.793637
+    },
+    "docsplit|Detect sections first (holistic), then classify|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Detect sections first (holistic), then classify|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Detect sections first (holistic), then classify|calibration_error": {
+      "mean": 0.959312,
+      "se": 0.005999
+    },
+    "docsplit|Detect sections first (holistic), then classify|errors_caught_30": {
+      "mean": 0.298741,
+      "se": 0.000574
+    },
+    "docsplit|Detect sections first (holistic), then classify|errors_caught_30_random": {
+      "mean": 0.298741,
+      "se": 0.000574
+    },
+    "docsplit|Detect sections first (holistic), then classify|page_accuracy": {
+      "mean": 0.755409,
+      "se": 0.009096
+    },
+    "docsplit|Detect sections first (holistic), then classify|section_accuracy": {
+      "mean": 0.546841,
+      "se": 0.022443
+    },
+    "docsplit|Detect sections first (holistic), then classify|grouping_score": {
+      "mean": 0.897914,
+      "se": 0.005276
+    },
+    "docsplit|Detect sections first (holistic), then classify|boundary_accuracy": {
+      "mean": 0.623976,
+      "se": 0.023499
+    },
+    "docsplit|Detect sections first (holistic), then classify|label_accuracy": {
+      "mean": 0.912559,
+      "se": 0.004997
+    }
+  },
+  "sample": {
+    "docsplit|Page by page, one call (default)": {
+      "docs": [
+        20,
+        20,
+        19
+      ],
+      "failed": [
+        0,
+        0,
+        1
+      ],
+      "runs": 3
+    },
+    "docsplit|Holistic, one call": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Detect sections first (page by page), then classify": {
+      "docs": [
+        20,
+        20,
+        19
+      ],
+      "failed": [
+        0,
+        0,
+        1
+      ],
+      "runs": 3
+    },
+    "docsplit|Detect sections first (holistic), then classify": {
+      "docs": [
+        20,
+        19,
+        19
+      ],
+      "failed": [
+        0,
+        1,
+        1
+      ],
+      "runs": 3
+    }
+  },
+  "models": {
+    "docsplit|Page by page, one call (default)": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, page by page",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    },
+    "docsplit|Holistic, one call": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, holistic",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    },
+    "docsplit|Detect sections first (page by page), then classify": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite finds the sections (page by page), then Amazon Nova 2 Lite classifies them",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "SectionClassification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Splitting": [
+          "us.amazon.nova-2-lite-v1:0"
+        ]
+      }
+    },
+    "docsplit|Detect sections first (holistic), then classify": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite finds the sections (holistic), then Amazon Nova 2 Lite classifies them",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "SectionClassification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Splitting": [
+          "us.amazon.nova-2-lite-v1:0"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "docsplit|Page by page, one call (default)": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26724.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 181.1,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12529.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3292.7,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 18248.85,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 38588.2,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10972.75,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2447.95,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 12453.75,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 1025.7,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90398.05,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4529.9,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26905.1,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12529.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3281.8,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 24731.45,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 32394.35,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10639.2,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2561.6,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 13319.7,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90362.2,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4438.5,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 27193.9474,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12304.1053,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3291.0,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 25343.2105,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 31635.0526,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10878.4737,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2483.2105,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 13247.4211,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 386.6316,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90950.7895,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4541.8421,
+        "textract/analyze_document-Tables|pages": 15.0526
+      }
+    ],
+    "docsplit|Holistic, one call": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1791.2,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 84.35,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 14407.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 593.55,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 23738.75,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 24328.5,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12490.95,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1148.8,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 5939.25,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 88804.6,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2381.85,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1798.45,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 77.1,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 14407.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 584.9,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 29183.9,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 19389.05,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12459.75,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1196.5,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 5991.35,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 88816.55,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2323.3,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1875.55,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 14407.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 601.75,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 31272.9,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 18476.2,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12603.8,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1361.15,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 6167.35,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 88840.55,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2464.35,
+        "textract/analyze_document-Tables|pages": 14.9
+      }
+    ],
+    "docsplit|Detect sections first (page by page), then classify": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18588.85,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 135.15,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 20901.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2499.5,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 25304.45,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 32313.9,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10717.25,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1968.2,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 8951.15,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 1123.4,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89796.85,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 3851.45,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18718.95,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 61.95,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 21060.3,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2500.55,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 27348.6,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 28686.05,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10589.2,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1974.4,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 10001.6,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 145.9,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89808.8,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 3833.25,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18985.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 20533.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2538.2105,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 31225.3684,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 25013.4737,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10749.4737,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1927.4737,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 10012.7368,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 196.5263,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90369.0,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 3798.4211,
+        "textract/analyze_document-Tables|pages": 15.0526
+      }
+    ],
+    "docsplit|Detect sections first (holistic), then classify": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4589.7,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 20820.9,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 889.15,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 26503.2,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 21654.25,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12090.85,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1204.7,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 5514.4,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89003.85,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2361.15,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4729.1579,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 84.1579,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 20428.3684,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 939.3684,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 11214.8947,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 36795.7368,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12445.1579,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1202.6842,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 5127.4211,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 669.7368,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89597.1579,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2447.7895,
+        "textract/analyze_document-Tables|pages": 15.0526
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4718.1579,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 20244.5263,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 925.5263,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 23619.1053,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 24379.8421,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 12785.2105,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1208.4737,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 5493.8421,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 134.0526,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89571.8947,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 2411.7368,
+        "textract/analyze_document-Tables|pages": 15.0526
+      }
+    ]
+  },
+  "cost_basis": {
+    "docsplit|Page by page, one call (default)": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-192327",
+      "index": 0
+    },
+    "docsplit|Holistic, one call": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-192706",
+      "index": 0
+    },
+    "docsplit|Detect sections first (page by page), then classify": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-194400",
+      "index": 0
+    },
+    "docsplit|Detect sections first (holistic), then classify": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-195216",
+      "index": 1
+    }
+  },
+  "per_doc": {
+    "docsplit|Page by page, one call (default)": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.6667
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.708333,
+        "label_accuracy": 0.888867
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.583333
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.333333,
+        "label_accuracy": 1.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.583333,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.952367,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Holistic, one call": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 0.75
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.666667
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.133333,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.5
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.619067,
+        "label_accuracy": 0.5111
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.75
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.277767,
+        "label_accuracy": 0.666667
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.619067,
+        "label_accuracy": 0.952367
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Detect sections first (page by page), then classify": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.555567,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.791667,
+        "label_accuracy": 0.841233
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.166667,
+        "label_accuracy": 1.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8333
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.583333,
+        "label_accuracy": 1.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Detect sections first (holistic), then classify": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.555567,
+        "label_accuracy": 0.833333
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.8333
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.6
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.333333,
+        "label_accuracy": 0.5
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.944433
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.4286,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      }
+    }
+  }
+}
