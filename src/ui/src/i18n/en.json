@@ -4263,6 +4263,78 @@
     "defaultMessage": "Add to test set",
     "description": "Document List toolbar button that adds the selected documents to a Test Studio test set."
   },
+  "documents.list.attributeFilter.active": {
+    "defaultMessage": "Showing documents whose attribute {key} is {value}.",
+    "description": "Status line under the attribute filter while it is applied. {key} is the attribute key and {value} the value, as typed."
+  },
+  "documents.list.attributeFilter.apply": {
+    "defaultMessage": "Filter",
+    "description": "Button that applies the attribute filter to the Document List."
+  },
+  "documents.list.attributeFilter.clear": {
+    "defaultMessage": "Clear attribute filter",
+    "description": "Button that removes the attribute filter from the Document List."
+  },
+  "documents.list.attributeFilter.failed": {
+    "defaultMessage": "The attribute lookup failed. Try again.",
+    "description": "Error under the attribute filter when looking documents up by attribute fails."
+  },
+  "documents.list.attributeFilter.keyAriaLabel": {
+    "defaultMessage": "Attribute key to filter by",
+    "description": "Screen-reader label of the attribute key selector above the Document List."
+  },
+  "documents.list.attributeFilter.keyPlaceholder": {
+    "defaultMessage": "Attribute",
+    "description": "Placeholder of the selector, above the Document List, that chooses the document attribute key to filter by."
+  },
+  "documents.list.attributeFilter.keysFailed": {
+    "defaultMessage": "The attribute keys could not be loaded.",
+    "description": "Error in the attribute key selector when the list of indexed attribute keys fails to load."
+  },
+  "documents.list.attributeFilter.keysLoading": {
+    "defaultMessage": "Loading attribute keys",
+    "description": "Shown in the attribute key selector while the indexed attribute keys load."
+  },
+  "documents.list.attributeFilter.keysRetry": {
+    "defaultMessage": "Retry",
+    "description": "Button in the attribute key selector that loads the indexed attribute keys again after a failure."
+  },
+  "documents.list.attributeFilter.looking": {
+    "defaultMessage": "Finding documents with this attribute",
+    "description": "Status line under the attribute filter while the lookup runs."
+  },
+  "documents.list.attributeFilter.outside": {
+    "defaultMessage": "{count, plural, one {# matching document is} other {# matching documents are}} outside the loaded time period. Widen the range with Load to include them.",
+    "description": "Status line under the attribute filter when some matching documents were not loaded. {count} is how many. \"Load\" is the button that chooses the period."
+  },
+  "documents.list.attributeFilter.truncated": {
+    "defaultMessage": "Only the first {count, number} matches were read. Use the CLI or SDK lookup to list them all.",
+    "description": "Status line under the attribute filter when the lookup stopped at its limit. {count} is how many matches were read at most."
+  },
+  "documents.list.attributeFilter.type.boolean": {
+    "defaultMessage": "True or false",
+    "description": "Value type option of the attribute filter: the attribute value is a boolean."
+  },
+  "documents.list.attributeFilter.type.number": {
+    "defaultMessage": "Number",
+    "description": "Value type option of the attribute filter: the attribute value is a number."
+  },
+  "documents.list.attributeFilter.type.string": {
+    "defaultMessage": "Text",
+    "description": "Value type option of the attribute filter: the attribute value is text."
+  },
+  "documents.list.attributeFilter.typeAriaLabel": {
+    "defaultMessage": "Value type",
+    "description": "Screen-reader label of the value type selector of the attribute filter. Values are typed, so the text 1 and the number 1 differ."
+  },
+  "documents.list.attributeFilter.valueAriaLabel": {
+    "defaultMessage": "Attribute value to filter by",
+    "description": "Screen-reader label of the attribute value field of the attribute filter."
+  },
+  "documents.list.attributeFilter.valuePlaceholder": {
+    "defaultMessage": "Value",
+    "description": "Placeholder of the attribute value field of the attribute filter above the Document List."
+  },
   "documents.list.bulkSkipJobStarted": {
     "defaultMessage": "Skip All Reviews is running as a background job.",
     "description": "Success notification when bulk Skip All Reviews is too large to run at once and starts as a background job."
@@ -4302,6 +4374,18 @@
   "documents.list.empty.title": {
     "defaultMessage": "No documents",
     "description": "Heading of the empty Document List when the loaded period holds no document."
+  },
+  "documents.list.emptyAttribute.body": {
+    "defaultMessage": "No document loaded for this time period has that attribute value.",
+    "description": "Text under the heading of the empty Document List when the attribute filter matches none of the loaded documents."
+  },
+  "documents.list.emptyAttribute.clear": {
+    "defaultMessage": "Clear attribute filter",
+    "description": "Button in the empty Document List that removes the attribute filter."
+  },
+  "documents.list.emptyAttribute.title": {
+    "defaultMessage": "No matching documents",
+    "description": "Heading of the empty Document List when the attribute filter matches none of the loaded documents."
   },
   "documents.list.emptyReviewer.body": {
     "defaultMessage": "There are no documents waiting for your review at this time.",

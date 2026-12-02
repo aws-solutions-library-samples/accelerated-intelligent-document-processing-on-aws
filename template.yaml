@@ -10955,6 +10955,43 @@ Resources:
       AlarmActions:
         - !Ref AlertsTopic
 
+  # Attribute lookup (#1851) fails open at both intake paths: a document whose
+  # indexed keys could not be read, or whose lookup items could not be written, is
+  # still processed and is missing from attribute lookups until a reprocess or a
+  # backfill re-syncs it. Nothing on the document says so, so each read is alarmed
+  # on the first occurrence, as AttributeMappingLookupFailedAlarm is.
+  AttributeIndexSettingsLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its indexed attribute keys while ingesting or reprocessing a document. The read FAILS OPEN by design: the document is processed with no attribute lookup items, so lookupDocumentsByAttribute, idp-cli attributes lookup and the MCP lookup_documents tool do not find it until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. The queue sender and the reprocess resolver log 'Could not read the indexed attribute keys'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeIndexSettingsLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every read succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
+  AttributeLookupSyncFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not write a document's attribute lookup items while ingesting or reprocessing it. The document row is written and the document is processed, but it is missing from attribute lookups (lookupDocumentsByAttribute, idp-cli attributes lookup, the MCP lookup_documents tool) until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. Both paths log 'Could not sync the attribute lookup items of' with the document key. Usual cause is throttling or a KMS or table-policy change denying writes on the TrackingTable. See docs/monitoring.md."
+      MetricName: AttributeLookupSyncFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every write succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
   PrefixMappingUnresolvableAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -12274,10 +12311,36 @@ Resources:
                         "label": "Attribute mappings unreadable — fell open",
                         "color": "#8c564b"
                       }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingApplied",
+                      {
+                        "stat": "Sum",
+                        "label": "An attribute mapping chose the profile"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeIndexSettingsLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Indexed attribute keys unreadable — not indexed",
+                        "color": "#9467bd"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeLookupSyncFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute lookup items not written",
+                        "color": "#e377c2"
+                      }
                     ]
                   ],
                   "region": "${AWS::Region}",
-                  "title": "Configuration Prefix Mappings ('unreadable' and 'stale' are faults: documents ran under something other than what was configured and nothing else says so. 'Refused' is the feature working unless it is sustained)",
+                  "title": "Configuration Prefix and Attribute Mappings, and Attribute Lookup (faults: 'unreadable' and 'stale' mean documents ran under something other than what was configured, 'not indexed' and 'not written' that documents are missing from attribute lookups, and nothing else says so. 'Refused' is the feature working unless it is sustained)",
                   "view": "timeSeries",
                   "period": 300,
                   "stat": "Sum"

@@ -460,6 +460,15 @@ def _indexed_attribute_keys():
         return []
 
 
+def _lookup_sync_failed():
+    """Count a document whose attribute lookup items could not be written (#1851).
+
+    The document still processes; it is missing from attribute lookups until a
+    reprocess or a backfill re-syncs it, and this metric is what says so.
+    """
+    _emit("AttributeLookupSyncFailed")
+
+
 def _emit(metric_name, dimensions=None):
     """Fire-and-forget telemetry. Never let an emit affect document ingest.
 
@@ -675,6 +684,14 @@ def resolve_configuration(document, object_key):
         return assignment
     if assignment.mapping_prefix:
         _emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
+    if assignment.mapping_attribute:
+        # An attribute mapping's claim (#1851) decided the document's profile: no
+        # prefix mapping matched, or the one that did defers to the producer. A
+        # claim a prefix mapping overrode or agreed with is not counted, unlike
+        # `PrefixMappingApplied`, which counts every matched key. The reprocess
+        # path publishes it under the same condition. Dimensionless: the value is
+        # caller-supplied data.
+        _emit("AttributeMappingApplied")
     if assignment.conflict:
         _emit("PrefixMappingConflict", {"Winner": assignment.source})
         logger.warning(
@@ -994,6 +1011,7 @@ def handle_object_created(event):
             document,
             expires_after=_expiry_timestamp(),
             indexed_attribute_keys=_indexed_attribute_keys(),
+            on_lookup_sync_failure=_lookup_sync_failed,
         )
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
@@ -1040,6 +1058,7 @@ def handle_object_created(event):
         document,
         expires_after=_expiry_timestamp(),
         indexed_attribute_keys=_indexed_attribute_keys(),
+        on_lookup_sync_failure=_lookup_sync_failed,
     )
     logger.info(f"Document created with key: {created_key}")
 

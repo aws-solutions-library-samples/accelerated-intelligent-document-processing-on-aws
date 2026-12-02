@@ -327,13 +327,36 @@ it is instrumented: five metrics in the stack's own namespace (`<StackName>`). T
 
 All five publish only on the event, so no data means it has not happened.
 
-[Attribute mappings](document-attributes.md) have one metric of their own,
-`AttributeMappingLookupFailed`, published by the queue sender when it cannot read the
-attribute mappings for a document that has attributes. It fails open the same way:
-the document is routed as if no attribute mapping existed. It is alarmed on the first
-occurrence by `AttributeMappingLookupFailedAlarm` and graphed beside the prefix-mapping
-metrics on the dashboard. A document with no attributes never reads the attribute
-mappings, so it cannot publish it.
+[Attribute mappings](document-attributes.md) have two metrics of their own, each
+published by the queue sender on upload ingest and by the reprocess resolver on a
+re-run, with no dimensions:
+
+| Metric | Published when | Alarmed |
+|---|---|---|
+| `AttributeMappingApplied` | An attribute mapping's claim decided the document's profile: no prefix mapping matched, or the one that did defers to the producer | No |
+| `AttributeMappingLookupFailed` | The attribute mappings could not be read for a document that has attributes. It fails open the same way: the document is routed as if no attribute mapping existed | `AttributeMappingLookupFailedAlarm`, on the first occurrence |
+
+`AttributeMappingApplied` is narrower than `PrefixMappingApplied`. A claim that a prefix
+mapping overrode, or agreed with, is not counted, and neither is one that refused the
+document, so it counts documents whose profile an attribute mapping chose. The
+upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
+mappings to scope-check an upload. A document with no attributes never reads the
+attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+metrics on the dashboard.
+
+[Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
+also published by both intake paths, also dimensionless, and both alarmed on the first
+occurrence. Each fails open: the document is processed, and it is missing from
+attribute lookups until a reprocess from the beginning or
+`idp-cli attributes backfill-index` re-syncs it.
+
+| Metric | Published when | Alarm | Log message |
+|---|---|---|---|
+| `AttributeIndexSettingsLookupFailed` | The stack's indexed attribute keys could not be read, so no lookup items were written for the document | `AttributeIndexSettingsLookupFailedAlarm` | `Could not read the indexed attribute keys` |
+| `AttributeLookupSyncFailed` | The indexed keys were read, but the document's lookup items could not be written | `AttributeLookupSyncFailedAlarm` | `Could not sync the attribute lookup items of <key>` |
+
+The log line names the document key and the error class, never an attribute value.
+A stack with no indexed keys writes no lookup items and publishes neither metric.
 
 ⚠️ **Two of these do not mean quite what their names suggest, and both differences
 matter when you build a graph on them.** `PrefixMappingApplied` is published whenever a

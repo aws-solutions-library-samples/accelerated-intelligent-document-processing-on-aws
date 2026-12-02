@@ -94,6 +94,7 @@ class _Documents:
         *,
         review_history=None,
         indexed_attribute_keys=(),
+        on_lookup_sync_failure=None,
     ):
         self._events.append("create")
         self.created.append((document, expires_after))
@@ -477,7 +478,39 @@ class TestCallerAttributesAreCarriedForward:
         (outcome,) = harness.service.reprocess([KEY])
 
         assert outcome.status == QUEUED
-        assert calls == [{"indexed_attribute_keys": ["account_id"]}]
+        ((options),) = calls
+        assert set(options) == {"indexed_attribute_keys", "on_lookup_sync_failure"}
+        assert options["indexed_attribute_keys"] == ["account_id"]
+
+    def test_a_failed_lookup_sync_publishes_the_intake_metric(self, harness):
+        """The document service reports a failed re-sync through the callback, and
+        the reprocess publishes the metric intake publishes for the same failure."""
+
+        def create(document, expires_after=None, **kwargs):
+            kwargs["on_lookup_sync_failure"]()
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert ("AttributeLookupSyncFailed", {}) in harness.metrics
+
+    def test_no_index_setting_means_no_sync_callback(self, harness):
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service.reprocess([KEY])
+        ((options),) = calls
+        assert "on_lookup_sync_failure" not in options
 
     def test_an_unreadable_index_setting_does_not_stop_the_reprocess(self, harness):
         def unreadable():
@@ -490,6 +523,8 @@ class TestCallerAttributesAreCarriedForward:
 
         assert outcome.status == QUEUED
         assert len(harness.documents.created) == 1
+        # The same metric intake publishes, which an alarm watches.
+        assert ("AttributeIndexSettingsLookupFailed", {}) in harness.metrics
 
     def test_a_document_without_attributes_reprocesses_exactly_as_before(self, harness):
         harness.documents.add(_document())
@@ -2320,6 +2355,49 @@ class TestAttributeMappingsOnReprocess:
         harness.service.reprocess([KEY])
 
         assert harness.created() == [(KEY, "bordereaux", "attribute-mapping")]
+        assert harness.metrics.count(("AttributeMappingApplied", {})) == 1
+
+    def _prefix_and_attribute_claim(self, harness, monkeypatch, precedence):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None, revision=None, attributes={"document_type": "bordereau"}
+            )
+        )
+        harness.mappings(
+            monkeypatch,
+            {
+                "prefix": "acme/",
+                "configProfile": "mapped-profile",
+                "metadataPrecedence": precedence,
+            },
+        )
+        monkeypatch.setattr(
+            harness.service, "_attribute_mappings", lambda _m: [dict(self.MAPPING)]
+        )
+        harness.service.reprocess([KEY])
+        return [n for n, _ in harness.metrics]
+
+    def test_applied_counts_a_claim_that_won_over_a_deferring_prefix_mapping(
+        self, harness, monkeypatch
+    ):
+        """`AttributeMappingApplied` means the attribute mapping's claim decided the
+        profile, as at ingest; the prefix mapping that deferred to it is counted by
+        its own metric."""
+        names = self._prefix_and_attribute_claim(harness, monkeypatch, "metadata")
+
+        assert harness.created() == [(KEY, "bordereaux", "attribute-mapping")]
+        assert "PrefixMappingApplied" in names
+        assert names.count("AttributeMappingApplied") == 1
+
+    def test_a_claim_the_prefix_mapping_overrode_is_not_counted_as_applied(
+        self, harness, monkeypatch
+    ):
+        names = self._prefix_and_attribute_claim(harness, monkeypatch, "mapping")
+
+        assert harness.created() == [(KEY, "mapped-profile", "prefix-mapping")]
+        assert "AttributeMappingApplied" not in names
 
     def test_attribute_mappings_are_not_read_for_a_document_without_attributes(
         self, harness, monkeypatch
