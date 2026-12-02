@@ -105,11 +105,9 @@ def clean_module_state(monkeypatch):
     for name, value in CAPACITY_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
     yield
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
 
 

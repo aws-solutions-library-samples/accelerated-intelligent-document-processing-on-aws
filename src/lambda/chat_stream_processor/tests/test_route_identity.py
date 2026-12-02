@@ -364,3 +364,61 @@ def test_document_chat_forwards_the_claims_its_scope_check_reads(env):
         "email": A["email"],
         "sub": A["sub"],
     }
+
+
+# --- which model the turn runs on ----------------------------------------------
+
+
+@pytest.mark.unit
+def test_an_unoffered_document_chat_model_is_a_400_before_the_stream(env, monkeypatch):
+    # idp_common.chat_models decides; the schema read is the only part replaced.
+    from idp_common import chat_models
+
+    monkeypatch.setattr(
+        chat_models,
+        "load_offered_chat_models",
+        lambda *_a, **_k: ["us.amazon.nova-pro-v1:0"],
+    )
+    monkeypatch.setenv("TRACKING_TABLE_NAME", "messages")  # any table: no row
+    with pytest.raises(HTTPException) as refused:
+        _document(
+            env,
+            _as(A),
+            sessionId="s-model",
+            s3Uri="uploads/x.pdf",
+            modelId="qwen.qwen3-vl-235b-a22b",
+        )
+    assert refused.value.status_code == 400
+    assert not env.doc.events
+
+    _document(
+        env,
+        _as(A),
+        sessionId="s-model",
+        s3Uri="uploads/x.pdf",
+        modelId="us.amazon.nova-pro-v1:0",
+    )
+    assert env.doc.events[-1]["modelId"] == "us.amazon.nova-pro-v1:0"
+
+
+@pytest.mark.unit
+def test_a_processor_failure_reaches_the_stream_as_a_request_id(env, monkeypatch):
+    """An exception the processor raises names the role and the account; the frame
+    carries a generic message and the request id it is logged under instead."""
+
+    def _fail(_event, _context):
+        raise RuntimeError(
+            "User: arn:aws:sts::123456789012:assumed-role/ChatRole/fn is not "
+            "authorized to perform: bedrock:InvokeModelWithResponseStream"
+        )
+
+    monkeypatch.setattr(env.doc, "handler", _fail)
+    request = _Request(_as(A))
+    payload = env.app.DocumentChatRequest(prompt="hi", sessionId="s-e", s3Uri="k")
+    frames = _drain(_run(env.app.chat_document(request, payload)))
+
+    text = "".join(f if isinstance(f, str) else f.decode() for f in frames)
+    assert "assistant_error" in text
+    assert "An unexpected server error occurred. Request ID: " in text
+    assert "123456789012" not in text
+    assert "assumed-role" not in text

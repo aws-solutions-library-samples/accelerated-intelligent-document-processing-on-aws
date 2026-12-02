@@ -44,6 +44,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.bedrock.client import (
     ASTRA_EFFORT_LEVELS,
     CLAUDE_EFFORT_LEVELS,
@@ -56,6 +57,10 @@ from idp_common.bedrock.client import (
 from idp_common.bedrock.guardrail import guardrail_config_from_env
 from idp_common.bedrock.model_utils import parse_model_id
 from idp_common.bedrock.openai_responses import is_openai_responses_model
+from idp_common.chat_models import (
+    check_requested_chat_model,
+    load_offered_chat_models,
+)
 from idp_common.config import get_config
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -1172,7 +1177,7 @@ def _remove_text_between_brackets(text: str) -> str:
     return text
 
 
-def handler(event, _context):  # noqa: ANN001
+def handler(event, context):  # noqa: ANN001
     """Process one Chat-with-Document turn end-to-end.
 
     Expected event payload (from ``send_chat_document_message_resolver``, or from
@@ -1227,7 +1232,16 @@ def handler(event, _context):  # noqa: ANN001
         )
         document = _get_document_record(object_key)
         if not document:
-            raise Exception(f"Document '{object_key}' not found")
+            message = "This document was not found."
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=message,
+                is_processing=False,
+            )
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "document_not_found"}
 
         config_version = (
             document.get("ConfigVersion")
@@ -1317,7 +1331,26 @@ def handler(event, _context):  # noqa: ANN001
 
         # --- 3. Resolve chat settings ---------------------------------------
         chat_settings = _resolve_chat_settings(config_version)
-        selected_model_id = ui_model_id or chat_settings["model_id"]
+        # The model the caller picked must be one the chat panel offers: the
+        # schema's chat models or the profile's own. The REST resolver and the
+        # streaming route refuse any other before the turn starts; this holds an
+        # invocation that reaches the processor another way to the same rule.
+        try:
+            requested_model_id = check_requested_chat_model(
+                ui_model_id,
+                offered=load_offered_chat_models,
+                configured=lambda: chat_settings["model_id"],
+            )
+        except ValueError:
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content="That model is not offered for document chat.",
+                is_processing=False,
+            )
+            return {"ok": False, "reason": "model_not_offered"}
+        selected_model_id = requested_model_id or chat_settings["model_id"]
 
         # --- 4. Assemble or load cached full text ---------------------------
         output_bucket = os.environ["OUTPUT_BUCKET"]
@@ -1402,15 +1435,21 @@ def handler(event, _context):  # noqa: ANN001
         return {"ok": True, "turnId": turn_id}
 
     except Exception as e:  # noqa: BLE001
-        logger.exception("chat-doc processor failed: %s", e)
+        # An unexpected failure here is most often a Bedrock or S3 call, whose
+        # message names the processor's role, the account and the resource it was
+        # refused on. The detail is logged under a request id and the caller is
+        # given that id, on the streamed event and on the stored reply alike.
+        message = caller_safe_error_message(
+            e, operation="chatWithDocument", context=context
+        )
         _emit(
             session_id=session_id,
             method="assistant_error",
             status="ERROR",
-            content=str(e),
+            content=message,
             is_processing=False,
         )
         # Persist the error as the assistant reply so a polling client sees a
         # terminal message instead of waiting until timeout.
-        _persist_chat_messages(session_id, prompt, f"Error: {e}")
-        return {"ok": False, "error": str(e)}
+        _persist_chat_messages(session_id, prompt, f"Error: {message}")
+        return {"ok": False, "error": message}

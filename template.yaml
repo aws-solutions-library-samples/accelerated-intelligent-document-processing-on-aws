@@ -12908,6 +12908,9 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -12956,6 +12959,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -14161,6 +14176,11 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -14196,6 +14216,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision

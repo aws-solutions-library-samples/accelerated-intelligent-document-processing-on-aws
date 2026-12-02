@@ -62,6 +62,10 @@ def _event(field, arguments=None, groups=("Admin",), email="user@example.com"):
 def resolver(monkeypatch):
     monkeypatch.setenv("CONFIGURATION_BUCKET", CONFIG_BUCKET)
     monkeypatch.setenv("INPUT_BUCKET", INPUT_BUCKET)
+    # Every deployment wires the Output bucket: a new document's key is checked
+    # against what it already holds (_assert_new_document_placement).
+    monkeypatch.setenv("OUTPUT_BUCKET", OUTPUT)
+    monkeypatch.setenv("TRACKING_TABLE", TRACKING)
     # The configuration-scope check on the resolved profile runs against REAL
     # tables under moto rather than a stub. It is a security control, and a stubbed
     # scope lookup proves only that the stub was called.
@@ -101,6 +105,19 @@ def resolver(monkeypatch):
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket=CONFIG_BUCKET)
         s3.create_bucket(Bucket=INPUT_BUCKET)
+        s3.create_bucket(Bucket=OUTPUT)
+        ddb.create_table(
+            TableName=TRACKING,
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
         s3.put_object(
             Bucket=CONFIG_BUCKET,
             Key="config_library/samples-manifest.json",
@@ -176,6 +193,34 @@ def test_upload_sample_document_unknown_id(resolver):
     result = index.handler(_event("uploadSampleDocument", {"sampleId": "nope"}))
     assert result["success"] is False
     assert "Unknown sampleId" in result["error"]
+
+
+@pytest.mark.unit
+def test_an_s3_failure_listing_samples_is_reported_as_a_request_id(
+    resolver, monkeypatch
+):
+    """The S3 error's text names the role and the bucket; the result does not."""
+    from botocore.exceptions import ClientError
+
+    index, _ = resolver
+
+    def _refused(**_kwargs):
+        raise ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "User: arn:aws:sts::123456789012:assumed-role/R/fn",
+                }
+            },
+            "GetObject",
+        )
+
+    monkeypatch.setattr(index.s3_client, "get_object", _refused)
+    result = index.handler(_event("listSampleDocuments", groups=("Viewer",)))
+
+    assert result["success"] is False
+    assert result["error"].startswith("An unexpected server error occurred.")
+    assert "123456789012" not in result["error"]
 
 
 @pytest.mark.unit
@@ -980,20 +1025,7 @@ def guarded(resolver, monkeypatch):
     """The resolver with an Output bucket and a tracking table, for section results."""
     _, s3 = resolver
     monkeypatch.setenv("OUTPUT_BUCKET", OUTPUT)
-    monkeypatch.setenv("TRACKING_TABLE", TRACKING)
-    s3.create_bucket(Bucket=OUTPUT)
-    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
-        TableName=TRACKING,
-        KeySchema=[
-            {"AttributeName": "PK", "KeyType": "HASH"},
-            {"AttributeName": "SK", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": "PK", "AttributeType": "S"},
-            {"AttributeName": "SK", "AttributeType": "S"},
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
+    table = boto3.resource("dynamodb", region_name="us-east-1").Table(TRACKING)
     import index
 
     importlib.reload(index)
@@ -1330,6 +1362,55 @@ class TestTheKeyIsBuiltFromAPlainNameAndACanonicalPrefix:
         fields = json.loads(result["presignedUrl"])["fields"]
         assert fields["Content-Type"] == "application/octet-stream"
 
+    @pytest.mark.parametrize(
+        "file_name, content_type",
+        [
+            ("x.xml", "application/xml"),
+            ("x.xml", "text/xml"),
+            ("x.xsl", "text/xsl"),
+            ("x.svg", "image/svg+xml"),
+            ("x.html", "text/html"),
+            ("x.xhtml", "application/xhtml+xml"),
+            ("x.js", "text/javascript"),
+            ("x.pdf", "text/plain;x,text/html"),
+        ],
+    )
+    def test_an_active_content_type_is_stored_as_octet_stream(
+        self, artifacts, file_name, content_type
+    ):
+        """The signed POST fixes the stored type, so it is the field and the
+        policy condition that must carry the safe value, not just the field."""
+        index, _ = artifacts
+
+        result = index.handler(
+            _event(
+                "uploadDocument", {"fileName": file_name, "contentType": content_type}
+            )
+        )
+
+        post = json.loads(result["presignedUrl"])
+        expected = (
+            "text/plain"
+            if content_type.startswith("text/plain")
+            else "application/octet-stream"
+        )
+        assert post["fields"]["Content-Type"] == expected
+
+    @pytest.mark.parametrize(
+        "content_type",
+        ["application/pdf", "image/png", "text/csv", "application/json"],
+    )
+    def test_a_document_content_type_is_stored_as_named(self, artifacts, content_type):
+        index, _ = artifacts
+
+        result = index.handler(
+            _event("uploadDocument", {"fileName": "x.pdf", "contentType": content_type})
+        )
+
+        assert json.loads(result["presignedUrl"])["fields"]["Content-Type"] == (
+            content_type
+        )
+
 
 @pytest.mark.unit
 class TestADocumentArtifactUploadIsScopedToItsDocument:
@@ -1652,3 +1733,133 @@ class TestUploadDocumentAttributes:
         self._upload(index, {"account_id": "SENTINEL-VALUE"})
         assert "attributes" in caplog.text
         assert "SENTINEL-VALUE" not in caplog.text
+
+
+@pytest.mark.unit
+class TestANewDocumentCannotTakeAKeyThatBelongsToSomethingElse:
+    """A new document may not land in a test run's folder, where it would be read as
+    one of the run's documents, or inside another document's outputs, where the two
+    documents' objects could no longer be told apart."""
+
+    @staticmethod
+    def _run(table, run_id="bench-20261202-101500"):
+        table.put_item(
+            Item={"PK": f"testrun#{run_id}", "SK": "metadata", "Files": ["a.pdf"]}
+        )
+        return run_id
+
+    def test_an_upload_into_a_test_runs_folder_is_refused(self, artifacts):
+        index, table = artifacts
+        run_id = self._run(table)
+
+        with pytest.raises(PermissionError, match="Unauthorized") as excinfo:
+            index.handler(
+                _event("uploadDocument", {"fileName": "extra.pdf", "prefix": run_id})
+            )
+        assert type(excinfo.value).__name__ == "ResourceAccessDenied"
+
+    def test_replacing_one_of_a_runs_own_documents_is_refused(self, artifacts):
+        index, table = artifacts
+        run_id = self._run(table)
+        _document(table, f"{run_id}/a.pdf")
+
+        with pytest.raises(PermissionError, match="Unauthorized"):
+            index.handler(
+                _event("uploadDocument", {"fileName": "a.pdf", "prefix": run_id})
+            )
+
+    def test_a_sample_copy_into_a_test_runs_folder_is_refused(self, artifacts):
+        index, table = artifacts
+        run_id = self._run(table)
+
+        with pytest.raises(PermissionError, match="Unauthorized"):
+            index.handler(
+                _event(
+                    "uploadSampleDocument",
+                    {"sampleId": "bank-statement-multipage", "prefix": run_id},
+                )
+            )
+
+    def test_a_folder_that_is_not_a_run_is_unaffected(self, artifacts):
+        index, _table = artifacts
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                {"fileName": "x.pdf", "prefix": "bench-20261202-101500"},
+            )
+        )
+        assert result["objectKey"] == "bench-20261202-101500/x.pdf"
+
+    @pytest.mark.parametrize(
+        "file_name, prefix",
+        [
+            ("sections", "loan.pdf"),  # the parent's section-results folder
+            ("1", "loan.pdf/sections"),  # one section's folder
+            ("result.json", "loan.pdf/sections/1"),  # an output object itself
+        ],
+    )
+    def test_a_key_inside_another_documents_outputs_is_refused(
+        self, artifacts, resolver, file_name, prefix
+    ):
+        index, table = artifacts
+        _, s3 = resolver
+        _document(table, "loan.pdf")
+        s3.put_object(Bucket=OUTPUT, Key="loan.pdf/sections/1/result.json", Body=b"{}")
+
+        with pytest.raises(PermissionError, match="Unauthorized"):
+            index.handler(
+                _event("uploadDocument", {"fileName": file_name, "prefix": prefix})
+            )
+
+    def test_a_sample_copy_inside_another_documents_outputs_is_refused(
+        self, artifacts, resolver
+    ):
+        index, table = artifacts
+        _, s3 = resolver
+        _document(table, "loan.pdf")
+        s3.put_object(
+            Bucket=OUTPUT,
+            Key="loan.pdf/sections/bank-statement-multipage.pdf/x.json",
+            Body=b"{}",
+        )
+
+        with pytest.raises(PermissionError, match="Unauthorized"):
+            index.handler(
+                _event(
+                    "uploadSampleDocument",
+                    {
+                        "sampleId": "bank-statement-multipage",
+                        "prefix": "loan.pdf/sections",
+                    },
+                )
+            )
+
+    def test_a_document_nested_beside_the_parents_outputs_is_allowed(
+        self, artifacts, resolver
+    ):
+        """Nesting itself is supported (`loan` and `loan/package.pdf`); only a key
+        whose path already holds outputs is refused."""
+        index, table = artifacts
+        _, s3 = resolver
+        _document(table, "loan")
+        s3.put_object(Bucket=OUTPUT, Key="loan/sections/1/result.json", Body=b"{}")
+
+        result = index.handler(
+            _event("uploadDocument", {"fileName": "package.pdf", "prefix": "loan"})
+        )
+        assert result["objectKey"] == "loan/package.pdf"
+
+    def test_re_uploading_an_existing_document_is_allowed(self, artifacts, resolver):
+        """Its own outputs are under its key; that is not another document's."""
+        index, table = artifacts
+        _, s3 = resolver
+        _document(table, "inbox/a.pdf")
+        s3.put_object(
+            Bucket=OUTPUT, Key="inbox/a.pdf/sections/1/result.json", Body=b"{}"
+        )
+
+        result = index.handler(
+            _event("uploadDocument", {"fileName": "a.pdf", "prefix": "inbox"})
+        )
+        assert result["objectKey"] == "inbox/a.pdf"

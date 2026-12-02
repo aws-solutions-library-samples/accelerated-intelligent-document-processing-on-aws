@@ -133,6 +133,18 @@ class TestTheUploadTargetIsConstrained:
                 DISCOVERY_BUCKET, "text/html,", "x.pdf", "document", ""
             )
 
+    @pytest.mark.parametrize(
+        "content_type", ["application/xml", "image/svg+xml", "text/html", "text/xsl"]
+    )
+    def test_an_active_content_type_is_stored_as_octet_stream(
+        self, index, content_type
+    ):
+        _key, post = index.create_s3_signed_post_url(
+            DISCOVERY_BUCKET, content_type, "x.pdf", "document", ""
+        )
+
+        assert post["fields"]["Content-Type"] == "application/octet-stream"
+
     @pytest.mark.parametrize("file_name", ["../../x.zip", "a/b.zip", "a\\b.zip"])
     def test_the_multi_document_zip_takes_a_file_name_not_a_path(
         self, index, monkeypatch, file_name
