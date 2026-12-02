@@ -37,15 +37,24 @@ import { uploadDiscoveryDocument, listDiscoveryJobs, deleteDiscoveryJob, autoDet
 import { parseMultiInstanceHint } from './multiInstanceHint';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
+import { isReplaceOnActive, REPLACE_ON_ACTIVE_MESSAGE } from './replaceGuard';
 import { getJsonValidationError } from '../common/utilities';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { DISCOVERY_JOB_PATH } from '../../routes/constants';
 import { SUPPORTED_DISCOVERY_EXTENSIONS } from '../common/constants';
 import PdfPageSelector from './PdfPageSelector';
 import type { PageRange } from './PdfPageSelector';
 import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
+import { useFormatters } from '../../i18n/format';
+import { useIntl } from 'react-intl';
+import { isGroupWithReplace, normalizePolicyGroup, policyGroupMessages, policyGroupProblem, uploadGroupVariables } from './policyGroup';
+import PolicyGroupField from './PolicyGroupField';
+import PolicyGroupChangeField from './PolicyGroupChangeField';
+import usePolicyGroupChange from '../../hooks/use-policy-group-change';
+import useUserRole from '../../hooks/use-user-role';
+import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
 const client = generateClient();
 
@@ -114,6 +123,14 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const navigate = useNavigate();
   const { settings } = useSettingsContext();
   const { versions, loading: versionsLoading, getVersionOptions, fetchVersions } = useConfigurationVersions();
+  const { isAdmin, loading: roleLoading, sessionError } = useUserRole();
+  // Nothing is offered or said until the role is known: an Admin whose role has not
+  // loaded must neither see a non-Admin's short list nor be told to ask an Admin.
+  const roleKnown = !roleLoading && !sessionError;
+  // Only the profiles this user may save into; the server refuses the others.
+  const profileOptions = roleKnown ? writableProfileOptions(getVersionOptions(), versions, isAdmin) : [];
+  const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
+  const { formatDateTime, formatFixed } = useFormatters();
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [groundTruthFile, setGroundTruthFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -127,6 +144,14 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   // Save mode: 'augment' (default) adds to the profile's existing schema;
   // 'replace' clears it first so discovery rebuilds the schema from scratch.
   const [saveMode, setSaveMode] = useState<'augment' | 'replace'>('augment');
+  const replaceOnActive = isReplaceOnActive(saveMode, selectedVersion?.value, versions);
+  // Policy Discovery only: uploads naming the same group append to one policy class.
+  const [policyGroup, setPolicyGroup] = useState('');
+  const policyGroupError = discoveryType === 'rules' ? policyGroupProblem(policyGroup) : null;
+  const groupWithReplace = discoveryType === 'rules' && isGroupWithReplace(policyGroup, saveMode);
+  // How the upload changes an existing group: add, replace its rules, or supersede chosen rules.
+  const groupChange = usePolicyGroupChange({ enabled: discoveryType === 'rules', version: selectedVersion?.value, policyGroup });
+  const intl = useIntl();
   const [showCreateVersionModal, setShowCreateVersionModal] = useState(false);
   const [, setTick] = useState(0); // Force re-render for elapsed time
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -156,10 +181,21 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     visibleContent: ['documentKey', 'version', 'status', 'createdAt', 'elapsed', 'result'],
   });
 
-  // Set default to active version (or first scoped version) when versions load
+  // Set default to the active version (or the first writable one) when versions load.
+  // A non-Admin's selection is dropped when a later refresh of the profile list no
+  // longer offers it (the profile became Admin-only, say, or was deleted); an
+  // Admin's is kept, since a profile they just created is selected before the list
+  // holding it has re-rendered.
   useEffect(() => {
+    // The default is chosen once the role is known, so an Admin is not given a
+    // non-Admin's default while their role loads.
+    if (!roleKnown) return;
+    if (!isAdmin && selectedVersion && !profileOptions.some((option) => option.value === selectedVersion.value)) {
+      setSelectedVersion(null);
+      return;
+    }
     if (versions.length > 0 && !selectedVersion) {
-      const versionOptions = getVersionOptions();
+      const versionOptions = profileOptions;
       const activeVersion = versions.find((version) => version.isActive);
       if (activeVersion) {
         const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
@@ -173,7 +209,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         setSelectedVersion(versionOptions[0]);
       }
     }
-  }, [versions, selectedVersion, getVersionOptions]);
+  }, [versions, selectedVersion, profileOptions, isAdmin, roleKnown]);
 
   // Debounced status update to prevent rapid DOM changes
   const debouncedSetUploadStatus = useCallback((statusArray: UploadStatusItem[]) => {
@@ -395,6 +431,13 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       setError('The "default" configuration profile is read-only. Create a new profile to save the discovered schema.');
       return;
     }
+    if (replaceOnActive) {
+      setError(REPLACE_ON_ACTIVE_MESSAGE);
+      return;
+    }
+    if (policyGroupError || groupWithReplace || groupChange.problem) {
+      return;
+    }
 
     setIsUploading(true);
     setUploadStatus([]);
@@ -436,6 +479,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
           pageLabels: pageLabelStrings,
           discoveryType,
           saveMode,
+          ...uploadGroupVariables(discoveryType, policyGroup, groupChange.variables),
         },
       });
 
@@ -451,7 +495,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       }
 
       // Phase 2: Upload document to S3
-      const fileSizeMB = (documentFile.size / (1024 * 1024)).toFixed(1);
+      const fileSizeMB = formatFixed(documentFile.size / (1024 * 1024), 1);
       setUploadPhase(`Uploading document to S3 (${fileSizeMB} MB)...`);
 
       await uploadFileToS3(documentFile, docPresignedUrl, docObjectKey, 'document', newUploadStatus);
@@ -471,6 +515,10 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       setUploadPhase('Refreshing jobs list...');
       await loadDiscoveryJobs();
       setUploadPhase('');
+      // A replace or supersede is one decision about one upload; the next upload starts from Add.
+      groupChange.setMode('append');
+      groupChange.setSupersededRules([]);
+      groupChange.refresh();
     } catch (err) {
       console.error('Error in overall upload process:', err);
       setError(`Upload process failed: ${(err as Error).message}`);
@@ -715,8 +763,11 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       cell: (item: DiscoveryJob) => {
         if (!item.createdAt) return '—';
         try {
-          return new Date(item.createdAt).toLocaleString(undefined, {
-            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+          return formatDateTime(new Date(item.createdAt), {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
           });
         } catch {
           return item.createdAt;
@@ -789,22 +840,40 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
 
           <FormField
             label="Configuration Profile"
-            description="Select which configuration profile to save the discovered document schema to, or create a new one"
+            description={
+              isAdmin
+                ? 'Select which configuration profile to save the discovered document schema to, or create a new one'
+                : intl.formatMessage(writableProfileMessages.pickerDescription)
+            }
           >
             <SpaceBetween size="xs" direction="horizontal" alignItems="end">
               <Select
                 selectedOption={selectedVersion}
                 onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-                options={getVersionOptions()}
-                placeholder={versions.length === 0 ? 'Loading profiles...' : 'Select configuration profile'}
-                disabled={isUploading || versionsLoading || versions.length === 0}
+                options={profileOptions}
+                placeholder={
+                  noWritableProfile
+                    ? intl.formatMessage(writableProfileMessages.noneWritablePlaceholder)
+                    : versions.length === 0
+                      ? 'Loading profiles...'
+                      : 'Select configuration profile'
+                }
+                disabled={isUploading || versionsLoading || profileOptions.length === 0}
                 loadingText="Loading profiles..."
               />
-              <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
-                Create profile
-              </Button>
+              {isAdmin && (
+                <Button iconName="add-plus" onClick={() => setShowCreateVersionModal(true)} disabled={isUploading}>
+                  Create profile
+                </Button>
+              )}
             </SpaceBetween>
           </FormField>
+
+          {noWritableProfile && (
+            <Alert type="info" header={intl.formatMessage(writableProfileMessages.noneWritableHeader)}>
+              {intl.formatMessage(writableProfileMessages.noneWritable)}
+            </Alert>
+          )}
 
           {selectedVersion?.value === 'default' && (
             <Alert type="warning">
@@ -836,12 +905,28 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
             />
           </FormField>
 
-          {saveMode === 'replace' && selectedVersion && (
+          {replaceOnActive && <Alert type="error">{REPLACE_ON_ACTIVE_MESSAGE}</Alert>}
+          {saveMode === 'replace' && selectedVersion && !replaceOnActive && (
             <Alert type="warning">
               Replace mode removes all existing document classes in profile <strong>{selectedVersion.value}</strong>{' '}
               <strong>immediately, before discovery runs</strong>, then saves the newly discovered schema. If discovery fails, the profile is
               left with no classes. This cannot be undone — consider creating a new profile instead.
             </Alert>
+          )}
+
+          {discoveryType === 'rules' && <PolicyGroupField value={policyGroup} onChange={setPolicyGroup} disabled={isUploading} />}
+          {groupWithReplace && <Alert type="error">{intl.formatMessage(policyGroupMessages.replaceWithGroup)}</Alert>}
+          {discoveryType === 'rules' && normalizePolicyGroup(policyGroup) && !policyGroupError && !groupWithReplace && (
+            <PolicyGroupChangeField
+              lookup={groupChange.lookup}
+              loading={groupChange.loading}
+              loadError={groupChange.loadError}
+              mode={groupChange.mode}
+              onModeChange={groupChange.setMode}
+              supersededRules={groupChange.supersededRules}
+              onSupersededRulesChange={groupChange.setSupersededRules}
+              disabled={isUploading}
+            />
           )}
 
           <ColumnLayout columns={2}>
@@ -1001,7 +1086,15 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
               onClick={uploadFiles}
               loading={isUploading}
               disabled={
-                !documentFile || !selectedVersion || selectedVersion.value === 'default' || isUploading || isValidatingJson
+                !documentFile ||
+                !selectedVersion ||
+                selectedVersion.value === 'default' ||
+                replaceOnActive ||
+                !!policyGroupError ||
+                groupWithReplace ||
+                !!groupChange.problem ||
+                isUploading ||
+                isValidatingJson
               }
             >
               {pageRanges.length > 0

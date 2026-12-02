@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Key layout of ``HITLTable`` and the opaque list cursors.
+"""Key layout of ``HITLTable`` and its sealed list cursors.
 
 Base table (``PK`` / ``SK``):
 
@@ -15,6 +15,11 @@ Base table (``PK`` / ``SK``):
   definition, so a queue re-created under the same id continues from it.
 * ``QREG`` / ``Q#<queueId>``: the queue registry (with a member snapshot).
 * ``QUEUE#<queueId>`` / ``ANNOUNCE``: the "items waiting" debounce.
+* ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
+  selected-mode key chunks; ``R#<sha256(objectKey)[:32]>`` its per-document results.
+* ``BRJOBS#U#<reviewerKey>`` and ``BRJOBS#ALL`` / ``<createdAt>#<jobId>``: the
+  requester's and the all-jobs (Admin) job lists. ``BRJOB#ACTIVE`` / ``LOCK``: the
+  one-running-job lock. None of these rows carries a GSI key.
 * ``TSDOC#<testSetId>`` / ``D#<objectKey>``: a Test Studio document's summary
   (labels, alerts, classes) and assignment; its content stays in S3. Each section
   draft is a top-level ``Draft#<sectionId>`` map on it (``Revision``, ``S3Key``,
@@ -36,15 +41,17 @@ are limited to 1024, so the document key itself never goes into one.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import json
+import logging
 import re
 import secrets
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
+
+from idp_common import page_tokens
 
 from .exceptions import ReviewValidationError
+
+logger = logging.getLogger(__name__)
 
 ITEM_SK = "ITEM"
 COUNTER_SK = "COUNTER"
@@ -62,9 +69,8 @@ OWNER_INDEX = "OwnerIndex"
 SWEEP_INDEX = "SweepIndex"
 
 CYCLE_ID_RE = re.compile(r"^[0-9a-f]{21}$")
-MAX_CURSOR_LENGTH = 4096
-_CURSOR_VERSION = 1
-_CURSOR_DONE = "done"
+#: A review sort key, ``{ms:013d}#{h16}``: the only position a cursor carries.
+SORT_KEY_RE = re.compile(r"^\d{13}#[0-9a-f]{16}$")
 
 
 def h16(doc_key: str) -> str:
@@ -216,61 +222,95 @@ def _bad_cursor() -> ReviewValidationError:
     return ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
 
 
-def encode_cursor(payload: dict[str, Any]) -> str:
-    """Opaque ``nextToken``: base64url JSON without padding."""
-    raw = json.dumps({"v": _CURSOR_VERSION, **payload}, separators=(",", ":"))
-    token = base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
-    if len(token) > MAX_CURSOR_LENGTH:
-        raise ReviewValidationError("BAD_CURSOR", "the page cursor is too large")
-    return token
+def encode_cursor(
+    position: dict[str, Any],
+    *,
+    operation: str,
+    principal: str,
+    listing: Optional[dict[str, Any]] = None,
+) -> str:
+    """A sealed ``nextToken`` for ``position`` (see :mod:`idp_common.page_tokens`).
 
-
-def encode_single_cursor(last_evaluated_key: dict[str, Any]) -> str:
-    return encode_cursor({"k": last_evaluated_key})
-
-
-def encode_multi_cursor(positions: dict[str, Any]) -> str:
-    """``positions`` maps a queue partition to its last key or ``None`` (exhausted)."""
-    return encode_cursor(
-        {"q": {p: (_CURSOR_DONE if k is None else k) for p, k in positions.items()}}
+    The token is encrypted and bound to the operation, the caller and the
+    arguments that select the listing, so it names nothing the caller was not
+    returned and is refused anywhere else.
+    """
+    return page_tokens.seal(
+        position, operation=operation, principal=principal, listing=listing
     )
 
 
-def decode_cursor(token: str, *, multi: bool) -> Any:
-    """Decode a cursor; any malformed input raises ``BAD_CURSOR``.
+def decode_cursor(
+    token: str,
+    *,
+    operation: str,
+    principal: str,
+    listing: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """The position sealed in ``token``; any refusal raises ``BAD_CURSOR``.
 
-    Single-queue cursors return the ``LastEvaluatedKey`` dict. Multi-queue cursors
-    return ``{partition: key-dict | None}`` (``None`` = that queue is exhausted).
+    A token that cannot be opened, was altered, has expired, or was issued for
+    another caller, operation or listing is a bad argument, never a restart.
     """
-    if not isinstance(token, str) or not token or len(token) > MAX_CURSOR_LENGTH:
-        raise _bad_cursor()
     try:
-        padded = token + "=" * (-len(token) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-    except (binascii.Error, ValueError, UnicodeError):
+        return page_tokens.unseal(
+            token, operation=operation, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
         raise _bad_cursor() from None
-    if not isinstance(payload, dict) or payload.get("v") != _CURSOR_VERSION:
+
+
+def position_value(
+    position: Mapping[str, Any], field: str, pattern: re.Pattern, *, operation: str
+) -> str:
+    """``position[field]`` when it is a string matching ``pattern``, else ``BAD_CURSOR``."""
+    value = position.get(field)
+    if not isinstance(value, str) or not pattern.match(value):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", operation
+        )
         raise _bad_cursor()
-    if not multi:
-        key = payload.get("k")
-        if not isinstance(key, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in key.items()
-        ):
-            raise _bad_cursor()
-        return key
-    positions = payload.get("q")
-    if not isinstance(positions, dict):
-        raise _bad_cursor()
-    out: dict[str, Any] = {}
-    for partition, key in positions.items():
-        if not isinstance(partition, str) or not partition.startswith("Q#"):
-            raise _bad_cursor()
-        if key == _CURSOR_DONE:
-            out[partition] = None
-        elif isinstance(key, dict) and all(
-            isinstance(k, str) and isinstance(v, str) for k, v in key.items()
-        ):
-            out[partition] = key
-        else:
-            raise _bad_cursor()
-    return out
+    return value
+
+
+# ------------------------------------------------------------- bulk review jobs
+
+BULK_META_SK = "META"
+BULK_LOCK_KEY = {"PK": "BRJOB#ACTIVE", "SK": "LOCK"}
+BULK_ALL_INDEX_PK = "BRJOBS#ALL"
+BULK_JOB_ID_RE = re.compile(r"^brj-[0-9a-f]{24}$")
+
+
+def bulk_job_pk(job_id: str) -> str:
+    return f"BRJOB#{job_id}"
+
+
+def bulk_job_key(job_id: str) -> dict[str, str]:
+    return {"PK": bulk_job_pk(job_id), "SK": BULK_META_SK}
+
+
+def bulk_chunk_sk(seq: int) -> str:
+    return f"K#{seq:05d}"
+
+
+def bulk_result_sk(object_key: str) -> str:
+    return "R#" + hashlib.sha256(object_key.encode("utf-8")).hexdigest()[:32]
+
+
+def bulk_user_index_pk(reviewer_key: str) -> str:
+    return f"BRJOBS#U#{reviewer_key}"
+
+
+def bulk_index_sk(created_at: str, job_id: str) -> str:
+    return f"{created_at}#{job_id}"
+
+
+def new_bulk_job_id(reviewer_key: str, client_request_id: Optional[str] = None) -> str:
+    """``brj-<24 hex>``: derived from the request id when given (idempotent
+    submission), random otherwise."""
+    if client_request_id:
+        digest = hashlib.sha256(
+            f"{reviewer_key}|{client_request_id}".encode("utf-8")
+        ).hexdigest()
+        return "brj-" + digest[:24]
+    return "brj-" + secrets.token_hex(12)

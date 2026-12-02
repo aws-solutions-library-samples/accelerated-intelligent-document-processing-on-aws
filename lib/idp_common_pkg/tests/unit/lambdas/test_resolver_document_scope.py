@@ -178,6 +178,14 @@ def test_abort_workflow_direct_invoke_has_no_scope_to_apply(env, monkeypatch):
 @pytest.mark.unit
 @pytest.mark.parametrize("claims,key,mode,allowed", CASES, ids=IDS)
 def test_copy_to_baseline(env, monkeypatch, claims, key, mode, allowed):
+    _, tracking = env
+    # A copy also requires a finished document; scope is what varies here.
+    for doc in (st.IN_SCOPE_KEY, st.OUT_OF_SCOPE_KEY):
+        tracking.update_item(
+            Key={"PK": f"doc#{doc}", "SK": "none"},
+            UpdateExpression="SET ObjectStatus = :s",
+            ExpressionAttributeValues={":s": "COMPLETED"},
+        )
     mod = load_lambda(
         "scope_copy_to_baseline_index",
         "nested/api-resolvers/src/lambda/copy_to_baseline_resolver",

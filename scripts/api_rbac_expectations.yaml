@@ -60,6 +60,32 @@
 #                  SCOPE_ITEM_PREDICATES in scan_api_rbac.py). scope_enforced_in
 #                  does not change where that search starts: it starts at the
 #                  op's own dispatch.
+#   document_scope_checked: true -> op names a document, key or prefix AND a
+#                  profile, and checks the object against the caller's profile
+#                  scope through the profile the object is recorded or mapped
+#                  under. S10 requires a DOCUMENT_SCOPE_PATTERNS entry point in
+#                  the code the op reaches.
+#   testset_checked: true -> op names a test-set document (objectKey) and confines
+#                  the caller with the test-set scope (allowedTestSets) rather than
+#                  the profile scope. Static scan (S10) requires the code this op
+#                  reaches to call assert_can_access_test_set (or the resolver's
+#                  _assert_set_access wrapper over it).
+#
+#                  S10 is the other direction of S4: an op whose arguments
+#                  (schema.graphql, input types included, plus `args:` below) name
+#                  a configuration profile, a stored object or a session — decided
+#                  by the words of the argument's name (SCOPE_KEYED_WORDS in
+#                  scan_api_rbac.py), not a list of spellings — must declare how
+#                  that object is scoped:
+#                  scope_checked/scope_filtered for a profile; those,
+#                  document_scope_checked, testset_checked or ownership for a
+#                  document; ownership or scope_checked for a
+#                  session. On an op naming both a profile and a document,
+#                  scope_checked answers for the profile only. An op callable only
+#                  by Admin or IAM needs none, since neither carries a profile scope.
+#                  Otherwise the op needs a known_gap, or a per-op entry in
+#                  SCOPE_KEYED_ARGUMENT_EXEMPT (scan_api_rbac.py), registered in
+#                  scripts/tests/gate_exemptions.json.
 #   scope_enforced_in: OPTIONAL function name, for a scope_checked/scope_filtered
 #                  op whose module has no dispatch S4 can find on the op's name.
 #                  S4 reads only the code THIS op can reach — its dispatch branch
@@ -73,7 +99,7 @@
 #                  (chat sessions, agent jobs).
 #   schema_groups: set only when the code INTENTIONALLY enforces different
 #                  groups than the schema.graphql directive (documented drift).
-#   conditional:   circuit_breaker | feature_platform — op is only routable
+#   conditional:   circuit_breaker | feature_platform | mcp — op is only routable
 #                  when that stack feature is enabled; dynamic test skips on
 #                  404-for-admin instead of failing.
 #   args:          safe arguments for the dynamic test. Mutations use
@@ -126,6 +152,7 @@ anchors:
   config_resolver: &cfg nested/api-resolvers/src/lambda/configuration_resolver/index.py
   inbox_resolver: &inbox nested/api-resolvers/src/lambda/notifications_resolver/index.py
   review_queues_resolver: &rq nested/api-resolvers/src/lambda/review_queues_resolver/index.py
+  bulk_review_resolver: &brv nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
 
 operations:
   # ==========================================================================
@@ -160,6 +187,12 @@ operations:
     scope_filtered: true
     enforced_in: nested/api-resolvers/src/lambda/list_documents_gsi_resolver/index.py
     args: {}
+    note: >-
+      Filtered by config-version scope after the query, so the query's resume
+      point can be a document the scope left out: the nextToken is sealed
+      (idp_common.page_tokens, vendored) and bound to the verified caller, the view
+      and the date range, and a token that cannot be opened is refused as
+      BAD_CURSOR rather than restarting the list.
   getDocumentCount:
     groups: ANY_GROUP
     kind: read
@@ -177,29 +210,35 @@ operations:
       caller receives is the deployment's whole tally. ANY_GROUP, matching the list
       it is the header for.
   listDocumentsDateHour:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. It returns raw TrackingTable index rows for one date and hour,
-      each carrying ObjectKey, with no filter of any kind applied — so it is a
-      source of document keys rather than a volume-and-timing summary, and it is
-      the pairing with listDocuments (ANY_GROUP) that decides it. The web UI does
-      not call this operation: the timeline pages through listDocuments and
+      It returns raw TrackingTable index rows for one date and hour, each
+      carrying ObjectKey, with no filter of any kind applied — so it is a source
+      of document keys rather than a volume-and-timing summary. The rows include
+      the documents Test Studio runs submit, and they carry neither the document's
+      profile nor its Test Studio markers, so they cannot be filtered without a
+      second read per row. The groups are therefore the ones that have Test
+      Studio (idp_common.testrun_documents.TEST_STUDIO_GROUPS): a Viewer or a
+      Reviewer, who is not shown test-run documents in listDocuments, is refused
+      here rather than handed their keys. The web UI does not call this
+      operation: the timeline pages through listDocuments and
       listDocumentsByDateRange, so the floor costs the UI nothing.
   listDocumentsDateShard:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. Same unfiltered TrackingTable index rows carrying ObjectKey as
-      listDocumentsDateHour, for a four-hour shard instead of an hour. This is the
+      Same unfiltered TrackingTable index rows carrying ObjectKey as
+      listDocumentsDateHour, for a four-hour shard instead of an hour, and the
+      same groups for the same reason. This is the
       operation the #1033 chain was measured against: on a live stack a
       self-registered caller in no group got 200 and a document's object key and
       queued time from it, so a caller needs no prior knowledge of the deployment
@@ -237,8 +276,8 @@ operations:
       (`<test_set_id>/`) — so `key_scope` applies the caller's
       allowedConfigVersions / allowedTestSets to the key, fail-closed, before any
       S3 call. A bucket-only check was the negation of both axes for exactly the
-      callers they restrict. Per-DOCUMENT scope on the Input and Output buckets
-      is the third control, in `document_scope`: the owning document is found on
+      callers they restrict. Per-DOCUMENT scope on the Input, Output and
+      Evaluation Baseline buckets is the third control, in `document_scope`: the owning document is found on
       the tracking table from the key and its `ConfigVersion` matched against the
       caller's allowedConfigVersions, fail-closed on an unidentifiable document
       and on an unstamped one. It narrows a SCOPED caller only — a caller whose
@@ -393,6 +432,36 @@ operations:
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", runIdA: "__a__", runIdB: "__b__" }
+  lookupDocumentsByAttribute:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    scope_filtered: true
+    scope_enforced_in: _lookup_documents_by_attribute
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { key: "__not_indexed__", value: "\"__x__\"" }
+    note: >-
+      Returns documents, with their attributes, whose indexed attribute holds a
+      value (#1851). The groups are the ones whose document list is the
+      scope-filtered listing; a Reviewer or Annotator reaches documents through
+      review work, and the lookup would otherwise be a second, unfiltered route to
+      the list. Each hit is filtered by the caller's allowedConfigVersions after
+      the index read (idp_common.attribute_lookup.lookup_documents, failing closed
+      for a document with no profile), and, for a caller holding neither Admin
+      nor Author (a Viewer, who has no Test Studio), each hit a Test Studio run
+      submitted is left out the same way (idp_common.testrun_documents). The
+      nextToken is sealed and bound to the caller and the key and value, because
+      its position is the last item read, which can be a document either filter
+      left out. The dynamic test's key is
+      not indexed, so an allowed caller gets the benign "not indexed" refusal.
+  listIndexedAttributeKeys:
+    groups: ANY_GROUP
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: {}
+    note: >-
+      ANY_GROUP. Returns the attribute key NAMES the stack indexes (an Admin
+      setting), never a value or a document, so any assigned group may read it;
+      a caller in no group is refused.
 
   # ==========================================================================
   # Documents — mutations (Admin + Author)
@@ -406,9 +475,23 @@ operations:
   reprocessDocument:
     groups: [Admin, Author]
     kind: mutation
+    document_scope_checked: true
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/reprocess_document_resolver/index.py
+    scope_enforced_in: handler
     args: { objectKeys: ["__nope__"] }
+    note: >-
+      Queues documents to run again from startStep (the beginning when omitted), leaving out skipSteps. Returns how many were queued and a result for each document; a document that cannot run as asked is REFUSED in its own result and does not fail the call. A document or a profile outside the caller's scope refuses the whole call with a 403.
+  getReprocessOptions:
+    groups: [Admin, Author]
+    kind: read
+    document_scope_checked: true
+    scope_checked: true
+    enforced_in: nested/api-resolvers/src/lambda/reprocess_document_resolver/index.py
+    scope_enforced_in: handler
+    args: { objectKeys: ["__x__"] }
+    note: >-
+      For each document, its processing mode and the steps a reprocess can start at. It reads the tracking row and the configuration and changes nothing. The groups and the scope checks are reprocessDocument's, because the answer names the document's profile-dependent steps: a document outside the caller's scope refuses the call.
   abortWorkflow:
     groups: [Admin, Author]
     kind: mutation
@@ -425,6 +508,7 @@ operations:
   uploadDocument:
     groups: [Admin, Author]
     kind: mutation
+    document_scope_checked: true
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/upload_resolver/index.py
     scope_enforced_in: _handle_upload_document
@@ -445,10 +529,14 @@ operations:
       that is in a review queue is refused with QUEUE_MANAGED (400), as
       processChanges and saveSectionReviewEdits refuse it: the queue item's
       finalize run owns those results, so a direct write would be lost or would
-      overwrite the review's input. The groups are unchanged.
+      overwrite the review's input. The destination is one of the Input, Output
+      and Evaluation Baseline buckets only, never the Configuration or Test Set
+      bucket; an Output- or Evaluation-Baseline-bucket key must sit under a tracked
+      document inside the caller's scope. The groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation
+    document_scope_checked: true
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/upload_resolver/index.py
     scope_enforced_in: _handle_upload_sample_document
@@ -492,8 +580,9 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
-    args: { versionName: "__nope__", customConfig: "{}" }
-    note: saveAsVersion/saveAsDefault flags are additionally Admin-only in-code
+    args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
+    note: >-
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -505,6 +594,20 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { ruleDescription: "" }
+  getReviewQueueReferences:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: { queueId: "__nope__" }
+    note: >-
+      Lists the routing rules, in every configuration profile, that send documents to a review queue: what an Admin is shown before deleting or disabling it. Admin only, like the queue operations, because it reads every profile and names their rules.
+  convertRoutingDmn:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    enforced_in: *cfg
+    args: { direction: "from_dmn", content: "<x/>" }
+    note: >-
+      Converts a routing section to DMN XML or DMN XML to a routing section. It reads no profile and saves nothing: the input comes from the caller and the output goes back to them, so every role that can open a configuration may use it. The args are XML that is not a decision table, which an allowed caller is answered with a 400.
   deleteConfigVersion:
     groups: [Admin]
     kind: mutation
@@ -530,7 +633,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
+    note: >-
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -561,6 +666,16 @@ operations:
       set is a statement of the deployment's routing policy; a partially-filtered
       view of a longest-prefix rule is actively misleading, because you cannot tell
       which mapping wins when some of them are hidden from you.
+  listConfigPrefixMappingHistory:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+    note: >
+      Admin-only and not scope-filtered, for the reason the list is: each entry
+      carries a whole mapping before and after, so the log is the routing policy
+      plus who set it -- including mappings since deleted, which the list no longer
+      shows.
   putConfigPrefixMapping:
     groups: [Admin]
     kind: mutation
@@ -571,6 +686,24 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { prefix: "__nope__/" }
+  # Config attribute mappings (#1851): Admin-only on the same grounds as prefix
+  # mappings, since a mapping assigns the document-visibility partition, and the
+  # list is unfiltered for the same reason.
+  listConfigAttributeMappings:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+  putConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"", configProfile: "__nope__" }
+  deleteConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"" }
   # Tenant declarations. Admin-only on the same grounds as mapping CRUD: a
   # declaration decides which prefixes and profiles a scoped user can be confined
   # to, and saving one re-judges every existing mapping against it.
@@ -676,7 +809,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
-    args: { direction: "__nope__" }
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -699,11 +834,14 @@ operations:
   uploadDiscoveryDocument:
     groups: [Admin, Author]
     kind: mutation
+    scope_checked: true
+    scope_enforced_in: handle_upload_discovery_document
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { fileName: "x.pdf", contentType: "application/pdf" }
   autoDetectSections:
     groups: [Admin, Author]
     kind: mutation
+    scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     # EMPTY rather than "__nope__", and the difference decides which control the
     # matrix measures. This op now calls s3_targets.assert_bucket_allowed, which
@@ -720,13 +858,18 @@ operations:
   startMultiDocDiscovery:
     groups: [Admin, Author]
     kind: mutation
+    document_scope_checked: true
+    scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
     args: { configVersion: "__nope__" }
   uploadMultiDocDiscoveryZip:
     groups: [Admin, Author]
     kind: mutation
+    scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
-    args: { fileName: "x.zip", fileSize: 1, configVersion: "__nope__" }
+    args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
+    note: >-
+      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -806,11 +949,13 @@ operations:
     # enforces allowedTestSets per set.
     groups: [Admin, Author, Annotator]
     kind: read
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set" }
   getAnnotationQueue:
     groups: [Admin, Author, Annotator]
     kind: read
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set" }
   assignTestSetDocuments:
@@ -830,6 +975,7 @@ operations:
   skipTestSetDocument:
     groups: [Admin, Author, Annotator]
     kind: mutation
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)" }
     note: >-
@@ -838,6 +984,7 @@ operations:
   claimTestSetDocument:
     groups: [Annotator]
     kind: mutation
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__" }
     note: >-
@@ -845,13 +992,15 @@ operations:
   saveTestSetDocumentSection:
     groups: [Admin, Author, Annotator]
     kind: mutation
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1" }
     note: >-
-      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); the label is stamped reviewed-human with the token's identity.
+      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); an Author is refused a document with a review copy, whose completion excludes Authors; the label is stamped reviewed-human with the token's identity, and any _editHistory in the request is discarded.
   saveTestSetDocumentSectionDraft:
     groups: [Admin, Author, Annotator]
     kind: mutation
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1", data: "{}" }
     note: >-
@@ -898,11 +1047,13 @@ operations:
     # resolver additionally enforces allowedTestSets per set.
     groups: [Admin, Author, Annotator]
     kind: read
+    scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set" }
   generateDraftLabels:
     groups: [Admin, Author]
     kind: mutation
+    scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     # schema: generateDraftLabels(input: GenerateDraftLabelsInput!)
     args: { input: {} }
@@ -928,18 +1079,24 @@ operations:
     # Annotator corrects a wrong packet split in their own set — the same kind of
     # annotation work as reextractTestSetDocument, and the correction most
     # often needed in practice. The resolver additionally enforces allowedTestSets per set,
-    # and writes only the grouping and class: field values, labelSource and edit
-    # history are preserved.
+    # refuses an Author a document with a review copy (as for every ground-truth write,
+    # GROUND_TRUTH_WRITE_FIELDS), and writes only the grouping and class: field values,
+    # labelSource and edit history are preserved, and a changed section's trail gains
+    # an entry naming the caller.
     groups: [Admin, Author, Annotator]
     kind: mutation
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { input: { testSetId: "nonexistent-test-set", objectKey: "__x__", sections: [] } }
 
   reextractTestSetDocument:
     # Annotator corrects a misclassified document in their own set; the resolver
-    # additionally enforces allowedTestSets per set.
+    # additionally enforces allowedTestSets per set and refuses an Author a document
+    # with a review copy, since the re-extract replaces its reviewed field values.
     groups: [Admin, Author, Annotator]
     kind: mutation
+    scope_checked: true
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { input: { testSetId: "nonexistent-test-set", objectKey: "__x__" } }
   resetTestSetLabels:
@@ -1043,6 +1200,9 @@ operations:
     # regenerates extraction data. Refused while the document is in flight.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
+    scope_checked: true
+    scope_enforced_in: update_document_sections
+    testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", sections: [] }
     object_scoped_roles: [Annotator]
@@ -1070,11 +1230,24 @@ operations:
   processChanges:
     groups: [Admin, Reviewer]
     kind: mutation
+    scope_checked: true
+    scope_enforced_in: _assert_caller_may_process
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", modifiedSections: [] }
+  getProcessChangesPlan:
+    groups: [Admin, Reviewer]
+    kind: read
+    scope_checked: true
+    scope_enforced_in: _assert_caller_may_process
+    enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
+    args: { objectKey: "__x__" }
+    note: >-
+      Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
-    # requires the document's test set to be in their allowedTestSets.
+    # requires the document's test set to be in their allowedTestSets. On a
+    # production document it refuses a finished review (REVIEW_FINISHED) and, for a
+    # caller who is not an Admin, a review the caller does not own.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
     scope_checked: true
@@ -1148,12 +1321,84 @@ operations:
     enforced_in: src/lambda/complete_section_review/index.py
     args: { objectKey: "__x__", reason: "Other (see note)" }
     note: >-
-      HITL review op. The handler gates on {Admin,Reviewer} both at the global
-      gate (index.py:51) and the per-field check (index.py:72), matching the
-      schema directive. Authorization is checked BEFORE objectKey is used, so an
+      HITL review op. The handler gates on {Admin,Reviewer,Annotator} at its
+      global group check and on {Admin,Reviewer} in the skipAllSectionsReview
+      branch, matching the schema directive. Authorization is checked BEFORE objectKey is used, so an
       allowed role passing a bogus objectKey gets a benign 400 (doc-not-found),
       never a masked auth failure; a disallowed role (Viewer/Author) is rejected
       with Unauthorized regardless of the objectKey.
+  bulkSkipAllReviews:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    enforced_in: *brv
+    scope_checked: true
+    scope_enforced_in: _enforce_scope
+    args:
+      input: { mode: "SELECTED", objectKeys: ["__x__"], reason: "Other (see note)", dryRun: true }
+    note: >-
+      Bulk Skip All Reviews finishes reviews without anyone checking them, so it is
+      limited to the roles that may skip one review (skipAllSectionsReview). A
+      by-profile request is refused unless the profile is in the caller's
+      allowedConfigVersions, before any document is read (_enforce_scope); a
+      selected-documents request reports an out-of-scope or unknown key as the
+      in-band outcome NOT_PERMITTED (review_skip.classify, scope_allows). The matrix
+      args are a dry run of a nonexistent key, which writes nothing.
+  sendToReview:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    enforced_in: *brv
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKeys: ["__x__"], reason: "Spot check" }
+    note: >-
+      Send to review puts finished production documents into the Default review
+      queue, the work Reviewers do, so it is limited to Admin and Reviewer. Each
+      document is checked against the caller's allowedConfigVersions by its own
+      profile; an out-of-scope or unknown key is the in-band outcome NOT_PERMITTED,
+      so the matrix's nonexistent key writes nothing.
+  getBulkReviewJob:
+    groups: [Admin, Reviewer]
+    kind: read
+    ownership: true
+    enforced_in: *brv
+    args: { jobId: "__nope__" }
+    note: >-
+      A bulk Skip All Reviews job's progress and per-document results (object
+      keys), which only the roles that can start one need. A Reviewer reads only
+      jobs they requested (RequesterKey from verified claims); another user's job
+      reads as not found. The results nextToken is sealed and bound to the caller,
+      the job and the outcome filter.
+  listBulkReviewJobs:
+    groups: [Admin, Reviewer]
+    kind: read
+    ownership: true
+    enforced_in: *brv
+    args: { limit: 1 }
+    note: >-
+      Home > Jobs. A Reviewer lists only the jobs they requested (their own index
+      partition, keyed by the verified caller); an Admin lists every job. The
+      nextToken is sealed and bound to the caller.
+  cancelBulkReviewJob:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    ownership: true
+    enforced_in: *brv
+    args: { jobId: "__nope__" }
+    note: >-
+      Stops a queued or running bulk Skip All Reviews job before its next page, so
+      only the roles that can start one need it. A Reviewer cancels only jobs they
+      requested (RequesterKey from verified claims); another user's job reads as
+      not found, so the matrix's nonexistent id changes nothing.
+  deleteBulkReviewJob:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    ownership: true
+    enforced_in: *brv
+    args: { jobId: "__nope__" }
+    note: >-
+      Deletes a finished bulk Skip All Reviews job from Home > Jobs. A Reviewer
+      deletes only jobs they requested (RequesterKey from verified claims); another
+      user's job reads as not found, and an active job is refused.
   saveSectionReviewEdits:
     groups: [Admin, Reviewer]
     kind: mutation
@@ -1179,6 +1424,9 @@ operations:
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/agent_request_handler/index.py
     args: { query: "hi", agentIds: ["x"] }
+    note: refuses Quick-Start-Agent in agentIds for every caller, and the
+      analytics processor refuses it again. Quick Start runs only from its own
+      panel, which is Admin only.
   getAgentJobStatus:
     groups: [Admin, Author, Viewer]
     kind: read
@@ -1213,7 +1461,8 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/list_available_agents/index.py
     args: {}
     note: server-side _caller_in_groups check matches the schema directive
-      (Reviewer excluded). Formerly GAP-03.
+      (Reviewer excluded). Formerly GAP-03. Quick-Start-Agent is left out of
+      the list for every caller.
   listChatSessions:
     groups: ANY
     kind: read
@@ -1246,17 +1495,17 @@ operations:
     # allowed role gets a clean 400.
     args: { sessionId: "" }
     note: >-
-      ANY_GROUP, and of every operation tightened for #1033 this is the one with the
-      least to argue about, because it is the only one whose existing control fails
-      OPEN. The message read itself is `PK = sessionId` with no caller term; what
-      bounds it to the caller is _verify_session_ownership, which `return`s **True**
-      when CHAT_SESSIONS_TABLE is unset — "allowing access ... to preserve
-      functionality", in its own words — and which an operator can switch off
-      wholesale with ENFORCE_CHAT_SESSION_OWNERSHIP=false. On either branch a
-      session id is the whole credential, and the resolver's own comment says the
-      messages can hold "user queries, document content quoted by the LLM". So the
-      group floor is not redundant with the ownership check; it is the layer that
-      holds when that check does not. Its cost is provably nil: neither operation
+      ANY_GROUP. The message read itself is `PK = sessionId` with no caller term;
+      what bounds it to the caller is _verify_session_ownership, which accepts only
+      the owner ChatSessionOwnersTable records for the id (the caller's own
+      ChatSessionsTable row counts only for an id with no recorded owner, i.e. a
+      session written before that table existed) and denies when either table is
+      unconfigured. An operator can still switch it off wholesale with
+      ENFORCE_CHAT_SESSION_OWNERSHIP=false, and on that branch a session id is the
+      whole credential; the resolver's own comment says the messages can hold
+      "user queries, document content quoted by the LLM". So the group floor is
+      not redundant with the ownership check; it is the layer that holds when that
+      check is switched off. Its cost is provably nil: neither operation
       that creates a session admits a groupless caller (sendAgentChatMessage is
       Admin/Author/Viewer, sendChatDocumentMessage is ANY_GROUP), so no reachable
       record is lost. The ownership verification stays — it is what stops one
@@ -1288,7 +1537,10 @@ operations:
     args: { prompt: "hi" }
     note: server-side _caller_in_groups check matches the schema directive
       (Reviewer excluded, closes former GAP-03); allowed-role call skipped
-      (would start a live agent session)
+      (would start a live agent session). A message with method quick_start is
+      Admin only (_QUICK_START_ROLES), because Quick Start creates a
+      configuration profile, which only an Admin may create, and refused from
+      everyone on a stack deployed with EnableQuickStartWidget=false.
   sendChatDocumentMessage:
     groups: ANY_GROUP
     kind: mutation
@@ -1306,14 +1558,16 @@ operations:
       suite (src/lambda/chat_with_document_processor/tests/), including a check
       that the index it queries is one template.yaml declares.
       ANY_GROUP: a mutation that sends document content to a model and bills
-      inference to the deployment. ⚠️ On the REST route the dispatcher applies
-      this floor; the streaming Lambda Function URL (POST /chat/document below)
-      reaches the same processor WITHOUT it, because that transport forwards no
-      cognito:groups claim at all — GAP-07.
+      inference to the deployment. On the REST route the dispatcher applies this
+      floor; the streaming Lambda Function URL (POST /chat/document below)
+      applies the same floor from the verified ID token it requires. The session
+      id is registered to, or checked against, its owner in
+      ChatSessionOwnersTable before the processor is invoked.
   queryKnowledgeBase:
     groups: ANY_GROUP
     kind: read
     skip_allowed: true
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py
     args: { input: "hi" }
     known_gap: GAP-02
@@ -1323,7 +1577,10 @@ operations:
       against it returns that content in synthesised form, and the call bills
       Bedrock inference. GAP-02 records that the resolver itself still has no
       group check — the dispatcher floor is now the only group gate, which is
-      why the gap stays open rather than being retired here.
+      why the gap stays open rather than being retired here. ownership: the
+      sessionId argument continues a Bedrock session only for the caller it is
+      recorded against (verified sub, in ChatSessionOwnersTable); another
+      caller's session id is refused.
 
   # ==========================================================================
   # Inbox (idp_common.notifications) — self-scoped by verified identity
@@ -1418,7 +1675,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { itemLimit: 1 }
     note: >-
-      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions. It returns no page token for the items.
   listReviewQueueItems:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1427,7 +1684,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions. The nextToken is sealed (idp_common.page_tokens) and bound to the caller, the queue (or all queues) and claimable; its position is a sort key or a merge frontier, never a document key, so it names no item the scope left out.
   listMyReviewWork:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1436,7 +1693,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now.
+      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now. The nextToken is sealed and bound to the caller, and carries an OwnerSK rather than a document key.
   getReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1446,6 +1703,15 @@ operations:
     args: { objectKey: "__x__" }
     note: >-
       One queue item, its reasons, drafts and history. An Annotator or a Reviewer may open, read-only until they claim it, an item in a queue they work (every Production queue for a Reviewer), or an item they hold (NOT_A_MEMBER otherwise), and only when the item's own profile is in their allowedConfigVersions (OUT_OF_SCOPE otherwise). A nonexistent key is a benign 404.
+  getReviewCompletionPlan:
+    groups: [Admin, Annotator, Reviewer]
+    kind: read
+    enforced_in: *rq
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    note: >-
+      What finishing a review runs: the start step, the steps of the run and the sections extracted again, for completing and for sending back. For the holder of the item, and for an Admin on an item that is open or assigned (NOT_LEASE_HOLDER otherwise), and only when the item's own profile is in the caller's allowedConfigVersions. Reads the item, the document's tracking row and the configuration revision it is pinned to; returns step ids, labels and section ids, no document content. A nonexistent key is a benign 404.
   claimReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1509,6 +1775,15 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
     note: >-
       Rejects an item assigned to the caller with a reason from the queue's list; the document ends REJECTED.
+  sendBackReviewItem:
+    groups: [Admin, Annotator, Reviewer]
+    kind: mutation
+    enforced_in: *rq
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    note: >-
+      Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
   removeReviewItem:
     groups: [Admin]
     kind: mutation
@@ -1564,7 +1839,14 @@ operations:
     enforced_in: *rq
     args: {}
     note: >-
-      Lists the system-wide queue definitions. Admin only.
+      Lists the system-wide queue definitions, a page at a time in id order (limit, nextToken). Admin only.
+  testRoutingTable:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__" }
+    note: >-
+      Says what a routing table decides for a processed document: the rule that matches, the queue and the inputs read. With routing omitted it tests the configuration the document is pinned to; otherwise the routing section sent. It places nothing and writes nothing. Admin only, as editing routing rules is.
   createReviewQueue:
     groups: [Admin]
     kind: mutation
@@ -1617,6 +1899,23 @@ operations:
     # caller is refused (by the mode check, or as user-not-found) and nothing is
     # written.
     args: { email: "__no@no.invalid" }
+  selectActiveTenant:
+    groups: ANY_GROUP
+    kind: mutation
+    ownership: true
+    enforced_in: src/lambda/user_management/index.py
+    # No tenant argument can name another user: the handler acts on the row of the
+    # verified token's `sub`, and only among that row's `eligibleTenants`, which the
+    # sign-in trigger writes from the identity provider's claim. The probe tenant is
+    # not declared, so an allowed caller is refused and nothing is written.
+    args: { tenantId: "__no_such_tenant__" }
+    note: >-
+      ANY_GROUP, not ANY: it writes the caller's own configuration scope, so a caller
+      in no group is refused. Every user who can choose a tenant holds a group, because
+      one in no group is locked out of the application altogether. Admins pass the
+      dispatcher and are refused by the handler, since they are never scoped.
+      `ownership: true` because own-record-only is record ownership: there is no
+      user-identifying argument.
   listUsers:
     groups: [Admin]
     kind: read
@@ -1666,7 +1965,12 @@ operations:
       creator attribute for one to be written against. What that list holds is
       platform state — job and test-set names, base and custom model ids and ARNs,
       status, hyperparameters, training metrics, deployment endpoint — and no
-      document content or document location. Creating and deleting jobs is
+      document content or document location. The list is a filtered Scan of the
+      tracking table, so its resume point can be any row's key, a document's among
+      them: the nextToken is sealed (idp_common.page_tokens, KMS, bound to the
+      verified caller, one hour) so it names no row, and a start key the caller made
+      up, or a token issued to anyone else, is refused as BAD_CURSOR
+      (test_scan_bounded.py). Creating and deleting jobs is
       [Admin, Author]. The whole of this reason is a property of ONE dict literal,
       _format_job_for_graphql, and the row it reads from does carry a dataset
       location: `trainingDataUri` and `validationDataUri` are written onto it by the
@@ -1898,6 +2202,68 @@ operations:
 #
 # Routes needing no per-user authorization (health checks) are allowlisted in
 # FUNCTION_URL_OPEN_ROUTES in the scanner, not here.
+  # ==========================================================================
+  # MCP service credentials (McpCredentialManagerFunction). Admin only. Not
+  # routable when EnableMCP is false: the field map entry is then empty.
+  # ==========================================================================
+  listMcpCredentials:
+    groups: [Admin]
+    kind: read
+    conditional: mcp
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    args: {}
+    note: >-
+      Lists every credential's id, name, role, scope and lifecycle fields; never a
+      secret, which is not stored on the row.
+  createMcpCredential:
+    groups: [Admin]
+    kind: mutation
+    conditional: mcp
+    scope_checked: true
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    scope_enforced_in: _dispatch
+    # An unknown role is refused by validation before anything is created, so an
+    # allowed caller is refused benignly.
+    args: { name: "rbac-probe", role: "__not_a_role__" }
+    note: >-
+      A scoped Admin may grant only profiles inside their own allowedConfigVersions
+      and cannot create an unscoped credential; the scope must sit inside one
+      tenant (scope_rejection_reason, as createUser).
+  updateMcpCredential:
+    groups: [Admin]
+    kind: mutation
+    conditional: mcp
+    scope_checked: true
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    scope_enforced_in: _dispatch
+    args: { clientId: "__nonexistent__" }
+  rotateMcpCredential:
+    groups: [Admin]
+    kind: mutation
+    conditional: mcp
+    scope_checked: true
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    scope_enforced_in: _dispatch
+    args: { clientId: "__nonexistent__" }
+  revokeMcpCredential:
+    groups: [Admin]
+    kind: mutation
+    conditional: mcp
+    scope_checked: true
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    scope_enforced_in: _dispatch
+    args: { clientId: "__nonexistent__" }
+  setMcpCredentialTenant:
+    groups: [Admin]
+    kind: mutation
+    conditional: mcp
+    scope_checked: true
+    enforced_in: src/lambda/mcp_credential_manager/index.py
+    scope_enforced_in: _dispatch
+    # Only when TenantGrantSource is Api; elsewhere an allowed caller is refused by
+    # the mode check, and the probe id names no credential, so nothing is written.
+    args: { clientId: "__nonexistent__" }
+
 function_url_endpoints:
   ChatStreamProcessorUrl:
     auth_type: AWS_IAM
@@ -1905,44 +2271,147 @@ function_url_endpoints:
     routes:
       POST /chat/document:
         groups: ANY_GROUP
-        transport_enforces: ANY
         ownership: true
         equivalent_op: sendChatDocumentMessage
         enforced_in: src/lambda/chat_with_document_processor/index.py
-        residual_gap: GAP-07
         note: >
-          the same processor as the REST path, carrying the same
-          allowedConfigVersions scope check, but that check does not apply to
-          callers arriving this way: it resolves the caller from the verified
-          claims an invoking transport supplies, and this one can supply none
-          (GAP-07). The route forwards an explicit null identity, the processor
-          stands the check down and logs that it did so per turn. On the
-          dispatcher path the same code denies a turn whose scope cannot be
-          evaluated for any reason. The ANY_GROUP floor its equivalent REST op
-          carries is enforced by the dispatcher, which this transport does not go
-          through, and cannot be re-applied here for the same reason: no
-          cognito:groups claim arrives. So a caller in no group is refused on the
-          REST route and is not refused here. Both halves close together when the
-          endpoint verifies an ID token.
+          the route verifies the caller's Cognito ID token (x-idp-id-token,
+          _verified_caller in app.py) and answers 401 without a valid one. The
+          ANY_GROUP floor is applied in the route (_require_a_group_or_403), the
+          session id is registered to or checked against its owner in
+          ChatSessionOwnersTable before the stream opens (_claim_session_or_403,
+          403 for another user's session), and the processor's
+          allowedConfigVersions scope check reads the verified email and sub it
+          forwards. Nothing identity-like is read from the request body.
       POST /chat/agent:
         groups: [Admin, Author, Viewer]
-        transport_enforces: ANY
+        ownership: true
         equivalent_op: sendAgentChatMessage
         enforced_in: src/lambda/agent_chat_processor/index.py
-        residual_gap: GAP-07
         note: >
-          the processor now carries the same Admin/Author/Viewer check as the
-          agent_chat_resolver, and the route resolves the caller identity from
-          the verified transport principal only. The group check is enforced for
-          callers whose groups are known (the dispatcher path forwards them);
-          this transport forwards no group claim at all, hence GAP-07.
-          transport_enforces: ANY states that plainly — _caller_identity() in
-          chat_stream_processor/app.py returns None unconditionally and
-          _enforce_agent_chat_groups returns early on a null identity, so the
-          declared three-group policy applies on neither half of this route. The
-          span is wider than /chat/document's (three groups' worth of denial lost
-          rather than the group-less caller's), which is why the key belongs on
-          both rather than only on the route whose policy this branch changed.
+          the same verified ID token as /chat/document. The processor's
+          Admin/Author/Viewer check (and the Admin-only rule under tenant
+          isolation) is applied in the route before the stream opens
+          (_enforce_groups_or_403) and again in the processor, which also
+          keeps a Quick Start turn (method quick_start) to Admins, and refuses
+          it from everyone on a stack deployed with EnableQuickStartWidget=false. The
+          session is checked against its owner the same way, and the processor keys
+          conversation memory on the verified sub, so a turn under another
+          user's session id is refused before any memory loads. A body
+          callerSub is ignored.
+
+# ============================================================================
+# MCP tools — the AgentCore Gateway target (src/lambda/agentcore_mcp_handler)
+# ============================================================================
+# The MCP server is a third way in, beside the REST dispatcher and the Function
+# URL routes: an AgentCore Gateway whose JWT authorizer admits the clients listed
+# under mcp_clients, and whose one Lambda target serves the tools below. The
+# gateway forwards only tool arguments, so a request interceptor
+# (src/lambda/mcp_identity_interceptor) resolves the caller, refuses a tool the
+# caller may not use, and passes a signed `_caller` block to the handler, which
+# verifies it and applies the caller's configuration scope.
+#
+# Entry schema
+# ------------
+#   groups:         the roles admitted. The handler and the interceptor both read
+#                   the same table, idp_common.mcp_access.MCP_TOOL_POLICY, and the
+#                   static scan (checks M1-M5) fails when this file and that table
+#                   differ, in either direction.
+#   write:          true -> the tool starts processing; a service credential must
+#                   also have write tools enabled.
+#   unscoped_only:  true -> the tool reads across every Configuration Profile with
+#                   nothing to filter its output on, so a caller with a
+#                   configuration scope is refused (Admin-only under Strict).
+#   scope_checked:  true -> refuses a request naming a document or a destination
+#                   profile outside the caller's scope.
+#   scope_filtered: true -> returns only documents inside the caller's scope.
+#   equivalent_op:  the REST operation the tool corresponds to. Its groups must
+#                   admit every role this entry admits, so MCP is never the more
+#                   permissive way to do the same thing.
+#   enforced_in:    the tool module; it must call the shared scope helper.
+mcp_clients:
+  # Every Cognito client the gateway authorizer admits through the template, and
+  # how the interceptor resolves a token from it: `user` (a signed-in user, named
+  # in the interceptor's MCP_USER_CLIENT_IDS) or `registry` (a row in the MCP
+  # credential registry, which McpDefaultCredential writes for the stack-created
+  # client). The scan fails if the template admits a client this list does not
+  # declare, or wires one in a way its kind does not match. Clients an Admin
+  # creates are added to the gateway at run time and are registry rows by
+  # construction.
+  ExternalAppClient: user
+  MCPConnectorClient: registry
+
+mcp_tools:
+  search:
+    groups: [Admin, Author, Viewer]
+    write: false
+    unscoped_only: true
+    equivalent_op: sendAgentChatMessage
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/search.py
+    note: >-
+      Runs the analytics agent over the reporting tables, which hold rows for
+      every document and cannot be filtered per row, so it is refused to any
+      scoped caller. Under TenantIsolationMode=Strict every non-admin is scoped,
+      which makes it Admin-only there, as Agent Chat is.
+  status:
+    groups: [Admin, Author, Reviewer, Viewer]
+    write: false
+    unscoped_only: false
+    scope_filtered: true
+    equivalent_op: getDocument
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_status.py
+    note: >-
+      Counts and lists only the batch's documents inside the caller's scope. A
+      batch with none in scope is answered exactly as a batch that does not exist.
+      The four document roles, not ANY_GROUP: Annotator reaches documents only
+      through test-set labelling, whose per-object control MCP does not have.
+  get_results:
+    groups: [Admin, Author, Reviewer, Viewer]
+    write: false
+    unscoped_only: false
+    scope_checked: true
+    scope_filtered: true
+    equivalent_op: getDocument
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_results.py
+    note: >-
+      Single-document mode refuses a document outside the caller's scope; batch
+      mode pages over the in-scope documents only.
+  process:
+    groups: [Admin, Author]
+    write: true
+    unscoped_only: false
+    scope_checked: true
+    equivalent_op: uploadDocument
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_run.py
+    note: >-
+      Resolves the Configuration Profile the uploaded document will process
+      under exactly as uploadDocument does (prefix mappings, the requested
+      profile, the active profile) and refuses one outside the caller's scope.
+      Processing from an S3 location reads with the handler's own role, which
+      can read every profile's documents, so it is limited to unscoped callers.
+  reprocess:
+    groups: [Admin, Author]
+    write: true
+    unscoped_only: false
+    scope_checked: true
+    equivalent_op: reprocessDocument
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/batch_reprocess.py
+    note: >-
+      Every named document, or every document of the named batch, must be in the
+      caller's scope; one outside it refuses the whole request.
+  lookup_documents:
+    groups: [Admin, Author, Viewer]
+    write: false
+    unscoped_only: false
+    scope_filtered: true
+    equivalent_op: lookupDocumentsByAttribute
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/lookup.py
+    note: >-
+      Returns the documents whose indexed attribute holds a value (#1851), through
+      idp_common.attribute_lookup.lookup_documents with the caller's
+      allowed_config_versions, so a document outside the scope, or with no profile
+      recorded, is left out. It returns no resume token, because a position names
+      the last document read, which can be one outside the scope.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization
@@ -2019,87 +2488,8 @@ known_gaps:
     detail: >
       Any authenticated user (including Reviewer) can query the knowledge base
       when one is configured.
-  GAP-07:
-    summary: >
-      the chat Function URL transport carries no Cognito group claim, so
-      neither chat route's group check can be applied to callers arriving
-      that way
-    detail: >
-      POST /chat/agent on ChatStreamProcessorUrl is authenticated by IAM
-      (SigV4 with the authenticated Cognito Identity Pool role), which proves
-      the caller is a signed-in user of this deployment but says nothing about
-      their group. Lambda Function URLs do not forward the Cognito identity:
-      requestContext.authorizer.iam.cognitoIdentity is documented as unused
-      ("Lambda sets this to null or excludes this from the JSON"), and an
-      assumed-role ARN has no cognito:groups claim. The processor's
-      Admin/Author/Viewer check therefore applies to invocations that carry
-      known groups (the dispatcher path forwards them) and stands down on this
-      transport, exactly as it does for IAM-authorized backend invocations.
-      Closing it means the browser presenting its Cognito ID token to this
-      endpoint in addition to signing the request, and the endpoint verifying
-      that token — a change to the transport's auth contract (UI, template and
-      a JWKS verification dependency) that cannot be validated without a
-      deployment. _caller_identity() in
-      src/lambda/chat_stream_processor/app.py is where the claims are obtained;
-      _enforce_groups_or_403() beside it is what turns them into a 403, and it
-      already runs synchronously in the route so closing this gap needs no
-      second change on that path.
-
-      On /chat/agent the practical exposure is limited to the Reviewer group,
-      the only signed-in role excluded from agent chat. On /chat/document the
-      population is different and is not a group at all: that route's declared
-      floor is ANY_GROUP, so what this transport fails to refuse is a caller in
-      NO group — the user a domain-scoped self-signup produces
-      (AllowedSignUpEmailDomain, AUTH.T04). Such a caller is refused
-      sendChatDocumentMessage on the REST route and is not refused
-      POST /chat/document here.
-
-      SCOPE — what the Reviewer sentence does and does not cover. "Limited to
-      the Reviewer group" is true of the AGENT-CHAT GROUP CHECK on this transport
-      specifically: Admin, Author and Viewer are all allowed the operation, so
-      the only group whose denial is lost is Reviewer, and a Reviewer reaching
-      /chat/agent is still an authenticated user of this deployment. The residual
-      is wider than that one check, though: NEITHER streaming route obtains a
-      per-user identity from the transport. That also leaves the
-      allowedConfigVersions scope lookup in
-      src/lambda/chat_with_document_processor/index.py
-      (_allowed_config_versions_for_event) with no verified subject to resolve,
-      so Chat-with-Document turns arriving on this transport are NOT restricted
-      by allowedConfigVersions. The route forwards an explicit null identity,
-      which is the same signal an IAM-authorized backend invocation carries, and
-      the processor stands the check down and logs that it did so on every turn
-      rather than appearing to have consulted the UsersTable. Enforcing the check
-      against the request body's self-asserted identity instead would not be a
-      control: the caller it would restrict is the same caller that chooses the
-      value. Both halves close together when the endpoint verifies an ID token —
-      at which point _caller_identity() returning real claims (which must include
-      `email`, the only identifier that joins to a UsersTable row) turns both on
-      with no further change on this path.
-
-      RESIDUAL — the transport principal's session name is undocumented. The
-      identity resolution in src/lambda/chat_stream_processor/sse.py has to
-      recognise the assumed-role session name Cognito chooses, and AWS documents
-      no RoleSessionName for the Identity Pool enhanced flow. The value is
-      MEASURED, not documented: 499 CloudTrail AssumeRoleWithWebIdentity events
-      across three identity pools and three roles all carry
-      "CognitoIdentityCredentials", with zero counter-examples, and the call is
-      made by an AWS-internal principal so a client cannot influence it. There is
-      no compatibility commitment on that string. The code is written so an
-      unrecognised future value degrades safely — is_user_specific_identity() is
-      a POSITIVE shape test (Cognito sub, or <region>:<uuid> identity id), so an
-      unknown value falls through to the body-supplied fallback rather than
-      refusing every request — but a change to a genuinely per-user session name
-      would silently shift attribution from the body value to the transport one.
-      This is accepted rather than fixed because the only durable fix is the same
-      ID-token verification that closes the gap itself.
-
-      PARTITION — this transport exists in the commercial partition only. On
-      GovCloud the UI falls back to the REST dispatcher plus polling
-      (src/ui/src/components/chat-panel/ChatPanel.tsx), which is the dispatcher
-      path and
-      carries the group claim, so this gap does not apply there.
-# GAP-01, GAP-03, GAP-04, GAP-05 and GAP-06 were RESOLVED (no longer accepted
-# risks — a regression now hard-FAILS the gate):
+# GAP-01, GAP-03, GAP-04, GAP-05, GAP-06 and GAP-07 were RESOLVED (no longer
+# accepted risks — a regression now hard-FAILS the gate):
 #   GAP-01 getStepFunctionExecution now requires the caller-supplied
 #          executionArn to name this deployment's state machine, and enforces
 #          allowedConfigVersions against the execution input's config_version.
@@ -2114,4 +2504,8 @@ known_gaps:
 #   GAP-06 the three feature-platform ops now declare
 #          @aws_cognito_user_pools(cognito_groups:["Admin"]) instead of the
 #          silently-ignored @aws_auth / group-less directive.
+#   GAP-07 the chat Function URL now verifies the caller's Cognito ID token
+#          (x-idp-id-token header) on both routes, so the group checks, the
+#          Chat-with-Document config-version scope and the session owner all
+#          read verified claims; a request without a valid token is a 401.
 # Their ids are retired; the ops' entries above carry a "Formerly GAP-0x" note.

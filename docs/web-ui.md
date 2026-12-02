@@ -25,15 +25,22 @@ _The Document List, filtered to a folder of processed sample documents, with sta
 - View and edit pattern configuration, including document classes, prompt engineering, and model settings
 - Manage multiple configuration profiles — create, compare, activate, and delete profiles, and view/compare/restore each profile's revision history (see [configuration-profiles.md](configuration-profiles.md))
 - Retain, view, compare, and delete **document versions** — every processing run of a document is kept and viewable read-only (see [document-versions.md](document-versions.md))
-- **Confidence threshold configuration** for HITL (Human-in-the-Loop) triggering through the **Human-in-the-Loop (HITL) Review (Optional)** configuration section
+- **Confidence threshold configuration** for HITL (Human-in-the-Loop) triggering through the **Review Routing (Optional)** section of the configuration's **Processing Settings**
 - Document upload from your local computer, or from the **bundled sample documents** shipped with the deployment (no local download needed)
 - Knowledge base querying for document collections
 - "Chat with document" from the detailed view of the document
 - **Document Process Flow visualization** for detailed workflow execution monitoring and troubleshooting
 - **Document Analytics** for querying and visualizing processed document data
 - **Inbox** — a bell and an Inbox page for messages addressed to you or your groups, with read state, bulk actions and per-type muting (see [Inbox](#inbox))
-- **Home** and **Review Studio** — every user gets Home with their Inbox, and Annotators also get their assigned Tasks and Queues there; Admins manage the Default review queue and assign its items in Review Studio › Review Management; every document edit opens one edit page (see [Review Studio](#review-studio))
+- **Home** and **Review Studio** — every user gets Home with their Inbox, and Annotators and Reviewers also get their Tasks and Queues there; Admins and Reviewers also get **Jobs** (bulk Skip All Reviews runs); Admins manage the Default review queue and assign its items in Review Studio › Review Management; every document edit opens one edit page (see [Review Studio](#review-studio))
 - **Feedback & issue reporting** — report bugs or request features on GitHub directly from the UI, with your deployment details pre-filled
+- **Interface language** — use the everyday screens in English or French (Canada), chosen from the language menu in the top navigation (see [Interface language](#interface-language))
+
+## Welcome page and guided tour
+
+A new user lands on a **Welcome** page. It offers **Take the tour** and **Enter IDP Console**, and, where Quick Start is enabled (the default), **Quick Start** for an Admin (see [Quick Start](quick-start.md#web-ui)). **Don't show this again** hides it in that browser. An Annotator, or a Reviewer with no other role, lands on Home › Tasks instead, and is not offered the tour.
+
+**Take the tour** opens the Document List and walks through the main pages of the side navigation, one step each, with a line on what each page is for. It has a step only for the pages your role's side navigation shows, so it is shorter for an Author or a Viewer than for an Admin, and it ends on the last step it has for your role. Where Quick Start is enabled, an Admin's tour ends on the **Quick Start** button, and **Finish** opens Quick Start.
 
 ## Document List
 
@@ -58,6 +65,35 @@ Test Studio submits its documents through the same pipeline as ordinary uploads 
 - **Test Studio** — documents submitted by a [Test Studio](test-studio.md) run. Adds a **Test Run** column linking to that run's results, and holds the **Abort**, **Reprocess** and **Delete** actions: a run's results (and the confidence calibration derived from them) are scored against these exact documents, so a run's lifecycle is managed from **Test Executions**, not here.
 
 The two views are mutually exclusive by design — there is no combined view. On a stack that uses Test Studio regularly the test documents outnumber real uploads by an order of magnitude, so merging them would bury the uploads. The selection is not remembered between visits, so the list always opens on Production.
+
+The control is shown to the roles that have Test Studio: Admin, Author and Annotator. A Viewer or Reviewer who holds none of them sees the Production view only, and the API does not list Test Studio run documents to them or let them open one, its evaluation report or its ground truth (see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
+### Review actions on selected documents
+
+Admins and Reviewers get a **Review** menu in the Document List's toolbar (Production
+view; in the Test Studio view it is shown disabled). It holds:
+
+- **Start Review** — claim the selected pending reviews (one opens the document).
+- **Release Review** (Admin) — release the selected claimed reviews.
+- **Skip All Reviews (N selected)** and **Skip All Reviews by profile…** — finish many
+  pending production reviews at once, with a reason, after a count of what will happen
+  (see [Skip All Reviews for many documents](human-review.md#skip-all-reviews-for-many-documents)).
+- **Send to review (N selected)** — put finished documents into the Default review
+  queue, with a reason (see [Send to review](human-review.md#send-to-review)).
+
+N counts the selected rows each action applies to; the server decides each document
+and reports a result per document, which can be exported. Larger runs continue as a
+background job under **Home › Jobs**, where every bulk run is listed with its status,
+counts and results, and where a queued or running job can be cancelled and a finished
+one deleted (see [Skip All Reviews for many documents](human-review.md#skip-all-reviews-for-many-documents)).
+
+### Adding documents to a test set
+
+Admins can send processed documents straight to a [Test Studio](test-studio.md) test set from the Production view. Select the documents and choose **Add to test set**. The button is enabled once at least one selected document has finished processing.
+
+It opens the same dialog as Test Studio's **Add documents → From processed documents**, with your selection already chosen and a **Test set** field in place of a fixed set. Pick an existing set; a set that is not ready (still being created or updated, or failed) is listed but cannot be picked, and a new set is created in Test Studio first. Selected documents that have not finished processing are left out, and the dialog says how many. Everything else works as it does in Test Studio: a document with no ground truth is added unlabeled and named before you confirm, the dialog warns when that would make a labeled set read as unlabeled, and a document already in the set is skipped. A notice above the table confirms the add once it is queued. See [Adding documents to existing test sets](test-studio.md#adding-documents-to-existing-test-sets).
+
+The action is not shown in the Test Studio view, whose documents are copies made by test runs, or to users who are not Admins. Authors can still add processed documents from Test Studio.
 
 ### Deleting documents
 
@@ -88,9 +124,15 @@ reading which one you have:
   bucket's lifecycle rule expires them eventually; the cost of leaving them is storage
   until it does.
 - **The input-object delete failed.** The document is likewise removed from the list, and
-  **the originally uploaded file is still in the input bucket**. This is the case worth
-  acting on if the reason for deleting was that the document should not be held — the
-  remedy is the same `idp-cli` delete, or removing that one object.
+  **the originally uploaded file, or some of its versions, is still in the input bucket**.
+  This is the case worth acting on if the reason for deleting was that the document should
+  not be held — the remedy is the same `idp-cli` delete, or removing every version of that
+  one object.
+
+A successful delete removes the uploaded file **with every version of it**: the input
+bucket is versioned, and the delete purges each version and delete marker of the
+document's exact key rather than leaving the upload behind as a noncurrent version. A
+deleted document cannot be recovered from the input bucket.
 
 A selection where some documents were removed and others were not reports the failure for
 the whole call and names each document it could not finish; the ones that were removed are
@@ -130,7 +172,7 @@ beside it, left to right:
   Details brings them back, as you left them.
 - **Reports** — read-only views, each in a dialog of the same width as the edit page's
   Reports dialogs (Evaluation Report opens wider): **Summary**, **Evaluation Report**
-  (see [Evaluation report](#evaluation-report)), **Rule Validation Summary**,
+  (see [Evaluation report](#evaluation-report)), **Policy Rule Validation Summary**,
   **Estimated Cost** (the document's metering, priced, with the cost per page in the
   dialog's title; for the roles that may read the pricing, Admin, Author and Viewer) and
   **Processing Flow** (see
@@ -145,18 +187,29 @@ beside it, left to right:
   - **Use As Evaluation Baseline** — copy the document's results into the evaluation
     baseline. The **Evaluation** field shows the copy while it runs and when it is done
     or has failed, and a failed copy is reported.
-  - **Skip All Reviews** — finish a pending review without checking it, with a reason
-    (see [Human review](human-review.md)).
+  - **Skip All Reviews** — finish a pending review without checking it, with a reason;
+    **Resubmit for downstream processing** (ticked by default) re-runs Summarization
+    and Evaluation (see [Human review](human-review.md)).
+  - **Send to review** — put the finished document into the Default review queue, with
+    a reason (see [Send to review](human-review.md#send-to-review)).
   - **Download All (ZIP)**, **Download Predictions (ZIP)** and **Download Baselines
     (ZIP)** — the document's outputs as a ZIP (see
     [Download Document Data](#download-document-data)).
-  - **Reprocess**, **Abort** and **Delete**, Delete last.
+  - **Reprocess** (see [Reprocessing a document](#reprocessing-a-document)), **Abort**
+    and **Delete**, Delete last.
 - **Refresh** — read the document again.
 - **Troubleshoot** — an AI analysis of what went wrong with the document. Reopened on
   the same document it shows the last result; **Run again** starts a new analysis.
 - **Start Review** — claim a pending review, where a document has one nobody holds yet.
 - **Edit** — the primary action: the document's edit page (see [Review Studio](#review-studio)), or its
   queue item while it is in a review queue and you work queues.
+
+A document that a routing rule placed in a review queue shows two more fields among
+its details, beside **Review Owner** and **Review Completed By**: **Review queue**,
+the queue's name with the routing rule under it (**Routed by rule: …**, or **Routed
+by the default outcome**), and **Routing reason**, the reason that routing rule gave
+the reviewer, with this document's values in it. A long reason shows its beginning,
+with **Show more**.
 
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
@@ -167,9 +220,9 @@ still loading, it ran in BDA mode, or there is no report to show. Who may do wha
 |---|---|
 | Reports (except Estimated Cost), the downloads, Refresh, Details \| Source | every role |
 | Estimated Cost | Admin, Author, Viewer (it reads the stack's pricing) |
-| Edit Page Grouping, Re-extract Sections, Reset Page Class, Skip All Reviews, Start Review | Admin, Reviewer |
+| Edit Page Grouping, Re-extract Sections, Reset Page Class, Skip All Reviews, Send to review, Start Review | Admin, Reviewer |
 | Edit Page Text | Admin (it saves the page text and reprocesses the document, and only Admins may do both) |
-| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author |
+| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author (Use As Evaluation Baseline is not offered on a Test Studio run document, whose ground truth is its test set's) |
 | Troubleshoot | Admin, Author, Viewer |
 | Edit | Admin, Author, Reviewer; and Admins and Annotators on a document in a review queue |
 
@@ -316,7 +369,7 @@ The board has two saves:
 | Extracted values | **kept**, including any a reviewer corrected | **replaced** for the sections whose class or pages changed |
 | Reprocessing | none | the changed sections are extracted again; OCR and classification are not repeated |
 | A pending review | unchanged | marked as completed |
-| Rule validation results | unchanged | cleared |
+| Policy rule validation results | unchanged | cleared |
 | Roles | Admin, Reviewer | Admin, Reviewer |
 
 **Save page grouping** writes the page grouping and the section classes and nothing else.
@@ -326,8 +379,9 @@ you to confirm, then saves the grouping and re-extracts those sections; their cl
 recorded as confirmed. If the grouping is saved but the re-extract fails, a dialog says
 so, with **Re-extract again**. It is unavailable when only the page order changed (there
 is nothing to re-extract), while a changed section has no class, and in BDA mode, where
-the pipeline's extraction does not run. The edit page's own **Process Changes** re-runs
-evaluation and summarization only, so it keeps the values too.
+the pipeline's extraction does not run. The edit page's own **Process Changes** starts
+at policy rule validation when every section has its values, so it keeps the values too
+(see [What Process Changes runs](#what-process-changes-runs)).
 
 **Refused while the document is processing, in a review queue, or under a review in
 progress.** A grouping save writes the document directly, so it would race a run in
@@ -352,7 +406,7 @@ that look wrong while the grouping is right. Choose the sections in the dialog; 
 with no class, and one its configuration skips, can't be chosen. Before you commit, the
 dialog says what re-extracting does: the sections' extracted values, including any
 corrected by hand, are replaced, and their classes are recorded as confirmed; a pending
-review is marked as completed and rule validation results are cleared; the other
+review is marked as completed and policy rule validation results are cleared; the other
 sections keep their values, and OCR and classification are not repeated.
 
 ![Document Details page for a six-page lending package, showing the Document Sections panel with each section's class, pages, low-confidence field count and status](../images/webui-document-sections.png)
@@ -363,6 +417,33 @@ Data Automation produced the values, and the workflow skips it for any document 
 still has sections, so a re-extracted section would come back with no values. To correct
 a value in any mode, use **Edit Data** in the section row's ⋮ menu: it opens the edit
 screen on the section and writes the value without reprocessing anything.
+
+## Reprocessing a document
+
+**More Actions › Reprocess** on a document's page, and **Reprocess** on documents
+selected in the Document List, open the **Reprocess** dialog.
+
+- **Start at** chooses the step the run begins with: **OCR (beginning)**,
+  **Classification**, **Extraction**, **Assessment**, **Policy Rule Validation**,
+  **Summarization** or **Evaluation** in Pipeline mode; the beginning, Policy Rule
+  Validation, Summarization or Evaluation in BDA mode. The run does that step and every
+  later step again, and keeps what the earlier steps produced. A step that is not
+  available is greyed out with the reason: the document does not have the output of the
+  earlier steps, it is being processed, or the configuration you chose allows the
+  beginning only.
+- For a document that failed, **Resume from the failed step** starts the run at the
+  first step whose output is missing.
+- With several documents selected, a step is offered when every one of them can start
+  at it; otherwise it says for how many it is not available.
+- You can choose another configuration profile or revision. Another profile starts at
+  the beginning (see
+  [Reprocessing from a later step](configuration-profiles.md#reprocessing-from-a-later-step)).
+- After you confirm, the dialog closes when every document was queued. When some were
+  not, it stays open with a result for each document: **Queued**, or **Not queued** with
+  the reason.
+
+Reprocessing a document that waits in a review queue withdraws its review. See
+[Document Versions](document-versions.md#reprocessing) for what each start step clears.
 
 ## BDA-mode documents offer data-only editing
 
@@ -388,8 +469,9 @@ page's **Save** and **Process Changes**.
 The server applies the same rule. `processChanges` refuses any section or page change to
 a document whose profile routes it to BDA, for every role including Admin, with an error
 beginning `BDA_MODE:`, and nothing about the document is changed. A request with no
-section or page changes — field values already saved, reprocessed for evaluation and
-summarization — is accepted. The mode is the one the requeued run will take, so a
+section or page changes — field values already saved, and a run from policy rule
+validation on — is accepted. The same holds in a review queue: the page grouping of a
+BDA-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
 document whose profile sets `use_bda` with no BDA project linked takes section and page
 changes. If the profile or the document's pinned revision cannot be read, a section or
 page change is refused rather than assumed to be safe.
@@ -440,7 +522,7 @@ editing, at the first page with text or at the row's page. Switch the right pane
 **Markdown** and choose **Raw (editable)** to edit the text, then **Save and Reprocess**:
 it saves the page's text, then extracts again the sections that hold the page, replacing
 their values, including any corrected by hand. A pending review is marked as completed
-and rule validation results are cleared. Moving to another page with unsaved edits is
+and policy rule validation results are cleared. Moving to another page with unsaved edits is
 disabled until you save or discard them.
 
 If the text is saved but the reprocess fails, the dialog says so and offers **Retry
@@ -458,8 +540,8 @@ Admin is the only role allowed both.
 document. ⚠️ **It classifies the whole document again**, not only those pages: every page
 is classified again, so pages can move to other sections and sections can be added or
 removed, and every section is rebuilt and extracted again, so values corrected by hand
-in any section are replaced. A pending review is marked as completed and rule validation
-results are cleared. The dialog says so before anything is sent. Admins and Reviewers can
+in any section are replaced. A pending review is marked as completed and policy rule
+validation results are cleared. The dialog says so before anything is sent. Admins and Reviewers can
 reset; a user who is only a Reviewer can't once the review has finished, or before they
 hold it.
 
@@ -494,9 +576,50 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
+## Routing Rules Tab
+
+The **Routing Rules** tab on the Configuration page, after **Policy Schema**, holds
+the profile's routing table: the routing rules that decide whether a processed
+document is reviewed and in which review queue. It lists the routing rules in the
+order they are tried, with each one's id, label, conditions, outcome and **Enabled**
+switch, then the **Default outcome** and **Maximum placements in a row**. A routing
+rule's label opens it.
+
+- Admins **Add routing rule**, and edit, duplicate, move, disable and delete routing
+  rules from each one's **Actions** menu (**Edit**, **Duplicate**, **Move up**, **Move
+  down**, **Delete**, which asks first) or by dragging. **More actions** holds
+  **Import DMN**, **Export DMN 1.5**, **Export DMN 1.3** and **Restore built-in
+  routing rules**. **Test on a document** runs the table as shown on a processed
+  document and changes nothing.
+- The routing rule dialog has the groups **Routing rule** (id, label, enabled),
+  **Conditions** and **Outcome and reason**. Each condition is in a box of its own,
+  titled with its number, with its menu at the top right. A condition's value is entered with
+  guided controls (yes or no, a list of values, a comparison and a number), or as a
+  test expression with **Edit as expression**. With **Send to a review queue**
+  chosen, **Reason for the reviewer (optional)** takes the text the reviewer is
+  told, and **Insert value** adds a placeholder that is filled with the document's
+  value.
+- Other roles see the table read-only and can open a routing rule to read it: only
+  Admins can change routing rules.
+- The tab warns when **Review Routing** is off for the profile (with **Open
+  Processing Settings**, where the switch is), when the Default review queue is off
+  (Admins), when a routing rule reads a policy rule result while policy rule
+  validation is off, and about routing rules that can never match or that name a
+  queue that does not exist.
+
+Whether routing rules are evaluated at all is the **Review Routing** switch, in
+**Processing Settings → Review Routing (Optional)**. That section comes after
+**Policy Rule Validation (Optional)**, in the order the pipeline runs the two steps.
+A newly created stack turns Review Routing (`hitl.enabled`) on in the profiles it
+creates; a stack update leaves each profile's switch as it is (see
+[The Review Routing switch](review-routing.md#the-review-routing-switch)).
+
+Routing rules, inputs, tests, the reason and its placeholders, the warnings and the
+DMN format are described in [Review Routing](review-routing.md).
+
 ## Prompt Preview
 
-The **Prompt Preview** tab in the Configuration page allows you to see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
+The **Preview prompts** button on the Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
 
 ![Prompt Preview for the classification step, with configuration-derived values highlighted in the task prompt](../images/webui-prompt-preview.png)
 
@@ -504,18 +627,20 @@ The **Prompt Preview** tab in the Configuration page allows you to see exactly w
 
 - **Step Selection**: Preview prompts for each classification call, Extraction, Confidence Assessment, or Summarization. The classification steps follow `classification.strategy`: under `combined` there is one, *Classification: split and classify together*; under `split_then_classify` there are two, *Classification: splitting (split then classify)* and *Classification: section classification (split then classify)*
 - **Class Selection**: For Extraction and Confidence Assessment, select a specific document class to see how its JSON Schema appears in the prompt
+- **Per-class Prompts**: When the selected class sets its own [`x-aws-idp-extraction-task-prompt`](extraction-and-confidence.md#per-class-extraction-prompt-overrides), the Extraction step shows that prompt, as the backend sends it: in place of the configured one, including the integrated-confidence templates, and with no bounding-box block appended. Under integrated confidence it also says when that prompt can leave the class's confidence to the standalone Assessment step (a second inference) or the class without model bounding boxes, and the Confidence Assessment step says when its prompt can still run for that class. A class's `x-aws-idp-extraction-system-prompt` is shown in Simple mode, the only mode that sends it; in Advanced mode the preview says the class sets one that is not used
+- **Per-class Model**: When the selected class sets its own [`x-aws-idp-extraction-model`](extraction-and-confidence.md#per-class-extraction-model-override), the Extraction step shows that model, marked as the class's own, because the backend uses it in place of `extraction.model`. Whether the **Tool Schema** tab appears follows that model too, since some models reject a forced tool. The Confidence Assessment step always shows `extraction.confidence.model`, which no class key replaces for that call
 - **Filled Placeholders**: Config-derived values (`{CLASS_NAMES_AND_DESCRIPTIONS}`, `{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}`, `{DOCUMENT_CLASS}`) are replaced with actual values from your configuration
 - **Runtime Markers**: Document-specific placeholders (`{DOCUMENT_TEXT}`, `{DOCUMENT_IMAGE}`, etc.) are shown as highlighted yellow markers indicating where document content will be inserted at processing time
-- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire
+- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire. In Advanced extraction mode the agent is sent its own built-in system prompt rather than `extraction.system_prompt`; the preview does not display that prompt or the schema of the agent's extraction tool, so it leaves both out of the total and says so
 - **Tool Schema**: With Extraction mode Simple and [Schema Enforcement](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call
-- **Agentic Schema Restatement**: With Extraction mode Advanced, the System Prompt tab includes the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) controls, shown as a labelled approximation of the generated schema
+- **Agentic System Prompt**: With Extraction mode Advanced, the System Prompt tab is labelled as built-in and says the agent's own system prompt is not displayed and `extraction.system_prompt` is not sent; the Raw System Template tab still shows what you typed, marked as not sent. The tab shows the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) appends to the built-in prompt, as a labelled approximation of the generated schema, and the token total counts that block
 - **Copy to Clipboard**: Copy rendered or raw prompt templates for use in external tools
 - **Substitution Details**: See the exact formatted class list or cleaned JSON Schema that gets inserted into the prompt
 
 ### How to Use
 
 1. Navigate to the Configuration page
-2. Click the **Prompt Preview** tab (alongside Configuration, Document Schema, Rule Schema)
+2. Choose **Preview prompts** in the editor's header, beside **Refresh**. It previews the values in the editor, saved or not, and opens over the **Processing Settings**, **Document Schema** and **Policy Schema** tabs
 3. Select a **Processing Step** from the dropdown: the classification step or steps your configured strategy makes (see above), Extraction, Confidence Assessment, or Summarization
 4. For Extraction or Confidence Assessment, select a **Document Class** to preview its schema in the prompt
 5. View the rendered prompts in the Task Prompt and System Prompt sub-tabs
@@ -575,6 +700,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 - **Timeline View**: Chronological view of all processing steps with duration information
 - **Auto-Refresh**: Option to automatically refresh the flow data for active executions
 - **Map State Support**: Visualization of Map state iterations for parallel processing workflows
+- **Skipped Steps**: A run that started at a later step (a reprocess from Extraction, a run after a completed review) or left out an optional step shows each step it did not do as one greyed **Skipped** entry, in step order, with a note of where the run started
 
 ### How to Use
 
@@ -650,7 +776,7 @@ The Document Details page includes a **Version History** panel listing every ret
 
 From the panel you can, using each row's **⋮** menu:
 
-- **View** any past version's outputs (the version shown reads **Viewing**) read-only — its sections, page text/images, extraction results, and summary/evaluation reports are fetched from that run's pinned S3 versions, so you see exactly what that run produced even after later runs overwrote the outputs. While you view a past version, every action that changes the document is disabled with the reason, as are **Refresh** and **Edit**, and **Rule Validation Summary** is unavailable because rule validation isn't kept for past versions; a banner offers **Return to current version**.
+- **View** any past version's outputs (the version shown reads **Viewing**) read-only — its sections, page text/images, extraction results, and summary/evaluation reports are fetched from that run's pinned S3 versions, so you see exactly what that run produced even after later runs overwrote the outputs. While you view a past version, every action that changes the document is disabled with the reason, as are **Refresh** and **Edit**, and **Policy Rule Validation Summary** is unavailable because policy rule validation results aren't kept for past versions; a banner offers **Return to current version**.
 - **Compare** any two versions — a section-by-section, field-level diff of their extraction results.
 - **Delete** a version (Admin only) — permanently removes that run's pinned object versions; the current version cannot be deleted, and versions still referenced by another retained run are preserved.
 
@@ -660,13 +786,15 @@ See the [Document Versions guide](document-versions.md) for how versioning works
 
 ## Chat with Document
 
-The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The feature is only available after the document's status is **COMPLETE**.
+The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The panel is shown whatever the document's status, but it answers well only once the document's status is `COMPLETED`, because before then some or all of the page text may not exist yet.
+
+Chat answers from the document's extracted page text, kept in a per-document cache (`<document key>/summary/fulltext.txt` in the output bucket) so later turns do not re-read every page. The summarization step writes that cache while the document is processed; chat writes it only for a `COMPLETED` document that has no complete copy. A copy from before the document was last processed (for example before a re-upload or a page-text edit), or one missing pages, is rebuilt. While a document is still processing or held for review, a chat turn does not write the cached copy, because the text can still change; a current copy the summarization step has already written is still used. If a document has no readable page text, the chat says so instead of querying the model: the text is not available yet while the document is processing, and no text could be read once processing has ended in any final status. The streaming endpoint and the REST fallback behave the same way.
 
 ![Chat with the Document panel answering a question that compares the payslip and W-2 in a lending package](../images/webui-chat-with-document.png)
 
 ### Model selection
 
-Chat has its own dedicated configuration section (**Configuration tab → "Chat-with-Document Configuration"**) — it is **independent from summarization**. This is important because chat sends the entire document text to the model in a single prompt, so a large-context model (such as `us.anthropic.claude-opus-4-8:1m` — the default — or `us.anthropic.claude-sonnet-4-6:1m`) is usually the best choice, even if you've configured a smaller, cheaper model for summarization.
+Chat has its own dedicated configuration section (**Processing Settings tab → "Chat-with-Document Configuration"**) — it is **independent from summarization**. This is important because chat sends the entire document text to the model in a single prompt, so a large-context model (such as `us.anthropic.claude-opus-4-8:1m` — the default — or `us.anthropic.claude-sonnet-4-6:1m`) is usually the best choice, even if you've configured a smaller, cheaper model for summarization.
 
 The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema.
 
@@ -680,7 +808,7 @@ If a document is "too large for chat context window" — i.e. Bedrock returns an
 
 ### Chat history
 
-Your chat history is preserved while you remain on the Document Detail screen; leaving and returning erases it. Prompt caching is used for the document contents across successive turns on the same document to reduce latency and cost.
+Your chat history is preserved while you remain on the Document Detail screen; leaving and returning erases it. Prompt caching is applied to the document contents across successive turns on the same document, so a turn that follows within five minutes can read them at the cache-read rate instead of the full input price. Its effect on latency has not been measured.
 
 ### Streaming & live status
 
@@ -721,13 +849,20 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
 - **Review Management** (Admins) has two tables, **Production Queues** and **Test Studio
   Queues** (one per test set), one at a time: the **Production | Test Studio** switch
   beside **Refresh** chooses which. Each lists Queue, Items, Pending, Assigned and
-  Annotators with an actions menu. Admins edit and delete Production queues here,
-  setting each one's name, priority, time limit, eligible Annotators (who works the
-  queue) and **Enabled** switch in its **Settings**; there is no **Create queue**.
-  When HITL is enabled in a document's configuration and the Default queue is
-  enabled, a production document that raised confidence alerts goes to the Default
-  queue. Queues have no threshold of their own: the alerts use each field's own
-  threshold, otherwise `hitl.confidence_threshold`. Deleting a queue moves its
+  Annotators with an actions menu. Admins create (**Create queue**), edit and delete
+  Production queues here, setting each one's name, priority, time limit, eligible
+  Annotators (who works the queue) and **Enabled** switch in its **Settings**.
+  Which queue a document goes to is decided by the routing rules of its
+  configuration profile (see [Routing Rules Tab](#routing-rules-tab)); with the
+  built-in routing rules, a production document that raised confidence alerts, left
+  a required field without a value or has a section whose extraction failed goes
+  to the Default queue, when Review Routing is on in its configuration and the
+  Default queue is enabled. A newly created stack turns Review Routing
+  (`hitl.enabled`) on in the profiles it creates (see
+  [The Review Routing switch](review-routing.md#the-review-routing-switch)).
+  Queues have no threshold of their own: the alerts use each field's own
+  threshold, otherwise `hitl.confidence_threshold`. A queue's page lists the
+  **Routing rules that use this queue**. Deleting a queue moves its
   items to Default; Default itself can't be deleted. On each queue's page, Admins
   select items and **Assign** them to an Annotator, **Unassign** them, **Move** them
   to another queue, or **Remove from queue** (the document completes with
@@ -777,16 +912,24 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   disabled with the reason otherwise, for example "Claim this item first"). They are hidden while the original file is shown.
   The page's actions are in one bar at the top, left to right: **Edit | View** (the original
   file in the editor's place); **Reports** (**History**, field edits and review
-  activity; **Summary**; **Processing Report**; each in a dialog of the same width); **More Actions** (**Use As Evaluation
+  activity; **Summary**; **Policy Rule Validation Summary**, the policy rules the
+  document passed and failed with the reason for each; **Processing Report**; each in a
+  dialog of the same width); **More Actions** (**Use As Evaluation
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
-  are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Cancel**
+  are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
+  (Production queue items: ends the document as rejected, with a reason), **Cancel**
   (leave, discarding unsaved edits after asking), **Save** and **Process Changes**. A
-  menu item that doesn't apply yet, such as Summary before a document is finished, is
-  disabled with the reason on hover. The info icon opens a panel describing the screen. Process Changes re-runs
-  evaluation and summarization on the corrected document, and OCR, classification and
-  extraction are not repeated. It finishes a queue item. What it asks first depends on
-  where you are: on a Production queue item it runs at once; on a direct edit it saves the
-  edits and asks you to confirm the reprocessing (**Confirm Reprocessing**); on a Test
+  menu item that doesn't apply yet, such as Summary before a document is finished, or
+  Policy Rule Validation Summary on a document that has no such report, is
+  disabled with the reason on hover. The info icon opens a panel describing the screen. Process Changes
+  processes the corrected document again from the step the changes need; the steps
+  before it are not repeated. It finishes a queue item. What it asks first depends on
+  where you are: on a Production queue item it opens **Finish the review**, where you
+  choose **Complete review** or **Send back** (see
+  [Finishing a review](#finishing-a-review)); on a direct edit it saves the
+  edits and asks you to confirm the reprocessing (**Confirm Reprocessing**, which lists
+  the steps the run will do; see
+  [What Process Changes runs](#what-process-changes-runs)); on a Test
   Studio item with no draft version of the set open it asks **Open a new version and save
   ground truth**, because it opens the next version and writes the labels as reviewed
   ground truth. Test Studio editing is draft-first: **Save** keeps a draft and opens no
@@ -798,8 +941,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   the notice for an item nobody holds (*View only. Claim this item to work on it; it is
   then assigned to you and shows in Home › Tasks.*), or, for an Admin, **Take over** on
   an item assigned to someone else (*Assigned to {name}. Take over to edit it and process
-  its changes.*). Each reason under **Review Reason** is a link that moves to its field,
-  and **Next alert** in its header steps through them. A direct edit also shows the evaluation
+  its changes.*). Each alert under **Review Reason** is a link that moves to its field,
+  and **Next alert** in its header steps through them (see
+  [Why a document is in review](#why-a-document-is-in-review)). A direct edit also shows the evaluation
   baseline when the document has one: the class comparison, **Show Evaluation** to
   compare every field, and baseline editing. An Admin edits an unassigned Production
   item directly (the first saved edit, or Process Changes, assigns it to them) and
@@ -809,6 +953,80 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   document's edit page (its queue item). A queued document is reviewed only from that
   item, and the server refuses a direct upload of its section results meanwhile; the legacy Reviewer flow
   (**Start Review**) applies to documents outside the queues.
+
+### Why a document is in review
+
+A document that a routing rule placed in a review queue carries the reason for its
+reviewer: the text the routing rule's author wrote, with this document's values in
+it, or a generated sentence when the routing rule has no reason (see
+[The reason](review-routing.md#the-reason)). It is shown in four places:
+
+| Where | What it shows |
+|---|---|
+| The **Review Reason** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages** |
+| **Home › Tasks** and a queue's **Documents** table | The **Reason** column: the routing rule's reason, otherwise the first alert, then how many policy rules the document failed. A long reason is shortened, and choosing it shows the whole text |
+| **Reports › History › Review Activity** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
+| The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** (see [Document Details](#document-details)) |
+
+Both work-item tables have **Preferences** (the gear icon), with the page size and
+the columns shown; the choice is kept in the browser. The panel and the tables are
+described in the [Annotator guide](review-queues.md#annotator-guide).
+
+### Finishing a review
+
+**Process Changes** on a Production queue item saves your latest edits and opens
+**Finish the review**. The dialog asks **How does this review end?** and offers
+**Complete the review** (your corrections are kept and processing continues with
+them) and **Send back for reprocessing** (the document is processed again without
+this review, and can return to a review queue). There is no step to choose: the
+system decides where the run starts.
+
+**Steps of the run**, under the choice, shows what the ending you chose will run
+before you confirm: **Starts at** and the step, then every step of the document's
+processing mode in order, each marked **Runs**, **Skipped** or **Not enabled**, and
+**Sections extracted again** with the cause of each (*added*, *pages changed*, *no
+result*) when the page grouping was changed during the review. If the list cannot
+be read, the dialog says so with **Retry**, and the review can still be finished.
+
+- **Complete review** starts at **Apply Review Changes**, or at **Extraction** for
+  the sections that were added or whose pages were changed, with Apply Review
+  Changes after it. Policy rule validation, Review Routing, summarization and
+  evaluation follow.
+- **Send back** starts at **Classification** (the beginning in BDA mode). The
+  dialog warns that the corrections and any page regrouping are discarded, and
+  takes an optional note for the review history.
+
+The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
+
+### What Process Changes runs
+
+On a direct edit, outside a review queue, **Process Changes** saves the open
+section's edits and opens **Confirm Reprocessing**. The dialog says that the document
+is processed again with your saved changes and that the steps before the one the run
+starts at are not repeated, and then lists the run the server plans for the document
+as saved, under **Steps of the run**, as the dialog that finishes a review does:
+**Starts at** with the step, every step of the document's processing mode marked
+**Runs**, **Skipped** or **Not enabled** (switched off in the configuration), and
+**Sections extracted again** with the cause of each. **Confirm & Process** starts the
+run and **Cancel** leaves the document as saved. If the steps cannot be read, a
+warning headed *The steps of the run could not be loaded* gives the reason with
+**Retry**; **Confirm & Process** stays available. Where the run starts depends on the
+document:
+
+| The document as saved | The run starts at | The run does |
+|---|---|---|
+| Every section has its extracted values (field values were edited) | Policy Rule Validation | Policy Rule Validation, Review Routing, Summarization, Evaluation |
+| A section has no extracted values | Extraction, for the sections without values | Extraction and assessment of those sections, then the steps above |
+| The document is not ready for that step (it never finished, or a page has no class) | The beginning | Every step; a step whose work exists skips it |
+
+The run is routed like any other when it reaches Review Routing (see
+[Review Routing](review-routing.md)), so a document can be held for review after
+Process Changes. The list is not shown, and the warning is shown in its place, for a
+document that waits in a review queue, one a run is working on, one the malware scan
+holds, and a caller who may not process the document: `processChanges` refuses the
+same. Admins and Reviewers may read the plan (see [RBAC](rbac.md)). **Save and
+Re-extract** on the Edit Page Grouping board, and Process Changes on a Test Studio
+item, show their own confirmation and no list.
 
 ## Inbox
 
@@ -832,7 +1050,8 @@ entry points:
   or **Delete** them. **More actions** offers **Mark all as read** and **Clear read**
   (which deletes every read message) without a selection. Each row's actions menu
   (**⋮**) opens, marks or deletes that one message. Opening a message shows its details
-  and marks it read; **Open related page** follows its link.
+  and marks it read; **Open related page** follows its link. The info icon opens a panel
+  describing the page.
 
 **Settings.** The settings button (gear icon) at the top right of the Inbox page opens
 **Inbox settings**, which lists the message types and lets you turn off the ones you
@@ -852,19 +1071,18 @@ the cap is reached, the oldest read messages are removed first. Administrators s
 both in the configuration — see
 [Inbox message retention](configuration.md#inbox-message-retention).
 
-**What arrives in the Inbox.** HITL review queues post three kinds of message to the
-Annotator concerned, for production items and Test Studio documents alike:
+**What arrives in the Inbox.** HITL review queues post four kinds of message, for
+production items and Test Studio documents alike:
 
 | Type (Inbox settings) | Sent when |
 |---|---|
 | **Review item assigned to you** | An Admin assigns an item or document to you. |
 | **Your review claim was released** | An item you hold is unassigned, reassigned or moved by an Admin, or an Admin completes, rejects or removes it from review. |
 | **Task reminder** | An item or document assigned to you is still open after its queue's time limit; one reminder per assignment. |
+| **Review queue items waiting** | A document enters a review queue. Sent to the queue's members rather than to one Annotator, at most once per queue every 10 minutes. |
 
-Inbox settings also list **Review queue items waiting**, **Review claim expiring** and
-**Review claim expired**. This release does not send them: arrivals in a queue are
-announced to nobody (Admins see waiting work in Review Management), and assignments do
-not expire. See [Review queues](review-queues.md) for the queue workflow. Developers
+Inbox settings also list **Review claim expiring** and **Review claim expired**. The
+accelerator does not send them, because assignments do not expire. See [Review queues](review-queues.md) for the queue workflow. Developers
 posting messages should read the
 [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md).
 
@@ -927,6 +1145,74 @@ labels each form declares are applied automatically. The forms are read from the
 repository's default branch rather than from the release a deployment was built from.
 Very long findings are length-capped so the URL stays inside GitHub's limit; use
 **Copy full details** in the Troubleshoot modal to grab the complete text.
+
+## Interface language
+
+The web UI is available in English and French (Canada). The **language menu** in the top
+navigation, the globe just before your user name, shows the current language and lists each
+language under its own name: **English** and **Français (Canada)**. Choosing one switches the
+page in place, without a reload.
+
+
+
+https://github.com/user-attachments/assets/33b46ac6-00ff-49e6-951e-bfd107e524d5
+
+
+
+**Which language a browser opens in.** The UI takes the first of these that applies:
+
+1. the language last chosen from the menu in this browser;
+2. the first of the browser's preferred languages that the UI offers, in any region: a browser
+   set to French (France) or French (Belgium) opens in French (Canada), and one set to English
+   (United Kingdom) opens in English;
+3. English.
+
+The sign-in page follows the same rule; it has no language menu of its own. Nothing in the
+page's address selects a language.
+
+**The choice is kept per browser.** It is stored in the browser's local storage, so it survives
+a reload and signing out. Another browser or computer starts from its own preferred languages,
+and clearing the site's data in the browser resets the choice. It is not saved with your user
+account.
+
+**Dates, numbers and amounts follow the language**, in the browser's time zone. In French
+(Canada) a date reads `30 octobre 2026`, a time `17 h 40`, a number `1 234,56` and an amount
+`1 234,50 US$`. Amounts name the currency as `US$` in every language.
+
+**What stays English.** These are not translated:
+
+- the text that is not yet in the UI's message catalog on the admin, configuration and Test
+  Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
+  item's edit page and on a test set's queue page in Review Studio. That text includes the
+  configuration editor's help text;
+- `(Active)`, which marks the active configuration profile in the profile lists of the
+  **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
+- on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
+  for dragging a page, and the error shown when the grouping cannot be saved on the document page
+  or on a document's edit page;
+- the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
+  the sign-in form that the sign-in form's own French dictionary does not cover;
+- the documentation site the UI links to;
+- agent and chat responses, which come from the model. A suggested prompt's label is
+  translated; the prompt it sends stays English;
+- CSV column headers and generated report headings, so that tools reading the exports keep
+  working;
+- error messages from the backend that carry no code the UI can translate, and the short
+  fallbacks shown when an error has no text of its own, such as `Unknown error`;
+- the names and descriptions the backend sends for the agents on the **Document Analytics** page,
+  for the Inbox's message types and for the review queues, such as the **Default** queue;
+- extensions that do not translate their own text, and the names extensions are listed under.
+  The standard controls inside an extension, such as pagination or a dialog's close button,
+  follow the UI language anyway, so such an extension shows them in French around its English
+  text;
+- document data, always: extracted values, document class names, configuration content and file
+  names appear as they were written.
+
+A message without a French (Canada) translation is shown in English; `make ui-i18n-coverage`
+lists those messages by id.
+
+Developers: the [i18n README](../src/ui/src/i18n/README.md) explains how a message is declared
+and how a language is added.
 
 ## Authentication Features
 
@@ -1008,7 +1294,7 @@ UI to be rebuilt before it takes effect in the browser:
 | `AllowedSignUpEmailDomain` | Whether the login page offers the **Sign Up** tab |
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
-| `EnableQuickStartWidget` | The Quick Start widget |
+| `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
 | `WebUIHosting` | The SPA's asset base path (`/` vs `/api/`) and the OAuth redirect origin |
 | `CustomDomainUrl` | The OAuth redirect origin |
 

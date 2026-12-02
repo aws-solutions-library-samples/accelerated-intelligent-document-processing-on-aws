@@ -368,7 +368,7 @@ score better.
   [Confidence thresholds](../extraction-and-confidence.md#6-confidence-thresholds),
   [thresholds inside lists](../extraction-and-confidence.md#thresholds-inside-lists-arrays)
   and [Confidence Threshold Configuration](../human-review.md#confidence-threshold-configuration).
-- **Turn on human review:** [Enabling HITL](../human-review.md#enabling-hitl).
+- **Turn on human review:** [Turning Review Routing on and off](../human-review.md#turning-review-routing-on-and-off).
 - **Route documents to people and work the queue:**
   [Review Queues](../review-queues.md#how-a-document-reaches-a-queue) and
   [Human Review](../human-review.md).

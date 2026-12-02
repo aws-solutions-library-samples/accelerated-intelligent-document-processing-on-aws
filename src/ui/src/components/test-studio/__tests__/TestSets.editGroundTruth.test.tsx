@@ -10,7 +10,8 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { IntlProvider } from 'react-intl';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
@@ -74,9 +75,11 @@ beforeEach(() => {
 
 const chooseEditGroundTruth = async () => {
   render(
-    <MemoryRouter>
-      <TestSets />
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter>
+        <TestSets />
+      </MemoryRouter>
+    </IntlProvider>,
   );
   await screen.findByText('Invoices');
   const table = createWrapper(document.body).findTable()!;

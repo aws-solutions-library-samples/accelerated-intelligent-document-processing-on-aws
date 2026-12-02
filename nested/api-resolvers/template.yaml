@@ -8,6 +8,12 @@ Parameters:
     Type: String
     Description: ARN of the AgentChatProcessorFunction from main template
 
+  EnableQuickStartWidget:
+    Type: String
+    Default: 'true'
+    AllowedValues: [ 'true', 'false' ]
+    Description: Whether the agent chat resolver accepts a Quick Start message (the parent's EnableQuickStartWidget)
+
   ChatWithDocumentProcessorFunctionArn:
     Type: String
     Description: ARN of the ChatWithDocumentProcessorFunction from main template (long-running chat Lambda invoked async by the lightweight mutation resolver)
@@ -41,6 +47,10 @@ Parameters:
   
   ChatSessionsTableName:
     Type: String
+
+  ChatSessionOwnersTableName:
+    Type: String
+    Description: DynamoDB table recording which user each chat session id belongs to (keyed by sessionId)
   
   NotificationsTableName:
     Type: String
@@ -181,9 +191,20 @@ Parameters:
   
   LogLevel:
     Type: String
+
+  ManageApiGatewayAccountSettings:
+    Type: String
+    Default: 'true'
+    AllowedValues: [ 'true', 'false' ]
+    Description: Whether this deployment sets the Region's API Gateway CloudWatch logging role (the parent's ManageApiGatewayAccountSettings)
   
   DataRetentionInDays:
     Type: Number
+
+  MaxConcurrentWorkflows:
+    Type: Number
+    Default: 100
+    Description: Maximum concurrent workflows (used to pace bulk review resubmissions)
   
   PermissionsBoundaryArn:
     Type: String
@@ -324,6 +345,10 @@ Parameters:
     Type: String
     Default: ""
     Description: ARN of UserManagementFunction from main template.
+  McpCredentialManagerFunctionArn:
+    Type: String
+    Default: ""
+    Description: ARN of the MCP credential manager from the main template (empty when MCP is disabled).
   FinetuningJobsResolverFunctionArn:
     Type: String
     Default: ""
@@ -400,7 +425,7 @@ Mappings:
   # quotes are correct as written — do NOT "fix" or escape them.
   WebUiSecurity:
     ContentSecurityPolicy:
-      Value: "'script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' https:; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
+      Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
 
 Conditions:
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
@@ -428,6 +453,13 @@ Conditions:
   # blocks, S3-proxy Web UI routes).
   EnableApiAccessLogs:
     !Or [!Equals [!Ref LogLevel, "DEBUG"], !Equals [!Ref LogLevel, "INFO"]]
+  # The account-level API Gateway CloudWatch role is a per-account, per-Region
+  # singleton, so only one deployment per Region should set it. A deployment with
+  # ManageApiGatewayAccountSettings=false still configures access and execution
+  # logging on its stage, and relies on the role the Region already has.
+  ManageApiGatewayAccount: !And
+    - !Condition EnableApiAccessLogs
+    - !Equals [!Ref ManageApiGatewayAccountSettings, "true"]
 
 Resources:
   AbortWorkflowResolverFunctionLogGroup:
@@ -572,7 +604,7 @@ Resources:
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
-            reason: "DLQ not required for AppSeync Resolver function"
+            reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
           - id: W11
             reason: "Role requires * resource access for Marketplace, CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics processor as it's invoked asynchronously by request handler with error handling and job status tracking in DynamoDB"
@@ -593,11 +625,13 @@ Resources:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          QUICK_START_ENABLED: !Ref EnableQuickStartWidget
           LOG_LEVEL: !Ref LogLevel
           CHAT_MESSAGES_TABLE: !Ref ChatMessagesTableName
           AGENT_CHAT_PROCESSOR_FUNCTION: !Ref AgentChatProcessorFunctionArn
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
           CHAT_SESSIONS_TABLE: !Ref ChatSessionsTableName
+          CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
       LoggingConfig:
         LogGroup: !Ref AgentChatResolverLogGroup
       Policies:
@@ -609,6 +643,8 @@ Resources:
             TableName: !Ref ChatMessagesTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatSessionsTableName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatSessionOwnersTableName
         - LambdaInvokePolicy:
             FunctionName: !Ref AgentChatProcessorFunctionArn
         - Statement:
@@ -714,14 +750,23 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+          # Read only: where this resolver recorded owners before
+          # ChatSessionOwnersTable existed.
           CHAT_DOCUMENT_SESSIONS_TABLE: !Ref ChatDocumentSessionsTable
+          CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
+          # Read to tell an unused session id from one that already has history.
+          CHAT_MESSAGES_TABLE: !Ref ChatMessagesTableName
           CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN: !Ref ChatWithDocumentProcessorFunctionArn
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
       LoggingConfig:
         LogGroup: !Ref SendChatDocumentMessageResolverFunctionLogGroup
       Policies:
-        - DynamoDBCrudPolicy:
+        - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatSessionOwnersTableName
+        - DynamoDBReadPolicy:
+            TableName: !Ref ChatMessagesTableName
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
@@ -814,11 +859,28 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # Review routing: a save that changes a profile's routing rules checks
+          # that each queue a rule names is a production review queue, read from
+          # HITLTable (read-only grant below). Empty on a stack with no review
+          # table, where queue ids are checked for their form only.
+          HITL_TABLE_NAME: !Ref HITLTableName
       LoggingConfig:
         LogGroup: !Ref ConfigurationResolverFunctionLogGroup
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ConfigurationTableName
+        # Review routing: read queue definitions. No write: the resolver never
+        # creates, changes or seeds a queue.
+        - !If
+          - HasHITLTable
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
+          - !Ref AWS::NoValue
         - S3ReadPolicy:
             BucketName: !Ref ConfigurationBucketName
         - Statement:
@@ -993,6 +1055,8 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref StackName
           METRIC_NAMESPACE: !Ref StackName
@@ -1008,6 +1072,11 @@ Resources:
           WORKING_BUCKET: !Ref WorkingBucketName
           INPUT_BUCKET: !Ref InputBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # testRoutingTable reads the configuration at the revision a document
+          # is pinned to (config_revisions/ prefix).
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          # sendBackReviewItem asks the reprocess function for the run.
+          REPROCESS_FUNCTION_NAME: !Ref ReprocessDocumentResolverFunction
       LoggingConfig:
         LogGroup: !Ref ReviewQueuesResolverFunctionLogGroup
       Policies:
@@ -1083,6 +1152,23 @@ Resources:
               Action:
                 - s3:PutObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
+            # testRoutingTable: the configuration at the revision a document is
+            # pinned to. ListBucket is limited to the revisions prefix; without
+            # it S3 answers a missing body with 403 instead of 404 (#878).
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucketName}/config_revisions/*"
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucketName}"
+              Condition:
+                StringLike:
+                  s3:prefix: config_revisions/*
+            # sendBackReviewItem: the run is asked of the reprocess function, and
+            # of no other.
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt ReprocessDocumentResolverFunction.Arn
             # Reassign eligibility and group fan-out of Inbox notices.
             - Effect: Allow
               Action:
@@ -1106,6 +1192,418 @@ Resources:
                 StringEquals:
                   # Root-stack name via parameter (nested template).
                   cloudwatch:namespace: !Ref StackName
+
+  ##########################################################################
+  # Bulk review (bulk Skip All Reviews, its jobs, and Send to review)
+  ##########################################################################
+  BulkReviewJobDLQ:
+    Type: AWS::SQS::Queue
+    Metadata:
+      cdk_nag:
+        rules_to_suppress:
+          - id: AwsSolutions-SQS3
+            reason: "This queue is itself a DLQ - does not need its own DLQ"
+    Properties:
+      KmsMasterKeyId: !Ref CustomerManagedEncryptionKeyArn
+      VisibilityTimeout: 960
+      MessageRetentionPeriod: 1209600 # 14 days
+
+  BulkReviewJobDLQPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref BulkReviewJobDLQ
+      PolicyDocument:
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 'sqs:*'
+            Resource: !GetAtt BulkReviewJobDLQ.Arn
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+
+  BulkReviewJobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      KmsMasterKeyId: !Ref CustomerManagedEncryptionKeyArn
+      # Above the worker's 900 s timeout, as an event source mapping requires.
+      VisibilityTimeout: 960
+      MessageRetentionPeriod: 345600 # 4 days
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt BulkReviewJobDLQ.Arn
+        maxReceiveCount: 5
+
+  BulkReviewJobQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref BulkReviewJobQueue
+      PolicyDocument:
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 'sqs:*'
+            Resource: !GetAtt BulkReviewJobQueue.Arn
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+
+  BulkReviewResolverFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  BulkReviewResolverFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
+          - id: W92
+            reason: "Function does not require reserved concurrency as it scales with reviewer UI demand"
+          - id: W12
+            reason: "Lambda requires CloudWatch logs permissions"
+    # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
+    Properties:
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: ./src/lambda/bulk_review_resolver
+      Description: Serves bulk Skip All Reviews (dry run, inline runs, job creation and status) and Send to review
+      MemorySize: 1024
+      Timeout: 30
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
+          LOG_LEVEL: !Ref LogLevel
+          STACK_NAME: !Ref StackName
+          METRIC_NAMESPACE: !Ref StackName
+          HITL_TABLE_NAME: !Ref HITLTableName
+          TRACKING_TABLE: !Ref TrackingTableName
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTableName
+          USER_POOL_ID: !Ref UserPoolId
+          QUEUE_URL: !Ref DocumentQueueUrl
+          WORKING_BUCKET: !Ref WorkingBucketName
+          INPUT_BUCKET: !Ref InputBucketName
+          OUTPUT_BUCKET: !Ref OutputBucketName
+          DATA_RETENTION_IN_DAYS: !Ref DataRetentionInDays
+          JOB_QUEUE_URL: !Ref BulkReviewJobQueue
+      LoggingConfig:
+        LogGroup: !Ref BulkReviewResolverFunctionLogGroup
+      Policies:
+        - Statement:
+            # Queue items, drafts, history, claim counters, the registry, and the
+            # bulk job, result, list and lock rows.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
+            # Tracking rows (the skip itself, Send to review) and the by-profile
+            # selection on the production document index.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:BatchGetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}/index/TypeDateIndex"
+            # The queue directory and the active profile's hitl settings.
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
+            # Inbox producer grants (idp_common/notifications/README.md).
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
+            # Resubmissions and finalize messages on the DocumentQueue; its depth
+            # paces bulk jobs.
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+                - sqs:GetQueueAttributes
+              Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${DocumentQueueName}"
+            # The status object (review/), section results, and message bodies.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*/review/*"
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
+            # Claim-released notices fan out by group.
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUsersInGroup
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminListGroupsForUser
+              Resource: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+                - kms:Decrypt
+                - kms:ReEncrypt*
+                - kms:GenerateDataKey*
+                - kms:DescribeKey
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+            - Effect: Allow
+              Action:
+                - cloudwatch:PutMetricData
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  # Root-stack name via parameter (nested template).
+                  cloudwatch:namespace: !Ref StackName
+            # Bulk Skip All Reviews jobs above the inline limit.
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt BulkReviewJobQueue.Arn
+
+  BulkReviewWorkerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  BulkReviewWorkerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
+          - id: W92
+            reason: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock, not reserved concurrency"
+          - id: W12
+            reason: "Lambda requires CloudWatch logs permissions"
+    # checkov:skip=CKV_AWS_116: "SQS-triggered: failed messages are redriven to BulkReviewJobDLQ, which this function also consumes to fail the job"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
+    Properties:
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: ./src/lambda/bulk_review_worker
+      Description: Advances bulk Skip All Reviews jobs, paced against the document queue
+      MemorySize: 1024
+      Timeout: 900
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          STACK_NAME: !Ref StackName
+          METRIC_NAMESPACE: !Ref StackName
+          HITL_TABLE_NAME: !Ref HITLTableName
+          TRACKING_TABLE: !Ref TrackingTableName
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTableName
+          USER_POOL_ID: !Ref UserPoolId
+          QUEUE_URL: !Ref DocumentQueueUrl
+          WORKING_BUCKET: !Ref WorkingBucketName
+          INPUT_BUCKET: !Ref InputBucketName
+          OUTPUT_BUCKET: !Ref OutputBucketName
+          DATA_RETENTION_IN_DAYS: !Ref DataRetentionInDays
+          JOB_QUEUE_URL: !Ref BulkReviewJobQueue
+          JOB_DLQ_ARN: !GetAtt BulkReviewJobDLQ.Arn
+          MAX_CONCURRENT_WORKFLOWS: !Ref MaxConcurrentWorkflows
+          MAX_RECEIVES: "5"
+      LoggingConfig:
+        LogGroup: !Ref BulkReviewWorkerFunctionLogGroup
+      Events:
+        JobQueue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt BulkReviewJobQueue.Arn
+            BatchSize: 1
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: 2
+        JobDeadLetters:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt BulkReviewJobDLQ.Arn
+            BatchSize: 1
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            ScalingConfig:
+              MaximumConcurrency: 2
+      Policies:
+        - Statement:
+            # Queue items, drafts, history, claim counters, the registry, and the
+            # bulk job, result, list and lock rows.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
+            # Tracking rows (the skip itself, Send to review) and the by-profile
+            # selection on the production document index.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:BatchGetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}/index/TypeDateIndex"
+            # The queue directory and the active profile's hitl settings.
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
+            # Inbox producer grants (idp_common/notifications/README.md).
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:BatchGetItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
+            # Resubmissions and finalize messages on the DocumentQueue; its depth
+            # paces bulk jobs.
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+                - sqs:GetQueueAttributes
+              Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${DocumentQueueName}"
+            # The status object (review/), section results, and message bodies.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*/review/*"
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/*"
+            # Claim-released notices fan out by group.
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUsersInGroup
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminListGroupsForUser
+              Resource: !Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+                - kms:Decrypt
+                - kms:ReEncrypt*
+                - kms:GenerateDataKey*
+                - kms:DescribeKey
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+            - Effect: Allow
+              Action:
+                - cloudwatch:PutMetricData
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  # Root-stack name via parameter (nested template).
+                  cloudwatch:namespace: !Ref StackName
+            # Its own job queue (continuations) and the dead-letter queue.
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+                - sqs:ChangeMessageVisibility
+              Resource:
+                - !GetAtt BulkReviewJobQueue.Arn
+                - !GetAtt BulkReviewJobDLQ.Arn
   CopyToBaselineResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1160,14 +1658,15 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # Listed to find documents stored beneath a key, whose outputs a copy
+          # leaves out.
+          INPUT_BUCKET: !Ref InputBucketName
           EVALUATION_BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
-          # create_document_service().update_document() reads TRACKING_TABLE;
-          # without it the post-copy status update fails. (RBAC denial fires
-          # before this, so the leak test didn't surface it, but the happy
-          # path for Admin/Author needs it.)
+          # The document's tracking row: read to confirm it exists and is in a
+          # copyable status, and its EvaluationStatus written.
           TRACKING_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref CopyToBaselineResolverFunctionLogGroup
@@ -1185,15 +1684,20 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         - S3CrudPolicy:
             BucketName: !Ref OutputBucketName
+        # List only: the input keys beneath a document's key name the other
+        # documents whose outputs share its output prefix.
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         - S3CrudPolicy:
             BucketName: !If
               - ShouldCreateEvaluationBaselineBucket
               - !Ref EvaluationBaselineBucketName
               - !Ref EvaluationBaselineBucketName
-        # update_document_copy_status() writes EvaluationStatus (BASELINE_COPYING
-        # -> BASELINE_AVAILABLE/BASELINE_ERROR) to the tracking record. Without
-        # this the status write fails with AccessDeniedException (swallowed by
-        # the handler), so the UI never leaves NO_BASELINE/COMPLETED.
+        # Reads the document's row (and a test run's metadata row), and writes
+        # EvaluationStatus (BASELINE_COPYING -> BASELINE_AVAILABLE/BASELINE_ERROR)
+        # to it.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - Statement:
@@ -1311,6 +1815,9 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CHAT_MESSAGES_TABLE: !Ref ChatMessagesTableName
           CHAT_SESSIONS_TABLE: !Ref ChatSessionsTableName
+          # The delete checks the session's owner the way getChatMessages does.
+          CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
+          DATA_RETENTION_DAYS: !Ref DataRetentionInDays
       LoggingConfig:
         LogGroup: !Ref DeleteAgentChatSessionFunctionLogGroup
       Policies:
@@ -1318,6 +1825,8 @@ Resources:
             TableName: !Ref ChatMessagesTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatSessionsTableName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatSessionOwnersTableName
         - Statement:
             - Effect: Allow
               Action:
@@ -1415,22 +1924,26 @@ Resources:
             BucketName: !Ref InputBucketName
         - S3CrudPolicy:
             BucketName: !Ref OutputBucketName
-        # Purge ALL object versions under a deleted document's prefix. The output
-        # bucket is versioning-enabled and document version history pins prior runs'
-        # bytes as noncurrent versions, so delete_single_document enumerates them with
-        # a list_object_versions paginator and deletes them by VersionId. Neither
+        # Purge ALL object versions of a deleted document, in both buckets. Both are
+        # versioning-enabled: in the output bucket document version history pins
+        # prior runs' bytes as noncurrent versions, and in the input bucket a
+        # versionless delete leaves the upload as a noncurrent version for
+        # DataRetentionInDays (#2166). delete_single_document enumerates them with a
+        # list_object_versions paginator and deletes them by VersionId. Neither
         # action is in SAM's S3CrudPolicy above, which grants s3:ListBucket and
         # s3:DeleteObject — the unversioned forms. Mirrors the grant on
-        # DocumentVersionsResolverFunction, which walks the same bucket for the same
-        # reason.
+        # DocumentVersionsResolverFunction, which walks the output bucket for the
+        # same reason.
         - Statement:
             - Effect: Allow
               Action:
                 # ListBucketVersions: ListObjectVersions enumerates the noncurrent
                 # versions and delete markers to purge. Without it the enumeration is
-                # refused and no output bytes are reclaimed.
+                # refused and nothing is reclaimed.
                 - s3:ListBucketVersions
-              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
+                - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
             - Effect: Allow
               Action:
                 # DeleteObjectVersion: deleting a specific VersionId needs this, not
@@ -1438,7 +1951,9 @@ Resources:
                 # Errors array with an HTTP 200, so without this the purge is denied
                 # silently rather than raising.
                 - s3:DeleteObjectVersion
-              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
         - Statement:
             - Effect: Allow
               Action:
@@ -1618,15 +2133,43 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           DISCOVERY_BUCKET: !Ref DiscoveryBucketName
+          # Multi-document discovery's source is scope-checked by bucket: Input
+          # bucket prefixes through the configuration prefix mappings. Not named
+          # INPUT_BUCKET, which s3_targets reads into the upload allow-list.
+          SCOPED_SOURCE_INPUT_BUCKET: !Ref InputBucketName
+          # The other bucket the multi-document panel offers as a source, alongside
+          # the two above. Read into the source allow-list only, for the same reason.
+          MULTI_DOC_SOURCE_TEST_SET_BUCKET: !Ref TestSetBucketName
           DISCOVERY_TRACKING_TABLE: !Ref DiscoveryTrackingTableName
           DISCOVERY_QUEUE_URL: !Ref DiscoveryQueueUrl
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           MULTI_DOC_DISCOVERY_STATE_MACHINE_ARN: !Ref MultiDocDiscoveryStateMachineArn
           S3_ENDPOINT_URL: !If [HasS3EndpointUrl, !Ref S3EndpointUrl, !Ref AWS::NoValue]
+          # The caller's allowedConfigVersions, checked against the profile each
+          # discovery operation names.
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          GUARDRAIL_ID_AND_VERSION:
+            !If [
+              HasGuardrail,
+              !Sub "${BedrockGuardrailId}:${BedrockGuardrailVersion}",
+              "",
+            ]
       LoggingConfig:
         LogGroup: !Ref DiscoveryUploadResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions.
+        # The lookup fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -1682,6 +2225,12 @@ Resources:
                 - states:StartExecution
               Resource:
                 - !Ref MultiDocDiscoveryStateMachineArn
+            - !If
+              - HasGuardrail
+              - Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
+              - !Ref AWS::NoValue
   GetAgentChatMessagesFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1729,6 +2278,10 @@ Resources:
           # the non-streaming (GovCloud) poll path, so it verifies ownership
           # against this table too.
           CHAT_DOCUMENT_SESSIONS_TABLE: !Ref ChatDocumentSessionsTable
+          # Who each session id belongs to; the ownership check reads it and
+          # registers an owner for a session written before it existed.
+          CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
+          DATA_RETENTION_DAYS: !Ref DataRetentionInDays
           # Feature flag to disable ownership enforcement in case of legacy
           # session migration. Defaults to "true" (enforce). Customers should
           # only set this to "false" temporarily during data backfill.
@@ -1745,6 +2298,8 @@ Resources:
         # Same ownership check for document-chat sessions.
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ChatSessionOwnersTableName
         - Statement:
             - Effect: Allow
               Action:
@@ -1817,11 +2372,12 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          # RBAC: per-DOCUMENT scope on the Input and Output buckets. INPUT_BUCKET
-          # and OUTPUT_BUCKET above are likewise not only allow-list entries — they
-          # name the two buckets whose objects belong to a document, and
-          # `document_scope` needs them to decide which requests carry a document
-          # question. This table is where the answer comes from: the row for
+          # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
+          # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
+          # are likewise not only allow-list entries — they name the three buckets
+          # whose objects belong to a document, and `document_scope` needs them to
+          # decide which requests carry a document question (`READ_SCOPE_RULES` in
+          # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
           # `PK=doc#<ObjectKey>` carries the document's `ConfigVersion`, which is
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that
@@ -1983,7 +2539,7 @@ Resources:
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
-            reason: "DLQ not required for AppSync resolver function as GraphQL handles retries"
+            reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function as GraphQL handles retries"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
@@ -2019,6 +2575,10 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # The execution's document's tracking row and its test run's record, so
+          # a caller without Test Studio is refused a Test Studio run document's
+          # execution, as getDocument refuses the document.
+          TRACKING_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref GetStepFunctionExecutionResolverFunctionLogGroup
       Policies:
@@ -2043,6 +2603,12 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+            # Item reads by key on the tracking table: the document's Test Studio
+            # markers and its test run's record. No Query or Scan.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
         - KMSDecryptPolicy:
             KeyId: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
@@ -2091,6 +2657,10 @@ Resources:
       Timeout: 60
       Environment:
         Variables:
+          # Seals and opens listChatSessions page tokens (the vendored copy of
+          # idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           CHAT_SESSIONS_TABLE: !Ref ChatSessionsTableName
       LoggingConfig:
@@ -2242,13 +2812,15 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
-        # Review queues: read the document's review item (its state and holder).
+        # Review queues: read the document's review item (its state and holder),
+        # and delete the draft records of the sections a regroup in review removes.
         - !If
           - HasHITLTable
           - Statement:
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
+                  - dynamodb:DeleteItem
                 Resource:
                   - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
           - !Ref AWS::NoValue
@@ -2369,6 +2941,9 @@ Resources:
           AWS_PARTITION: !Ref AWS::Partition
           MODEL_ID: !Ref KnowledgeBaseModelId
           SETTINGS_PARAMETER: !Ref SettingsParameterName
+          # Records which user each knowledge base session belongs to.
+          CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
+          DATA_RETENTION_DAYS: !Ref DataRetentionInDays
           GUARDRAIL_ID_AND_VERSION:
             !If [
               HasGuardrail,
@@ -2384,6 +2959,13 @@ Resources:
                 - bedrock:Retrieve
                 - bedrock:RetrieveAndGenerate
               Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*"
+            # Read, register and extend the owner row of a knowledge base session.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ChatSessionOwnersTableName}"
             - Effect: Allow
               Action:
                 - "bedrock:InvokeModel"
@@ -2496,9 +3078,21 @@ Resources:
           # The config prefix mappings, so a reprocess with no explicit profile
           # re-resolves them — which is how an operator re-runs a backlog under a
           # new profile. This resolver had no ConfigurationTable grant at all
-          # before; see `_version_for_document` for why the mapping is consulted
-          # only AFTER a scoped caller's pin.
+          # before; see `ReprocessService._version_for_document` in
+          # `idp_common.run_plan.reprocess` for why the mapping is consulted only
+          # AFTER a scoped caller's pin.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          # Which steps a run can start at depends on the processing mode at the
+          # revision the document is pinned to, and on the mode and hooks of the
+          # revision it would run under. A revision's body is read from the
+          # Configuration bucket (read-only grant below).
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          # A reprocess from a later step queues the document with its pages and
+          # sections. The document is stored in the working bucket, with a
+          # reference in the message, so a large one stays under the queue's
+          # message size. A reprocess from the beginning queues an empty document
+          # and stores nothing.
+          WORKING_BUCKET: !Ref WorkingBucketName
           # Namespace for the ``StaleOutputPurgeFailed`` metric emitted
           # on partial-purge failure — parity with queue_sender's #719
           # telemetry so operators can alarm on both ingest and
@@ -2552,15 +3146,39 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
-        # Read-only: this resolver reads the prefix mappings, never writes them.
+        # Read-only: this resolver reads the prefix mappings and the profiles'
+        # processing mode, never writes them.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
+        # Pinned revision bodies, so the processing mode and the preprocessing
+        # hook are read from the revision itself. Same grant the queue processor
+        # and ProcessChangesResolverFunction carry.
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucketName}/config_revisions/*"
+            # ListBucket scoped to the revisions prefix. Without it S3 answers a
+            # missing body with 403 AccessDenied instead of 404, so an expired
+            # published revision could not fall back to the profile head (#878).
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucketName}"
+              Condition:
+                StringLike:
+                  s3:prefix: config_revisions/*
         - SQSSendMessagePolicy:
             QueueName: !Ref DocumentQueueName
         - S3ReadPolicy:
             BucketName: !Ref InputBucketName
         - S3CrudPolicy:
             BucketName: !Ref OutputBucketName
+        # The document a reprocess from a later step queues (Document.compress
+        # writes it under compressed_documents/). Write only, and that prefix
+        # only: the queue processor reads it back, not this function.
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucketName}/compressed_documents/*"
         # #719 parity: emit ``StaleOutputPurgeFailed`` on partial-purge
         # failure so operators can alarm on the metric rather than
         # scraping ERROR logs. Namespace-scoped to prevent this Lambda
@@ -2634,7 +3252,7 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: ./src/lambda/document_versions_resolver
-      Description: Lambda function serving document version-history API fields
+      Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
@@ -2652,10 +3270,30 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # Listed to find documents stored beneath a key, whose object versions a
+          # version delete leaves alone.
+          INPUT_BUCKET: !Ref InputBucketName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Attribute lookups (#1851): the stack's indexed attribute keys are one
+          # item in the Configuration table (grant below, that item only).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          # Seals and opens the attribute lookup's page tokens
+          # (idp_common.page_tokens), under the key granted below.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
       Policies:
+        # Attribute lookups read ONE Configuration-table item, the indexed
+        # attribute keys (idp_common.attribute_lookup.SETTINGS_CONFIGURATION_KEY),
+        # and nothing else in that table: no profile, mapping or tenant record.
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - "AttributeIndex#__settings"
         # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
         # which this function enforces on the document it acts on. The lookup
         # fails closed, so without this every scoped caller is refused.
@@ -2687,6 +3325,11 @@ Resources:
                 - s3:DeleteObject
                 - s3:DeleteObjectVersion
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            # List only: the input keys beneath a document's key name the other
+            # documents whose outputs share its output prefix.
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         - Statement:
             - Effect: Allow
               Action:
@@ -3142,6 +3785,10 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          # Seals and opens getTestSetDocuments page tokens
+          # (idp_common.page_tokens); the KMS statement below grants Encrypt and
+          # Decrypt on this key.
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE: !Ref TrackingTableName
           INPUT_BUCKET: !Ref InputBucketName
@@ -3314,19 +3961,15 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          # These five name the buckets an upload may target, and they must match the
-          # S3WritePolicy grants below one-for-one: the grants are the statement of
-          # which buckets are intended write targets, and the resolver's allow-list is
-          # derived from these variables. A bucket that is granted but not named here
-          # is refused with a 403 even though the deployment intends it — which is how
-          # the document, page, section, evaluation-baseline and ground-truth save
-          # paths in the UI would break. `upload_resolver/test_index.py` drives those
-          # call sites directly so the two lists cannot drift apart again.
+          # INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET are the
+          # buckets `uploadDocument` writes (`UPLOAD_DOCUMENT_DESTINATIONS` in the
+          # resolver), and they match the S3WritePolicy grants below one-for-one.
+          # CONFIGURATION_BUCKET is read only: uploadSampleDocument copies bundled
+          # samples out of it, and no operation here writes to it.
           INPUT_BUCKET: !Ref InputBucketName
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
           EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
-          TEST_SET_BUCKET: !Ref TestSetBucketName
           # The config prefix mappings live in the ConfigurationTable, keyed
           # ConfigPrefixMap#__index. Read here so the resolver can tell which
           # Configuration Profile a destination prefix implies BEFORE it mints a
@@ -3342,7 +3985,9 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           # The in-review check on section-result uploads: a document in a review
           # queue is edited only through its queue item, so an upload of one of its
-          # section results to the Output bucket is refused (QUEUE_MANAGED).
+          # section results to the Output bucket is refused (QUEUE_MANAGED). Also
+          # the owner lookup for an Output- or Evaluation-Baseline-bucket upload,
+          # which must land under a tracked document inside the caller's scope.
           TRACKING_TABLE: !Ref TrackingTableName
           # Namespace for ``PrefixMappingLookupFailed``. This is the THIRD emitter
           # of that metric, and it is the one that matters most for authorization:
@@ -3365,8 +4010,6 @@ Resources:
       Policies:
         - S3WritePolicy:
             BucketName: !Ref InputBucketName
-        - S3WritePolicy:
-            BucketName: !Ref ConfigurationBucketName
         # Read access so uploadSampleDocument can copy bundled samples (and read
         # the samples manifest) from the ConfigurationBucket into the InputBucket.
         - S3ReadPolicy:
@@ -3378,18 +4021,18 @@ Resources:
               - ShouldCreateEvaluationBaselineBucket
               - !Ref EvaluationBaselineBucketName
               - !Ref EvaluationBaselineBucketName
-        # Test Studio's ground-truth editor saves edited baseline result.json
-        # back to the TestSetBucket via uploadDocument's presigned POST.
-        - S3WritePolicy:
-            BucketName: !Ref TestSetBucketName
+        # No write on the Configuration or Test Set bucket: neither is a destination
+        # of any operation this function serves. Test-set ground truth is saved by
+        # the test-set operations, which write it server-side.
         # Read-only on both tables. This resolver only ever READS the prefix
         # mappings and the caller's scope — mapping CRUD is Admin-only and lives in
         # the configuration resolver — so a write grant here would be a way to edit
         # the deployment's routing policy from the upload path.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
-        # One read on the tracking table: the document's HITLStatus, for the
-        # in-review check on section-result uploads (see TRACKING_TABLE above).
+        # Reads on the tracking table: the document's HITLStatus, for the in-review
+        # check on section-result uploads, and the owning document of an Output- or
+        # Evaluation-Baseline-bucket upload (see TRACKING_TABLE above).
         - Statement:
             - Effect: Allow
               Action:
@@ -3475,6 +4118,8 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -3532,6 +4177,8 @@ Resources:
         LogGroup: !Ref ListDocumentsGSIResolverFunctionLogGroup
       Environment:
         Variables:
+          # Seals and opens this function's page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -3547,6 +4194,14 @@ Resources:
                 # listDocuments reads V2 and falls back to TypeDateIndex while V2
                 # backfills; getDocumentCount reads TypeDateIndex.
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}/index/TypeDateIndexV2"
+            # Item reads by key on the table itself: the testrun#<id> record a row's
+            # first folder may name, so a caller without Test Studio is not shown a
+            # Test Studio run's documents. No Query or Scan on the table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
             - Effect: Allow
               Action:
                 - dynamodb:Query
@@ -3559,6 +4214,15 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Seals listDocuments page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
   CircuitBreakerResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: CircuitBreakerEnabledCondition
@@ -3650,6 +4314,7 @@ Resources:
             "getCircuitBreakerStatus": "${CircuitBreakerResolverFunctionArn}",
             "getDocumentCount": "${ListDocumentsGSIResolverFunction}",
             "getFileContents": "${GetFileContentsResolverFunction}",
+            "bulkSkipAllReviews": "${BulkReviewResolverFunction}",
             "getMyReviewQueues": "${ReviewQueuesResolverFunction}",
             "getSampleDocumentUrl": "${GetSampleDocumentResolverFunction}",
             "getStepFunctionExecution": "${GetStepFunctionExecutionResolverFunction}",
@@ -3668,6 +4333,7 @@ Resources:
             "uploadDocument": "${UploadResolverFunction}",
             "claimReview": "${CompleteSectionReviewFunctionArn}",
             "createUser": "${UserManagementFunctionArn}",
+            "listMcpCredentials": "${McpCredentialManagerFunctionArn}",
             "createFinetuningJob": "${FinetuningJobsResolverFunctionArn}",
             "calculateCapacity": "${CalculateCapacityResolverFunctionArn}",
             "getLatestPublishedVersion": "${VersionCheckResolverFunctionArn}",
@@ -3741,6 +4407,9 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+          # Seals and opens listAgentJobs page tokens (idp_common.page_tokens),
+          # an operation this function serves itself (ddb_direct.py).
+          PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           # field -> resolver function ARN. Fields absent here are served by
           # ddb_direct.py (discovery/agent jobs, getDocument, date queries).
           # field -> resolver function ARN map is large (~60 ARNs > 4KB env
@@ -3792,13 +4461,23 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         # The TrackingTable/DiscoveryTable/AgentTable are KMS-encrypted; the
         # DDB-direct operations (getDocument, date queries, discovery/agent jobs)
-        # need kms:Decrypt/GenerateDataKey on the customer-managed key.
+        # need kms:Decrypt/GenerateDataKey on the customer-managed key. Decrypt
+        # also opens listAgentJobs page tokens.
         - Statement:
             - Effect: Allow
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Seals listAgentJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and
@@ -4020,13 +4699,37 @@ Resources:
               method.response.header.X-Frame-Options: "'DENY'"
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           # The SPA's own origin also answers these, so they carry the same headers
-          # as the 200 — an S3 error body (AccessDenied/NoSuchKey XML) served
-          # from the UI origin with no `nosniff` is exactly the response a
-          # sniffing browser can be talked into treating as markup. The CSP is
-          # cheap here for the same reason it is on the assets.
+          # as the 200. The CSP is cheap here for the same reason it is on the
+          # assets.
+          #
+          # The BODY of every error response is a fixed string, never S3's. An S3
+          # error document describes the signed request that failed: the
+          # AccessDenied/NoSuchKey body names the bucket, the account and the
+          # assumed-role ARN, and a SignatureDoesNotMatch body also carries the
+          # signing access key id, the session token and the canonical request.
+          # None of that belongs in a response to an unauthenticated GET. Three
+          # parts make the replacement hold, and test_web_ui_proxy_error_bodies.py
+          # (scripts/tests) asserts all three on every error response of every S3
+          # integration in the repository:
+          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
+          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
+          #     with no ContentHandling API Gateway passes a binary payload through
+          #     unmodified — a mapping template would never run.
+          #   * ResponseTemplates whose values read nothing from $input, under
+          #     every content type an S3 error or a browser Accept header names;
+          #     application/json is API Gateway's default key.
+          #   * A static Content-Type, so the reply is not labelled as S3's XML.
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Not Found"
+              application/xml: "Not Found"
+              text/xml: "Not Found"
+              text/html: "Not Found"
+              text/plain: "Not Found"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4034,7 +4737,15 @@ Resources:
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           - StatusCode: "500"
             SelectionPattern: "5\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Internal Server Error"
+              application/xml: "Internal Server Error"
+              text/xml: "Internal Server Error"
+              text/html: "Internal Server Error"
+              text/plain: "Internal Server Error"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4051,6 +4762,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "404"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4058,6 +4770,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "500"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4114,12 +4827,22 @@ Resources:
           # links never hit the server as a distinct path, so no rewrite-to-
           # index.html fallback is needed. Only genuinely nonexistent asset
           # paths return 404, which is the correct behavior.
-          # Same headers as the 200, for the reason given on WebUIRootMethod: an
-          # S3 error body served from the UI's own origin is still a response
-          # from that origin.
+          # Same headers as the 200, and the same fixed bodies, for the reasons
+          # given on WebUIRootMethod: an error served from the UI's own origin is
+          # still a response from that origin, and S3's error document describes
+          # the signed request (bucket, account, role, and for a signature
+          # mismatch the access key id and session token).
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Not Found"
+              application/xml: "Not Found"
+              text/xml: "Not Found"
+              text/html: "Not Found"
+              text/plain: "Not Found"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4127,7 +4850,15 @@ Resources:
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
           - StatusCode: "500"
             SelectionPattern: "5\\d{2}"
+            ContentHandling: CONVERT_TO_TEXT
+            ResponseTemplates:
+              application/json: "Internal Server Error"
+              application/xml: "Internal Server Error"
+              text/xml: "Internal Server Error"
+              text/html: "Internal Server Error"
+              text/plain: "Internal Server Error"
             ResponseParameters:
+              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -4144,6 +4875,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "404"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4151,6 +4883,7 @@ Resources:
             method.response.header.Referrer-Policy: true
         - StatusCode: "500"
           ResponseParameters:
+            method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -4191,7 +4924,12 @@ Resources:
   # (root document + {proxy+} assets). Same reason — a method/integration-response
   # change needs a fresh snapshot, or an upgraded stack keeps serving the
   # CSP-less responses this change exists to fix.
-  HttpApiDeploymentWithWebUIV6:
+  # V6 -> V7: the Web UI S3-proxy error responses gained fixed bodies
+  # (ContentHandling + ResponseTemplates + a static Content-Type) in place of the
+  # S3 error document, and the CSP mapping both methods send dropped
+  # 'unsafe-inline'/'unsafe-eval' from script-src. Both are integration-response
+  # changes, so the snapshot must be re-cut for an upgraded stack to serve them.
+  HttpApiDeploymentWithWebUIV7:
     Type: AWS::ApiGateway::Deployment
     Condition: ServeWebUICondition
     DependsOn:
@@ -4203,7 +4941,7 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS + Web UI proxy)"
 
-  HttpApiDeploymentNoWebUIV6:
+  HttpApiDeploymentNoWebUIV7:
     Type: AWS::ApiGateway::Deployment
     Condition: DoNotServeWebUICondition
     DependsOn:
@@ -4213,18 +4951,27 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS)"
 
-  # DependsOn: the stage rejects AccessLogSetting until the account-level
-  # CloudWatch role is set. The stage itself cannot DependsOn ApiGatewayAccount
-  # (DependsOn cannot name a resource dropped by a false Condition — see the
-  # deployment NB above), so the ordering is chained through this log group,
-  # which shares the condition: Stage -> (GetAtt) -> LogGroup -> Account.
+  # The stage rejects AccessLogSetting until the account-level CloudWatch role is
+  # set, so the account setting must be applied before the stage. The stage
+  # reaches this log group by GetAtt, and this log group reaches the account
+  # setting through the tag below: Stage -> LogGroup -> Account.
+  #
+  # That edge is a conditional !Ref in a tag rather than a DependsOn because
+  # ApiGatewayAccount is absent when ManageApiGatewayAccountSettings is false,
+  # and a DependsOn cannot name a resource dropped by a false Condition (see the
+  # deployment NB above); the !If drops the edge with the resource. With the
+  # parameter false nothing orders anything: the stage relies on the role the
+  # Region already has.
   HttpApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: EnableApiAccessLogs
-    DependsOn: ApiGatewayAccount
     Properties:
       KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: ApiGatewayAccountSetting
+          Value:
+            !If [ManageApiGatewayAccount, !Ref ApiGatewayAccount, "unmanaged"]
 
   # REST API stages (unlike HTTP APIs) reject AccessLogSetting unless the
   # account-level API Gateway CloudWatch role is set ("CloudWatch Logs role ARN
@@ -4234,9 +4981,16 @@ Resources:
   # every writer grants the same managed policy. DeletionPolicy: Retain keeps
   # stack deletion from clearing the account setting out from under other
   # stacks still using it (the role itself is retained for the same reason).
+  #
+  # Last writer wins is not harmless in every respect, though: each writer points
+  # the setting at its OWN role, so the Region's logging then depends on a role
+  # retained from whichever deployment wrote last, and a Terraform deployment
+  # reports the other writers as drift on every plan. Both resources are therefore
+  # gated on ManageApiGatewayAccountSettings, so one deployment per Region can own
+  # the setting and every other one leaves it alone. See docs/monitoring.md.
   ApiGatewayCloudWatchRole:
     Type: AWS::IAM::Role
-    Condition: EnableApiAccessLogs
+    Condition: ManageApiGatewayAccount
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -4258,7 +5012,7 @@ Resources:
 
   ApiGatewayAccount:
     Type: AWS::ApiGateway::Account
-    Condition: EnableApiAccessLogs
+    Condition: ManageApiGatewayAccount
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -4268,15 +5022,19 @@ Resources:
   # Gateway hardcodes: API-Gateway-Execution-Logs_<restApiId>/<stageName>.
   # Pre-declaring it is the only way to get retention + CMK encryption on it —
   # otherwise API Gateway auto-creates it with no retention and no KMS key.
-  # DependsOn ApiGatewayAccount mirrors HttpApiAccessLogGroup's ordering chain.
+  # The ApiGatewayAccountSetting tag mirrors HttpApiAccessLogGroup's ordering
+  # chain, conditional for the same reason.
   HttpApiExecutionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: EnableApiAccessLogs
-    DependsOn: ApiGatewayAccount
     Properties:
       LogGroupName: !Sub "API-Gateway-Execution-Logs_${HttpApi}/api"
       KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: ApiGatewayAccountSetting
+          Value:
+            !If [ManageApiGatewayAccount, !Ref ApiGatewayAccount, "unmanaged"]
 
   HttpApiStage:
     Type: AWS::ApiGateway::Stage
@@ -4284,8 +5042,8 @@ Resources:
       RestApiId: !Ref HttpApi
       DeploymentId: !If
         - ServeWebUICondition
-        - !Ref HttpApiDeploymentWithWebUIV6
-        - !Ref HttpApiDeploymentNoWebUIV6
+        - !Ref HttpApiDeploymentWithWebUIV7
+        - !Ref HttpApiDeploymentNoWebUIV7
       StageName: api
       # JSON access-log format: request metadata only, never bodies. The error
       # and authorizer fields are what diagnose requests that never reach the
@@ -4373,6 +5131,29 @@ Resources:
       ResourceArn: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${HttpApi}/stages/${HttpApiStage}"
       WebACLArn: !GetAtt ApiWafWebACL.Arn
 
+  # The web ACL's request log: every request it allows or blocks. WAF accepts
+  # only a CloudWatch Logs destination whose name starts "aws-waf-logs-", and
+  # adds the delivery permission to the account's CloudWatch Logs resource
+  # policy itself when the logging configuration is created.
+  ApiWafLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: IsWafEnabled
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "aws-waf-logs-${StackName}-api"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  ApiWafLoggingConfiguration:
+    Type: AWS::WAFv2::LoggingConfiguration
+    Condition: IsWafEnabled
+    Properties:
+      ResourceArn: !GetAtt ApiWafWebACL.Arn
+      # The bare log-group ARN: !GetAtt ApiWafLogGroup.Arn ends in ":*", which
+      # WAF rejects as a destination.
+      LogDestinationConfigs:
+        - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApiWafLogGroup}"
+
 
 Outputs:
   HttpApiEndpoint:
@@ -4386,3 +5167,14 @@ Outputs:
   AbortTestRunsResolverFunctionArn:
     Description: ARN of the Abort Test Runs Lambda function
     Value: !GetAtt AbortTestRunsResolverFunction.Arn
+
+  # Invoked directly by the SDK, the CLI and the MCP handler (IAM on the function
+  # ARN), which have no REST identity to reprocess documents with.
+  ReprocessDocumentResolverFunctionArn:
+    Description: ARN of the Reprocess Document Resolver Lambda function
+    Value: !GetAtt ReprocessDocumentResolverFunction.Arn
+
+  # Invoked directly by the SDK and the CLI for review queue administration.
+  ReviewQueuesResolverFunctionArn:
+    Description: ARN of the Review Queues Resolver Lambda function
+    Value: !GetAtt ReviewQueuesResolverFunction.Arn

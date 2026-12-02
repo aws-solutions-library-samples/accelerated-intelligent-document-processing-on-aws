@@ -1,6 +1,10 @@
 ---
 title: "PII Anonymization"
 ---
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: MIT-0
+
 # PII Anonymization
 
 :::caution[Experimental]
@@ -49,17 +53,25 @@ for how it is kept in sync with upstream.
 2. The preprocessing hook runs first. It detects and redacts PII, then writes a
    **de-identified copy** into the Input bucket **beside the original with a
    `(REDACTED)` marker** in its name (e.g. `report(REDACTED).pdf`), tagged with S3
-   metadata pointing at a **companion** configuration profile.
+   metadata pointing at a **companion** configuration profile. When the original
+   carries [document attributes](../document-attributes.md#where-attributes-appear),
+   the copy carries the same attributes.
 3. That upload re-triggers processing: the redacted copy is processed under the
    companion profile (which has no preprocessing hook, so it is not redacted
    again — a `(REDACTED)`-marker guard prevents any loop).
 4. Depending on the **mode**, the original is either deleted or also processed.
 
+⚠️ **Document attributes are not redacted.** They are identifiers the producer
+attaches at upload (an account id, a claim number), not document content, so the
+redacted copy's results carry them unchanged, including in the mode that deletes
+the original. Where the redacted copy is the de-identified deliverable, do not put
+personal data in attributes.
+
 ### Modes
 
 | Mode | Original document | Redacted copy | When to use |
 |------|-------------------|---------------|-------------|
-| **Redact copy and stop** | **Deleted** (S3 + tracking) so it no longer appears | Processed | PII must never reach the model, and the original should not be retained |
+| **Redact copy and stop** | **Deleted** (S3, every version, + tracking) so it no longer appears | Processed | PII must never reach the model, and the original should not be retained |
 | **Redact copy and continue** | Processed normally | Processed | You need two result sets; scope each to different users |
 
 ### Formats
@@ -69,6 +81,12 @@ PDFs are **redacted PDF-in / PDF-out**: every PDF goes through the image path
 PDF with **no leaked text layer**. Images (JPG/PNG/TIFF/BMP/WEBP), TXT, and CSV
 are also supported. Office formats (DOCX/XLSX) are processed but lower-fidelity;
 audio is out of scope in v1.
+
+The input bucket is versioned, so deleting the original purges every version and
+delete marker of its key: the un-redacted upload is not kept as a noncurrent version
+until the bucket's lifecycle rule expires it. If that purge fails (for example because a
+customised role lacks `s3:DeleteObjectVersion` on the input bucket), the WorkflowTracker
+function's log records the error and the original's versions remain.
 
 ## Use cases
 

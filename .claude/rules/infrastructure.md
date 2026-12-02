@@ -44,6 +44,9 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
 - When you add, remove or re-scope an IAM role or AWS service, update
   `docs/aws-services-and-roles.md` and `iam-roles/cloudformation-management/` in
   the same change.
+- When you change the `EnableQuickStartWidget` parameter or the
+  `VITE_ENABLE_QUICK_START_WIDGET` value it sets, follow
+  [quick-start.md](quick-start.md).
 - Keep the IAM half of the example service role scoped:
   - no IAM write on `Resource: "*"` without a permissions-boundary condition
   - `iam:PassRole` always carries `iam:PassedToService`
@@ -76,10 +79,10 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
   `integration_tests` job.
 
 ## Sources
-- [.claude/skills/infrastructure.md](../skills/infrastructure.md): the stack
+- [.claude/skills/infrastructure/SKILL.md](../skills/infrastructure/SKILL.md): the stack
   layout, Lambda resource pattern, log-group invariant, partition gate and
   inventory audit commands
-- [.claude/skills/code-review.md](../skills/code-review.md): the infrastructure
+- [.claude/skills/code-review/SKILL.md](../skills/code-review/SKILL.md): the infrastructure
   review checklist
 - [docs/configuration.md](../../docs/configuration.md): Step Functions retry
   policy and how to add a task state

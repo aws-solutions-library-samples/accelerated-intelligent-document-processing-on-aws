@@ -7,12 +7,20 @@ property fails the translation instead of being dropped.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import hcl
 from .awscc_schema import ANY, Hint
-from .translate import NO_VALUE, STACK_NAME_VAR, TranslationError, is_intrinsic
+from .translate import (
+    BARE_ARN_ATTR,
+    NO_VALUE,
+    STACK_NAME_VAR,
+    TranslationError,
+    is_intrinsic,
+)
 
 if TYPE_CHECKING:
     from .translate import Plan, Translator
@@ -170,6 +178,11 @@ class SpecMapper:
     #: CloudFormation property paths the provider replaces the resource for,
     #: beyond the registry's createOnlyProperties (see idp_tf.create_only).
     force_new: tuple[str, ...] = ()
+    #: Provider arguments emitted with ``ignore_changes``, and why. Only for an
+    #: argument the service cannot change after creation, where a difference
+    #: could only ever replace the resource and lose what it holds.
+    ignore_changes: tuple[str, ...] = ()
+    ignore_reason: str = ""
 
     def getatt(self, attr: str) -> Any:
         if attr not in self.attrs:
@@ -187,6 +200,14 @@ class SpecMapper:
             if cfn_prop not in props:
                 lines.insert(0, f"{tf_attr} = {default_name(plan.logical_id, limit)}")
         head, tail = tr.meta_lines(plan, res)
+        if self.ignore_changes:
+            tail = tail + [
+                f"# {self.ignore_reason}",
+                hcl.block(
+                    "lifecycle",
+                    [f"ignore_changes = [{', '.join(self.ignore_changes)}]"],
+                ).rstrip(),
+            ]
         out = hcl.block(f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail)
         return out
 
@@ -211,6 +232,41 @@ GENERATED_NAME_ROLE_LIFECYCLE = (
     "  ignore_changes = [name, name_prefix]\n"
     "}"
 )
+
+
+def inline_policy_label(role_label: str, role_logical_id: str, policy_name: Any) -> str:
+    """The resource label of a role's inline policy, derived from its name.
+
+    An inline policy is identified by its role and its name, so the Terraform
+    address follows the name rather than the policy's place in ``Policies``.
+    Labelled by position, a policy inserted ahead of others renamed every later
+    one, a rename replaces the policy, and the replacement of one address was
+    created before the deposed object of the address that used to hold the same
+    name was destroyed, which deleted the policy just written. Keyed by name,
+    one name is one address on every release, and a reordered or renumbered
+    list (SAM names policies ``<Role>Policy<n>`` by position) updates the
+    policies in place, as CloudFormation does.
+
+    A literal name drops the role's logical id where SAM prefixed it and is
+    snake-cased; a name that is an intrinsic is keyed by a hash of the
+    expression, not of the value it resolves to, so rewriting such a name into
+    an equivalent expression moves the policy to a new address (no shipped
+    template names an inline policy with an intrinsic).
+    """
+    if isinstance(policy_name, str):
+        stem = policy_name
+        if stem.startswith(role_logical_id) and len(stem) > len(role_logical_id):
+            stem = stem[len(role_logical_id) :]
+        key = hcl.snake(stem).strip("_") or "policy"
+    else:
+        digest = hashlib.sha1(
+            json.dumps(policy_name, sort_keys=True).encode(), usedforsecurity=False
+        ).hexdigest()
+        key = f"h{digest[:10]}"
+    if key.isdigit():
+        # <role>_<digits> is the label the positional naming used.
+        key = f"p{key}"
+    return f"{role_label}_{key}"
 
 
 class IamRoleMapper:
@@ -271,11 +327,28 @@ class IamRoleMapper:
     def _has_managed(plan: Plan) -> bool:
         return plan.props.get("ManagedPolicyArns", NO_VALUE) != NO_VALUE
 
+    def _policy_labels(self, plan: Plan) -> list[str]:
+        """Each inline policy's resource label, from its name (see
+        :func:`inline_policy_label`), in template order."""
+        labels: list[str] = []
+        names: dict[str, Any] = {}
+        for p in self._policies(plan):
+            body = p["Fn::If"][1] if isinstance(p, dict) and set(p) == {"Fn::If"} else p
+            if not isinstance(body, dict) or "PolicyName" not in body:
+                raise TranslationError(f"{plan.logical_id}: policy without PolicyName")
+            label = inline_policy_label(plan.name, plan.logical_id, body["PolicyName"])
+            if label in names or label == f"{plan.name}_tf_directory":
+                raise TranslationError(
+                    f"{plan.logical_id}: inline policies {names.get(label)!r} and "
+                    f"{body['PolicyName']!r} both become aws_iam_role_policy.{label}; "
+                    "rename one"
+                )
+            names[label] = body["PolicyName"]
+            labels.append(label)
+        return labels
+
     def _policy_addresses(self, plan: Plan) -> list[str]:
-        out = [
-            f"aws_iam_role_policy.{plan.name}_{i}"
-            for i, _ in enumerate(self._policies(plan))
-        ]
+        out = [f"aws_iam_role_policy.{label}" for label in self._policy_labels(plan)]
         if self._has_managed(plan):
             out.append(f"aws_iam_role_policy_attachment.{plan.name}")
         return out
@@ -310,7 +383,8 @@ class IamRoleMapper:
             hcl.block(f'resource "aws_iam_role" "{plan.name}"', head + lines + tail)
         ]
         role = f"aws_iam_role.{plan.name}{'[0]' if plan.condition else ''}.name"
-        for i, p in enumerate(self._policies(plan)):
+        labels = self._policy_labels(plan)
+        for label, p in zip(labels, self._policies(plan)):
             cond_lines = []
             body = p
             if isinstance(p, dict) and set(p) == {"Fn::If"}:
@@ -334,7 +408,7 @@ class IamRoleMapper:
             )
             out.append(
                 hcl.block(
-                    f'resource "aws_iam_role_policy" "{plan.name}_{i}"',
+                    f'resource "aws_iam_role_policy" "{label}"',
                     cond_lines
                     + [
                         f"name = {tr.expr(body['PolicyName'])}",
@@ -346,8 +420,8 @@ class IamRoleMapper:
         sleep_deps = [f"aws_iam_role.{plan.name}"] + self._policy_addresses(plan)
         idx = "[0]" if plan.condition else ""
         inline = [
-            f"aws_iam_role_policy.{plan.name}_{i}"
-            for i, p in enumerate(self._policies(plan))
+            f"aws_iam_role_policy.{label}"
+            for label, p in zip(labels, self._policies(plan))
             if not (isinstance(p, dict) and set(p) == {"Fn::If"})
         ]
         # Re-wait when a grant changes on an upgrade, not only on create.
@@ -523,8 +597,10 @@ LAMBDA = LambdaMapper(
 LOG_GROUP = SpecMapper(
     tf_type="aws_cloudwatch_log_group",
     ref_attr="name",
-    # CloudFormation's Arn ends in ":*"; the provider's does not.
-    attrs={"Arn": ("arn", '"${%s}:*"')},
+    # CloudFormation's Arn ends in ":*"; the provider's does not. BARE_ARN_ATTR
+    # is the translator's own name for the provider's form, for the properties
+    # whose service stores the ARN without the suffix (see translate.py).
+    attrs={"Arn": ("arn", '"${%s}:*"'), BARE_ARN_ATTR: "arn"},
     spec={
         "LogGroupName": ("attr", "name"),
         "RetentionInDays": ("attr", "retention_in_days"),
@@ -1012,6 +1088,16 @@ COGNITO_USER_POOL = SpecMapper(
     # The registry marks none of these create-only; the provider documents each
     # as forcing a new resource, because Cognito's UpdateUserPool takes none.
     force_new=("UserPoolName", "AliasAttributes", "UsernameAttributes"),
+    # Cognito fixes UsernameConfiguration when the pool is created and
+    # UpdateUserPool cannot change it, so a difference can only replace the
+    # pool, deleting every user and password in it. A pool adopted with
+    # `import` from another deployment keeps its own value (a pool created
+    # without the setting is case sensitive) instead of being replaced.
+    ignore_changes=("username_configuration",),
+    ignore_reason=(
+        "username_configuration is fixed at pool creation; a difference "
+        "would replace the pool and delete its users"
+    ),
     attrs={
         "Arn": "arn",
         "UserPoolId": "id",
@@ -1321,9 +1407,23 @@ CLOUDFRONT_DISTRIBUTION = CloudFrontMapper(
 )
 
 
+# The web ACL's request logging. Ref is the web ACL's ARN, as is the provider's
+# id. RedactedFields and LoggingFilter are left unmapped (no template sets them),
+# so a template that adds one fails the translation instead of losing it.
+WAF_LOGGING_CONFIGURATION = SpecMapper(
+    tf_type="aws_wafv2_web_acl_logging_configuration",
+    ref_attr="id",
+    attrs={},
+    spec={
+        "ResourceArn": ("attr", "resource_arn"),
+        "LogDestinationConfigs": ("attr", "log_destination_configs"),
+    },
+)
+
 MAPPERS: dict[str, Any] = {
     "AWS::Events::Rule": EventsRuleMapper(),
     "AWS::WAFv2::WebACL": WAF_WEB_ACL,
+    "AWS::WAFv2::LoggingConfiguration": WAF_LOGGING_CONFIGURATION,
     "AWS::Cognito::UserPool": COGNITO_USER_POOL,
     "AWS::CloudFront::Distribution": CLOUDFRONT_DISTRIBUTION,
     "AWS::CloudFormation::WaitConditionHandle": NoOpMapper(),

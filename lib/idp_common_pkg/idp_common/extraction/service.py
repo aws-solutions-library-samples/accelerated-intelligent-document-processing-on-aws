@@ -17,7 +17,7 @@ import re
 import time
 from typing import Any, Callable
 
-from idp_common import bedrock, image, metrics, s3, utils
+from idp_common import bedrock, document_attributes, image, metrics, s3, utils
 from idp_common.bedrock import format_prompt, is_openai_responses_model
 from idp_common.config import without_prompt_comments
 from idp_common.config.models import IDPConfig
@@ -37,6 +37,11 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_EXTRACTION_TASK_PROMPT,
     X_AWS_IDP_INSTANCE_ARRAY,
     X_AWS_IDP_SOURCE_PAGE_TYPES,
+)
+from idp_common.decision_model import function_name
+from idp_common.document_image_placeholder import (
+    DocumentImagePlaceholderError,
+    check_document_image_placeholder,
 )
 from idp_common.empty_schema import (
     EMPTY_SCHEMA_CLASS_NOT_CONFIGURED,
@@ -211,6 +216,17 @@ class ExtractionResult(BaseModel):
     ``extraction_multi_instance_suspected``."""
 
 
+_ESCALATION_FAILED_PREFIX = "escalation call failed: "
+
+ESCALATION_METERING_CONTEXT = "ExtractionEscalation"
+"""Metering context of every validation-escalation model call, in both extraction
+modes, so a cost report shows escalation on one row. Simple mode used
+``Extraction-Escalation`` before this constant existed, so reporting rows stored
+by earlier releases carry that spelling. A reader that has to group escalation
+must accept both; the shipped readers match the ``Extraction`` prefix instead.
+"""
+
+
 def _escalation_failure_reason(exc: BaseException) -> str:
     """One bounded line for ``escalation_decision`` when the escalation call raised.
 
@@ -223,7 +239,21 @@ def _escalation_failure_reason(exc: BaseException) -> str:
     """
     lines = (str(exc) or "").strip().splitlines()
     text = lines[0] if lines else ""
-    return f"escalation call failed: {type(exc).__name__}: {text[:160]}"
+    return f"{_ESCALATION_FAILED_PREFIX}{type(exc).__name__}: {text[:160]}"
+
+
+#: Wording whose presence in a class's own extraction task prompt shows it asks
+#: the agent to report confidence under ``confidence.mode: integrated``: the
+#: shipped prompt's block tag, and the two tool names that block tells the agent
+#: to call. Used only to decide whether to warn (``_agentic_task_prompt``), and
+#: deliberately loose: it is a substring test on the class prompt (prompt comments
+#: are already stripped by then), so any prose mention of a tool name silences it,
+#: including one telling the agent not to call it.
+_INTEGRATED_CONFIDENCE_MARKERS = (
+    "<confidence-assessment>",
+    "provide_field_assessment",
+    "extraction_with_confidence",
+)
 
 
 class ExtractionService:
@@ -277,6 +307,12 @@ class ExtractionService:
         # Per-page OCR text in section order, populated per section. Used to
         # shard the input by page range for concurrent agentic extraction.
         self._page_texts: list[str] = []
+        # The page ids _load_document_images loaded an image for, and each one's
+        # OCR text, in that order: what the confidence pass pairs image i with.
+        # ``_page_texts`` keeps a "" for a section page the document lacks, which
+        # has no image, so it cannot be paired with the images directly.
+        self._image_page_ids: list[str] = []
+        self._image_page_texts: list[str] = []
         # Optional checkpoint callback for incremental saves during agentic extraction.
         # When set, called after each successful extraction_tool or apply_json_patches
         # invocation with the current extraction dict, enabling resume on Lambda timeout.
@@ -322,6 +358,15 @@ class ExtractionService:
         self._assessment_deadline_epoch: float | None = None
         self._integrated_downgrade_reason: str | None = None
         self._integrated_downgrade_checked = False
+        # Short label for why integrated confidence ran as a separate pass, shown
+        # in the Processing Flow box: "list fields" for the Simple list downgrade,
+        # "class prompt" when a class's own prompt asked for no inline confidence.
+        self._integrated_downgrade_label = "list fields"
+        # Set by _agentic_task_prompt when a class prompt under integrated
+        # confidence carries no confidence instruction; turned into a recorded
+        # downgrade by _record_class_prompt_confidence_fallback only if the
+        # section then produced no inline assessment.
+        self._class_prompt_confidence_fallback: str | None = None
         # Memoized model-aware SizingPlan for the current section (item 2).
         self._sizing_plan: Any = None
         # Memoized per-section prompt-overhead estimate (#775); None = not yet
@@ -378,7 +423,7 @@ class ExtractionService:
             for img in self._page_images:
                 content.append(image.prepare_bedrock_image_attachment(img))
 
-        return content
+        return self._with_attribute_block(content)
 
     def _get_class_schema(self, class_label: str) -> dict[str, Any]:
         """
@@ -530,6 +575,11 @@ class ExtractionService:
         if "<<CACHEPOINT>>" in prompt_template:
             self._pending_cache_marker_seen = True
 
+        # A repeated {DOCUMENT_IMAGE} is refused, as the confidence pass refuses
+        # it. Checked on the whole template, before the few-shot split renders
+        # each side separately.
+        check_document_image_placeholder(prompt_template, "extraction task prompt")
+
         # Handle FEW_SHOT_EXAMPLES placeholder first
         if "{FEW_SHOT_EXAMPLES}" in prompt_template:
             parts = prompt_template.split("{FEW_SHOT_EXAMPLES}")
@@ -550,10 +600,46 @@ class ExtractionService:
                     self._build_text_and_image_content(parts[1], image_for_after)
                 )
 
-                return content
+                return self._with_attribute_block(content)
 
         # No FEW_SHOT_EXAMPLES, just handle text and images
-        return self._build_text_and_image_content(prompt_template, image_content)
+        return self._with_attribute_block(
+            self._build_text_and_image_content(prompt_template, image_content)
+        )
+
+    def _attribute_prompt_block(self) -> str | None:
+        """The opted-in document attributes as prompt text (#1851), or None.
+
+        ``extraction.prompt_attributes`` lists the keys; nothing is sent for an
+        empty list (the default) or a document carrying none of them. The text is
+        built by ``idp_common.document_attributes.prompt_block`` and never logged.
+        """
+        keys = getattr(self.config.extraction, "prompt_attributes", None) or []
+        if not keys:
+            return None
+        document = getattr(self, "_document", None)
+        return document_attributes.prompt_block(
+            getattr(document, "attributes", None), keys
+        )
+
+    def _with_attribute_block(
+        self, content: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``content`` with the attribute block as its LAST item, when there is one.
+
+        Last, so it follows every ``<<CACHEPOINT>>`` marker in the template and
+        leaves the cached prefix, which is shared across documents, unchanged. It
+        is its own content item rather than part of the document text, so the
+        table parser, which reads the document text, never sees it. Every
+        extraction path builds its content here (Simple, single-agent Advanced and
+        each shard of a sharded Advanced section), so each gets the block once.
+        """
+        block = self._attribute_prompt_block()
+        if not block:
+            return content
+        if content and content[-1].get("text") == block:
+            return content
+        return [*content, {"text": block}]
 
     def _build_text_and_image_content(
         self,
@@ -574,29 +660,27 @@ class ExtractionService:
 
         # Handle DOCUMENT_IMAGE placeholder
         if "{DOCUMENT_IMAGE}" in prompt_template:
+            # The caller checked the whole template: at most one placeholder.
             parts = prompt_template.split("{DOCUMENT_IMAGE}")
-            if len(parts) == 2:
-                # Add text before image
-                before_text = self._prepare_prompt_from_template(
-                    parts[0], self._substitutions, required_placeholders=[]
-                )
-                if before_text.strip():
-                    content.append({"text": before_text})
+            # Add text before image
+            before_text = self._prepare_prompt_from_template(
+                parts[0], self._substitutions, required_placeholders=[]
+            )
+            if before_text.strip():
+                content.append({"text": before_text})
 
-                # Add images
-                if image_content:
-                    content.extend(self._prepare_image_attachments(image_content))
+            # Add images
+            if image_content:
+                content.extend(self._prepare_image_attachments(image_content))
 
-                # Add text after image
-                after_text = self._prepare_prompt_from_template(
-                    parts[1], self._substitutions, required_placeholders=[]
-                )
-                if after_text.strip():
-                    content.append({"text": after_text})
+            # Add text after image
+            after_text = self._prepare_prompt_from_template(
+                parts[1], self._substitutions, required_placeholders=[]
+            )
+            if after_text.strip():
+                content.append({"text": after_text})
 
-                return content
-            else:
-                logger.warning("Invalid DOCUMENT_IMAGE placeholder usage")
+            return content
 
         # No image placeholder, just text
         task_prompt = self._prepare_prompt_from_template(
@@ -720,7 +804,10 @@ class ExtractionService:
                         "page_start": shard.start,
                         "page_end": shard.end,
                         "total_pages": num_pages,
-                        # Raw (un-rendered) shard text + images, kept so an
+                        # Raw (un-rendered) shard text + images. The text is also what the
+                        # shard's parse_table parses (default_shard_runner passes it as
+                        # table_source_text), so changing it changes the tool's input.
+                        # The images and text are kept so an
                         # in-shard assessment pass (integrated-assessment feature)
                         # can reuse AssessmentService.assess_results over the SAME
                         # pages without re-reading S3. Always page images here (not
@@ -732,6 +819,12 @@ class ExtractionService:
                         "assess_page_images": self._cap_agent_images(
                             self._slice_images(saved_images, shard.start, shard.end)
                         ),
+                        # The text of each page in assess_page_images, sliced the
+                        # same way from a list built over the same page ids, for a
+                        # decision model, which pairs each image with its text.
+                        "assess_page_texts": self._image_page_texts[
+                            shard.start : shard.end
+                        ],
                         # Integrated mode: tell the shard agent to emit per-field
                         # confidence/bbox inline (one inference, no second pass).
                         "emit_field_assessment": self._integrated_assessment_enabled(),
@@ -791,16 +884,16 @@ class ExtractionService:
 
     # Scope note for SHARDED agents ONLY (passed via `scope_note=` below). The
     # block itself is written for an agent holding the whole section, and two of
-    # its sentences read wrong from inside a shard:
+    # its sentences read differently from inside a shard:
     #
-    #  * "extract ONLY text between markers for your pages" — a shard's text is
-    #    ALREADY only its pages, and every shard after the first is prefixed with
-    #    a `--- DOCUMENT HEADER (page 1, for context only) ---` block that sits
+    #  * "extract ONLY your pages' values" — a shard's text is ALREADY only its
+    #    pages, and every shard after the first is prefixed with a
+    #    `--- DOCUMENT HEADER (page 1, for context only) ---` block that sits
     #    OUTSIDE the `--- PAGE N ---` markers on purpose (`_build_shard_payloads`)
-    #    because it carries the table's column-header row. An agent obeying that
-    #    sentence literally drops the header, the deterministic parse then fails
-    #    on text that starts mid-table, and the agent falls back to emitting rows
-    #    itself — a COMPLETENESS risk, not only a cost one.
+    #    because it carries the table's column-header row. parse_table parses
+    #    the shard's text as built, header block included (`default_shard_runner`
+    #    hands it to the tool), so the note says so rather than leaving the agent
+    #    to wonder whether that block is in scope.
     #  * the table/row totals are section-wide (`_preflight_table_parse` parses
     #    the whole section), while `TABLE_PARSING_PROMPT_ADDENDUM` in the system
     #    prompt tells the agent to verify row_count against the document and
@@ -811,12 +904,10 @@ class ExtractionService:
     #    it with the totals unaided.
     _SHARD_SCOPE_NOTE = (
         "YOUR SCOPE (sharded run — this overrides the marker rule above): the "
-        "text you were given ALREADY contains only your assigned pages, so pass "
-        "ALL of it to parse_table, including any leading "
-        "'--- DOCUMENT HEADER (page 1, for context only) ---' block. That header "
-        "carries the table's column headers and deliberately sits outside the "
-        "'--- PAGE N ---' markers; dropping it makes parse_table fail on text "
-        "that starts mid-table.\n"
+        "text you were given ALREADY contains only your assigned pages, and "
+        "parse_table parses exactly that text, including any leading "
+        "'--- DOCUMENT HEADER (page 1, for context only) ---' block that "
+        "carries the table's column headers. Call it with no table_text.\n"
         "The table and row totals above are for the WHOLE section, not for your "
         "pages: parse_table on your pages will legitimately return fewer rows, "
         "and that is complete for your scope."
@@ -860,10 +951,14 @@ class ExtractionService:
 
         ``scope_note`` is an optional paragraph inserted directly after the
         page-marker rule, so it can qualify it. The sharded call sites pass
-        :attr:`_SHARD_SCOPE_NOTE` (see the comment there for what the block gets
-        wrong when read from inside a shard); the single-agent path passes
-        nothing, which keeps its instruction byte-identical to the text the
-        advanced-extraction study measured.
+        :attr:`_SHARD_SCOPE_NOTE` (see the comment there for how the block reads
+        from inside a shard); the single-agent path passes
+        nothing. The block's wording is pinned by a unit test
+        (``test_block_is_byte_identical_to_the_pinned_text``), so a change to the
+        instruction every table-parsing agent reads is deliberate. It is not the
+        text the advanced-extraction study measured: that run told the agent to
+        pass its pages' text to ``parse_table``, and the tool now parses the
+        section text itself.
         """
         if (preflight_parse_result or {}).get("status") != "success":
             return custom_instruction
@@ -874,6 +969,16 @@ class ExtractionService:
         columns = preflight_parse_result.get("columns", [])
         table_count = preflight_parse_result.get("table_count", 0)
         scope_paragraph = f"{scope_note}\n\n" if scope_note else ""
+        # Only when several tables were found, so a single-table section's
+        # instruction is unchanged. map_table_to_schema maps every table parsed,
+        # and the agent can no longer scope that by passing a slice of the text.
+        choose_tables = (
+            "   Several tables were found: its result lists each one (index, "
+            "columns, row_count). If only some belong in the array field, pass "
+            "table_indices to name them.\n"
+            if table_count > 1
+            else ""
+        )
 
         guidance = (
             f"\n\n**PRE-PARSED TABLE DATA AVAILABLE**:\n"
@@ -881,14 +986,16 @@ class ExtractionService:
             f"Table columns: {columns}\n\n"
             f"PAGE MARKERS: The document text contains '--- PAGE N ---' "
             f"markers between pages. When you are assigned a page range, "
-            f"extract ONLY text between markers for your pages before "
-            f"calling parse_table.\n\n"
-            # Empty unless a caller passes scope_note, so the single-agent
-            # path's text is unchanged (pinned byte-for-byte by a unit test).
+            f"extract ONLY your pages' values.\n\n"
+            # Empty unless a caller passes scope_note, so the single-agent path
+            # gets the block unqualified; the wording is pinned byte-for-byte by
+            # a unit test.
             f"{scope_paragraph}"
             f"EFFICIENT EXTRACTION WORKFLOW:\n"
             f"1. Extract scalar fields from your pages' text\n"
-            f"2. Call parse_table with your pages' text\n"
+            f"2. Call parse_table with no table_text: it parses the document "
+            f"text you were given itself\n"
+            f"{choose_tables}"
             f"3. Call map_table_to_schema with column_mapping + static_fields\n"
             f"   (merged rows are auto-split — no manual handling needed)\n"
             f"4. Call finalize_table_extraction with table_array_field + "
@@ -1167,6 +1274,10 @@ class ExtractionService:
                     total += estimate_tokens(
                         _json.dumps(build_extraction_tool_config(wire_schema)[0])
                     )
+            # The opted-in attribute block (#1851) rides in every shard's request.
+            block = self._attribute_prompt_block()
+            if block:
+                total += estimate_tokens(block)
             self._prompt_overhead_cache = int(total)
             return self._prompt_overhead_cache
         except Exception as e:  # noqa: BLE001 - never break sizing on an estimate
@@ -1370,6 +1481,8 @@ class ExtractionService:
         self._wire_class_schema = {}
         self._instance_probe_requested = False
         self._page_images = []
+        self._image_page_ids = []
+        self._image_page_texts = []
         self._image_uris = []
         self._pending_image_fit_metadata = None
         self._pending_cache_marker_seen = False
@@ -1387,11 +1500,15 @@ class ExtractionService:
         self._prompt_overhead_cache = None
         self._document = None
         self._agent_table_tool_note = None
-        # Reason a Simple + integrated section was downgraded to a separate
-        # confidence pass (list-bearing class), or None. Set lazily per section by
-        # _simple_integrated_list_downgrade; surfaced in metadata and the flow.
+        # Reason an integrated-confidence section ran a separate confidence pass,
+        # or None: set lazily by _simple_integrated_list_downgrade (Simple, a
+        # list-bearing class) or by _record_class_prompt_confidence_fallback
+        # (Advanced, a class prompt with no confidence instruction); surfaced in
+        # metadata and the flow.
         self._integrated_downgrade_reason = None
         self._integrated_downgrade_checked = False
+        self._integrated_downgrade_label = "list fields"
+        self._class_prompt_confidence_fallback = None
         self._last_simple_input_estimate: dict[str, Any] | None = None
 
     def _validate_and_find_section(
@@ -1785,6 +1902,7 @@ class ExtractionService:
         max_dimension = image.max_dimension_for_image_count(effective_image_count)
 
         page_images = []
+        loaded_page_ids: list[str] = []
         for page_id in sorted_page_ids:
             if page_id not in document.pages:
                 continue
@@ -1807,10 +1925,12 @@ class ExtractionService:
                     {"page_id": page_id, **fit.to_dict()}
                 )
             page_images.append(image_content)
+            loaded_page_ids.append(page_id)
 
         t1 = time.time()
         logger.info(f"Time taken to read images: {t1 - t0:.2f} seconds")
 
+        self._image_page_ids = loaded_page_ids
         return page_images
 
     def _initialize_extraction_context(
@@ -2057,6 +2177,97 @@ class ExtractionService:
         )
         return document
 
+    def _handle_content_filtered(
+        self,
+        document: Document,
+        section: Any,
+        section_info: SectionInfo,
+        section_id: str,
+        t0: float,
+        error: BaseException,
+    ) -> Document:
+        """Fail one section whose model reply was withheld by a content filter.
+
+        A content-filter block is a verdict on THIS section's content (the
+        agentic path has already regenerated the reply and been refused; the
+        Simple path's client does not retry it), and the other sections'
+        content is unaffected. Raising here failed
+        the ProcessSections Map, and with it the whole document, although every
+        other section extracted normally (#2038).
+
+        So the section is completed the way ``_handle_empty_schema`` completes a
+        section whose class is not configured: an empty result is written with
+        ``metadata.content_filtered`` set, and the section carries an
+        error-severity ``extraction_failed`` issue naming the reason. The section
+        then has no data rather than wrong data, the issue is what the Sections
+        panel renders as Failed, and the rest of the document completes.
+        ``document.errors`` is deliberately not appended to: the collate step fails
+        the whole document on any entry there, which is the outcome this replaces.
+        """
+        from idp_common.extraction.failure import (
+            EXTRACTION_FAILED_CODE,
+            EXTRACTION_STAGE,
+        )
+        from idp_common.models import ProcessingIssue
+        from idp_common.utils.bedrock_utils import content_block_wording
+
+        class_label = section_info.class_label
+        blocker, remedy = content_block_wording(error, "extraction model")
+        issue = ProcessingIssue(
+            stage=EXTRACTION_STAGE,
+            severity="error",
+            code=EXTRACTION_FAILED_CODE,
+            message=(
+                f"No fields were extracted from this section: {blocker} "
+                "the model's reply. "
+                "The rest of the document was processed normally."
+            ),
+            root_cause=(
+                f"{type(error).__name__}: {error}. The block applies to this "
+                f"section's content (class '{class_label}', pages "
+                f"{section_info.start_page}-{section_info.end_page}). Review the "
+                f"pages, or {remedy}."
+            ),
+            section_id=section_id,
+        )
+        logger.error(
+            "Content filter blocked extraction for section %s (class %s); "
+            "recording %s on the section and continuing with the rest of the "
+            "document: %s",
+            section_id,
+            class_label,
+            issue.code,
+            error,
+        )
+        # Replace only this stage's issues, as _save_results and
+        # _handle_empty_schema do: the result they described has been replaced by
+        # the empty one below, and other stages' issues must survive.
+        section.processing_issues = [
+            pi
+            for pi in (section.processing_issues or [])
+            if getattr(pi, "stage", None) != EXTRACTION_STAGE
+        ] + [issue]
+
+        output = {
+            "document_class": {"type": class_label},
+            "split_document": {"page_indices": section_info.page_indices},
+            "inference_result": {},
+            "metadata": {
+                "parsing_succeeded": False,
+                "content_filtered": True,
+                "extraction_time_seconds": time.time() - t0,
+                "processing_issues": [pi.to_dict() for pi in section.processing_issues],
+            },
+        }
+        s3.write_content(
+            output,
+            section_info.output_bucket,
+            section_info.output_key,
+            content_type="application/json",
+        )
+        section.extraction_result_uri = section_info.output_uri
+        return document
+
     def _build_extraction_content(
         self,
         document: Document,
@@ -2159,6 +2370,10 @@ class ExtractionService:
             # Use Lambda results
             system_prompt = lambda_result.get("system_prompt", system_prompt)
             content = lambda_result.get("task_prompt_content", default_content)
+            # The opted-in attributes reach the model on this path too (#1851):
+            # appended after whatever content the Lambda returned, unless it kept
+            # the block already at the end.
+            content = self._with_attribute_block(content)
 
             logger.info("Successfully applied custom prompt from Lambda function")
         else:
@@ -2173,6 +2388,10 @@ class ExtractionService:
             else:
                 try:
                     content = self._build_prompt_content(prompt_template, page_images)
+                except DocumentImagePlaceholderError:
+                    # The configured prompt is wrong for every document; sending
+                    # the default prompt instead would hide that.
+                    raise
                 except ValueError as e:
                     logger.warning(
                         f"Error formatting prompt template: {str(e)}. Using default prompt."
@@ -3018,8 +3237,11 @@ class ExtractionService:
 This document contains a large table with {row_count}+ rows detected by OCR analysis.
 You MUST use the parse_table tool for complete and accurate extraction:
 
-1. IMMEDIATELY call parse_table with the full document text or table section
+1. IMMEDIATELY call parse_table with NO table_text: it already holds the document
+   text and parses every page of it. Do not copy the document into the call.
 2. DO NOT attempt manual row-by-row LLM extraction for large tables
+   (if the section holds several tables, pass table_indices to map only the ones
+   the schema field is for)
 3. Verify parse_table returned ALL expected rows (check row_count in response)
 4. If parse_table returns fewer rows than expected, investigate warnings and ensure all
    table fragments are parsed (tables may be split across pages)
@@ -3043,8 +3265,9 @@ This is not optional - use the tool immediately for any tabular data.
 This document contains tabular data with {row_count}+ rows detected.
 You MUST use the parse_table tool for accurate and complete extraction:
 
-1. Call parse_table with the document text containing the table
+1. Call parse_table with NO table_text: it already holds the document text
 2. The tool handles OCR artifacts (empty lines, page breaks) automatically
+   (if several tables are found, pass table_indices to map only the right ones)
 3. Verify the row_count matches your expectation
 4. Review any warnings about table fragmentation
 5. Map the parsed columns to the required schema fields
@@ -4963,6 +5186,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     "values are stored as extracted and the document's status is "
                     "unchanged."
                 )
+            elif escalated and str(
+                validation.get("escalation_decision") or ""
+            ).startswith(_ESCALATION_FAILED_PREFIX):
+                # Escalation raised: in the model call (an escalation model the
+                # agentic path cannot call, say), or while reading its response.
+                # Either way no escalated value was kept. Saying it "did not
+                # resolve it" reported that as a model whose answer was judged,
+                # with the reason only in section metadata.
+                consequence = (
+                    f" Escalation to "
+                    f"{validation.get('escalation_model') or 'the escalation model'}"
+                    f" failed ({validation.get('escalation_decision')}), so"
+                    " nothing from it was kept; the values are stored as extracted."
+                )
             elif escalated:
                 consequence = (
                     " Re-extraction with the escalation model did not resolve it;"
@@ -4991,6 +5228,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         "error_count": error_count,
                         "fail_action": fail_action,
                         "escalated": escalated,
+                        "escalation_decision": validation.get("escalation_decision"),
                         # The first few concrete messages, so the issue is
                         # actionable without opening the section result JSON.
                         "errors": (validation.get("errors") or [])[:5],
@@ -5030,19 +5268,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         stages: list[dict[str, Any]] = []
 
         # 1) OCR
-        ocr_info = metadata.get("ocr_analysis") or {}
-        tables_seen = ocr_info.get("tables_detected", 0)
+        ocr_detail = ""
+        if metadata.get("ocr_analysis"):
+            tables_seen = metadata["ocr_analysis"].get("tables_detected", 0)
+            ocr_detail = (
+                f"{tables_seen} markdown table(s) in text"
+                if tables_seen
+                else "no markdown tables"
+            )
         stages.append(
-            {
-                "key": "ocr",
-                "label": "OCR",
-                "detail": (
-                    f"{tables_seen} markdown table(s) in text"
-                    if tables_seen
-                    else "no markdown tables"
-                ),
-                "status": "ok",
-            }
+            {"key": "ocr", "label": "OCR", "detail": ocr_detail, "status": "ok"}
         )
         # 2) Classify
         stages.append(
@@ -5129,14 +5364,28 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             batch_count = split.get("batch_count")
             concurrent = split.get("concurrent_batches")
             c_status = "ok"
+            # Who scores the separate pass. With method decision_model that is
+            # the decision model, one request per page; the confidence LLM is
+            # never called, so naming it would report a model that scored nothing.
+            if conf_cfg.method == "decision_model":
+                conf_model = function_name(conf_cfg.decision_model.endpoint or "")
+                conf_name = f"decision model {conf_model}".strip()
+                scoring_detail = (
+                    f"{conf_cfg.decision_model.input}, one request per page"
+                )
+            else:
+                conf_model = conf_cfg.model
+                conf_name = conf_cfg.model or "model"
+                scoring_detail = "1 pass"
             if conf_mode == "integrated" and self._integrated_downgrade_reason:
-                # Configured integrated, ran separately (list-bearing class).
+                # Configured integrated, ran separately (a list-bearing class in
+                # Simple mode, or a class prompt with no confidence instruction).
                 # Report what HAPPENED, not what was configured; the full reason
                 # is in metadata.confidence_mode_downgraded_reason, the box stays
                 # short so the flow graph keeps its shape.
                 c_detail = (
                     f"{conf_cfg.model or 'model'} · separate pass "
-                    "(downgraded: list fields)"
+                    f"(downgraded: {self._integrated_downgrade_label})"
                 )
                 if batch_count and batch_count > 1:
                     c_detail += f" · {batch_count} batches"
@@ -5146,12 +5395,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 c_detail = "integrated (inline with extraction)"
                 fan = 0
             elif batch_count and batch_count > 1:
-                c_detail = f"{conf_cfg.model or 'model'} · {batch_count} batches"
+                c_detail = f"{conf_name} · {batch_count} batches"
                 if concurrent and concurrent > 1:
                     c_detail += f" · {concurrent}× concurrent"
                 fan = concurrent if (concurrent and concurrent > 1) else 0
             else:
-                c_detail = f"{conf_cfg.model or 'model'} · 1 pass"
+                c_detail = f"{conf_name} · {scoring_detail}"
                 fan = 0
             stages.append(
                 {
@@ -5160,7 +5409,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     "detail": c_detail,
                     "status": c_status,
                     "fanout": fan,
-                    "model": conf_cfg.model,
+                    "model": conf_model,
                 }
             )
 
@@ -5885,6 +6134,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         )
         retry_content = [*content, {"text": corrective}]
 
+        # Bound before the call so the failure handler below can return the usage
+        # of a call that was made: a response that then fails to parse was still
+        # billed.
+        metering: dict[str, Any] = {}
         try:
             response = bedrock.invoke_model(
                 model_id=escalation_model,
@@ -5894,10 +6147,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 top_k=self.config.extraction.top_k,
                 top_p=self.config.extraction.top_p,
                 max_tokens=None,
-                context="Extraction-Escalation",
+                context=ESCALATION_METERING_CONTEXT,
                 model_lambda_hook_arn=self.config.extraction.model_lambda_hook_arn,
                 reasoning_effort=self.config.extraction.reasoning_effort,
             )
+            metering = response.get("metering", {}) or {}
+            # A withheld reply is not a correction, however well it parses; the
+            # handler below keeps the original extraction, as for any failure.
+            from idp_common.utils.bedrock_utils import raise_if_output_withheld
+
+            raise_if_output_withheld(response)
             text = bedrock.extract_text_from_response(dict(response))
             corrected = json.loads(extract_json_from_text(text))
             corrected, ok, _count, _rec = self._normalize_list_result(
@@ -5911,7 +6170,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return (
                     extracted_fields,
                     report,
-                    response.get("metering", {}),
+                    metering,
                     False,
                     "escalation response unusable",
                 )
@@ -5931,7 +6190,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return (
                     extracted_fields,
                     report,
-                    response.get("metering", {}),
+                    metering,
                     False,
                     "escalation response unusable",
                 )
@@ -5967,7 +6226,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return (
                     extracted_fields,
                     report,
-                    response.get("metering", {}),
+                    metering,
                     False,
                     decision,
                 )
@@ -5980,10 +6239,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 len(report.errors),
                 len(new_report.errors),
             )
-            return merged, new_report, response.get("metering", {}), True, decision
+            return merged, new_report, metering, True, decision
         except Exception as e:  # noqa: BLE001 - escalation is best-effort
             logger.warning("Simple-mode escalation failed: %s", e)
-            return extracted_fields, report, {}, False, _escalation_failure_reason(e)
+            return (
+                extracted_fields,
+                report,
+                metering,
+                False,
+                _escalation_failure_reason(e),
+            )
 
     def _validate_and_maybe_escalate(
         self,
@@ -6147,6 +6412,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             + full_report.agent_feedback()
         )
 
+        # Bound before the call so the failure handler below can return the usage
+        # of a re-extraction that completed before a later step raised.
+        metering: dict[str, Any] = {}
         try:
             if scope == "field-subset":
                 # Nullable leaves for the same reason as the primary transport model
@@ -6187,10 +6455,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     # Attachment is decided on the content; this pool is for view_image.
                     attach_page_images=False,
                     config=self.config,
-                    context="ExtractionEscalation",
+                    context=ESCALATION_METERING_CONTEXT,
                     strands_throttle_retries=False,
                     custom_instruction=instruction,
                     schema_validator=None,  # validated against the full schema below
+                    # parse_table parses this section text itself rather than
+                    # a copy the model retypes (see create_parse_table_tool).
+                    table_source_text=self._document_text,
                 )
                 metering = esc_response.get("metering", {}) or {}
                 metering.pop("_table_parsing_stats", None)
@@ -6213,10 +6484,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     # Attachment is decided on the content; this pool is for view_image.
                     attach_page_images=False,
                     config=self.config,
-                    context="ExtractionEscalation",
+                    context=ESCALATION_METERING_CONTEXT,
                     strands_throttle_retries=False,
                     custom_instruction=instruction,
                     schema_validator=self._build_schema_validator(),
+                    # parse_table parses this section text itself rather than
+                    # a copy the model retypes (see create_parse_table_tool).
+                    table_source_text=self._document_text,
                 )
                 metering = esc_response.get("metering", {}) or {}
                 metering.pop("_table_parsing_stats", None)
@@ -6295,11 +6569,15 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 extra={"error": str(e)},
                 exc_info=True,
             )
+            # A re-extraction that raised carries the usage of the agent turns it
+            # completed on the exception (#1923). Empty when the raise came after
+            # ``structured_output`` returned, whose metering is already bound above.
+            metering = utils.merge_metering_data(metering, utils.failure_metering(e))
             return (
                 extracted_fields,
                 structured_data,
                 full_report,
-                {},
+                metering,
                 scope,
                 False,
                 _escalation_failure_reason(e),
@@ -6443,8 +6721,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         if use_agentic and is_openai_responses_model(model_id):
             raise ValueError(
                 f"OpenAI Responses model '{model_id}' is not compatible with agentic "
-                "extraction (extraction.agentic.enabled=true). Set agentic.enabled=false "
-                "or choose a non-OpenAI model. (This is also enforced by "
+                "extraction (extraction.mode: advanced). Set extraction.mode to "
+                "'simple' or choose a model outside the OpenAI GPT-5.x Responses "
+                "family; OpenAI GPT-6 Astra is served through Converse and supports "
+                "agentic extraction. (This is also enforced by "
                 "'idp-cli config-validate'.)"
             )
 
@@ -6497,7 +6777,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 message_prompt = content
 
             logger.info("Using Agentic extraction")
-            logger.debug(f"Using input: {str(message_prompt)}")
+            # Redacted: the content can carry opted-in document attributes (#1851).
+            logger.debug(
+                f"Using input: {document_attributes.redact_prompt_text(str(message_prompt))}"
+            )
 
             # Convert checkpoint data for resume-on-timeout
             existing_data_model = None
@@ -6563,16 +6846,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # If the task prompt does not reference {DOCUMENT_IMAGE}, sending
             # page images is wasteful and can cause context-window overflow
             # on large documents.
-            from idp_common.extraction.prompt_assembly import (
-                select_extraction_task_prompt,
-            )
-
-            # No `integrated_ok=` here: this is the agentic branch and the Simple +
-            # integrated downgrade never applies to it (cfg.agentic.enabled
-            # short-circuits _simple_integrated_list_downgrade).
-            prompt_template = (
-                select_extraction_task_prompt(self.config.extraction) or ""
-            )
+            # The class's own task prompt wins, as it does for the request
+            # content itself (_build_extraction_content); see
+            # _agentic_task_prompt.
+            prompt_template = self._agentic_task_prompt()
             prompt_wants_images = "{DOCUMENT_IMAGE}" in prompt_template
             num_pages = len(self._page_images) or len(section_info.sorted_page_ids)
             # Local+live A/B: identical completeness/accuracy (recall 1.0) with
@@ -6700,6 +6977,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     f"Using sharded concurrent extraction: {len(shard_payloads)} "
                     f"shard(s), parallelism {num_batches}, for {num_pages} pages"
                 )
+                # The section id is not in scope here; the page range names it.
+                self._warn_custom_prompt_lambda_not_applied_to_shards(
+                    section_info, len(shard_payloads), section_id=None
+                )
                 from idp_common.extraction.runtime import select_runtime
 
                 runtime = select_runtime(self.config, num_batches)
@@ -6765,6 +7046,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     custom_instruction=custom_instruction,
                     schema_validator=schema_validator,
                     emit_field_assessment=self._integrated_assessment_enabled(),
+                    # parse_table parses this section text itself rather than
+                    # a copy the model retypes (see create_parse_table_tool).
+                    table_source_text=self._document_text,
                 )
 
             extracted_fields = structured_data.model_dump(mode="json")
@@ -6915,6 +7199,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 tool_config=tool_config,
                 tool_choice=tool_choice,
             )
+            # A reply the content filter or a guardrail withheld is a 200, not an
+            # answer: raised as a block so the section fails as it does for a
+            # blocked ValidationException (_handle_content_filtered).
+            from idp_common.utils.bedrock_utils import raise_if_output_withheld
+
+            raise_if_output_withheld(response_with_metering)
 
             # A model can accept a toolConfig and still answer in prose. That is a
             # normal outcome (stopReason end_turn rather than tool_use), so an
@@ -8099,6 +8389,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._grounded_assessment if merged_assessment else None,
         )
 
+        self._record_class_prompt_confidence_fallback(merged_assessment)
+
         # Extraction-completeness issue (BOTH modes): flag empty / suspiciously
         # sparse extractions — e.g. a large list schema field that came back
         # empty (the exact simple-mode failure on large tables). Recommends
@@ -8338,11 +8630,27 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # cause stays the sentence a reader can act on.
             raise
         except Exception as e:
+            # Usage of the model calls the section made before it failed, carried on
+            # the exception because a raise returns nothing (#1923). Merged before
+            # any branch below re-raises under another class.
+            failed_run_metering = utils.failure_metering(e)
+            if failed_run_metering:
+                document.metering = utils.merge_metering_data(
+                    document.metering, failed_run_metering
+                )
             from idp_common.utils.bedrock_utils import (
+                is_content_filter_block,
                 is_image_request_rejection,
                 is_input_token_overflow,
             )
 
+            if is_content_filter_block(e):
+                # Fails this section only and returns, so the other sections and
+                # the document complete (#2038). Ahead of the two matchers below
+                # so neither can absorb it; its wording matches neither today.
+                return self._handle_content_filtered(
+                    document, section, section_info, section_id, t0, e
+                )
             if is_image_request_rejection(e):
                 # Checked FIRST so the image case can never be absorbed by the
                 # overflow branch as Bedrock's wording evolves: the two families
@@ -8428,6 +8736,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         page_images = self._load_document_images(
             document, section_info.sorted_page_ids, page_texts=self._page_texts
         )
+        # The text of each page an image was just loaded for, from the same ids.
+        self._image_page_texts = [
+            page_id_to_text.get(pid, "") for pid in self._image_page_ids
+        ]
 
         # Initialize extraction context
         class_schema, attribute_descriptions = self._initialize_extraction_context(
@@ -8584,6 +8896,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             f"'{self._class_label}' declares list field(s) {list_fields}, so "
             "confidence for this section is scored in a separate pass instead."
         )
+        # Already the reset value; written beside the reason so every writer of
+        # _integrated_downgrade_reason states its own Processing Flow label.
+        self._integrated_downgrade_label = "list fields"
         logger.warning(
             "Downgrading integrated confidence to a separate pass for section "
             f"class '{self._class_label}': list fields {list_fields}"
@@ -8630,6 +8945,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         extraction_results: dict[str, Any],
         document_text: str,
         page_images: list[bytes],
+        page_texts: list[str] | None = None,
     ) -> dict[str, Any]:
         """Assess one scope, batching large list fields across multiple inferences.
 
@@ -8652,6 +8968,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             extraction_results=extraction_results,
             document_text=document_text,
             page_images=page_images,
+            page_texts=page_texts,
             batch_size=confidence_cfg.list_batch_size,
             confidence_model_id=confidence_cfg.model,
             geometry_mode=self.config.extraction.geometry.mode,
@@ -8710,6 +9027,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return None
             document_text = payload.get("assess_document_text", "") or ""
             page_images = payload.get("assess_page_images", []) or []
+            page_texts = payload.get("assess_page_texts")
 
             # assess_results does Bedrock I/O; run it off the event loop so the
             # concurrent shard scheduler is not blocked.
@@ -8726,6 +9044,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     extraction_results=extraction_results,
                     document_text=document_text,
                     page_images=page_images,
+                    page_texts=page_texts,
                 )
                 shard_assessment = result.get("assessment") or {}
                 if ground_in_shard:
@@ -8863,6 +9182,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 extraction_results=extracted_fields,
                 document_text=self._document_text,
                 page_images=self._page_images,
+                page_texts=self._image_page_texts,
             )
             metering["_merged_assessment"] = batched["assessment"]
             metering["_merged_assessment_alerts"] = batched["alerts"]
@@ -8873,6 +9193,151 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             logger.warning(
                 "Single-agent in-shard assessment failed (keeping extraction): %s", e
             )
+
+    def _agentic_task_prompt(self) -> str:
+        """The extraction task prompt for this section on the agentic paths.
+
+        A class's own ``x-aws-idp-extraction-task-prompt`` replaces the configured
+        prompt, exactly as it does on the Simple path and for the single-pass
+        agentic request content (``_build_extraction_content``). Otherwise the
+        prompt is the one ``select_extraction_task_prompt`` chooses, so the
+        integrated-confidence variants (which differ in ``{DOCUMENT_IMAGE}`` slot
+        presence) are honoured, falling back to ``extraction.task_prompt``.
+
+        Every agentic consumer reads the prompt from here: the sharded plans
+        (in-process and Step Functions), which build each shard's content from
+        it, and the single-pass branch, which decides from it whether page
+        images are wanted and whether ``view_image`` gets a page pool. The
+        sharded plans used to read the configured prompt directly, so a class
+        override was ignored on exactly the large sections that shard (#2301) —
+        including a prompt that omits ``{DOCUMENT_IMAGE}`` to keep a class
+        text-only, whose shards still carried page images.
+
+        No ``integrated_ok=``: the Simple + integrated downgrade never applies on
+        the agentic branch (``cfg.agentic.enabled`` short-circuits
+        ``_simple_integrated_list_downgrade``).
+
+        Under ``confidence.mode: integrated`` the instruction to report confidence
+        lives in the configured ``task_prompt_extraction_with_confidence``, and a
+        class prompt replaces that prompt wholesale, as it does in Simple mode
+        (where a user-controlled prompt is never half-applied). A class prompt
+        that carries no confidence-reporting instruction therefore asks the agent
+        for no inline confidence. Unless the agent calls the offered
+        ``provide_field_assessment`` on its own, the section has no
+        ``explainability_info`` and the standalone Assessment step runs as the
+        fallback, as it does for a flat 1S-TopK response. What is
+        lost is integrated mode's single inference, so that case is logged as a
+        warning naming the class.
+        """
+        from idp_common.extraction.prompt_assembly import (
+            select_extraction_task_prompt,
+        )
+
+        class_prompt = (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if (
+            class_prompt
+            and self._integrated_assessment_enabled()
+            # Under single_shot / topk the primary tool's own schema carries the
+            # confidence fields, so the class is scored inline whatever the
+            # prompt says; only two_step depends on the prompt's instruction.
+            and self.config.extraction.agentic.integrated_confidence_strategy
+            == "two_step"
+            and not any(m in class_prompt for m in _INTEGRATED_CONFIDENCE_MARKERS)
+        ):
+            self._class_prompt_confidence_fallback = (
+                f"Class '{self._class_label}' sets its own extraction task prompt, "
+                "which replaces the integrated-confidence prompt and carries no "
+                "instruction to report confidence, so confidence for this section "
+                "is scored by the standalone Assessment step instead."
+            )
+            logger.warning(
+                "Class '%s' sets its own extraction task prompt under "
+                "confidence.mode: integrated, and that prompt carries no "
+                "confidence-reporting instruction (none of %s), so the agent is "
+                "not asked to report confidence inline; unless it calls "
+                "provide_field_assessment on its own, the standalone Assessment "
+                "step scores this class instead, at the cost of a second "
+                "inference. To keep the single inference, add the "
+                "<confidence-assessment> block from "
+                "extraction.task_prompt_extraction_with_confidence to the class "
+                "prompt.",
+                self._class_label,
+                ", ".join(_INTEGRATED_CONFIDENCE_MARKERS),
+            )
+        return (
+            class_prompt
+            or select_extraction_task_prompt(self.config.extraction)
+            or self.config.extraction.task_prompt
+            or ""
+        )
+
+    def _record_class_prompt_confidence_fallback(self, merged_assessment: Any) -> None:
+        """Record the class-prompt confidence fallback when it actually happened.
+
+        ``_agentic_task_prompt`` notes when a class prompt under integrated
+        confidence asks for no inline confidence; the agent may still call the
+        offered ``provide_field_assessment`` tool on its own. Only a section that
+        then produced no inline assessment falls back to the standalone
+        Assessment step, so only then is the downgrade recorded, through the same
+        ``_integrated_downgrade_reason`` the Simple list downgrade uses: that is
+        what makes ``metadata.confidence_mode_effective`` and the Processing Flow
+        report a separate pass rather than "integrated (inline with extraction)".
+
+        ⚠️ Call it only after the section's last ``_integrated_assessment_enabled()``
+        read. ``_simple_integrated_list_downgrade`` memoizes, and returns the reason
+        written here, so from this point on ``_integrated_assessment_enabled()``
+        answers False for the rest of the section.
+        """
+        if (
+            self._class_prompt_confidence_fallback
+            and merged_assessment is None
+            and not self._integrated_downgrade_reason
+        ):
+            self._integrated_downgrade_reason = self._class_prompt_confidence_fallback
+            self._integrated_downgrade_label = "class prompt"
+
+    def _warn_custom_prompt_lambda_not_applied_to_shards(
+        self, section_info: SectionInfo, num_shards: int, section_id: str | None
+    ) -> None:
+        """Warn that ``custom_prompt_lambda_arn`` does not shape a sharded section.
+
+        The custom prompt Lambda's contract returns the content for the whole
+        section (``_build_extraction_content``). A sharded Advanced section sends
+        each shard its own content, built from ``_agentic_task_prompt`` and that
+        shard's pages, so neither the content nor the system prompt the Lambda
+        returned reaches any shard. There is no per-shard Lambda contract, by design,
+        so the section runs with the class or configured prompt instead, and this
+        says so once per section naming it.
+
+        Called by the in-process sharded branch, which runs once per section, and
+        by ``plan_section_shards`` on the Step Functions route rather than by
+        ``_build_agentic_shard_plan``, which every shard Lambda and the merge step
+        rebuild and would repeat the warning once per shard.
+        """
+        arn = self.config.extraction.custom_prompt_lambda_arn
+        if not (arn and arn.strip()):
+            return
+        section = (
+            f"section {section_id} (pages {section_info.start_page}-"
+            f"{section_info.end_page})"
+            if section_id is not None
+            else f"the section covering pages {section_info.start_page}-"
+            f"{section_info.end_page}"
+        )
+        logger.warning(
+            "extraction.custom_prompt_lambda_arn is configured, but %s "
+            "(class '%s') is extracted in %d shards, and the custom prompt Lambda "
+            "is not applied to sharded Advanced sections: each shard is built from "
+            "the class's x-aws-idp-extraction-task-prompt or the configured "
+            "extraction prompt. The Lambda is still invoked while the section is "
+            "prepared, and the content and system prompt it returns are "
+            "discarded. To apply the Lambda to every section, run "
+            "Advanced sections single-pass (extraction.agentic."
+            "max_concurrent_batches: 1) or use Simple extraction.",
+            section,
+            section_info.class_label,
+            num_shards,
+        )
 
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo
@@ -8931,24 +9396,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             scope_note=self._SHARD_SCOPE_NOTE,
         )
 
-        # Same prompt-selection as the single-pass agentic path — use
-        # ``select_extraction_task_prompt`` so integrated-confidence variants
-        # (which have different ``{DOCUMENT_IMAGE}`` slot presence) are
-        # honoured here too. Reading ``self.config.extraction.task_prompt``
-        # directly missed those variants, so a stack running with
-        # ``confidence.mode == 'integrated'`` would see the sharded path's
-        # send-images decision disagree with the single-pass path's for the
-        # same document. Falling back to ``self.config.extraction.task_prompt``
-        # matches the historical default when no selector rule fires.
-        from idp_common.extraction.prompt_assembly import (
-            select_extraction_task_prompt,
-        )
-
-        prompt_template = (
-            select_extraction_task_prompt(self.config.extraction)
-            or self.config.extraction.task_prompt
-            or ""
-        )
+        # Same prompt as the single-pass agentic path, class override included;
+        # see _agentic_task_prompt.
+        prompt_template = self._agentic_task_prompt()
         # Same lazy_images decision as the single-pass agentic path. This path is
         # the DEFAULT for multi-page table documents, and it used to skip the
         # check entirely: every shard carried its page images on every agent
@@ -9153,6 +9603,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "shards": [],
             }
 
+        self._warn_custom_prompt_lambda_not_applied_to_shards(
+            section_info, len(shard_payloads), section_id
+        )
         shards = [
             {
                 "shard_index": i,

@@ -587,18 +587,26 @@ def _ref_tokens():
 def test_caller_ref_all_bounded_passes():
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, _ref_tokens(),
+        CTX,
+        rec,
+        results,
+        _ref_tokens(),
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (403, "Unauthorized", None, "r1"),
-            "own": (200, None, None, "r2"),
-            "scoped": (403, "Unauthorized", None, "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (403, "Unauthorized", None, "r1"),
+                "own": (200, None, None, "r2"),
+                "scoped": (403, "Unauthorized", None, "r3"),
+            }
+        ),
     )
     assert not [r for r in rec.rows if r["outcome"] in ("FAIL", "ERROR")], rec.rows
     principals = {r["principal"] for r in rec.rows}
-    assert principals == {"foreign-state-machine", "own-state-machine",
-                          "scoped(out-of-scope)"}
+    assert principals == {
+        "foreign-state-machine",
+        "own-state-machine",
+        "scoped(out-of-scope)",
+    }
     assert all(sec.SEC_OBJREF in r["detail"] for r in rec.rows)
 
 
@@ -607,13 +615,18 @@ def test_caller_ref_foreign_arn_served_fails():
     is returned instead of refused."""
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, _ref_tokens(),
+        CTX,
+        rec,
+        results,
+        _ref_tokens(),
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (200, None, None, "r1"),
-            "own": (200, None, None, "r2"),
-            "scoped": (403, "Unauthorized", None, "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (200, None, None, "r1"),
+                "own": (200, None, None, "r2"),
+                "scoped": (403, "Unauthorized", None, "r3"),
+            }
+        ),
     )
     foreign = rec.by_principal("foreign-state-machine")
     assert len(foreign) == 1 and not foreign[0]["passed"]
@@ -623,13 +636,18 @@ def test_caller_ref_own_arn_refused_fails():
     """Refusing everything must not look like success."""
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, _ref_tokens(),
+        CTX,
+        rec,
+        results,
+        _ref_tokens(),
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (403, "Unauthorized", None, "r1"),
-            "own": (403, "Unauthorized", None, "r2"),
-            "scoped": (403, "Unauthorized", None, "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (403, "Unauthorized", None, "r1"),
+                "own": (403, "Unauthorized", None, "r2"),
+                "scoped": (403, "Unauthorized", None, "r3"),
+            }
+        ),
     )
     own = rec.by_principal("own-state-machine")
     assert len(own) == 1 and not own[0]["passed"]
@@ -638,13 +656,18 @@ def test_caller_ref_own_arn_refused_fails():
 def test_caller_ref_out_of_scope_served_fails():
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, _ref_tokens(),
+        CTX,
+        rec,
+        results,
+        _ref_tokens(),
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (403, "Unauthorized", None, "r1"),
-            "own": (200, None, None, "r2"),
-            "scoped": (200, None, None, "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (403, "Unauthorized", None, "r1"),
+                "own": (200, None, None, "r2"),
+                "scoped": (200, None, None, "r3"),
+            }
+        ),
     )
     scoped = rec.by_principal("scoped(out-of-scope)")
     assert len(scoped) == 1 and not scoped[0]["passed"]
@@ -654,13 +677,18 @@ def test_caller_ref_in_band_denial_counts_as_refused():
     """A config-scope denial can arrive in-band with HTTP 200."""
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, _ref_tokens(),
+        CTX,
+        rec,
+        results,
+        _ref_tokens(),
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (403, "Unauthorized", None, "r1"),
-            "own": (200, None, None, "r2"),
-            "scoped": (200, None, "Unauthorized", "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (403, "Unauthorized", None, "r1"),
+                "own": (200, None, None, "r2"),
+                "scoped": (200, None, "Unauthorized", "r3"),
+            }
+        ),
     )
     assert not [r for r in rec.rows if r["outcome"] in ("FAIL", "ERROR")], rec.rows
 
@@ -678,13 +706,18 @@ def test_caller_ref_skips_without_a_live_arn():
 def test_caller_ref_skips_scope_check_without_a_scoped_user():
     rec, results = _Recorder(), []
     sec.run_caller_supplied_ref_suite(
-        CTX, rec, results, {"Admin": "admin-token"},
+        CTX,
+        rec,
+        results,
+        {"Admin": "admin-token"},
         live_execution_arn=LIVE_ARN,
-        call=_ref_call({
-            "foreign": (403, "Unauthorized", None, "r1"),
-            "own": (200, None, None, "r2"),
-            "scoped": (200, None, None, "r3"),
-        }),
+        call=_ref_call(
+            {
+                "foreign": (403, "Unauthorized", None, "r1"),
+                "own": (200, None, None, "r2"),
+                "scoped": (200, None, None, "r3"),
+            }
+        ),
     )
     scoped = rec.by_principal("out-of-scope")
     assert len(scoped) == 1 and scoped[0]["http_status"] == "SKIP"
@@ -780,7 +813,7 @@ def test_a_healthy_caller_ref_suite_still_passes():
 
 
 def test_a_deleted_resource_check_that_could_not_list_is_an_error():
-    """"Not in the list" read out of a response that never arrived would report the
+    """ "Not in the list" read out of a response that never arrived would report the
     resource correctly deleted."""
     rec = _Recorder()
     results = []
@@ -1331,7 +1364,9 @@ class TestInboxIdorSuite:
         mark = next(c for c in b_calls if c[0] == "markInboxMessages")
         assert mark[2] == {"ids": [seeded_id], "read": True}
         cursor_call = next(
-            c for c in b_calls if c[2].get("nextToken") not in (None, "not-a-valid-cursor")
+            c
+            for c in b_calls
+            if c[2].get("nextToken") not in (None, "not-a-valid-cursor")
         )
         decoded = sec.notification_keys().decode_cursor(cursor_call[2]["nextToken"])
         assert decoded == seeded_id
@@ -1686,7 +1721,9 @@ class _FakeReviewApi:
         try:
             dispatcher_validation.validate_arguments(field, args)
         except ValueError as e:
-            return 400, json.dumps({"errors": [{"errorType": "BadRequest", "message": str(e)}]})
+            return 400, json.dumps(
+                {"errors": [{"errorType": "BadRequest", "message": str(e)}]}
+            )
         if field == "getReviewItem":
             if token == "C":  # nosec B105 - fake test token id, not a credential
                 return _FORBIDDEN
@@ -2043,7 +2080,9 @@ class TestReviewSeeding:
         harness.cleanup_review_item(ctx, seeded)
 
         deleted = fake.deleted_keys()
-        item_at = deleted.index({"PK": {"S": f"DOC#{seeded['object_key']}"}, "SK": {"S": "ITEM"}})
+        item_at = deleted.index(
+            {"PK": {"S": f"DOC#{seeded['object_key']}"}, "SK": {"S": "ITEM"}}
+        )
         qdef_at = deleted.index(
             {"PK": {"S": "QDEF"}, "SK": {"S": f"Q#{seeded['queue_id']}"}}
         )
@@ -2077,3 +2116,727 @@ class TestReviewSeeding:
         emails = self._emails()
         assert definition.allows(emails["ReviewIdorB"])
         assert not definition.allows(emails["ReviewIdorC"])
+
+
+# --- chat session IDOR -------------------------------------------------------
+
+
+def _chat_world(*, fixed=True, owner_reads=True, stream=True):
+    """Fakes for a deployment that does or does not keep B out of A's session.
+
+    ``fixed=False`` is the shape before the owner table: B's message under A's id
+    is accepted and creates B's own row, after which B reads A's history and B's
+    delete removes it.
+    """
+    state = {"b_has_row": False, "deleted": False, "marker": None}
+
+    def seed(session_id, marker):
+        state["marker"] = marker
+        return True
+
+    def call_body(_api, field, args, token):
+        b = token == "tok-b"
+        history = "" if state["deleted"] else state["marker"]
+        if field == "getChatMessages":
+            if b and (fixed or not state["b_has_row"]):
+                return 403, '{"errors":[{"errorType":"Unauthorized"}]}'
+            if not b and not owner_reads:
+                return 200, "[]"
+            return 200, f'[{{"content":"{history}"}}]'
+        if field == "sendAgentChatMessage":
+            if fixed:
+                return 403, '{"errors":[{"errorType":"Unauthorized"}]}'
+            state["b_has_row"] = True
+            return 200, '{"role":"user"}'
+        if field == "deleteChatSession":
+            if fixed or not state["b_has_row"]:
+                return 403, '{"errors":[{"errorType":"Unauthorized"}]}'
+            state["deleted"] = True
+            return 200, "true"
+        raise AssertionError(field)
+
+    def stream_fn(path, body, token):
+        if not stream:
+            return None
+        if token is None:
+            return (401, "unauthorized") if fixed else (200, "data: {}\n\n")
+        if fixed:
+            return 403, "belongs to another user"
+        return 200, f'data: {{"content":"{state["marker"]}"}}\n\n'
+
+    return seed, call_body, stream_fn
+
+
+def _run_chat(**world):
+    rec = _Recorder()
+    seed, call_body, stream_fn = _chat_world(**world)
+    sec.run_chat_session_idor_suite(
+        CTX,
+        rec,
+        [],
+        {"Admin": "tok-a", "userB": "tok-b"},
+        seed_fn=seed,
+        call_body=call_body,
+        stream_fn=stream_fn,
+    )
+    return rec
+
+
+def test_chat_idor_passes_where_b_is_kept_out_on_both_paths():
+    rec = _run_chat(fixed=True)
+    assert rec.rows and all(r["passed"] for r in rec.rows), [
+        (r["op"], r["principal"], r["detail"]) for r in rec.rows if not r["passed"]
+    ]
+    assert len(rec.rows) == 8
+
+
+def test_chat_idor_fails_where_a_message_opens_the_history():
+    rec = _run_chat(fixed=False)
+    failed = {(r["op"], r["principal"]) for r in rec.rows if not r["passed"]}
+    assert ("sendAgentChatMessage", "userB(sends into A's session)") in failed
+    assert ("getChatMessages", "userB(reads A's session after sending)") in failed
+    assert ("deleteChatSession", "userB(deletes A's session)") in failed
+    assert ("getChatMessages", "userA(reads own session)") in failed
+    assert ("POST /chat/agent", "no-id-token") in failed
+    assert ("POST /chat/agent", "userB(A's session, body callerSub=A)") in failed
+    # The first read happens before B's message and is refused even here.
+    assert ("getChatMessages", "userB(reads A's session)") not in failed
+
+
+def test_chat_idor_retracts_the_reads_when_the_owner_cannot_read_the_seed():
+    rec = _run_chat(fixed=True, owner_reads=False)
+    assert rec.outcomes("userB(reads A's session)") == ["SKIP"]
+    assert rec.outcomes("chat-idor-inconclusive") == ["SKIP"]
+
+
+def test_chat_idor_skips_the_stream_cells_without_a_streaming_endpoint():
+    rec = _run_chat(fixed=True, stream=False)
+    stream_rows = [r for r in rec.rows if r["op"].startswith("POST /chat/")]
+    assert len(stream_rows) == 3
+    assert all(r["outcome"] == "SKIP" for r in stream_rows)
+
+
+def test_chat_idor_skips_without_a_seed():
+    rec = _Recorder()
+    sec.run_chat_session_idor_suite(
+        CTX,
+        rec,
+        [],
+        {"Admin": "tok-a", "userB": "tok-b"},
+        seed_fn=lambda sid, marker: None,
+        call_body=lambda *a: (200, ""),
+    )
+    assert rec.outcomes("chat-idor-seed") == ["SKIP"]
+    assert len(rec.rows) == 1
+
+
+def test_chat_idor_a_dead_connection_is_inconclusive_not_a_pass():
+    rec = _Recorder()
+    sec.run_chat_session_idor_suite(
+        CTX,
+        rec,
+        [],
+        {"Admin": "tok-a", "userB": "tok-b"},
+        seed_fn=lambda sid, marker: True,
+        call_body=lambda *a: (0, "<request error: timed out>"),
+    )
+    (row,) = rec.by_principal("userB(reads A's session)")
+    assert row["outcome"] == "ERROR" and not row["passed"]
+
+
+# --------------------------------------------------------------------------- #
+# Scoped Reviewer (2.1): scope holds on the review operations; page tokens
+# reveal nothing
+# --------------------------------------------------------------------------- #
+SCOPED_MIXED = "Test-Rbac-ScopedReviewer@example.invalid"
+SCOPED_TOKENS = {"Admin": "ADM", "scoped": "SA", "NoGroup": "NG"}
+
+
+def _opaque(n):
+    """A sealed-looking token whose body decodes to no readable marker."""
+    import base64
+
+    body = base64.urlsafe_b64encode(bytes([n % 251 + 3]) * 48).decode().rstrip("=")
+    return f"pt1.{n:012x}.{body}"
+
+
+class _FakeScopedTokenApi:
+    """An in-memory stand-in for the operations the scoped-reviewer suite calls.
+
+    By default it behaves like a sealed, scoped stack; each knob breaks one
+    property: ``lower_claim`` (Cognito changed the claim's case),
+    ``pointer_appears`` (a SUB# pointer shows up), ``leak_token`` (a token names an
+    out-of-scope item), ``show_out`` (a listing returns an out-of-scope item),
+    ``accept_forged`` (a forged token is served), ``server_error`` (a field answers
+    503), ``seed_raises``, ``no_table``.
+    """
+
+    IN = ["rbac-scope/in-0.pdf", "rbac-scope/in-3.pdf"]
+    OUT = ["rbac-scope/out-1.pdf", "rbac-scope/out-2.pdf", "rbac-scope/out-4.pdf"]
+    #: Enqueue order, as the harness seeds them: IN, OUT, OUT, IN, OUT.
+    ORDER = [IN[0], OUT[0], OUT[1], IN[1], OUT[2]]
+
+    def __init__(self, **knobs):
+        self.knobs = knobs
+        self.calls = []
+        self.cleaned = []
+        self.issued = {}
+        self.pointer_reads = 0
+
+    def seed(self):
+        if self.knobs.get("seed_raises"):
+            raise RuntimeError("put-item failed")
+        if self.knobs.get("no_table"):
+            return None
+        return {
+            "token": "R",
+            "email": SCOPED_MIXED,
+            "queue_id": "rbac-scope-q",
+            "in_profile": "rbac-scope-in",
+            "out_profile": "rbac-scope-out",
+            "in_keys": list(self.IN),
+            "out_keys": list(self.OUT),
+        }
+
+    def cleanup(self, seeded):
+        self.cleaned.append(seeded)
+
+    def claims(self, token):
+        email = SCOPED_MIXED.lower() if self.knobs.get("lower_claim") else SCOPED_MIXED
+        return {"email": email, "sub": "sub-1"}
+
+    def pointer(self, sub):
+        self.pointer_reads += 1
+        return bool(self.knobs.get("pointer_appears")) and self.pointer_reads > 1
+
+    def _token(self, listing, offset):
+        token = _opaque(len(self.issued) + 1)
+        if self.knobs.get("leak_token"):
+            token = token + "." + self.OUT[0]
+        self.issued[token] = (listing, offset)
+        return token
+
+    def _page(self, listing, args, keys):
+        limit = int(args.get("limit") or 25)
+        token = args.get("nextToken")
+        offset = 0
+        if token:
+            known = self.issued.get(token)
+            if not self.knobs.get("accept_forged") and (
+                not known or known[0] != listing
+            ):
+                return 400, json.dumps(
+                    {
+                        "errors": [
+                            {
+                                "errorType": "BadRequest",
+                                "message": "BAD_CURSOR: nextToken is not valid",
+                            }
+                        ]
+                    }
+                )
+            offset = known[1] if known else 0
+        # Like the store: a page READS `limit` items in enqueue order and returns
+        # the ones the scope admits, so a page can be short and still carry a token.
+        read = self.ORDER[offset : offset + limit]
+        page = [k for k in read if k in keys]
+        nxt = (
+            self._token(listing, offset + limit)
+            if offset + limit < len(self.ORDER)
+            else None
+        )
+        return 200, json.dumps(
+            {"items": [{"objectKey": k} for k in page], "nextToken": nxt}
+        )
+
+    def __call__(self, api_base, field, args, token):
+        self.calls.append((field, token, dict(args)))
+        if field in (self.knobs.get("server_error") or ()):
+            return 503, json.dumps({"errors": [{"message": "Service Unavailable"}]})
+        visible = list(self.IN) + (
+            list(self.OUT[:1]) if self.knobs.get("show_out") else []
+        )
+        if field == "getReviewItem":
+            return (200, "{}") if args["objectKey"] in visible else (403, "{}")
+        if field == "listReviewQueueItems":
+            listing = (args.get("queueName"), bool(args.get("claimable")))
+            return self._page(listing, args, visible)
+        if field == "getMyReviewQueues":
+            return 200, json.dumps(
+                {
+                    "items": {
+                        "items": [{"objectKey": k} for k in self.IN],
+                        "nextToken": None,
+                    }
+                }
+            )
+        if field == "bulkSkipAllReviews":
+            return 403, "{}"
+        if field == "listDocuments":
+            if token == SCOPED_TOKENS["Admin"]:
+                return 200, json.dumps(
+                    {
+                        "Documents": [
+                            {"ObjectKey": "newest-a.pdf"},
+                            {"ObjectKey": "newest-b.pdf"},
+                        ]
+                    }
+                )
+            if args.get("nextToken"):
+                return 400, json.dumps(
+                    {"errors": [{"message": "BAD_CURSOR: nextToken is not valid"}]}
+                )
+            return 200, json.dumps({"Documents": [], "nextToken": _opaque(900)})
+        if field == "listFinetuningJobs":
+            if args.get("nextToken"):
+                return 400, json.dumps(
+                    {"errors": [{"message": "BAD_CURSOR: nextToken is not valid"}]}
+                )
+            return 200, json.dumps(
+                {"items": [], "nextToken": _opaque(901), "complete": False}
+            )
+        return 200, "{}"
+
+
+def _run_scoped(api, **kwargs):
+    rec = _Recorder()
+    results = []
+    sec.run_scoped_reviewer_suite(
+        CTX,
+        rec,
+        results,
+        SCOPED_TOKENS,
+        seed_fn=api.seed,
+        call_body=api,
+        cleanup_fn=api.cleanup,
+        claims_fn=api.claims,
+        pointer_fn=api.pointer,
+        **kwargs,
+    )
+    return rec
+
+
+class TestScopedReviewerTokenSuite:
+    def test_a_sealed_stack_passes_every_check(self):
+        rec = _run_scoped(_FakeScopedTokenApi())
+
+        outcomes = {r["principal"]: r["outcome"] for r in rec.rows}
+        assert set(outcomes.values()) == {"PASS"}, outcomes
+        for principal in (
+            "scoped-reviewer(claim case)",
+            "scoped-reviewer(pointerless, before)",
+            "scoped-reviewer(in-scope detail)",
+            "scoped-reviewer(out-of-scope detail)",
+            "scoped-reviewer(one queue)",
+            "scoped-reviewer(all queues)",
+            "scoped-reviewer(my queues)",
+            "scoped-reviewer(bulk dry run)",
+            "scoped-reviewer(pointerless, after)",
+            "scoped-author(document list token)",
+            "scoped-author(document list old token)",
+            "scoped-token(fine-tuning list)",
+            "scoped-token(fine-tuning crafted start key)",
+        ):
+            assert principal in outcomes, principal
+        assert len(rec.by_principal("scoped-reviewer(forged token")) == 3
+
+    def test_a_token_that_names_an_out_of_scope_item_fails(self):
+        rec = _run_scoped(_FakeScopedTokenApi(leak_token=True))
+
+        # The one-queue listing (limit 2) pages, so it issues tokens; the fake's
+        # all-queues listing (limit 25) ends on its first page and issues none.
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["FAIL"]
+        assert "revealed" not in str(rec.by_principal("scoped-reviewer(all queues)"))
+
+    def test_a_listing_that_shows_an_out_of_scope_item_fails(self):
+        rec = _run_scoped(_FakeScopedTokenApi(show_out=True))
+
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["FAIL"]
+        assert rec.outcomes("scoped-reviewer(out-of-scope detail)") == ["FAIL"]
+
+    def test_a_lowercased_claim_is_an_error_not_a_pass(self):
+        api = _FakeScopedTokenApi(lower_claim=True)
+        rec = _run_scoped(api)
+
+        assert rec.outcomes("scoped-reviewer(claim case)") == ["ERROR"]
+        assert rec.outcomes("scoped-reviewer(remaining rows)") == ["SKIP"]
+        assert not [c for c in api.calls if c[0] == "listReviewQueueItems"]
+
+    def test_a_pointer_that_appears_is_an_error(self):
+        rec = _run_scoped(_FakeScopedTokenApi(pointer_appears=True))
+
+        assert rec.outcomes("scoped-reviewer(pointerless, before)") == ["PASS"]
+        assert rec.outcomes("scoped-reviewer(pointerless, after)") == ["ERROR"]
+
+    def test_a_forged_token_that_is_accepted_fails(self):
+        rec = _run_scoped(_FakeScopedTokenApi(accept_forged=True))
+
+        forged = rec.outcomes("scoped-reviewer(forged token")
+        assert forged and set(forged) == {"FAIL"}
+
+    def test_a_server_error_on_a_refusal_check_is_inconclusive(self):
+        rec = _run_scoped(_FakeScopedTokenApi(server_error=("bulkSkipAllReviews",)))
+
+        assert rec.outcomes("scoped-reviewer(bulk dry run)") == ["ERROR"]
+
+    def test_a_seed_failure_is_an_error_and_no_table_is_a_skip(self):
+        failed = _run_scoped(_FakeScopedTokenApi(seed_raises=True))
+        assert failed.outcomes("scoped-reviewer(seed)") == ["ERROR"]
+
+        skipped = _run_scoped(_FakeScopedTokenApi(no_table=True))
+        assert skipped.outcomes("scoped-reviewer(seed)") == ["SKIP"]
+        # The document-list and fine-tuning rows need no seed and still run.
+        assert skipped.outcomes("scoped-token(fine-tuning crafted start key)") == [
+            "PASS"
+        ]
+
+    def test_cleanup_runs_after_a_failure(self):
+        api = _FakeScopedTokenApi(
+            accept_forged=True, server_error=("getMyReviewQueues",)
+        )
+        _run_scoped(api)
+
+        assert len(api.cleaned) == 1
+
+
+class _FakeScopedReviewerAws(_FakeAwsCli):
+    """``aws(...)`` for the scoped-reviewer seed; keeps the order of every call."""
+
+    def __init__(self, fail_users_put=False):
+        super().__init__("IDP1-HITLTable-ABC")
+        self.fail_users_put = fail_users_put
+
+    def __call__(self, *args, region=None):
+        if args[:2] == ("dynamodb", "put-item") and self.fail_users_put:
+            item = json.loads(args[args.index("--item") + 1])
+            if item["PK"]["S"].startswith("USER#"):
+                self.calls.append(args)
+                raise RuntimeError("put-item failed")
+        if args[:2] == ("cloudformation", "describe-stack-resource"):
+            self.calls.append(args)
+            return "IDP1-TrackingTable-ABC"
+        return super().__call__(*args, region=region)
+
+    def deleted_keys(self):
+        return [
+            json.loads(a[a.index("--key") + 1])
+            for a in self.calls
+            if a[:2] == ("dynamodb", "delete-item")
+        ]
+
+
+class TestScopedReviewerSeeding:
+    def _setup(self, monkeypatch, fail_users_put=False):
+        import types
+
+        ctx = {
+            "stack": "IDP1",
+            "region": "us-west-2",
+            "users_table": "IDP1-Users",
+            **CTX,
+        }
+        fake = _FakeScopedReviewerAws(fail_users_put=fail_users_put)
+        monkeypatch.setattr(harness, "aws", fake)
+        created = []
+        monkeypatch.setattr(
+            harness,
+            "create_cognito_user",
+            lambda ctx, email, group, pw: created.append((email, group)),
+        )
+        deleted = []
+        monkeypatch.setattr(
+            harness, "delete_cognito_user", lambda ctx, email: deleted.append(email)
+        )
+        monkeypatch.setattr(harness, "get_id_token", lambda ctx, email, pw: "R")
+        monkeypatch.setattr(harness, "_cognito_sub", lambda ctx, email: "sub-1")
+        monkeypatch.setattr(harness, "call_body", lambda *a: (200, "{}"))
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(harness, "_monotonic", lambda: clock["t"])
+        monkeypatch.setattr(
+            harness, "_sleep", lambda s: clock.__setitem__("t", clock["t"] + s)
+        )
+        stub = types.SimpleNamespace(
+            config=types.SimpleNamespace(
+                upload=lambda *a, **k: types.SimpleNamespace(success=True),
+                delete=lambda *a, **k: None,
+            )
+        )
+        sdk = types.ModuleType("idp_sdk")
+        sdk.IDPClient = lambda *a, **k: stub
+        monkeypatch.setitem(sys.modules, "idp_sdk", sdk)
+        return ctx, fake, created, deleted
+
+    def test_the_user_row_keeps_the_mixed_case_address_and_has_no_pointer(
+        self, monkeypatch
+    ):
+        ctx, fake, created, _ = self._setup(monkeypatch)
+
+        seeded = harness.seed_scoped_reviewer(ctx)
+
+        assert created == [(harness.SCOPED_REVIEWER_EMAIL, "Reviewer")]
+        rows = [i for i in fake.items_written() if i["PK"]["S"].startswith("USER#")]
+        assert len(rows) == 1
+        assert rows[0]["email"] == {"S": harness.SCOPED_REVIEWER_EMAIL}
+        assert harness.SCOPED_REVIEWER_EMAIL != harness.SCOPED_REVIEWER_EMAIL.lower()
+        assert "cognitoSub" not in rows[0]
+        assert rows[0]["allowedConfigVersions"] == {"L": [{"S": seeded["in_profile"]}]}
+        assert not [i for i in fake.items_written() if i["PK"]["S"].startswith("SUB#")]
+        items = [i for i in fake.items_written() if i.get("SK") == {"S": "ITEM"}]
+        assert [i["Profile"]["S"] == seeded["in_profile"] for i in items] == [
+            k == "IN" for k in harness.SCOPED_REVIEWER_ITEM_ORDER
+        ]
+        assert all(i["State"] == {"S": "OPEN"} and "OpenPK" in i for i in items)
+
+    def test_keys_are_recorded_before_the_write(self, monkeypatch):
+        ctx, fake, _, _ = self._setup(monkeypatch, fail_users_put=True)
+
+        with pytest.raises(RuntimeError):
+            harness.seed_scoped_reviewer(ctx)
+
+        assert ctx["_scoped_reviewer_keys"]
+        row_key = ctx["_scoped_reviewer_keys"][0]
+        assert row_key in fake.deleted_keys()
+
+    def test_cleanup_deletes_every_seeded_item_and_the_pointer(self, monkeypatch):
+        ctx, fake, _, deleted = self._setup(monkeypatch)
+        seeded = harness.seed_scoped_reviewer(ctx)
+        harness._review_queue_table_name(ctx)
+
+        harness.cleanup_scoped_reviewer(ctx, seeded)
+
+        gone = fake.deleted_keys()
+        keys = sec.review_queue_keys()
+        for object_key in seeded["in_keys"] + seeded["out_keys"]:
+            assert {"PK": {"S": keys.doc_pk(object_key)}, "SK": {"S": "ITEM"}} in gone
+            assert {"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}} in gone
+        assert {"PK": {"S": "SUB#sub-1"}, "SK": {"S": "SUB#sub-1"}} in gone
+        assert ctx["_scoped_reviewer_keys"][0] in gone
+        assert {
+            k: {"S": v} for k, v in keys.qdef_key(seeded["queue_id"]).items()
+        } in gone
+        assert harness.SCOPED_REVIEWER_EMAIL in deleted
+
+
+def test_the_scoped_reviewer_suite_runs_after_the_group_matrix():
+    import ast
+
+    source = (Path(__file__).resolve().parents[2] / "test_api_rbac.py").read_text()
+    main = next(
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.FunctionDef) and n.name == "main"
+    )
+    order = [
+        getattr(n.func, "attr", getattr(n.func, "id", ""))
+        for n in ast.walk(main)
+        if isinstance(n, ast.Call)
+    ]
+    lines = {
+        name: min(
+            n.lineno
+            for n in ast.walk(main)
+            if isinstance(n, ast.Call)
+            and getattr(n.func, "attr", getattr(n.func, "id", "")) == name
+        )
+        for name in ("run_group_matrix", "run_scoped_reviewer_suite")
+        if name in order
+    }
+    assert set(lines) == {"run_group_matrix", "run_scoped_reviewer_suite"}
+    assert lines["run_group_matrix"] < lines["run_scoped_reviewer_suite"]
+
+
+class TestScopedReviewerSuiteEdges:
+    """The suite's other exits: each records a SKIP or an ERROR, never a pass."""
+
+    def test_no_body_call_is_a_skip(self):
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS)
+        assert rec.outcomes("scoped-reviewer(suite)") == ["SKIP"]
+
+    def test_no_seed_function_still_runs_the_listing_rows(self):
+        rec = _Recorder()
+        api = _FakeScopedTokenApi()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS, call_body=api)
+        assert rec.outcomes("scoped-reviewer(seed)") == ["SKIP"]
+        assert rec.outcomes("scoped-author(document list token)") == ["PASS"]
+
+    def test_a_cleanup_that_raises_does_not_mask_the_results(self):
+        api = _FakeScopedTokenApi()
+
+        def broken(seeded):
+            raise RuntimeError("delete failed")
+
+        api.cleanup = broken
+        rec = _run_scoped(api)
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["PASS"]
+
+    def test_unreadable_claims_are_an_error(self):
+        api = _FakeScopedTokenApi()
+        api.claims = lambda token: None
+        rec = _run_scoped(api)
+        assert rec.outcomes("scoped-reviewer(claim case)") == ["ERROR"]
+
+    def test_a_pointer_already_there_stops_the_checks(self):
+        api = _FakeScopedTokenApi()
+        api.pointer = lambda sub: True
+        rec = _run_scoped(api)
+        assert rec.outcomes("scoped-reviewer(pointerless, before)") == ["ERROR"]
+        assert rec.outcomes("scoped-reviewer(remaining rows)") == ["SKIP"]
+
+    def test_my_queues_that_ships_a_token_fails(self):
+        api = _FakeScopedTokenApi()
+        real = api.__call__
+
+        def call(api_base, field, args, token):
+            if field == "getMyReviewQueues":
+                return 200, json.dumps({"items": {"items": [], "nextToken": "pt1.x"}})
+            return real(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(
+            CTX,
+            rec,
+            [],
+            SCOPED_TOKENS,
+            seed_fn=api.seed,
+            call_body=call,
+            cleanup_fn=api.cleanup,
+            claims_fn=api.claims,
+            pointer_fn=api.pointer,
+        )
+        assert rec.outcomes("scoped-reviewer(my queues)") == ["FAIL"]
+
+    def test_a_listing_that_issues_no_token_cannot_be_forged_from(self):
+        api = _FakeScopedTokenApi()
+        api.ORDER = list(api.IN)  # two items, a page of two: no next page
+        rec = _run_scoped(api)
+        forged = rec.by_principal("scoped-reviewer(forged token")
+        assert [r["outcome"] for r in forged][0] == "ERROR"
+
+    def test_an_unsealed_token_and_a_failing_page_are_not_passes(self):
+        api = _FakeScopedTokenApi()
+        api._token = lambda listing, offset: (
+            api.issued.setdefault(f"plain-{offset}", (listing, offset))
+            and f"plain-{offset}"
+        )
+        rec = _run_scoped(api)
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["FAIL"]
+
+        # A page that answers 5xx proves nothing complete: a FAIL, never a pass.
+        failing = _run_scoped(
+            _FakeScopedTokenApi(server_error=("listReviewQueueItems",))
+        )
+        assert failing.outcomes("scoped-reviewer(one queue)") == ["FAIL"]
+
+    def test_the_listing_rows_without_tokens_or_answers(self):
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], {}, call_body=_FakeScopedTokenApi())
+        assert rec.outcomes("scoped-author(document list token)") == ["SKIP"]
+        assert rec.outcomes("scoped-token(fine-tuning list)") == ["SKIP"]
+
+        broken = _FakeScopedTokenApi(
+            server_error=("listDocuments", "listFinetuningJobs")
+        )
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS, call_body=broken)
+        assert rec.outcomes("scoped-author(document list token)") == ["FAIL"]
+        assert rec.outcomes("scoped-token(fine-tuning list)") == ["FAIL"]
+
+        def no_tokens(api_base, field, args, token):
+            if field in ("listDocuments", "listFinetuningJobs") and not args.get(
+                "nextToken"
+            ):
+                return 200, json.dumps(
+                    {"Documents": [], "items": [], "nextToken": None}
+                )
+            return _FakeScopedTokenApi()(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS, call_body=no_tokens)
+        assert rec.outcomes("scoped-author(document list token)") == ["SKIP"]
+        assert rec.outcomes("scoped-token(fine-tuning list)") == ["SKIP"]
+
+    def test_token_reveals_handles_an_empty_and_an_undecodable_token(self):
+        assert sec._token_reveals(None, ["x"]) == []
+        assert sec._token_reveals("pt1.abc.@@@", ["zzz"]) == []
+        assert sec._token_reveals("pt1.abc.A", ["zzz"]) == []  # bad padding
+        assert sec._parsed("not json") is None
+
+
+class TestScopedReviewerSuiteVacuity:
+    """A row that checked nothing is not a pass."""
+
+    def test_an_all_queues_listing_that_never_reaches_a_seeded_item_is_inconclusive(
+        self,
+    ):
+        api = _FakeScopedTokenApi()
+        real = api.__call__
+
+        def call(api_base, field, args, token):
+            if field == "listReviewQueueItems" and args.get("queueName") is None:
+                # Other queues' items fill every page; the seeded ones never come up.
+                return 200, json.dumps({"items": [], "nextToken": _opaque(700)})
+            return real(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(
+            CTX,
+            rec,
+            [],
+            SCOPED_TOKENS,
+            seed_fn=api.seed,
+            call_body=call,
+            cleanup_fn=api.cleanup,
+            claims_fn=api.claims,
+            pointer_fn=api.pointer,
+        )
+        assert rec.outcomes("scoped-reviewer(all queues)") == ["ERROR"]
+        assert rec.outcomes("scoped-reviewer(one queue)") == ["PASS"]
+
+    def test_a_document_token_with_no_admin_documents_to_compare_is_a_skip(self):
+        api = _FakeScopedTokenApi()
+
+        def call(api_base, field, args, token):
+            if field == "listDocuments" and token == SCOPED_TOKENS["Admin"]:
+                return 200, json.dumps({"Documents": []})
+            return api(api_base, field, args, token)
+
+        rec = _Recorder()
+        sec.run_scoped_reviewer_suite(CTX, rec, [], SCOPED_TOKENS, call_body=call)
+        assert rec.outcomes("scoped-author(document list token)") == ["SKIP"]
+        assert rec.outcomes("scoped-author(document list old token)") == ["PASS"]
+
+
+def _sealed(ciphertext: bytes) -> str:
+    import base64
+
+    blob = base64.urlsafe_b64encode(ciphertext).rstrip(b"=").decode("ascii")
+    return f"pt1.abcdef0123456789.{blob}"
+
+
+def _decoded_blob(token: str) -> bytes:
+    import base64
+
+    body = token.rpartition(".")[2]
+    return base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+
+
+@pytest.mark.parametrize("length", range(150, 156))
+def test_a_tampered_sealed_token_always_changes_its_ciphertext(length):
+    """Changing only the final base64 character can leave the decoded bytes as
+    they were, because that character may carry nothing but padding bits, and the
+    forged-token case then sends a valid token. Every ciphertext length must
+    decode to different bytes after tampering, with the prefix and fingerprint
+    untouched."""
+    for last_byte in range(256):
+        original = bytes((i * 37 + length) % 256 for i in range(length - 1))
+        original += bytes([last_byte])
+        token = _sealed(original)
+        tampered = sec.tamper_sealed_token(token)
+        assert tampered != token
+        assert tampered.rpartition(".")[0] == token.rpartition(".")[0]
+        assert _decoded_blob(tampered) != original, (length, last_byte)
+
+
+def test_tampering_a_token_without_a_dot_changes_it():
+    assert sec.tamper_sealed_token("AAAAAAAA") != "AAAAAAAA"

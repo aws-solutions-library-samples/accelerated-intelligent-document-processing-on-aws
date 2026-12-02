@@ -10,7 +10,8 @@
  */
 
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { IntlProvider } from 'react-intl';
+import { MemoryRouter } from 'react-router';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,7 +55,14 @@ import {
   skipTestSetDocument,
 } from '../../../graphql/generated';
 import TestSetItemEdit from '../TestSetItemEdit';
-import { STALE_DRAFT_MESSAGE, useTestSetItemEdit } from '../test-set-item-edit-adapter';
+import { useTestSetItemEdit } from '../test-set-item-edit-adapter';
+
+/** English, as the app's LocaleProvider gives the page: the model formats its messages with react-intl. */
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
 
 const DRAFT_URI = 's3://tsb/ts-1/drafts/a.pdf/sections/1/000002-ab.json';
 const queueReply = () => ({
@@ -103,6 +111,7 @@ const renderItem = async () => {
     <MemoryRouter>
       <TestSetItemEdit testSetId="ts-1" objectKey="a.pdf" />
     </MemoryRouter>,
+    { wrapper: English },
   );
   await waitFor(() => expect(editorProps).not.toBeNull());
 };
@@ -132,7 +141,10 @@ describe('drafts on a Test Studio item', () => {
       await (editorProps!.onSave as (id: string, d: Record<string, unknown>) => Promise<unknown>)('1', { n: 'mine' });
     });
     expect(callsOf(saveTestSetDocumentSectionDraft)[0]).toMatchObject({ sectionId: '1', baseRevision: 2 });
-    expect(setErrorMessage).toHaveBeenCalledWith(STALE_DRAFT_MESSAGE);
+    // The adapter reports a code; the page words it.
+    expect(setErrorMessage).toHaveBeenCalledWith(
+      'Someone saved newer changes to this section. It has been reloaded; reapply your last change.',
+    );
     expect(callsOf(getAnnotationQueueDocument).length).toBe(reads + 1);
     await waitFor(() => expect(editorProps!.reloadToken).toBe(token + 1));
   });

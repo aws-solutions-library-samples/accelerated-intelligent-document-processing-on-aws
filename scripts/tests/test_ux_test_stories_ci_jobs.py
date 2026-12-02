@@ -831,9 +831,21 @@ def test_the_run_jobs_take_the_runner_class_the_mr_ux_test_takes(
 ) -> None:
     """The same confined browser, so the same runner; the digest runs no browser."""
     tags = ci_config[SETUP_JOB]["tags"]
-    assert tags == ["size:large"]
+    assert tags == ["arch:amd64"]
+    size = {
+        k: v
+        for k, v in ci_config[SETUP_JOB]["variables"].items()
+        if k.startswith("KUBERNETES_")
+    }
+    assert size["KUBERNETES_MEMORY_LIMIT"] == "16Gi"
     for name in RUN_JOBS:
         assert jobs[name]["tags"] == tags, name
+        run_size = {
+            k: v
+            for k, v in jobs[name]["variables"].items()
+            if k.startswith("KUBERNETES_")
+        }
+        assert run_size == size, name
     assert "tags" not in jobs[DIGEST_JOB]
 
 
@@ -899,12 +911,14 @@ def test_the_mr_job_clones_the_history_its_inputs_are_diffed_over(
 
 
 @pytest.mark.unit
-def test_the_digest_needs_every_shard_and_a_shard_takes_only_the_deploy_summary(
+def test_the_digest_needs_every_shard_and_a_shard_reads_the_deploy_log(
     ci_config: dict[str, Any], jobs: dict[str, dict[str, Any]], orchestrator: ModuleType
 ) -> None:
     """A shard has no ``needs``, so it starts once the deploy and ``notify`` are
     done, and it downloads ``integration_tests``' artifacts alone, among them the
-    summary that names the review stack's state."""
+    build's log, whose consolidated summary names the review stack's state.
+    ``deployment_summary.txt`` is not the one: when the job falls back to the log,
+    it keeps only what follows that table."""
     assert jobs[DIGEST_JOB]["needs"] == [{"job": NIGHTLY_JOB, "artifacts": True}]
     nightly = jobs[NIGHTLY_JOB]
     assert "needs" not in nightly
@@ -914,7 +928,7 @@ def test_the_digest_needs_every_shard_and_a_shard_takes_only_the_deploy_summary(
         str(_parsed(orchestrator, argv).deploy_summary)
         for argv in _entry_argvs(nightly, values)
     }
-    assert summaries == {"deployment_summary.txt"}
+    assert summaries == {"codebuild_logs.txt"}
     assert summaries <= set(ci_config["integration_tests"]["artifacts"]["paths"])
 
 
@@ -1358,7 +1372,7 @@ def test_each_story_command_line_is_one_the_orchestrators_parser_reads_as_meant(
         for args in (precheck, run):
             assert args.all is True and args.mr is None
             assert orchestrator.parse_shard(args.shard) == (index, total)
-            assert args.deploy_summary == Path("deployment_summary.txt")
+            assert args.deploy_summary == Path("codebuild_logs.txt")
             assert args.artifact_dir == Path(f"ux-test-stories/shard-{index}")
         assert precheck.precheck is True and run.precheck is False
     (digest,) = parsed[DIGEST_JOB]
@@ -1497,10 +1511,24 @@ def test_only_the_digest_declares_the_environment_its_webhook_is_scoped_to(
         and job["environment"].get("name") == DIGEST_ENVIRONMENT["name"]
     )
     assert declaring == [DIGEST_JOB]
-    coverage = (REPO_ROOT / "scripts/sdlc/docs/CI_TEST_COVERAGE.md").read_text(
+    rows = _table_rows(_coverage_doc(), DIGEST_SCOPED_VARIABLE)
+    assert rows, f"the CI coverage doc has no row for {DIGEST_SCOPED_VARIABLE}"
+    assert all(f"`{DIGEST_ENVIRONMENT['name']}`" in " ".join(row) for row in rows), rows
+
+
+def _coverage_doc() -> str:
+    return (REPO_ROOT / "scripts/sdlc/docs/CI_TEST_COVERAGE.md").read_text(
         encoding="utf-8"
     )
-    assert f"environment scope `{DIGEST_ENVIRONMENT['name']}`" in coverage
+
+
+def _table_rows(doc: str, variable: str) -> list[list[str]]:
+    """The cells of every table row of ``doc`` whose first cell is ``variable``."""
+    return [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in doc.splitlines()
+        if line.startswith(f"| `{variable}` |")
+    ]
 
 
 #: The variables the browser jobs' environment scopes, which the run jobs read.
@@ -1579,25 +1607,23 @@ def test_the_story_jobs_comments_name_the_environment_the_run_jobs_declare(
     """The note above ``ai_ux_test_stories`` and the CI coverage doc tell the
     operator which environment the run jobs take their variables from, by the name
     the jobs declare, so storing them at another scope is not an option either
-    offers."""
+    offers. The note is the comment block the job's key sits under."""
     name = ci_config[SETUP_JOB]["environment"]["name"]
-    start = ci_text.index(
-        "# Advisory first-time-user stories (scripts/ux_stories.toml)"
-    )
-    note = " ".join(
-        line.lstrip("#").strip()
-        for line in ci_text[start : ci_text.index(f"\n{MR_JOB}:", start)].splitlines()
-    )
-    assert f"environment scope `{name}`" in note, note
-    assert f"`{name}` with `action: prepare`" in note, note
-    coverage = (REPO_ROOT / "scripts/sdlc/docs/CI_TEST_COVERAGE.md").read_text(
-        encoding="utf-8"
-    )
-    flat = " ".join(coverage.split())
-    assert f"declare `ai_ux_test`'s environment, `{name}`, with `action: prepare`" in (
-        flat
-    )
-    assert f"declares only `{DIGEST_ENVIRONMENT['name']}`, so it holds none" in flat
+    head = ci_text[: ci_text.index(f"\n{MR_JOB}:")].splitlines()
+    note: list[str] = []
+    for line in reversed(head):
+        if not line.startswith("#"):
+            break
+        note.append(line)
+    assert note, f"no comment sits above {MR_JOB}"
+    assert f"`{name}`" in "\n".join(note), note
+    coverage = _coverage_doc()
+    for variable in BROWSER_SCOPED_VARIABLES:
+        scopes = [row[1] for row in _table_rows(coverage, variable) if len(row) > 1]
+        assert any(f"`{name}`" in cell for cell in scopes), (variable, scopes)
+    for variable in BROWSER_SCOPED_VARIABLES:
+        cells = " ".join(" ".join(row) for row in _table_rows(coverage, variable))
+        assert f"`{DIGEST_ENVIRONMENT['name']}`" not in cells, variable
 
 
 @pytest.mark.unit

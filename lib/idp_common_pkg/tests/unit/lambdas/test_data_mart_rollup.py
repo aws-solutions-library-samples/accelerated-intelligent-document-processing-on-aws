@@ -59,6 +59,22 @@ def _load_module():
     # instantly. Tests that specifically want to verify discovery behavior
     # override this cache directly.
     module._document_sections_tables_cache = []
+    # The same hazard, on the module's other hand-rolled paginators.
+    # ``_get_resources_by_tag`` and ``_feature_stack_names`` both loop until
+    # ``response.get("PaginationToken")`` is falsy, which never happens for a
+    # MagicMock response — so a test that reaches either one without stubbing
+    # it spins a sleepless ``while True``, exactly as above.
+    #
+    # Every test that reaches the tag queries today stubs the function it
+    # calls, so this default is for the ones that do not: one empty page with
+    # no continuation token. It is set on the client rather than on either
+    # function so that it covers whichever of them a future test reaches,
+    # including one added later. A test wanting real pages overrides
+    # ``get_resources`` directly, as the pagination tests do.
+    module.tagging_client.get_resources.return_value = {
+        "ResourceTagMappingList": [],
+        "PaginationToken": "",
+    }
     return module
 
 
@@ -786,6 +802,40 @@ class TestMeteringDailyRollup:
         assert not any(
             "INSERT INTO" in s and '"metering_daily"' in s for s in captured_sql
         )
+
+
+@pytest.mark.unit
+class TestTagPaginatorsTerminateUnderTheFixture:
+    """The fixture must not let a hand-rolled paginator spin forever.
+
+    ⚠️ The module pages the tag API with ``while True`` until
+    ``response.get("PaginationToken")`` is falsy. A MagicMock returns a truthy
+    MagicMock for that, so the loop is endless and sleepless: it burns CPU and
+    memory rather than failing, and a whole-file run simply never finishes. It
+    is the same trap the ``_document_sections_tables_cache`` prepopulation in
+    the loader exists to avoid, on a different client.
+
+    This asserts the loader's PRECONDITION rather than the looping behaviour,
+    deliberately. A test that called the paginator to prove it terminates would
+    hang instead of failing if the default were removed, and a hanging test
+    reports nothing at all — so the precondition is asserted instead of the
+    loop.
+    """
+
+    def test_the_tagging_client_answers_with_a_real_terminating_page(self, rollup):
+        response = rollup.tagging_client.get_resources()
+        assert isinstance(response, dict), (
+            "the tagging client returns a MagicMock, so any unstubbed "
+            "hand-rolled paginator in the module will loop forever"
+        )
+        assert not response.get("PaginationToken"), (
+            "the continuation token is truthy, so the paginator's `while True` "
+            "never breaks"
+        )
+
+    def test_feature_stack_discovery_terminates_without_a_stub(self, rollup):
+        """Safe to call only because the assertions above hold."""
+        assert rollup._feature_stack_names("idp-test-stack") == []
 
 
 @pytest.mark.unit
@@ -4374,3 +4424,106 @@ class TestStackNameTag:
             IDP_TF_RESOURCE_DIRECTORY="s3://b/terraform/cfn-resource-directory.json"
         )
         assert module._STACK_NAME_TAG == "idp:stack-name"
+
+
+@pytest.mark.unit
+def test_bedrock_pricing_load_skips_a_price_the_pricing_page_reads_differently():
+    """The rollup prices by the rule the save path enforces (#1903).
+
+    ``float()`` read ``nan`` as NaN and ``1_000`` as 1000.0, so a stored price the
+    Pricing page shows as unpriced (``Number('1_000')`` is NaN) was priced here.
+    A model whose only units are invalid is left out, as one with no units is.
+    """
+    from idp_common.config.models import STORED_PRICING_CONTEXT, PricingConfig
+
+    module = _load_with_env(CONFIGURATION_TABLE_NAME="t")
+    merged = PricingConfig.model_validate(
+        {
+            "pricing": [
+                {
+                    "name": "bedrock/m",
+                    "units": [
+                        {"name": "inputTokens", "price": "nan"},
+                        {"name": "outputTokens", "price": "2.0E-6"},
+                        {"name": "cacheReadInputTokens", "price": "1_000"},
+                        {"name": "cacheWriteInputTokens", "price": " 3.0E-6 "},
+                    ],
+                },
+                {
+                    "name": "bedrock/bad",
+                    "units": [{"name": "inputTokens", "price": "inf"}],
+                },
+            ]
+        },
+        context=STORED_PRICING_CONTEXT,
+    )
+    manager = MagicMock()
+    manager.get_merged_pricing.return_value = merged
+    with patch("idp_common.config.ConfigurationManager", return_value=manager):
+        loaded = module._load_bedrock_pricing_from_config()
+    assert loaded == {
+        "bedrock/m": {"outputTokens": 2.0e-6, "cacheWriteInputTokens": 3.0e-6}
+    }
+
+
+@pytest.mark.unit
+def test_bedrock_pricing_load_prices_a_default_model_a_saved_table_omits(
+    monkeypatch,
+):
+    """The rollup reads the per-row merge, not the saved table alone (#1886).
+
+    A stack that saved the Pricing page before a release added a model holds a
+    saved table without it; the hourly Bedrock cost columns must still price it.
+    Runs through the real ``ConfigurationManager`` against moto's DynamoDB.
+    """
+    import boto3
+    from moto import mock_aws
+
+    from idp_common.config import ConfigurationManager
+    from idp_common.config.constants import CONFIG_TYPE_DEFAULT_PRICING
+    from idp_common.config.models import PricingConfig
+
+    default = {
+        "pricing": [
+            {
+                "name": "bedrock/old",
+                "units": [{"name": "inputTokens", "price": "1.0E-6"}],
+            },
+            {
+                "name": "bedrock/new",
+                "units": [{"name": "inputTokens", "price": "3.0E-6"}],
+            },
+        ]
+    }
+    saved = {
+        "pricing": [
+            {
+                "name": "bedrock/old",
+                "units": [{"name": "inputTokens", "price": "2.0E-6"}],
+            }
+        ]
+    }
+    with mock_aws():
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.delenv("CONFIGURATION_BUCKET", raising=False)
+        boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName="t",
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        manager = ConfigurationManager(table_name="t")
+        manager.save_configuration(
+            CONFIG_TYPE_DEFAULT_PRICING, PricingConfig(**default)
+        )
+        manager.save_custom_pricing(PricingConfig(**saved))
+
+        module = _load_with_env(CONFIGURATION_TABLE_NAME="t")
+        loaded = module._load_bedrock_pricing_from_config()
+
+    assert loaded == {
+        "bedrock/old": {"inputTokens": 2.0e-6},
+        "bedrock/new": {"inputTokens": 3.0e-6},
+    }

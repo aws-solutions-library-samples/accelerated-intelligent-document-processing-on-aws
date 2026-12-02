@@ -11,9 +11,16 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from idp_common import page_tokens, s3_targets  # type: ignore
 from idp_common.api_adapter import (  # type: ignore
+    ReportedServerError,
     ResourceAccessDenied,
     ResourceNotFound,
+    caller_safe_error_summary,
+)
+from idp_common.api_arguments import (  # type: ignore
+    PAGE_CURSOR_REFUSAL,
+    require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
     ScopeLookupError,
@@ -22,6 +29,10 @@ from idp_common.config_scope import (  # type: ignore
     resolve_allowed_config_versions,
     scope_allows,
     user_row_key,
+)
+from idp_common.document_versions import (  # type: ignore
+    is_own_output,
+    nested_document_keys,
 )
 from idp_common.dynamodb import DynamoDBClient  # type: ignore
 from idp_common.dynamodb.client import (  # type: ignore
@@ -66,11 +77,13 @@ from idp_common.review_queues.testset_docs import (  # type: ignore
     validate_time_limit,
 )
 from idp_common.review_queues.testset_labels import (  # type: ignore
+    EXTRACTED_AS_CLASS_KEY,
     MAX_SECTION_LABEL_BYTES,
     DraftMove,
     LabelEditor,
     SectionDraft,
     TestSetLabels,
+    append_edit_history,
 )
 from idp_common.review_queues.testset_summaries import (  # type: ignore
     LABEL_SOURCE_DRAFT,
@@ -79,7 +92,7 @@ from idp_common.review_queues.testset_summaries import (  # type: ignore
     list_baseline_sections,
     summarize_document,
 )
-from idp_common.s3 import find_matching_files  # type: ignore
+from idp_common.s3 import find_matching_files, parse_modified_after  # type: ignore
 from idp_common.testset_label_jobs import (  # type: ignore
     drafting_run_ids,
     legacy_drafting_run,
@@ -91,6 +104,7 @@ from idp_common.testset_scope import (  # type: ignore
     caller_email,
     clear_scope_cache,
 )
+from idp_common.user_scope import find_user_row  # type: ignore
 
 # Constants
 MAX_ZIP_SIZE_BYTES = 1073741824  # 1 GB
@@ -356,6 +370,20 @@ ADMIN_ONLY_FIELDS = (
 )
 
 
+# Operations that write one test-set document's ground truth (its field values, its
+# class or its page grouping) or the label's provenance. A document with a review
+# copy is completed by Admins and Annotators, so every one of these applies the same
+# rule to an Author (`_assert_author_may_edit`), and the rule is about the document
+# rather than about one operation. A new operation that writes a document's labels
+# belongs here; the resolver tests assert each branch listed here calls the check.
+GROUND_TRUTH_WRITE_FIELDS = (
+    "saveTestSetDocumentSection",
+    "saveTestSetDocumentSectionDraft",
+    "updateTestSetDocumentSections",
+    "reextractTestSetDocument",
+)
+
+
 # Admin and Annotator, not Author: the Test Studio queues (Admins see every set, an
 # Annotator only the sets whose queue lists them: My Work › Queues).
 ADMIN_AND_ANNOTATOR_FIELDS = ("listTestSetQueues",)
@@ -469,6 +497,7 @@ def _dispatch(event, context):
     elif field_name == "saveTestSetDocumentSection":
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
         _assert_assignee(event, event["arguments"])
+        _assert_author_may_edit(event, event["arguments"])
         return save_test_set_document_section(event["arguments"], event)
     elif field_name == "saveTestSetDocumentSectionDraft":
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
@@ -482,12 +511,16 @@ def _dispatch(event, context):
     elif field_name == "getTestSetDocuments":
         # Annotator-reachable: group membership alone would expose other sets.
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
-        return get_test_set_documents(event["arguments"])
+        return get_test_set_documents_page(event)
     elif field_name == "publishTestSetVersion":
         return publish_test_set_version(event["arguments"], event)
     elif field_name == "getTestSetVersions":
         return get_test_set_versions(event["arguments"])
     elif field_name == "generateDraftLabels":
+        input_data = event["arguments"].get("input", event["arguments"])
+        _assert_named_profile_in_scope(
+            event, input_data.get("configVersion"), input_data.get("testSetId")
+        )
         return generate_draft_labels(event["arguments"], event)
     elif field_name == "openTestSetAnnotationDraft":
         # Annotator-reachable: group membership alone would let one annotator open a
@@ -500,6 +533,7 @@ def _dispatch(event, context):
         input_data = event["arguments"].get("input", event["arguments"])
         _assert_set_access(event, input_data.get("testSetId") or "")
         _assert_assignee(event, input_data)
+        _assert_author_may_edit(event, input_data)
         result = update_test_set_document_sections(event["arguments"], event)
         _refresh_summary(input_data.get("testSetId"), input_data.get("objectKey"))
         return result
@@ -508,6 +542,10 @@ def _dispatch(event, context):
         input_data = event["arguments"].get("input", event["arguments"])
         _assert_set_access(event, input_data.get("testSetId") or "")
         _assert_assignee(event, input_data)
+        _assert_author_may_edit(event, input_data)
+        _assert_named_profile_in_scope(
+            event, input_data.get("configVersion"), input_data.get("testSetId")
+        )
         result = reextract_test_set_document(event["arguments"], event)
         _refresh_summary(input_data.get("testSetId"), input_data.get("objectKey"))
         return result
@@ -518,6 +556,11 @@ def _dispatch(event, context):
     elif field_name == "estimateReviewEffort":
         # Annotator-reachable: group membership alone would expose other sets.
         _assert_set_access(event, event["arguments"].get("testSetId") or "")
+        _assert_named_profile_in_scope(
+            event,
+            event["arguments"].get("configVersion"),
+            event["arguments"].get("testSetId"),
+        )
         return estimate_review_effort(event["arguments"])
     elif field_name == "getAnnotationQueue":
         return get_annotation_queue(event["arguments"], event)
@@ -533,6 +576,26 @@ def _dispatch(event, context):
         raise Exception(f"Unknown field: {field_name}")
 
 
+def _put_new_test_set_row(item, test_set_id):
+    """Write a new set's metadata row, refusing an id that already has one.
+
+    The id is derived from the name, so two names can share it ("My Set" and
+    "my-set"). An unconditional put would replace the existing set's record,
+    status, description and label state included, while its documents stayed
+    in S3 under the same prefix. Every create path goes through here so the
+    refusal is the same everywhere: a ``ValueError``, which the API reports as
+    a bad argument rather than a server fault.
+    """
+    try:
+        db_client.put_item(item, condition_expression="attribute_not_exists(PK)")
+    except Exception as e:
+        if getattr(e, "error_code", None) == "ConditionalCheckFailedException" or (
+            "ConditionalCheckFailed" in str(e)
+        ):
+            raise ValueError(f"A test set with id '{test_set_id}' already exists")
+        raise
+
+
 def add_test_set_from_upload(args):
     logger.info(f"Adding test set from zip upload: {args}")
 
@@ -541,6 +604,11 @@ def add_test_set_from_upload(args):
     description = input_data.get("description", "")  # Optional field
     document_class_type = input_data.get("documentClassType")  # Optional field
     requested_name = (input_data.get("name") or "").strip()
+
+    # One key segment: the archive lands at `<test_set_id>/<fileName>`, the one
+    # depth the zip extractor acts on, and a path here would choose a different key
+    # inside the set (its baseline, or a published version's snapshot).
+    s3_targets.assert_object_name(zip_filename)
 
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
@@ -577,6 +645,9 @@ def add_test_set_from_upload(args):
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -616,7 +687,9 @@ def add_test_set_from_upload(args):
 
     # Don't set fileCount for uploads - will be added after zip processing
 
-    db_client.put_item(item)
+    # Before the URL is returned: a refused id must not leave the caller holding a
+    # URL that uploads into the existing set's folder.
+    _put_new_test_set_row(item, test_set_id)
     logger.info(f"Created test set {test_set_id} in tracking table with QUEUED status")
 
     logger.info(
@@ -630,13 +703,30 @@ def add_test_set_from_upload(args):
     }
 
 
+#: The buckets a test set's files are copied from; the copier reads the same two.
+TEST_SET_SOURCE_BUCKET_TYPES = ("input", "testset")
+
+
 def add_test_set(args):
     logger.info(f"Adding test set: {args}")
+    # Before anything is written: the copier refuses any other value, which would
+    # otherwise leave a queued set that fails with no files.
+    require_choice("bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES)
 
     test_set_name = args["name"]
     description = args.get("description", "")  # Optional field
     file_count = args["fileCount"]
     document_class_type = args.get("documentClassType")  # Optional field
+
+    # The caller's count of the files the pattern matched, shown until the copy
+    # recounts the set from storage. It is a count, so a negative or non-integer
+    # value is a malformed request.
+    if (
+        isinstance(file_count, bool)
+        or not isinstance(file_count, int)
+        or file_count < 0
+    ):
+        raise ValueError("fileCount must be a non-negative integer")
 
     # Validate test set name
     if not validate_test_set_name(test_set_name):
@@ -647,6 +737,10 @@ def add_test_set(args):
     # Validate description
     if description and not validate_description(description):
         raise ValueError("Description cannot exceed 500 characters")
+
+    # Before the row is written: the copier parses this the same way, and a value
+    # it cannot read would otherwise leave a queued set that fails with no files.
+    parse_modified_after(args.get("modifiedAfter"))
 
     # Generate test set ID with name format, replace spaces with dashes
     test_set_id = f"{test_set_name.replace(' ', '-').lower()}"
@@ -673,7 +767,8 @@ def add_test_set(args):
     if document_class_type:
         item["documentClassType"] = document_class_type
 
-    db_client.put_item(item)
+    # Before the copy is queued, so a refused id copies nothing into that set.
+    _put_new_test_set_row(item, test_set_id)
     logger.info(f"Created test set {test_set_id} in tracking table")
 
     # Send file copying job to SQS queue
@@ -733,6 +828,21 @@ def _write_keep_marker(test_set_id):
     )
 
 
+def _object_exists(bucket, key):
+    """True when ``key`` exists in ``bucket``; any error other than not-found raises."""
+    try:
+        s3_client.head_object(Bucket=bucket, Key=key)
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in (
+            "404",
+            "NoSuchKey",
+            "NotFound",
+        ):
+            return False
+        raise
+
+
 def _has_keep_marker(client, bucket, test_set_id):
     """True when ``<id>/.keep`` exists: the set was created empty or emptied on purpose."""
     try:
@@ -786,16 +896,7 @@ def create_empty_test_set(args):
     if document_class_type:
         item["documentClassType"] = document_class_type
 
-    # Conditional so a name that derives to an existing id is refused rather than
-    # silently replacing that set's record.
-    try:
-        db_client.put_item(item, condition_expression="attribute_not_exists(PK)")
-    except Exception as e:
-        if getattr(e, "error_code", None) == "ConditionalCheckFailedException" or (
-            "ConditionalCheckFailed" in str(e)
-        ):
-            raise ValueError(f"A test set with id '{test_set_id}' already exists")
-        raise
+    _put_new_test_set_row(item, test_set_id)
     # After the row: a marker without a row is a stray folder discovery ignores,
     # while a row without a marker is reaped on the next getTestSets.
     _write_keep_marker(test_set_id)
@@ -820,6 +921,35 @@ def create_empty_test_set(args):
 MAX_KEYS_PER_ADD = 500
 
 
+def _mark_test_set_updating(table, test_set_id):
+    """Move a COMPLETED set to UPDATING for an append, refusing any other status.
+
+    Conditional because the caller's COMPLETED check is a read: a delete or another
+    append that took the set since then must not have its row turned back into one
+    with files arriving. A refusal is a ``ValueError``, as the read's is.
+    """
+    try:
+        table.update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression=(
+                "SET #status = :status, statusUpdatedAt = :now REMOVE lastAddResult"
+            ),
+            ConditionExpression="#status = :completed",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":status": "UPDATING",
+                ":completed": "COMPLETED",
+                ":now": datetime.utcnow().isoformat() + "Z",
+            },
+        )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        raise ValueError(
+            f"Test set '{test_set_id}' is no longer in COMPLETED status"
+        ) from None
+
+
 def _begin_test_set_append(test_set_id):
     """Look up a COMPLETED test set and mark it UPDATING for an append job.
 
@@ -839,17 +969,7 @@ def _begin_test_set_append(test_set_id):
 
     tracking_table = os.environ["TRACKING_TABLE"]
     table = boto3.resource("dynamodb").Table(tracking_table)
-    table.update_item(
-        Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
-        UpdateExpression=(
-            "SET #status = :status, statusUpdatedAt = :now REMOVE lastAddResult"
-        ),
-        ExpressionAttributeNames={"#status": "status"},
-        ExpressionAttributeValues={
-            ":status": "UPDATING",
-            ":now": datetime.utcnow().isoformat() + "Z",
-        },
-    )
+    _mark_test_set_updating(table, test_set_id)
     return item, tracking_table
 
 
@@ -878,7 +998,13 @@ def add_documents_to_test_set(args):
 
     test_set_id = args["testSetId"]
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
+
+    # Before the set is claimed for the append, so a cutoff the copier cannot
+    # read is a 400 here rather than a set marked UPDATING and then failed.
+    parse_modified_after(args.get("modifiedAfter"))
 
     item, tracking_table = _begin_test_set_append(test_set_id)
 
@@ -951,13 +1077,47 @@ def _caller_config_scope(event):
         )
     except ScopeLookupError as e:
         logger.error(
-            "Denying addDocumentsToTestSetByKey: configuration scope could not be "
-            "resolved: %s",
+            "Denying a test-set request: configuration scope could not be resolved: %s",
             e,
         )
         raise PermissionError(
             "Unauthorized: your configuration scope could not be verified"
         ) from e
+
+
+def _assert_named_profile_in_scope(event, config_version, test_set_id=None):
+    """Refuse a configuration profile the caller NAMES outside their scope.
+
+    ``generateDraftLabels``, ``reextractTestSetDocument`` and
+    ``estimateReviewEffort`` accept an optional ``configVersion``: the first two run
+    that profile's pipeline over the set's documents, the third reads that profile's
+    calibration curve. A named profile is held to the caller's
+    ``allowedConfigVersions`` as on ``startTestRun`` and ``updateConfiguration``.
+
+    The set's own profile is the exception, named or not: with no ``configVersion``
+    the operation uses it unchecked, because the set itself is governed by
+    ``allowedTestSets`` (``_assert_set_access``), and the web UI names it explicitly
+    on a re-extract. Refusing it when named and serving it when omitted would refuse
+    the UI's ordinary call for no difference in what runs. Only a profile OTHER than
+    the set's own is checked. Admins are not looked up.
+    """
+    if not config_version:
+        return
+    allowed = _caller_config_scope(event)
+    if scope_allows(allowed, config_version):
+        return
+    if test_set_id:
+        meta = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"})
+        if meta and _resolve_set_config_version(test_set_id, meta)[0] == config_version:
+            return
+    logger.warning(
+        "Refusing a test-set operation: the named configuration profile is "
+        "outside the caller's scope"
+    )
+    raise ResourceAccessDenied(
+        f"Unauthorized: configuration profile '{config_version}' is not in your "
+        "allowed scope"
+    )
 
 
 def _document_rows(object_keys):
@@ -1038,6 +1198,10 @@ def add_documents_to_test_set_from_upload(args):
     test_set_id = input_data["testSetId"]
     zip_filename = input_data["fileName"]
 
+    # Same rule as add_test_set_from_upload: the archive is named, not placed.
+    s3_targets.assert_object_name(zip_filename)
+    s3_targets.assert_object_name(test_set_id, what="testSetId")
+
     # Validate zip file extension
     if not zip_filename.lower().endswith(".zip"):
         raise ValueError("File must be a zip file")
@@ -1058,22 +1222,15 @@ def add_documents_to_test_set_from_upload(args):
     # _reap_abandoned_test_sets has no way to tell a slow copy from an abandoned one.
     tracking_table = os.environ["TRACKING_TABLE"]
     table = boto3.resource("dynamodb").Table(tracking_table)
-    table.update_item(
-        Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
-        UpdateExpression=(
-            "SET #status = :status, statusUpdatedAt = :now REMOVE lastAddResult"
-        ),
-        ExpressionAttributeNames={"#status": "status"},
-        ExpressionAttributeValues={
-            ":status": "UPDATING",
-            ":now": datetime.utcnow().isoformat() + "Z",
-        },
-    )
+    _mark_test_set_updating(table, test_set_id)
 
     test_set_bucket = os.environ["TEST_SET_BUCKET"]
 
     # Upload with .zip extension in the test set folder
     key = f"{test_set_id}/{zip_filename}"
+    s3_targets.assert_write_target_allowed(
+        test_set_bucket, key, s3_targets.resolve_allowed_buckets(), logger=logger
+    )
 
     # Generate presigned URL for zip file. Presign client: the URL goes to the
     # browser, so it must carry the VPC-endpoint host in private deployments.
@@ -1363,20 +1520,42 @@ def _claim_publish_attempt(test_set_id, client_token):
     return existing, None
 
 
+def _parse_utc_timestamp(value):
+    """An ISO-8601 timestamp read from a record, as an aware UTC datetime, or ``None``.
+
+    Writers of these records do not agree on a form. The resolver and the dataset
+    deployers write ``utcnow().isoformat() + "Z"``; the extensions write
+    ``now(timezone.utc).isoformat()``, with or without ``+00:00`` swapped for ``Z``; a
+    folder discovered in S3 takes its object's ``LastModified.isoformat()``, which
+    carries ``+00:00``. A stamp with no offset at all is read as UTC, which is what
+    every naive writer here meant. Comparing an aware value with a naive one raises
+    ``TypeError``, so every age check goes through this helper rather than
+    ``fromisoformat`` directly. (``fromisoformat`` reads a trailing ``Z`` itself from
+    Python 3.11; this function runs on 3.12.) ``None`` for anything missing or unreadable; what that
+    means is the caller's decision.
+    """
+    if not value:
+        return None
+    try:
+        stamped = datetime.fromisoformat(str(value).strip())
+        if stamped.tzinfo is None:
+            return stamped.replace(tzinfo=timezone.utc)
+        # Inside the try: an offset that carries the instant past year 9999 in UTC
+        # raises OverflowError here.
+        return stamped.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
 def _claim_age_seconds(claimed_at):
     """Seconds since a claim was taken, or ``None`` if that cannot be determined.
 
     ``None`` means "treat as abandoned": an unparseable or missing timestamp is a claim
     nothing can reason about, and leaving it in place would lock the token out permanently.
     """
-    if not claimed_at:
+    stamped = _parse_utc_timestamp(claimed_at)
+    if stamped is None:
         return None
-    try:
-        stamped = datetime.fromisoformat(str(claimed_at).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if stamped.tzinfo is None:
-        stamped = stamped.replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - stamped).total_seconds()
 
 
@@ -2088,7 +2267,13 @@ def _documents_needing_labels(test_set_id):
 
 
 def generate_draft_labels(
-    args, event=None, *, forced_sections=None, section_id=None, section_expected=None
+    args,
+    event=None,
+    *,
+    forced_sections=None,
+    section_id=None,
+    section_expected=None,
+    reextract=False,
 ):
     """Start a labeling job: run the active config over a test set's documents.
 
@@ -2228,6 +2413,11 @@ def generate_draft_labels(
         "createdAt": now,
         "startedBy": started_by,
     }
+    if reextract:
+        # The harvest deletes the draft of each section it writes back: a re-extract
+        # supersedes the edits saved over the fields it replaces (D34). A Generate
+        # draft labels run keeps drafts.
+        job_item["reextract"] = True
     if document_class:
         # The harvest writes the run's result only if the run applied this class
         # (_write_draft_labels_for_doc): Bedrock Data Automation mode does not.
@@ -2352,7 +2542,12 @@ def reextract_test_set_document(args, event=None):
             test_set_bucket, test_set_id, object_key
         )
         _set_baseline_document_class(
-            test_set_bucket, test_set_id, object_key, document_class, section_keys
+            test_set_bucket,
+            test_set_id,
+            object_key,
+            document_class,
+            section_keys,
+            editor=_caller_editor(event),
         )
 
     # Reuse the config that drafted the set's labels, so one document is not
@@ -2381,6 +2576,7 @@ def reextract_test_set_document(args, event=None):
             }
         },
         event,
+        reextract=True,
     )
     logger.info(
         f"Re-extracting {object_key} in {test_set_id} as "
@@ -2456,7 +2652,12 @@ def _reextract_one_section(
     target_key, target = existing[section_id]
     target_pages = [int(i) for i in target["split_document"]["page_indices"]]
     _set_baseline_document_class(
-        test_set_bucket, test_set_id, object_key, document_class, [target_key]
+        test_set_bucket,
+        test_set_id,
+        object_key,
+        document_class,
+        [target_key],
+        editor=_caller_editor(event),
     )
 
     config_version, _ = _resolve_set_config_version(test_set_id, meta, config_version)
@@ -2472,6 +2673,7 @@ def _reextract_one_section(
         forced_sections=encoded,
         section_id=section_id,
         section_expected={"class": document_class, "pages": target_pages},
+        reextract=True,
     )
     logger.info(
         f"Re-extracting section {section_id} of {object_key} in {test_set_id} as "
@@ -2585,9 +2787,11 @@ def update_test_set_document_sections(args, event=None):
 
     So this writes the grouping and the class and **nothing else**. Each surviving
     section keeps its ``inference_result``, its ``labelSource`` and its
-    ``_editHistory`` — a reviewer's corrections are not touched. The fields may no
-    longer match their pages afterwards, which is true and is why the UI says so and
-    offers an opt-in re-extract rather than doing it here.
+    ``_editHistory`` — a reviewer's corrections are not touched — and a section whose
+    pages or class changed gets one ``_editHistory`` entry naming the caller (source
+    ``test-set-regroup``). The fields may no longer match their pages afterwards,
+    which is true and is why the UI says so and offers an opt-in re-extract rather
+    than doing it here.
 
     ## Sections are renumbered to agree with page order
 
@@ -2600,6 +2804,15 @@ def update_test_set_document_sections(args, event=None):
     That means rewriting every section file rather than renaming a few. Writes happen
     before deletes, so an interrupted call leaves an extra stale section — visible,
     and recoverable by re-saving — rather than a missing one.
+
+    ## The class the fields were extracted under
+
+    A class change leaves the fields extracted under the previous class, so the
+    section records that class as :data:`EXTRACTED_AS_CLASS_KEY` (see
+    :func:`_restamp_extracted_as`) and the editor can say so after a reload (#1816).
+    It is part of the section's content, so it follows the fields through the
+    renumbering exactly as they do; it is returned per section so the editor knows
+    it for sections it has not opened.
     """
     input_data = args.get("input", args)
     test_set_id = input_data["testSetId"]
@@ -2667,6 +2880,8 @@ def update_test_set_document_sections(args, event=None):
 
     prefix = f"{test_set_id}/baseline/{object_key}/sections/"
     written_keys = set()
+    # Each written section's EXTRACTED_AS_CLASS_KEY, in ``ordered`` order.
+    extracted_as = []
     for position, section in enumerate(ordered, start=1):
         source_id = str(section.get("sectionId") or "")
         _old_key, content = existing.get(source_id, (None, None))
@@ -2679,6 +2894,8 @@ def update_test_set_document_sections(args, event=None):
                 "field values"
             )
         content = dict(content)
+        before_pages = (content.get("split_document") or {}).get("page_indices")
+        before_class = _section_class_type(content)
 
         split = dict(content.get("split_document") or {})
         # Order-preserving, deliberately. ``page_indices`` records the section's reading
@@ -2692,9 +2909,20 @@ def update_test_set_document_sections(args, event=None):
 
         document_class = section.get("documentClass")
         if document_class:
+            _restamp_extracted_as(content, document_class)
             doc_class = dict(content.get("document_class") or {})
             doc_class["type"] = document_class
             content["document_class"] = doc_class
+
+        # The trail names who changed a section's pages or class; a section the
+        # renumbering merely moves keeps its trail as it is.
+        if (
+            split["page_indices"] != before_pages
+            or _section_class_type(content) != before_class
+        ):
+            append_edit_history(
+                content, content, _caller_editor(event), "test-set-regroup"
+            )
 
         key = f"{prefix}{position}/result.json"
         s3_client.put_object(
@@ -2704,6 +2932,7 @@ def update_test_set_document_sections(args, event=None):
             ContentType="application/json",
         )
         written_keys.add(key)
+        extracted_as.append(content.get(EXTRACTED_AS_CLASS_KEY))
 
     # After the writes, never before: an interruption should leave a stale extra
     # section rather than a hole.
@@ -2720,6 +2949,7 @@ def update_test_set_document_sections(args, event=None):
             to_id=str(position),
             page_indices=[int(i) for i in section["pageIndices"]],
             document_class=section.get("documentClass") or None,
+            extracted_as=extracted_as[position - 1],
         )
         for position, section in enumerate(ordered, start=1)
         if str(section.get("sectionId") or "") in existing
@@ -2748,10 +2978,50 @@ def update_test_set_document_sections(args, event=None):
                 "documentClass": section.get("documentClass"),
                 # As written, so the client's board reflects what is now on disk.
                 "pageIndices": [int(i) for i in section["pageIndices"]],
+                "extractedAsClass": extracted_as[position - 1],
             }
             for position, section in enumerate(ordered, start=1)
         ],
     }
+
+
+def _section_class_type(content):
+    """A baseline section's ``document_class.type``, or None."""
+    doc_class = content.get("document_class")
+    return doc_class.get("type") if isinstance(doc_class, dict) else None
+
+
+def _restamp_extracted_as(content, new_class):
+    """Record on a kept section the class its fields were extracted under (#1816).
+
+    That is the class already recorded, if an earlier regroup recorded one — the
+    fields have not been re-extracted since, so a second change (Invoice, then W2,
+    then Payslip) still names Invoice — and otherwise the section's class before this
+    save. Removed when the new class is that class: the fields match it again. A
+    section with no class before has nothing to name. Only a re-extract's write-back
+    replaces the fields, and it writes the run's output, which carries no such key;
+    see :func:`_set_baseline_document_class` for the section a re-extract does not
+    write back.
+    """
+    recorded = content.get(EXTRACTED_AS_CLASS_KEY)
+    if not isinstance(recorded, str) or not recorded:
+        doc_class = content.get("document_class")
+        recorded = doc_class.get("type") if isinstance(doc_class, dict) else None
+    if isinstance(recorded, str) and recorded and recorded != new_class:
+        content[EXTRACTED_AS_CLASS_KEY] = recorded
+    else:
+        content.pop(EXTRACTED_AS_CLASS_KEY, None)
+
+
+def _clear_draft_extracted_as(test_set_id, object_key, section_id):
+    """Drop EXTRACTED_AS_CLASS_KEY from a section's draft. Best-effort: the label
+    is already written, and a draft that keeps it only shows a note it should not."""
+    try:
+        _labels().clear_draft_extracted_as(test_set_id, object_key, section_id)
+    except Exception as e:  # noqa: BLE001 — see docstring
+        logger.warning(
+            f"Could not update the draft of {test_set_id}/{object_key}#{section_id}: {e}"
+        )
 
 
 def _label_job_to_write(test_set_id, object_key):
@@ -2842,7 +3112,7 @@ def _baseline_section_keys(test_set_bucket, test_set_id, object_key):
 
 
 def _set_baseline_document_class(
-    test_set_bucket, test_set_id, object_key, class_type, keys
+    test_set_bucket, test_set_id, object_key, class_type, keys, *, editor
 ):
     """Stamp a corrected class onto every section of a document's baseline.
 
@@ -2860,7 +3130,16 @@ def _set_baseline_document_class(
     A baseline with no ``labelSource`` is authored ground truth and is never
     demoted: nothing predicted it, so there is nothing to correct and overwriting it
     would replace authoritative data with a machine guess. The class correction
-    still lands, but the label keeps its provenance and the harvest skips it.
+    still lands, but the label keeps its provenance and the harvest skips it. That
+    makes this write the re-extract's last word on such a section, so it also drops
+    :data:`EXTRACTED_AS_CLASS_KEY`: no write-back will. A draft or reviewed section
+    keeps it until the write-back replaces its fields, so a run that never finishes
+    still says they reflect the previous class.
+
+    A section whose class changes, or which is demoted, gets an ``_editHistory`` entry
+    naming ``editor`` (source ``test-set-reextract``), so the trail shows who replaced
+    a reviewed label and when. The harvest that writes the run's labels back keeps the
+    stored trail, so the entry outlives the write-back.
     """
     prefix = f"{test_set_id}/baseline/{object_key}/sections/"
     demoted = 0
@@ -2874,11 +3153,19 @@ def _set_baseline_document_class(
         doc_class = result.get("document_class")
         if not isinstance(doc_class, dict):
             doc_class = {}
+        previous_class = doc_class.get("type")
         doc_class["type"] = class_type
         result["document_class"] = doc_class
-        if result.get("labelSource") == LABEL_SOURCE_HUMAN:
+        was_reviewed = result.get("labelSource") == LABEL_SOURCE_HUMAN
+        if was_reviewed:
             result["labelSource"] = LABEL_SOURCE_DRAFT
             demoted += 1
+        elif result.get("labelSource") != LABEL_SOURCE_DRAFT:
+            result.pop(EXTRACTED_AS_CLASS_KEY, None)
+            section_id = key[len(prefix) :].split("/")[0]
+            _clear_draft_extracted_as(test_set_id, object_key, section_id)
+        if was_reviewed or previous_class != class_type:
+            append_edit_history(result, result, editor, "test-set-reextract")
         s3_client.put_object(
             Bucket=test_set_bucket,
             Key=key,
@@ -3029,8 +3316,11 @@ def _assert_author_may_edit(event, args):
     """An Author edits authored ground truth only.
 
     A document with a review copy is completed through completeSectionReview, which
-    excludes Authors, so its draft is refused to them too: an Author could save edits
-    no Author can apply.
+    excludes Authors, so every other write to its labels is refused to them too: the
+    draft (an Author could save edits no Author can apply), the section save, the page
+    grouping and class save, and the re-extract after a class correction, which
+    replaces the reviewed field values. Called by every operation in
+    ``GROUND_TRUTH_WRITE_FIELDS``.
     """
     if not _caller_in_groups(event, ("Author",)) or _caller_in_groups(
         event, ("Admin", "Annotator")
@@ -3182,21 +3472,37 @@ def _queue_annotators(meta):
 
 
 def _grant_allowed_test_set(email, test_set_id, account):
-    """Add the set to every UsersTable record for the email (creating one if needed)."""
+    """Add the set to every UsersTable record for the Annotator (creating one only
+    when they have none).
+
+    ``email`` is the lowercased assignee; ``EmailIndex`` matches the stored address
+    exactly, and User Management stores it as typed. So the rows are looked up by
+    the address as Cognito stores it as well as by the lowercased one, then by the
+    account's ``sub``, before a new row is written — a mixed-case user keeps the
+    row (and the scope) they have rather than gaining a second, unscoped one.
+    """
     table_name = os.environ.get("USERS_TABLE_NAME", "")
     if not table_name:
         raise ValueError("The users table is not configured")
     from boto3.dynamodb.conditions import Key
 
     table = boto3.resource("dynamodb").Table(table_name)
-    users = (
-        table.query(
-            IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
-        ).get("Items")
-        or []
-    )
+    stored_email = str(account.get("email") or "").strip()
+    rows = {}
+    for address in dict.fromkeys(a for a in (stored_email, email) if a):
+        for item in (
+            table.query(
+                IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(address)
+            ).get("Items")
+            or []
+        ):
+            rows[(item["PK"], item["SK"])] = item
+    users = list(rows.values())
+    if not users and account.get("sub"):
+        row = find_user_row(table, email="", cognito_sub=account["sub"])
+        users = [row] if row else []
     if not users:
-        users = [_create_user_record(table, email, account)]
+        users = [_create_user_record(table, stored_email or email, account)]
     changed = False
     for user in users:
         allowed = [str(t) for t in (user.get("allowedTestSets") or [])]
@@ -3844,16 +4150,30 @@ def estimate_review_effort(args):
     # total understates the work, the effort and the audit pool by however far the
     # set exceeds MAX_DOCS_FOR_ESTIMATE. The stored counter can lag the set, and
     # the set holds at least what was just read, so it never sizes below that.
-    set_size = max(int(meta.get("fileCount", 0) or 0), inspected_docs)
+    #
+    # When the listing was read to its end, what it found *is* the set, and the
+    # stored counter is not consulted: it can also run ahead of the set (a count
+    # supplied when the set was created, before the copy found what it matched), and
+    # every total the estimate reports must be sized by the documents stored rather
+    # than by a number nobody reconciled.
+    if whole_set_inspected:
+        set_size = inspected_docs
+    else:
+        set_size = max(int(meta.get("fileCount", 0) or 0), inspected_docs)
     total_docs = _reviewable_docs(set_size, inspected_docs, ground_truth_docs)
     sampled_docs = len(doc_confidences)
 
     # A sample is treated as representative and repeated across the whole set, so the
-    # ordering the estimator walks has one entry per real document. Repetition
-    # preserves the distribution's shape, which is what the estimate depends on.
+    # ordering the estimator walks stands for every real document. Repetition
+    # preserves the distribution's shape, which is what the estimate depends on. It
+    # is passed as a multiplicity per sampled confidence rather than as a list one
+    # entry per document, so the estimate's work does not grow with the set: the
+    # first total_docs entries of the sample repeated end to end, which is what
+    # these counts describe, hold sample entry i this many times.
+    doc_counts = None
     if doc_confidences and sampled_docs < total_docs:
-        repeats = -(-total_docs // sampled_docs)  # ceil
-        doc_confidences = (doc_confidences * repeats)[:total_docs]
+        per_entry, extra = divmod(total_docs, sampled_docs)
+        doc_counts = [per_entry + (1 if i < extra else 0) for i in range(sampled_docs)]
         logger.info(
             f"estimateReviewEffort({test_set_id}): extrapolating {sampled_docs} "
             f"sampled confidences across {total_docs} documents"
@@ -3868,6 +4188,7 @@ def estimate_review_effort(args):
         fields_per_doc=fields_per_doc,
         pages_per_doc=pages_per_doc,
         alerts_per_doc=alerts_per_doc,
+        doc_counts=doc_counts,
     )
 
     result = estimate.to_dict()
@@ -4157,14 +4478,10 @@ def _label_job_is_stale(job):
     aged" as "fresh" let that record (which names no documents, so covers the whole
     set) block re-grouping every document for good (#1746).
     """
-    created = str(job.get("createdAt") or "")
-    if not created:
+    started = _parse_utc_timestamp(job.get("createdAt"))
+    if started is None:
         return True
-    try:
-        started = datetime.fromisoformat(created.replace("Z", "+00:00"))
-    except ValueError:
-        return True
-    age_hours = (datetime.now(started.tzinfo) - started).total_seconds() / 3600.0
+    age_hours = (datetime.now(timezone.utc) - started).total_seconds() / 3600.0
     return age_hours >= STALE_LABEL_JOB_HOURS
 
 
@@ -4281,6 +4598,7 @@ def _harvest_label_job(job, deadline=None):
                 only_section_id=job.get("sectionId") or None,
                 only_section_expected=_section_expected(job),
                 forced_class=job.get("forcedClass") or None,
+                discard_drafts=bool(job.get("reextract")),
             )
             # Keep the queue's summary of this document current as its draft lands.
             _refresh_summary(test_set_id, file_name)
@@ -4543,6 +4861,7 @@ def _write_draft_labels_for_doc(
     only_section_id=None,
     only_section_expected=None,
     forced_class=None,
+    discard_drafts=False,
 ):
     """Write one document's sections into the test-set baseline as draft labels.
 
@@ -4567,6 +4886,10 @@ def _write_draft_labels_for_doc(
     that did not apply the class (Bedrock Data Automation mode, again) would
     otherwise replace the class the reviewer just corrected with the one they
     corrected it from.
+
+    ``discard_drafts`` is set for a re-extract: each section written back loses its
+    draft, whose edits were made over the fields just replaced. Otherwise (a Generate
+    draft labels run) the draft is kept and only loses its EXTRACTED_AS_CLASS_KEY.
     """
     if only_section_id is not None:
         sections = [
@@ -4595,7 +4918,8 @@ def _write_draft_labels_for_doc(
         baseline_key = (
             f"{test_set_id}/baseline/{file_name}/sections/{section_id}/result.json"
         )
-        if _existing_label_is_human(test_set_bucket, baseline_key):
+        protected, existing_label = _read_existing_label(test_set_bucket, baseline_key)
+        if protected:
             logger.info(f"Draft labeling: keeping reviewed label at {baseline_key}")
             continue
 
@@ -4667,6 +4991,12 @@ def _write_draft_labels_for_doc(
             threshold = _confidence_threshold(explainability, inference)
             if threshold is not None:
                 result["confidenceThreshold"] = threshold
+        # The trail belongs to the label, not to one revision of its values: a
+        # re-extract replacing a reviewed label records who asked for it there, and
+        # that entry, with every earlier one, must outlive the write-back.
+        history = (existing_label or {}).get("_editHistory")
+        if isinstance(history, list) and history:
+            result["_editHistory"] = history
 
         s3_client.put_object(
             Bucket=test_set_bucket,
@@ -4676,6 +5006,15 @@ def _write_draft_labels_for_doc(
         )
         written_section_ids.add(section_id)
         wrote = True
+        if discard_drafts:
+            # Not best-effort: a draft left in place is what the editor opens and
+            # what Process Changes applies, so a failure here fails the document.
+            _labels().delete_draft(test_set_id, file_name, section_id)
+        else:
+            # The run's output carries no EXTRACTED_AS_CLASS_KEY, so the label above
+            # has none; the section's draft, which the editor opens instead, must not
+            # keep one.
+            _clear_draft_extracted_as(test_set_id, file_name, section_id)
 
     if wrote and only_section_id is None:
         _prune_superseded_draft_sections(
@@ -4774,15 +5113,27 @@ def _existing_label_is_human(bucket, key):
     An uploaded baseline carries no labelSource at all, so absence of the tag is
     protective, not permissive: only a prior draft-machine label is replaceable.
     """
+    return _read_existing_label(bucket, key)[0]
+
+
+def _read_existing_label(bucket, key):
+    """``(protected, label)`` for an existing baseline label, read once.
+
+    ``protected`` is :func:`_existing_label_is_human`'s answer; ``label`` is the
+    parsed label when it is a JSON object, else None.
+    """
     try:
         body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
     except Exception:
-        return False  # No existing label (or unreadable) — safe to write.
+        return False, None  # No existing label (or unreadable) — safe to write.
     try:
-        return json.loads(body).get("labelSource") != LABEL_SOURCE_DRAFT
+        label = json.loads(body)
     except Exception:
         # Present but unparseable: not safe to clobber.
-        return True
+        return True, None
+    if not isinstance(label, dict):
+        return True, None
+    return label.get("labelSource") != LABEL_SOURCE_DRAFT, label
 
 
 def _fail_label_job(job, message):
@@ -4858,16 +5209,38 @@ def remove_documents_from_test_set(args):
     test_set_bucket = os.environ["TEST_SET_BUCKET"]
 
     removed = 0
+    not_found = []
     for file_name in file_names:
-        keys_to_delete = []
-        keys_to_delete.append(f"{test_set_id}/input/{file_name}")
+        input_key = f"{test_set_id}/input/{file_name}"
+        # Only a current member is removed. The baseline folder is purged by
+        # prefix, so a name that is not a document (a directory segment such as
+        # ``folder`` for ``folder/a.pdf``) would otherwise remove the labels of
+        # every document beneath it.
+        if not _object_exists(test_set_bucket, input_key):
+            logger.warning(
+                "Not removing %r from test set %s: it is not a document in the set",
+                file_name,
+                test_set_id,
+            )
+            not_found.append(file_name)
+            continue
+        # Members stored beneath this one keep their baselines under its baseline
+        # folder too; those are not this document's to delete.
+        nested = {
+            key[len(f"{test_set_id}/input/") :]
+            for key in nested_document_keys(s3_client, test_set_bucket, input_key)
+        }
+        baseline_root = f"{test_set_id}/baseline/{file_name}"
+        nested_baselines = {f"{test_set_id}/baseline/{name}" for name in nested}
+        keys_to_delete = [input_key]
         # The baseline folder may contain nested section results.
         paginator = s3_client.get_paginator("list_objects_v2")
         for page in paginator.paginate(
-            Bucket=test_set_bucket, Prefix=f"{test_set_id}/baseline/{file_name}/"
+            Bucket=test_set_bucket, Prefix=f"{baseline_root}/"
         ):
             for obj in page.get("Contents", []):
-                keys_to_delete.append(obj["Key"])
+                if is_own_output(obj["Key"], baseline_root, nested_baselines):
+                    keys_to_delete.append(obj["Key"])
 
         if keys_to_delete:
             # delete_objects caps at 1000 keys per request.
@@ -4887,6 +5260,11 @@ def remove_documents_from_test_set(args):
             logger.warning(
                 f"Could not delete the drafts of {test_set_id}/{file_name}: {e}"
             )
+
+    if not_found and not removed:
+        raise ResourceNotFound(
+            f"Not a document in test set '{test_set_id}': {', '.join(not_found)}"
+        )
 
     # Only the count is used, so an unlabeled set must still recount.
     validation = _validate_test_set_files(
@@ -4914,7 +5292,7 @@ def remove_documents_from_test_set(args):
             "fileCount": _as_int(meta.get("fileCount")) or 0,
             "status": meta.get("status"),
             "createdAt": meta.get("createdAt"),
-            "lastAddResult": f"Removed {removed} document(s)",
+            "lastAddResult": _removal_summary(removed, not_found),
         }
     new_count = validation.get("input_count", 0)
     if new_count == 0:
@@ -4952,8 +5330,15 @@ def remove_documents_from_test_set(args):
         "fileCount": new_count,
         "status": meta.get("status"),
         "createdAt": meta.get("createdAt"),
-        "lastAddResult": f"Removed {removed} document(s)",
+        "lastAddResult": _removal_summary(removed, not_found),
     }
+
+
+def _removal_summary(removed, not_found):
+    summary = f"Removed {removed} document(s)"
+    if not_found:
+        summary += f"; not in the set: {', '.join(not_found)}"
+    return summary
 
 
 def clear_draft_labels(args):
@@ -5311,68 +5696,251 @@ def update_test_set(args):
     }
 
 
+#: Written by ``deleteTestSets`` while it removes a set's files. Deliberately not an
+#: in-progress status: a delete that stopped partway leaves the row here, and deleting
+#: the set again must be allowed.
+DELETING_TEST_SET_STATUS = "DELETING"
+
+
+def _claim_test_set_for_deletion(test_set_id):
+    """Mark a set DELETING, refusing one whose contents a job is still writing.
+
+    One conditional write, so the check and the claim cannot be separated: a
+    copier, generator or dataset deployer that holds the row in an in-progress
+    status keeps it, and the delete is refused rather than run underneath it.
+    Holding the row while the files go is also what stops ``getTestSets`` from
+    registering the half-deleted folder as a new upload.
+
+    Returns True when a row was claimed and False when there is no row. Raises
+    ``ValueError`` (a 400) for a set that is in progress.
+    """
+    in_progress = sorted(IN_FLUX_TEST_SET_STATUSES)
+    busy = [f":busy{i}" for i in range(len(in_progress))]
+    values = dict(zip(busy, in_progress))
+    values[":deleting"] = DELETING_TEST_SET_STATUS
+    values[":queued"] = "QUEUED"
+    values[":now"] = datetime.utcnow().isoformat() + "Z"
+    key = {"PK": f"testset#{test_set_id}", "SK": "metadata"}
+    try:
+        db_client.update_item(
+            key,
+            "SET #st = :deleting, statusUpdatedAt = :now",
+            expression_attribute_names={"#st": "status"},
+            expression_attribute_values=values,
+            return_values="NONE",
+            # The row the condition refused, so the message names the status that
+            # decided it rather than one a re-read sees after the job has moved on.
+            return_values_on_condition_check_failure="ALL_OLD",
+            # A busy row with no statusUpdatedAt (other than QUEUED, which is aged
+            # by createdAt) is one the reaper can never fail, written before the
+            # stamp existed; refusing it would make that set undeletable for good,
+            # so it is deleted as it was before this check.
+            condition_expression=(
+                f"attribute_exists(PK) AND (NOT (#st IN ({', '.join(busy)})) OR "
+                "(attribute_not_exists(statusUpdatedAt) AND #st <> :queued))"
+            ),
+        )
+        return True
+    except DynamoDBError as e:
+        if e.error_code != "ConditionalCheckFailedException":
+            raise
+        # The refused item normally comes back on the error. Re-read only if it
+        # did not, so a missing item can never turn a busy set into "no row" and
+        # let its files be deleted.
+        row = e.item or db_client.get_item(key)
+    # No row exists when the condition failed on attribute_exists(PK).
+    if not row:
+        return False
+    raise ValueError(
+        f"Test set '{test_set_id}' is busy ({row.get('status')}); try again when "
+        "it has finished"
+    )
+
+
+class _ObjectsNotDeleted(RuntimeError):
+    """A partial delete, described in words fit for the caller (no AWS error text)."""
+
+
+def _delete_test_set_objects(test_set_bucket, test_set_id):
+    """Delete every object under the set's prefix; return how many were deleted.
+
+    Raises on the first failure, including keys ``DeleteObjects`` reports in its
+    ``Errors`` list: that call answers 200 when individual keys fail, so a caller
+    reading only exceptions would take a partial delete for a complete one.
+
+    Both APIs cap at 1000 keys per call (list_objects_v2 and delete_objects), so
+    both are looped: an unpaginated pass orphans every object past the first 1000.
+    """
+    deleted_count = 0
+    continuation_token = None
+    while True:
+        list_kwargs = {"Bucket": test_set_bucket, "Prefix": f"{test_set_id}/"}
+        if continuation_token:
+            list_kwargs["ContinuationToken"] = continuation_token
+        response = s3_client.list_objects_v2(**list_kwargs)
+
+        objects_to_delete = [
+            {"Key": key}
+            for key in (obj.get("Key") for obj in response.get("Contents", []))
+            if key
+        ]
+        for i in range(0, len(objects_to_delete), 1000):
+            batch = objects_to_delete[i : i + 1000]
+            result = s3_client.delete_objects(
+                Bucket=test_set_bucket, Delete={"Objects": batch}
+            )
+            errors = (result or {}).get("Errors") or []
+            deleted_count += len(batch) - len(errors)
+            if errors:
+                first = errors[0]
+                raise _ObjectsNotDeleted(
+                    f"{len(errors)} object(s) could not be deleted (first: "
+                    f"{first.get('Key')}: {first.get('Code')})"
+                )
+
+        if not response.get("IsTruncated"):
+            break
+        continuation_token = response.get("NextContinuationToken")
+        if not continuation_token:
+            # A truncated response without a token would loop forever.
+            raise _ObjectsNotDeleted(
+                "the listing was truncated without a continuation token after "
+                f"{deleted_count} objects"
+            )
+    return deleted_count
+
+
+def _record_failed_deletion(test_set_id, message):
+    """Leave the row in place as FAILED, saying why, so the set can be deleted again.
+
+    Conditional on DELETING: a writer that has since replaced the row keeps it.
+    """
+    try:
+        db_client.update_item(
+            {"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            "SET #st = :failed, #er = :error, statusUpdatedAt = :now",
+            expression_attribute_names={"#st": "status", "#er": "error"},
+            expression_attribute_values={
+                ":failed": "FAILED",
+                ":error": message,
+                ":deleting": DELETING_TEST_SET_STATUS,
+                ":now": datetime.utcnow().isoformat() + "Z",
+            },
+            return_values="NONE",
+            condition_expression="#st = :deleting",
+        )
+    except Exception as e:  # noqa: BLE001 - the caller reports the failure anyway
+        logger.warning(f"Could not record the failed delete of {test_set_id}: {e}")
+
+
+def _is_test_set_id(value):
+    """Is ``value`` usable as a test set's id: one non-empty S3 path segment?
+
+    Looser than :func:`validate_test_set_name` on purpose. A set registered from a
+    folder uploaded straight to the bucket takes the folder's name as its id, which
+    that check need not accept, and such a set must stay deletable. What matters
+    for a delete is that ``<id>/`` names exactly one top-level folder.
+    """
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and "/" not in value
+        and value not in (".", "..")
+    )
+
+
 def delete_test_sets(args):
+    """Delete each set's files, then its row; refuse a set a job is still writing.
+
+    The row goes only after every object is gone. Deleting it first, or after a
+    partial failure, leaves a folder with no row, which ``getTestSets`` registers
+    as a user upload; a dataset deployer then finds its id taken and stops
+    refreshing the set.
+    """
     logger.info(f"Deleting test sets: {args['testSetIds']}")
 
     test_set_ids = args["testSetIds"]
     test_set_bucket = os.environ["TEST_SET_BUCKET"]
+    refused = []
+    missing = []
+    failed = []
 
     for test_set_id in test_set_ids:
-        # Delete files from test set bucket. Both APIs cap at 1000 keys per call
-        # (list_objects_v2 and delete_objects), so both must be looped: an
-        # unpaginated pass orphans every object past the first 1000, leaving files
-        # in the bucket after the DynamoDB record is gone. Test sets of a few
-        # thousand objects are routine.
+        # The id becomes the S3 prefix ``<id>/`` every object of the set is deleted
+        # under, so it must be one path segment: ``<set>/input`` or
+        # ``<set>/versions/1`` would otherwise purge part of another set, including
+        # a published version's snapshot.
+        if not _is_test_set_id(test_set_id):
+            logger.warning("Rejecting deleteTestSets entry %r: invalid id", test_set_id)
+            refused.append(f"Invalid test set id: {test_set_id!r}")
+            continue
         try:
-            deleted_count = 0
-            continuation_token = None
-            while True:
-                list_kwargs = {
-                    "Bucket": test_set_bucket,
-                    "Prefix": f"{test_set_id}/",
-                }
-                if continuation_token:
-                    list_kwargs["ContinuationToken"] = continuation_token
-                response = s3_client.list_objects_v2(**list_kwargs)
+            has_row = _claim_test_set_for_deletion(test_set_id)
+        except ValueError as e:
+            refused.append(str(e))
+            continue
+        # Only a registered set is deleted: with no row there is nothing the
+        # request names, and the prefix may hold data no set owns.
+        if not has_row:
+            logger.warning(
+                "Rejecting deleteTestSets entry %r: no such test set", test_set_id
+            )
+            refused.append(f"Test set '{test_set_id}' not found")
+            missing.append(test_set_id)
+            continue
 
-                objects_to_delete = [
-                    {"Key": key}
-                    for key in (obj.get("Key") for obj in response.get("Contents", []))
-                    if key
-                ]
-                for i in range(0, len(objects_to_delete), 1000):
-                    batch = objects_to_delete[i : i + 1000]
-                    s3_client.delete_objects(
-                        Bucket=test_set_bucket, Delete={"Objects": batch}
-                    )
-                    deleted_count += len(batch)
-
-                if not response.get("IsTruncated"):
-                    break
-                continuation_token = response.get("NextContinuationToken")
-                if not continuation_token:
-                    # A truncated response without a token would loop forever.
-                    logger.warning(
-                        f"Truncated listing without a continuation token for "
-                        f"test set {test_set_id}; stopping after {deleted_count} objects"
-                    )
-                    break
-
-            if deleted_count:
-                logger.info(f"Deleted {deleted_count} files for test set {test_set_id}")
-
+        try:
+            deleted_count = _delete_test_set_objects(test_set_bucket, test_set_id)
         except Exception as e:
-            logger.error(f"Failed to delete files for test set {test_set_id}: {str(e)}")
+            logger.error(f"Failed to delete files for test set {test_set_id}: {e}")
+            # Only text composed here reaches the caller; an AWS error's own text
+            # can name roles and resources (see ReportedServerError).
+            reason = (
+                str(e)
+                if isinstance(e, _ObjectsNotDeleted)
+                else "a storage request failed"
+            )
+            message = (
+                f"Deleting stopped partway: {reason}. Some documents may remain; "
+                "delete the set again."
+            )
+            _record_failed_deletion(test_set_id, message)
+            failed.append(f"Test set '{test_set_id}': {message}")
+            continue
 
-        # Delete tracking table record + drop the warm-container memo entry.
-        # An id could later be reused (test-set names are user-chosen), and a
-        # stale memo entry from a deleted namesake would occupy memory and
-        # produce spurious signature comparisons on the new set (the DDB
-        # signature-divergence check catches it, but popping is cleaner).
-        db_client.delete_item({"PK": f"testset#{test_set_id}", "SK": "metadata"})
+        if deleted_count:
+            logger.info(f"Deleted {deleted_count} files for test set {test_set_id}")
+
+        # Drop the warm-container memo entry too: an id could later be reused
+        # (test-set names are user-chosen), and a stale entry from a deleted
+        # namesake would produce spurious signature comparisons on the new set.
         _RECONCILE_MEMO.pop(test_set_id, None)
+        try:
+            # Conditional on our own claim, so a row another writer has put here
+            # since (a dataset deployer reclaiming its id) is not deleted with it.
+            db_client.delete_item(
+                {"PK": f"testset#{test_set_id}", "SK": "metadata"},
+                condition_expression="#st = :deleting",
+                expression_attribute_names={"#st": "status"},
+                expression_attribute_values={":deleting": DELETING_TEST_SET_STATUS},
+            )
+        except DynamoDBError as e:
+            if e.error_code != "ConditionalCheckFailedException":
+                raise
+            logger.warning(
+                f"Test set {test_set_id} was rewritten while its files were deleted; "
+                "leaving the new row in place"
+            )
 
-    logger.info(f"Deleted {len(test_set_ids)} test sets")
+    deleted = len(test_set_ids) - len(refused) - len(failed)
+    logger.info(f"Deleted {deleted} of {len(test_set_ids)} test sets")
+    if failed:
+        raise ReportedServerError(" ".join(failed + refused))
+    if refused and len(refused) == len(missing):
+        # Every refusal is a set that does not exist: a 404, as for a document.
+        raise ResourceNotFound(" ".join(refused))
+    if refused:
+        raise ValueError(" ".join(refused))
     return True
 
 
@@ -5969,7 +6537,7 @@ def get_test_sets():
                         else None
                     )
 
-                    _create_test_set_tracking_entry(
+                    registered = _create_test_set_tracking_entry(
                         prefix,
                         prefix,  # Use prefix as name
                         validation_result["input_count"],
@@ -5980,6 +6548,10 @@ def get_test_sets():
                         label_state,
                         content_signature,
                     )
+                    if not registered:
+                        # A create took the id during this scan; its row, not this
+                        # discovery-shaped one, is what the next poll reports.
+                        continue
 
                     # Add to results
                     result.append(
@@ -6003,34 +6575,12 @@ def get_test_sets():
 
         # Check for deleted test sets (exist in DynamoDB but not in S3)
         # Only delete old FAILED test sets or any COMPLETED test sets
-        from datetime import datetime, timedelta
-
-        deleted_test_sets = []
-        cutoff_time = datetime.utcnow() - timedelta(
-            hours=1
-        )  # Only delete FAILED if older than 1 hour
-
-        for test_set_id in existing_test_sets:
-            test_set_item = existing_test_sets[test_set_id]
-            test_set_status = test_set_item.get("status")
-            created_at_str = test_set_item.get("createdAt", "")
-
-            # Parse creation time
-            try:
-                created_at = datetime.fromisoformat(
-                    created_at_str.replace("Z", "+00:00")
-                )
-            except:
-                continue  # Skip if can't parse date
-
-            # Only delete if S3 folder missing AND:
-            # - Status is COMPLETED (any time), OR
-            # - Status is FAILED and older than cutoff time
-            if test_set_id not in s3_test_sets and (
-                test_set_status == "COMPLETED"
-                or (test_set_status == "FAILED" and created_at < cutoff_time)
-            ):
-                deleted_test_sets.append(test_set_id)
+        deleted_test_sets = [
+            test_set_id
+            for test_set_id, test_set_item in existing_test_sets.items()
+            if test_set_id not in s3_test_sets
+            and _is_orphan_to_remove(test_set_id, test_set_item)
+        ]
 
         # Delete orphaned test sets from DynamoDB
         for test_set_id in deleted_test_sets:
@@ -6061,14 +6611,117 @@ def get_test_sets():
     return result
 
 
+# A FAILED set whose folder is missing is removed only once it is this old, so a set
+# that failed moments ago stays listed long enough for its error to be read.
+FAILED_ORPHAN_MIN_AGE_HOURS = 1
+
+
+def _is_orphan_to_remove(test_set_id, item):
+    """Whether a row whose S3 folder is gone should be deleted by getTestSets.
+
+    COMPLETED rows go at any age, as do DELETING ones (a delete that stopped after its
+    files were gone, and so before it could remove the row). FAILED rows go once their
+    ``createdAt`` is older than FAILED_ORPHAN_MIN_AGE_HOURS; a FAILED row whose
+    ``createdAt`` cannot be read is kept, because its age is unknown.
+
+    Never raises: this runs over every row on the stack, and one record it cannot read
+    must not stop the rows after it from being cleaned up.
+    """
+    try:
+        status = item.get("status")
+        if status in ("COMPLETED", DELETING_TEST_SET_STATUS):
+            return True
+        if status != "FAILED":
+            return False
+        created_at = _parse_utc_timestamp(item.get("createdAt"))
+        if created_at is None:
+            logger.warning(
+                f"Keeping orphaned FAILED test set {test_set_id}: its createdAt "
+                f"{item.get('createdAt')!r} cannot be read, so its age is unknown"
+            )
+            return False
+        age = datetime.now(timezone.utc) - created_at
+        return age.total_seconds() >= FAILED_ORPHAN_MIN_AGE_HOURS * 3600
+    except Exception as e:  # noqa: BLE001 — one unreadable row must not stop the rest
+        logger.warning(f"Skipping orphan check for test set {test_set_id}: {e}")
+        return False
+
+
+#: The operation getTestSetDocuments' page tokens are sealed for (idp_common.page_tokens).
+_DOCUMENTS_PAGING_OPERATION = "getTestSetDocuments"
+#: The principal a token is bound to when the event carries no verified claims.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+
+
+def _documents_token_listing(args):
+    """The arguments that select the listing a getTestSetDocuments token pages.
+
+    Normalised the way ``get_test_set_documents`` reads them: `search` is stripped,
+    and ignored when `objectKey` is given.
+    """
+    object_key = args.get("objectKey") or ""
+    search = "" if object_key else (args.get("search") or "").strip()
+    return {
+        "testSetId": args.get("testSetId") or "",
+        "objectKey": object_key,
+        "search": search,
+    }
+
+
+def get_test_set_documents_page(event):
+    """``getTestSetDocuments`` for an API caller, with its page token sealed.
+
+    The position a page ends at (an S3 continuation token, or an offset into a
+    search's matches) is sealed with :mod:`idp_common.page_tokens` and bound to the
+    caller, the test set, the `objectKey` and the search, for one hour. A token that
+    is not one of these, including the encoded format this listing issued before,
+    is refused with ``BAD_CURSOR`` before S3 is called.
+    """
+    args = dict(event.get("arguments") or {})
+    claims = (event.get("identity") or {}).get("claims") or {}
+    principal = page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+    listing = _documents_token_listing(args)
+    token = args.get("nextToken")
+    position = None
+    if token:
+        try:
+            sealed = page_tokens.unseal(
+                token,
+                operation=_DOCUMENTS_PAGING_OPERATION,
+                principal=principal,
+                listing=listing,
+            )
+        except page_tokens.PageTokenRefused:
+            raise ValueError(PAGE_CURSOR_REFUSAL) from None
+        position = sealed.get("t")
+        if not isinstance(position, str) or not position:
+            logger.warning(
+                "Rejecting page token: operation=%s reason=unreadable",
+                _DOCUMENTS_PAGING_OPERATION,
+            )
+            raise ValueError(PAGE_CURSOR_REFUSAL)
+    args["nextToken"] = position
+    result = get_test_set_documents(args)
+    if result.get("nextToken"):
+        result["nextToken"] = page_tokens.seal(
+            {"t": result["nextToken"]},
+            operation=_DOCUMENTS_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return result
+
+
 def get_test_set_documents(args, deadline=None):
     """List the documents in a test set with their baseline (ground truth) sections.
 
-    Paginated over the set's `input/` prefix; the S3 continuation token is
-    passed through opaquely as `nextToken`. For each page of input files, the
-    whole `baseline/` prefix is listed once (bulk) and section result.json
-    keys are matched to their document in memory — one extra LIST per page
-    regardless of page size, and it handles nested input file names.
+    Paginated over the set's `input/` prefix. `nextToken` here is the raw position:
+    the S3 continuation token, or an offset into a search's matches. Callers inside
+    this resolver pass back what the previous page returned; an API caller only
+    ever sees it sealed, through ``get_test_set_documents_page``. For each page of
+    input files, the whole `baseline/` prefix is listed once (bulk) and section
+    result.json keys are matched to their document in memory — one extra LIST per
+    page regardless of page size, and it handles nested input file names.
 
     `search` is matched against every document in the set rather than against the
     page, because the page is the thing the caller cannot see past: a table that
@@ -6130,13 +6783,17 @@ def get_test_set_documents(args, deadline=None):
         # "Failed to load test set documents" with no indication of why.
         if next_token and next_token.startswith(_SEARCH_OFFSET_PREFIX):
             raise ValueError("Invalid pagination token without a search")
+        list_prefix = f"{input_prefix}{object_key}" if object_key else input_prefix
         list_kwargs = {
             "Bucket": test_set_bucket,
             # The objectKey equality check below drops same-prefix siblings.
-            "Prefix": f"{input_prefix}{object_key}" if object_key else input_prefix,
+            "Prefix": list_prefix,
             "MaxKeys": limit,
         }
         if next_token:
+            # S3's continuation token, as this listing returned it. An API caller's
+            # token was sealed for this listing and opened by
+            # get_test_set_documents_page, so it is never one the caller wrote.
             list_kwargs["ContinuationToken"] = next_token
         response = s3_client.list_objects_v2(**list_kwargs)
 
@@ -6401,7 +7058,10 @@ LABEL_STATE_PROBE_BUDGET_SECONDS = 5
 
 # Statuses in which a set's S3 contents are still being written, so coverage read from
 # S3 is not evidence about the set's real label state. Used to skip reconciliation
-# rather than act on a half-copied prefix.
+# rather than act on a half-copied prefix, and by deleteTestSets to refuse a set a job
+# is still writing. Every member needs a window in STALE_STATUS_HOURS: a status nothing
+# can age out would make a set whose job died undeletable. (A row with no
+# statusUpdatedAt cannot be aged either; deleteTestSets lets those through.)
 IN_FLUX_TEST_SET_STATUSES = frozenset({"UPDATING", "COPYING", "GENERATING", "QUEUED"})
 
 
@@ -6409,8 +7069,9 @@ IN_FLUX_TEST_SET_STATUSES = frozenset({"UPDATING", "COPYING", "GENERATING", "QUE
 # Per status, because the plausible durations differ by orders of magnitude: a synthetic
 # generation legitimately runs for hours (its own runtime ceiling is ~8h), whereas a file
 # copy does not. Generous on purpose — declaring a live run dead is worse than a spinner
-# that lasts a little longer than it should.
-STALE_STATUS_HOURS = {"GENERATING": 12, "UPDATING": 2, "QUEUED": 2}
+# that lasts a little longer than it should. COPYING is one file-copier invocation,
+# whose function timeout is 15 minutes.
+STALE_STATUS_HOURS = {"GENERATING": 12, "UPDATING": 2, "QUEUED": 2, "COPYING": 2}
 
 
 def _reap_abandoned_test_sets(items):
@@ -6440,11 +7101,8 @@ def _reap_abandoned_test_sets(items):
         stamp = item.get("statusUpdatedAt") or (
             item.get("createdAt") if status == "QUEUED" else None
         )
-        if not stamp:
-            continue
-        try:
-            since = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-        except ValueError:
+        since = _parse_utc_timestamp(stamp)
+        if since is None:
             continue
         idle_hours = (now - since).total_seconds() / 3600
         if idle_hours < max_hours:
@@ -6542,7 +7200,11 @@ def _reconcile_label_state(items):
         # set. It self-heals — fileCount changes at COMPLETED, which invalidates the
         # marker and forces a re-probe — but the user watching the list sees the badge
         # flip and flip back, and the probes spent to get there are wasted.
-        if item.get("status") in IN_FLUX_TEST_SET_STATUSES:
+        # Nor is one being deleted: its folder is emptying, and the unconditional
+        # labelState write below could recreate a stub row after the delete.
+        if item.get("status") in IN_FLUX_TEST_SET_STATUSES or (
+            item.get("status") == DELETING_TEST_SET_STATUS
+        ):
             continue
         test_set_id = item.get("id") or item.get("PK", "").replace("testset#", "")
         if not test_set_id:
@@ -6772,10 +7434,11 @@ def _validate_test_set_files(s3_client, bucket, prefix, allow_unlabeled=False):
         # ``valid=False`` and no ``labeled`` key, and reconcile would happily
         # write that over a valid COMPLETED/labeled/N-file row, destroying its
         # state until the next successful call.
+        error_text = caller_safe_error_summary(e)
         return {
             "valid": False,
             "validation_failed": True,
-            "error": f"Validation error: {str(e)}",
+            "error": f"Validation error: {error_text}",
             "input_count": 0,
             "labeled": False,
             "signature": "",
@@ -6881,7 +7544,11 @@ def _create_test_set_tracking_entry(
     label_state=None,
     content_signature=None,
 ):
-    """Create tracking table entry for direct upload test set"""
+    """Create tracking table entry for direct upload test set.
+
+    Returns False only when another writer created the row first; any other
+    failure is logged and returns True, so the folder is still listed this poll.
+    """
     try:
         now = datetime.utcnow().isoformat() + "Z"
         item = {
@@ -6907,11 +7574,21 @@ def _create_test_set_tracking_entry(
         if content_signature:
             item["contentSignature"] = content_signature
 
-        db_client.put_item(item)
+        # Conditional: discovery registers a folder that had no row when the scan
+        # read the table, and a create that lands in between must keep its row
+        # rather than have it replaced by this discovery-shaped one.
+        db_client.put_item(item, condition_expression="attribute_not_exists(PK)")
         logger.info(f"Created tracking entry for direct upload test set {test_set_id}")
 
     except Exception as e:
+        if getattr(e, "error_code", None) == "ConditionalCheckFailedException":
+            logger.info(
+                f"Not registering {test_set_id}: a row was created for it during "
+                "this scan"
+            )
+            return False
         logger.error(f"Error creating tracking entry for {test_set_id}: {str(e)}")
+    return True
 
 
 # Rows in one of these non-terminal states are being actively mutated by a
@@ -7351,16 +8028,18 @@ def list_bucket_files(args):
     )
 
     file_pattern = args["filePattern"]
-    bucket_type = args["bucketType"]
+    # A 400 for a value the operation does not know, not the 500 a bare Exception
+    # was answered with.
+    bucket_type = require_choice(
+        "bucketType", args["bucketType"], TEST_SET_SOURCE_BUCKET_TYPES
+    )
     modified_after = args.get("modifiedAfter")
 
     # Determine which bucket to use based on bucket type
     if bucket_type == "input":
         bucket = os.environ["INPUT_BUCKET"]
-    elif bucket_type == "testset":
-        bucket = os.environ["TEST_SET_BUCKET"]
     else:
-        raise Exception(f"Invalid bucket type: {bucket_type}")
+        bucket = os.environ["TEST_SET_BUCKET"]
 
     files = find_matching_files(bucket, file_pattern, modified_after=modified_after)
     logger.info(f"Found {len(files)} matching files in {bucket_type} bucket")
@@ -7374,16 +8053,12 @@ def validate_test_file_name(args):
     test_set_name = args["fileName"]
     test_set_id = f"{test_set_name.replace(' ', '-').lower()}"
 
-    # Check if test set already exists in tracking table
-    try:
-        item = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"})
+    # A failed lookup raises rather than answering "does not exist": the wizard
+    # reports an error as one, and a false "free" would send it on to a create.
+    item = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"})
 
-        if item:
-            logger.info(f"Test set {test_set_id} already exists")
-            return {"exists": True, "testSetId": test_set_id}
-        else:
-            logger.info(f"Test set {test_set_id} does not exist")
-            return {"exists": False, "testSetId": None}
-    except Exception as e:
-        logger.error(f"Error checking test set existence: {str(e)}")
-        return {"exists": False, "testSetId": None}
+    if item:
+        logger.info(f"Test set {test_set_id} already exists")
+        return {"exists": True, "testSetId": test_set_id}
+    logger.info(f"Test set {test_set_id} does not exist")
+    return {"exists": False, "testSetId": None}

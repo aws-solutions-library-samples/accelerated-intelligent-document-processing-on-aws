@@ -223,9 +223,9 @@ This method analyzes documents from scratch without any prior knowledge or label
 discovery:
   without_ground_truth:
     model_id: "us.amazon.nova-pro-v1:0"
-    temperature: 1.0
+    temperature: 0.0
     top_p: 0.1
-    max_tokens: 10000
+    max_tokens: ""    # empty = the model's maximum output
     system_prompt: >-
       You are an expert in processing forms. Analyze forms line by line to identify 
       field names, data types, and organizational structure. Focus on creating 
@@ -291,9 +291,9 @@ This method uses existing labeled data or known field definitions to optimize th
 discovery:
   with_ground_truth:
     model_id: "us.amazon.nova-pro-v1:0"
-    temperature: 1.0
+    temperature: 0.0
     top_p: 0.1
-    max_tokens: 10000
+    max_tokens: ""    # empty = the model's maximum output
     system_prompt: >-
       You are an expert in processing forms. Use provided ground truth data as 
       reference to optimize field extraction and ensure consistency with expected 
@@ -330,7 +330,7 @@ In Multi-Section Package mode, the UI displays:
 The **"✨ Auto-detect sections"** button uses an LLM to automatically identify section boundaries:
 
 1. The PDF is uploaded to S3
-2. The `autoDetectSections` GraphQL mutation calls a Lambda that sends the full PDF to Bedrock
+2. The `autoDetectSections` operation (`POST /op/autoDetectSections`) calls a Lambda that sends the full PDF to Bedrock
 3. The LLM returns a JSON array of sections: `[{"start": 1, "end": 2, "type": "Letter"}, ...]`
 4. Page ranges are auto-populated with the LLM's boundary detection, including type labels
 5. User can review, adjust ranges, edit labels, then click "Start Discovery"
@@ -342,10 +342,10 @@ The auto-detect prompt is fully configurable via the Discovery Configuration in 
 ```yaml
 discovery:
   auto_split:
-    model_id: "us.amazon.nova-pro-v1:0"
+    model_id: "us.anthropic.claude-opus-4-6-v1:1m"
     temperature: 0.0    # Low temperature for consistent boundary detection
     top_p: 0.1
-    max_tokens: 4096
+    max_tokens: ""      # empty = the model's maximum output
     system_prompt: >-
       You are an expert document analyst. Your task is to identify
       distinct document sections within a multi-page document package.
@@ -430,7 +430,7 @@ graph LR
 
 1. **Embed** — Each document's first page is rendered to an image and embedded as a vector using Amazon Bedrock (`us.cohere.embed-v4:0` by default; a stack deployed in an EU Region uses `eu.cohere.embed-v4:0` and one in Canada `global.cohere.embed-v4:0`, because the `us.` profile cannot be called from either — see [EU Region Model Support](eu-region-model-support.md))
 2. **Cluster** — Embeddings are clustered using KMeans with automatic K selection via silhouette analysis (scikit-learn). Clusters with fewer than `min_cluster_size` (default: 2) documents are filtered as noise.
-3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition
+3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition. The name is reduced to the class-name character set before it is shown in the job's results, put in the reflection prompt or sent to Quick Start, so `Bank Statement` is reported as `Bank-Statement`; the schema's own `$id` is what the profile saves, normalized as described in [Class name normalization](#class-name-normalization)
 4. **Reflect** — The agent produces a Markdown reflection report reviewing all discovered classes, their relationships, and potential overlaps
 
 #### Supported File Types
@@ -526,8 +526,13 @@ The pipeline returns a `MultiDocDiscoveryResult` containing:
 | `reflection_report` | Markdown report analyzing all discovered classes |
 | `total_documents` | Total documents processed |
 | `num_clusters` | Number of clusters found |
-| `num_failed_embeddings` | Documents that failed embedding |
+| `num_failed_embeddings` | Documents that failed embedding; they were never clustered |
+| `failed_embedding_keys` | The paths or S3 keys of those documents |
+| `noise_document_keys` | Documents that were embedded but left in no class, because clustering put them in a cluster smaller than `min_cluster_size` and dropped it as noise. Disjoint from `failed_embedding_keys` |
+| `num_noise_documents` | The length of `noise_document_keys` |
 | `num_successful_schemas` / `num_failed_schemas` | Schema generation success/failure counts |
+
+A noise document is a sample no discovered class covers. Add another document of the same type to the collection and run discovery again if you need a class for it.
 
 #### Web UI
 
@@ -565,16 +570,22 @@ The Discovery module supports comprehensive configuration through the deployment
 ### Model Configuration
 
 **Supported Models:**
-- `us.amazon.nova-lite-v1:0` - Fast, cost-effective for simple documents
-- `us.amazon.nova-pro-v1:0` - Balanced performance and accuracy (recommended)
-- `us.anthropic.claude-haiku-4-5-20251001-v1:0` - Fast processing
-- `us.anthropic.claude-haiku-5-5` - Fastest and cheapest; first Haiku with reasoning effort
-- `us.anthropic.claude-sonnet-4-5-20250929-v1:0` - High accuracy, but an AWS
-  Health notice puts it in legacy with end of life on 2027-04-08
-- `us.anthropic.claude-sonnet-4-6` - High accuracy, Active
-- `us.anthropic.claude-sonnet-5` - Latest capabilities
-- `us.anthropic.claude-sonnet-5-5` - 1M default context window and the cheapest
-  cache reads of any Claude here. **Not available for Multi-Document Discovery
+
+Discovery is not covered by the benchmark suite, so the notes below describe the
+models rather than rank their discovery quality. Try candidates on your own
+documents.
+
+- `us.amazon.nova-lite-v1:0` - Lowest input and output token prices of the models
+  listed here (`config_library/pricing.yaml`)
+- `us.amazon.nova-pro-v1:0` - The shipped default for discovery with and without
+  ground truth (`base-discovery.yaml`)
+- `us.anthropic.claude-haiku-4-5-20251001-v1:0`
+- `us.anthropic.claude-haiku-5-5` - First Haiku with reasoning effort
+- `us.anthropic.claude-sonnet-4-5-20250929-v1:0` - An AWS Health notice puts it
+  in legacy with end of life on 2027-04-08
+- `us.anthropic.claude-sonnet-4-6` - Active
+- `us.anthropic.claude-sonnet-5`
+- `us.anthropic.claude-sonnet-5-5` - 1M default context window. **Not available for Multi-Document Discovery
   cluster analysis** — see the note below
 
 > **⚠️ Two Claude models are not available for Multi-Document Discovery cluster
@@ -623,15 +634,15 @@ The Discovery module supports comprehensive configuration through the deployment
 discovery:
   without_ground_truth:
     model_id: "us.amazon.nova-pro-v1:0"
-    temperature: 1.0        # Creativity level (0.0-1.0)
+    temperature: 0.0        # Creativity level (0.0-1.0)
     top_p: 0.1             # Nucleus sampling (0.0-1.0)
-    max_tokens: 10000      # Maximum response length
+    max_tokens: ""         # Maximum response length; empty = the model's maximum
 ```
 
 **Parameter Guidelines:**
 - **Temperature**: Use 1.0 for creative structure discovery, 0.0 for consistent results
 - **Top P**: Lower values (0.1) for focused analysis, higher for diverse interpretations
-- **Max Tokens**: 10000+ recommended for complex documents with many fields
+- **Max Tokens**: leave empty (the default), which requests the model's maximum output; set a number only to cap the response below that
 
 ### Prompt Customization
 
@@ -758,16 +769,16 @@ UpdateSchemaConfig:
 discovery:
   without_ground_truth:
     model_id: "us.amazon.nova-pro-v1:0"
-    temperature: 1.0
+    temperature: 0.0
     top_p: 0.1
-    max_tokens: 10000
+    max_tokens: ""    # empty = the model's maximum output
     system_prompt: "You are an expert in processing forms..."
     user_prompt: "This image contains forms data..."
   with_ground_truth:
     model_id: "us.amazon.nova-pro-v1:0"
-    temperature: 1.0
+    temperature: 0.0
     top_p: 0.1
-    max_tokens: 10000
+    max_tokens: ""    # empty = the model's maximum output
     system_prompt: "You are an expert in processing forms..."
     user_prompt: "This image contains unstructured data..."
   output_format:
@@ -796,9 +807,13 @@ discovery:
 **Accessing Discovery:**
 1. Navigate to the main application dashboard
 2. Click on the "Discovery" tab or panel
-3. Select a **Configuration Profile** to save discovered classes to, or click
-   **Create profile** to create one on the fly (the new profile inherits its
-   settings and existing document classes from a chosen source profile)
+3. Select a **Configuration Profile** to save discovered classes to, or, as an
+   Admin, click **Create profile** to create one on the fly (the new profile
+   inherits its settings and existing document classes from a chosen source
+   profile). An Author is offered only the profiles they may write: `default` and
+   stack-managed profiles can be changed by an Admin only, and only an Admin
+   creates a profile, so when no other profile exists the panel says so and an
+   Admin has to create one first
 4. Choose a **Save mode**:
    - **Add to existing schema** (default) — keeps the profile's existing document
      classes and adds/updates the discovered ones. A discovered class with the
@@ -811,7 +826,10 @@ discovery:
      selected profile first, then saves only the newly discovered ones. For
      multi-section discovery, the schema is cleared once before the batch runs,
      so all sections in the run are rebuilt into a clean schema. A confirmation
-     warning is shown while Replace is selected.
+     warning is shown while Replace is selected. Replace is refused on the
+     **active** profile, because documents arriving during the run would be
+     classified against an empty class list; use Add, or discover into another
+     profile and activate it afterwards.
 5. Upload a document file (PDF, PNG, JPG, TIFF)
 6. For PDFs, choose a **Discovery Mode**:
    - **Single Section Document** — discovers one class from the whole document; optionally upload a ground truth JSON file
@@ -819,10 +837,36 @@ discovery:
 7. Click **"Start Discovery"** (or "Start Discovery (N sections)" for multi-section)
 8. Monitor progress in real-time in the Discovery Jobs table below
 
+Several discovery jobs can save into one profile at once, for example one per
+uploaded document or one per cluster of a multi-document run. They save one at a
+time: each holds the profile's discovery save lease while it writes, and a job
+that waits more than a minute for it fails and can be run again. See the
+[discovery module README](../lib/idp_common_pkg/idp_common/discovery/README.md#discovery-saves-into-one-profile-run-one-at-a-time).
+
 > **Note:** "Save mode" and "Create profile" apply to Single Document,
 > Multiple Documents (multi-doc clustering), and Policy Discovery alike. In
 > Replace mode, class discovery clears the profile's `classes` list while Policy
 > Discovery clears its `policy_classes` list.
+
+**Which profiles you can use.** Discovery holds the profile you choose to your
+configuration-profile scope (`allowedConfigVersions`), as the Configuration page
+does: the picker lists only the profiles in your scope, and the server refuses any
+other. A discovery job must name the profile it saves into; it is never saved into
+whichever profile happens to be active. See [RBAC](rbac.md#scope-enforcement-points).
+
+**What discovery saves.** Everything a model writes into a discovered class or rule
+— descriptions, titles, `examples`, `enum` and `default` values, prompts, and any
+other text — and the multi-document reflection report are kept to plain text before
+they are saved or shown: URLs, markdown images and HTML are removed (a markdown link
+keeps its text), and lengths are capped — 1,000 characters for a description, 4,000
+for a prompt, 200 for other values and 10 example values per field. String values of `$schema`,
+`$id`, `$ref`, `type`, `format`, `pattern` and `-regex` keys are machine syntax, and
+the field names in `required` must keep matching the properties, so those are saved
+as discovered. Classes you wrote yourself are not changed. Multi-document
+discovery's agent views only documents in the cluster it is analysing, and at most
+the configured `max_sample_size` of them, and for a user with a configuration-profile
+scope it reads only the discovery bucket or an Input-bucket prefix that a
+configuration prefix mapping places inside that scope.
 
 **Monitoring Progress:**
 - Progress messages refreshed by 10-second polling (e.g., "Analyzing document structure with AI...", "Saving to configuration..."); GraphQL subscriptions are not used
@@ -1000,7 +1044,7 @@ arrives, and the extraction-time detection probe is there to catch that.
 
 Measured once, on the shipped `samples/paystub_multi_instance.pdf` (three
 records) and `samples/bank-statement-multipage.pdf` (one document, several pages)
-with the default discovery model at its default temperature of 1.0: the count was
+with the default discovery model: the count was
 right in every run (3 in four of four runs, 1 in one of one), and the key never
 reached the saved schema. Three control runs without the question produced the
 same 12 properties each time, while three runs with it produced 12, 11 and 12
@@ -1048,6 +1092,13 @@ Notes:
   that derive resource names from the class id.
 - The Web UI's Schema Builder enforces the same character set when you author or
   edit a class by hand.
+- **Multi-document discovery's type name** for each cluster (the `classification`
+  in the job's results) follows the same character rule, with three differences:
+  URLs and markup are removed first rather than turned into hyphens, it is cut to
+  64 characters, and a name with nothing usable in it is reported as
+  `Cluster_<n>`. It is a label for the results, the reflection report, Quick
+  Start and the per-class schema file names `idp-cli discover-multidoc --output` writes, not
+  the saved class id, whose length is not bounded.
 
 ### Re-discovering a class you have configured
 
@@ -1479,7 +1530,7 @@ graph TD
 
 The sync direction can be specified when calling the sync operation:
 
-**GraphQL API:**
+**API operation** (`POST /op/syncBdaIdp`; the shape below is the contract in `schema.graphql`):
 ```graphql
 mutation SyncBdaIdp {
   syncBdaIdp(direction: "bidirectional") {
@@ -1909,10 +1960,10 @@ Flatten complex structures — avoid nested objects and place arrays at the top 
 ### Configuration Tuning
 
 **Model Selection Guidelines:**
-- **Nova Lite**: Simple forms with clear structure
-- **Nova Pro**: Most document types (recommended default)
-- **Claude Sonnet 4.5 / 4.6**: Complex layouts, handwritten content
-- **Claude Models**: Alternative for specific use cases
+- **Nova Pro** is the shipped default. Discovery model quality has not been
+  benchmarked, so if the default's output is not good enough for your documents,
+  compare it against a larger model (a Claude Sonnet, for example) on a few
+  representative samples.
 
 **Parameter Optimization:**
 ```yaml
@@ -2040,7 +2091,7 @@ Causes:
 
 Solutions:
 - Split large documents into smaller sections
-- Use faster models (Nova Lite) for initial analysis
+- Try a smaller model, such as Nova Lite, for initial analysis (discovery latency is not benchmarked, so compare on your own document)
 - Implement retry logic with exponential backoff
 - Consider preprocessing to simplify document structure
 ```
@@ -2107,7 +2158,7 @@ def discovery_with_fallback(discovery_service, document_key, ground_truth_key=No
 
 **Configuration Table:**
 - Discovery feature stores all custom classes as an array in Configuration table with "custom" key.
-- ~~DynamoDB has hard limit of 400 KB per item.~~ **Resolved**: Configuration data is now gzip-compressed before storing to DynamoDB, achieving 37-95x compression ratios. Configurations with 3,000+ document classes fit comfortably within the 400KB limit.
+- DynamoDB limits an item to 400 KB, so configuration data is gzip-compressed before it is stored. `lib/idp_common_pkg/tests/unit/config/test_compression_matrix.py` asserts that synthetic configurations of at least 500 classes fit within that limit at 10, 20 and 30 fields per class, and its sweep currently reaches its 3,000-class ceiling at each without exceeding it. Its classes are highly repetitive, so a real configuration compresses less; check the size of yours if it holds hundreds of classes.
 
 **Discovery Output Format:**
 - Output format is configured via View/Edit Configuration. JSON format should follow custom classes format.  

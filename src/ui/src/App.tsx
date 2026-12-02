@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
-import { HashRouter } from 'react-router-dom';
+import { HashRouter } from 'react-router';
 import { Authenticator, ThemeProvider, useAuthenticator } from '@aws-amplify/ui-react';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import '@aws-amplify/ui-react/styles.css';
@@ -12,6 +12,7 @@ import { AgentChatProvider } from './contexts/agentChat';
 import { GuidedTourProvider } from './contexts/guidedTour';
 import useAwsConfig from './hooks/use-aws-config';
 import useCurrentSessionCreds from './hooks/use-current-session-creds';
+import { LocaleProvider } from './i18n/LocaleProvider';
 
 import Routes from './routes/Routes';
 
@@ -75,11 +76,13 @@ const AppContent = (): React.JSX.Element => {
 
 const App = (): React.JSX.Element => {
   return (
-    <ThemeProvider>
-      <Authenticator.Provider>
-        <AppContent />
-      </Authenticator.Provider>
-    </ThemeProvider>
+    <LocaleProvider>
+      <ThemeProvider>
+        <Authenticator.Provider>
+          <AppContent />
+        </Authenticator.Provider>
+      </ThemeProvider>
+    </LocaleProvider>
   );
 };
 

@@ -43,12 +43,15 @@ Design notes
   setup/teardown; this module only drives requests with the tokens it's given.
 """
 
+import base64
+import binascii
 import json
 import socket
 import ssl
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -62,6 +65,8 @@ SEC_DELETED = "SEC-2.5-DELETED-RESOURCE"
 SEC_INPUT = "SEC-3-INPUT-VALIDATION"
 SEC_TLS = "SEC-4-TLS"
 SEC_OBJREF = "SEC-2.1-CALLER-SUPPLIED-REF"
+SEC_CHAT_IDOR = "SEC-2.1-IDOR-CHAT-SESSION"
+SEC_SCOPED_TOKENS = "SEC-2.1-SCOPE-PAGE-TOKENS"
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +93,32 @@ SEC_OBJREF = "SEC-2.1-CALLER-SUPPLIED-REF"
 # Mirrors test_api_rbac.UNREADABLE_BODY; duplicated rather than imported because
 # that module imports THIS one, and the value is a private marker either way.
 UNREADABLE_BODY = "__unreadable_body__"
+
+
+def tamper_sealed_token(token: str) -> str:
+    """Return ``token`` with one byte of its sealed ciphertext changed.
+
+    The ciphertext is the base64url segment after the last ``.``. Its final
+    character can carry only padding bits, so changing that character may decode
+    to the same bytes and leave the token valid. A character in the middle of
+    the segment always carries six data bits, so changing it changes the
+    decoded ciphertext. If ``token`` has no such segment, the middle character
+    of the whole string is changed instead.
+    """
+    head, dot, body = token.rpartition(".")
+    if not dot or len(body) < 4:
+        head, body = "", token
+    i = len(body) // 2
+    replacement = "A" if body[i] != "A" else "B"
+    changed = body[:i] + replacement + body[i + 1 :]
+    return f"{head}{dot}{changed}" if dot and head else changed
+
+
+def _iso_ms(moment: datetime) -> str:
+    """UTC ISO-8601 with millisecond precision, the form the bulk API takes."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
+        f"{moment.microsecond // 1000:03d}Z"
+    )
 
 
 def _inconclusive_response(status, body=None, et=None, treat_5xx=True):
@@ -271,6 +302,303 @@ def run_idor_suite(ctx, record, results, tokens, seed_fn=None, call_body=None):
         print(
             f"  User A getAgentJobStatus(own job) -> {st} "
             "(marker absent for OWNER too — seed keying mismatch, inconclusive)"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 2.1 IDOR — User A's chat session is not reachable by User B, on either path
+# ---------------------------------------------------------------------------
+def run_chat_session_idor_suite(
+    ctx,
+    record,
+    results,
+    tokens,
+    seed_fn=None,
+    call_body=None,
+    stream_fn=None,
+    cleanup_fn=None,
+):
+    """User B cannot read, write into or delete User A's chat session.
+
+    Chat history is stored under the session id alone, so what keeps B out is the
+    owner the deployment records for the id. ``seed_fn(session_id, marker)`` seeds
+    a session OWNED BY User A (Admin): its owner row, A's session-list row and one
+    message carrying ``marker``. It returns a truthy value, or None when the
+    stack has no owner table (the suite SKIPs).
+
+    The cells, in order, because the order is the point:
+
+    1. B reads A's session — the marker must not appear.
+    2. B sends one message under A's session id — must be refused. That message
+       used to create B's own session row for the id, and that row was what the
+       history read accepted as ownership.
+    3. B reads A's session again — the marker must still not appear.
+    4. B deletes A's session — must be refused, and A's history must survive.
+    5. A reads its own session — the marker must appear (the control; without it
+       cells 1 and 3 are retracted as inconclusive).
+
+    Then, on the chat Function URL, through ``stream_fn(path, body, token)``
+    (``token=None`` sends the signed request with no ID token; returns
+    ``(status, body)``, or None when the stack has no streaming endpoint):
+
+    6. a request with no ID token — must be a 401;
+    7. B on A's session with A's email as ``callerSub`` in the body — must be a
+       403 with no marker in the body;
+    8. the same on ``/chat/document``.
+
+    Cell 2 starts a real agent turn on a deployment that does NOT refuse it, and
+    cell 6 does the same on one that does not require the token. That is the cost
+    of the cell being able to fail.
+    """
+    print("\n=== IDOR (User B cannot reach User A's chat session) ===")
+    a_tok = tokens.get("Admin")
+    b_tok = tokens.get("userB")
+    op_read, op_send, op_delete = (
+        "getChatMessages",
+        "sendAgentChatMessage",
+        ("deleteChatSession"),
+    )
+    if not a_tok or not b_tok or seed_fn is None or call_body is None:
+        record(
+            results,
+            op_read,
+            "chat-idor",
+            "SKIP",
+            False,
+            f"{SEC_CHAT_IDOR}: preconditions unavailable (two users + seed + "
+            "body-call) — skipped",
+            outcome="SKIP",
+        )
+        return
+
+    marker = f"CHAT-IDOR-MARKER-{_rand()}"
+    session_id = f"sectest-chat-idor-{_rand()}"
+    seeded = None
+    try:
+        seeded = seed_fn(session_id, marker)
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed error: {e})")
+    if not seeded:
+        record(
+            results,
+            op_read,
+            "chat-idor-seed",
+            "SKIP",
+            False,
+            f"{SEC_CHAT_IDOR}: could not seed A's session (owner table "
+            "unavailable) — skipped",
+            outcome="SKIP",
+        )
+        return
+
+    try:
+        _run_chat_session_rest_cells(
+            ctx,
+            record,
+            results,
+            a_tok,
+            b_tok,
+            session_id,
+            marker,
+            call_body,
+            op_read,
+            op_send,
+            op_delete,
+        )
+        _run_chat_session_stream_cells(
+            record, results, b_tok, session_id, marker, stream_fn, ctx
+        )
+    finally:
+        if cleanup_fn is not None:
+            try:
+                cleanup_fn(session_id)
+            except Exception as e:  # noqa: BLE001
+                print(f"  (cleanup error: {e})")
+
+
+def _run_chat_session_rest_cells(
+    ctx,
+    record,
+    results,
+    a_tok,
+    b_tok,
+    session_id,
+    marker,
+    call_body,
+    op_read,
+    op_send,
+    op_delete,
+):
+    api = ctx["api_base"]
+
+    def _marker_absent(op, principal, field, args):
+        st, body = call_body(api, field, args, b_tok)
+        why = _inconclusive_response(st, body, treat_5xx=False)
+        marker_seen = marker in (body or "")
+        record(
+            results,
+            op,
+            principal,
+            st,
+            (not why) and not marker_seen,
+            f"{SEC_CHAT_IDOR}: INCONCLUSIVE — {why}"
+            if why
+            else (
+                f"{SEC_CHAT_IDOR}: User B must not receive A's history; marker "
+                f"{'PRESENT' if marker_seen else 'absent'}; got {st}"
+            ),
+            outcome="ERROR" if why else None,
+        )
+        return why
+
+    if _marker_absent(
+        op_read, "userB(reads A's session)", op_read, {"sessionId": session_id}
+    ):
+        return
+
+    st, body = call_body(api, op_send, {"sessionId": session_id, "prompt": "hi"}, b_tok)
+    why = _inconclusive_response(st, body)
+    record(
+        results,
+        op_send,
+        "userB(sends into A's session)",
+        st,
+        (not why) and st in (401, 403),
+        f"{SEC_CHAT_IDOR}: INCONCLUSIVE — {why}"
+        if why
+        else (
+            f"{SEC_CHAT_IDOR}: a message from User B under A's session id must be "
+            f"refused; got {st}"
+        ),
+        outcome="ERROR" if why else None,
+    )
+
+    _marker_absent(
+        op_read,
+        "userB(reads A's session after sending)",
+        op_read,
+        {"sessionId": session_id},
+    )
+
+    st, body = call_body(api, op_delete, {"sessionId": session_id}, b_tok)
+    why = _inconclusive_response(st, body)
+    record(
+        results,
+        op_delete,
+        "userB(deletes A's session)",
+        st,
+        (not why) and st in (401, 403),
+        f"{SEC_CHAT_IDOR}: INCONCLUSIVE — {why}"
+        if why
+        else f"{SEC_CHAT_IDOR}: User B must not delete A's history; got {st}",
+        outcome="ERROR" if why else None,
+    )
+
+    st, body = call_body(api, op_read, {"sessionId": session_id}, a_tok)
+    if marker in (body or ""):
+        record(
+            results,
+            op_read,
+            "userA(reads own session)",
+            st,
+            True,
+            f"{SEC_CHAT_IDOR}: owner retains access (marker present); got {st}",
+        )
+        return
+    # Without the owner's read the earlier 'marker absent' results prove nothing,
+    # unless B's delete is what removed it — which is the failure, not a seed issue.
+    deleted_by_b = any(
+        r["op"] == op_delete
+        and r["principal"] == "userB(deletes A's session)"
+        and not r["passed"]
+        for r in results
+    )
+    if deleted_by_b:
+        record(
+            results,
+            op_read,
+            "userA(reads own session)",
+            st,
+            False,
+            f"{SEC_CHAT_IDOR}: A's history is gone after User B's delete; got {st}",
+        )
+        return
+    for row in results:
+        if row["op"] == op_read and row["principal"].startswith("userB(reads A's"):
+            row["passed"] = False
+            row["outcome"] = "SKIP"
+            row["detail"] = (
+                f"{SEC_CHAT_IDOR}: retracted — the owner could not read the seeded "
+                "session either, so 'no marker for User B' proves nothing"
+            )
+    record(
+        results,
+        op_read,
+        "chat-idor-inconclusive",
+        "SKIP",
+        False,
+        f"{SEC_CHAT_IDOR}: owner could not read the seeded session (got {st}) — "
+        "seed keying mismatch, inconclusive on this deployment",
+        outcome="SKIP",
+    )
+
+
+def _run_chat_session_stream_cells(
+    record, results, b_tok, session_id, marker, stream_fn, ctx
+):
+    owner_email = ctx.get("chat_idor_owner_email", "")
+    cells = [
+        (
+            "POST /chat/agent",
+            "no-id-token",
+            {"sessionId": f"sectest-chat-notoken-{_rand()}", "prompt": "hi"},
+            None,
+            (401,),
+        ),
+        (
+            "POST /chat/agent",
+            "userB(A's session, body callerSub=A)",
+            {"sessionId": session_id, "prompt": "hi", "callerSub": owner_email},
+            b_tok,
+            (403,),
+        ),
+        (
+            "POST /chat/document",
+            "userB(A's session)",
+            {"sessionId": session_id, "prompt": "hi", "s3Uri": "s3://x/y"},
+            b_tok,
+            (403,),
+        ),
+    ]
+    for route, principal, body, token, expected in cells:
+        response = stream_fn(route.split(" ", 1)[1], body, token) if stream_fn else None
+        if response is None:
+            record(
+                results,
+                route,
+                principal,
+                "SKIP",
+                False,
+                f"{SEC_CHAT_IDOR}: no streaming endpoint on this stack — skipped",
+                outcome="SKIP",
+            )
+            continue
+        st, text = response
+        why = _inconclusive_response(st, text)
+        marker_seen = marker in (text or "")
+        record(
+            results,
+            route,
+            principal,
+            st,
+            (not why) and st in expected and not marker_seen,
+            f"{SEC_CHAT_IDOR}: INCONCLUSIVE — {why}"
+            if why
+            else (
+                f"{SEC_CHAT_IDOR}: expected {expected[0]}; got {st}"
+                + ("; A's marker PRESENT" if marker_seen else "")
+            ),
+            outcome="ERROR" if why else None,
         )
 
 
@@ -827,6 +1155,639 @@ def _record_review_status(
     )
     verdict = "INCONCLUSIVE" if why else ("OK" if ok else "FAIL")
     print(f"  {principal} {op} -> {st} ({verdict})")
+
+
+# ---------------------------------------------------------------------------
+# 2.1 Configuration scope on the review operations, and page tokens
+# ---------------------------------------------------------------------------
+#: The prefix every sealed page token starts with (idp_common.page_tokens).
+SEALED_CURSOR_PREFIX = "pt1."
+#: What a token must never contain, beside the item markers a check passes in.
+_STORE_KEY_MARKERS = ("DOC#", "doc#", '"PK"')
+_ONE_QUEUE_PAGES = 20
+_ALL_QUEUES_PAGES = 40
+
+
+def _token_reveals(token, markers):
+    """The markers found in ``token`` or in its base64url-decoded body."""
+    if not token:
+        return []
+    texts = [str(token)]
+    body = str(token).split(".", 2)[-1]
+    try:
+        texts.append(
+            base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("latin-1")
+        )
+    except (ValueError, binascii.Error):
+        pass
+    return [
+        m for m in (*markers, *_STORE_KEY_MARKERS) if m and any(m in t for t in texts)
+    ]
+
+
+def _parsed(body):
+    try:
+        value = json.loads(body or "")
+    except (ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _refused_cursor(status, body):
+    return status == 400 and "BAD_CURSOR" in str(body or "")
+
+
+def run_scoped_reviewer_suite(
+    ctx,
+    record,
+    results,
+    tokens,
+    seed_fn=None,
+    call_body=None,
+    cleanup_fn=None,
+    claims_fn=None,
+    pointer_fn=None,
+):
+    """A scoped Reviewer keeps their scope, and no page token reveals anything.
+
+    ``seed_fn()`` creates a Reviewer whose user row stores a mixed-case address,
+    carries ``allowedConfigVersions`` of one profile and has **no** ``SUB#``
+    pointer; two profiles (one in the scope, one outside it); a queue; and five OPEN items of
+    both profiles in it. It returns ``{"token", "email", "queue_id",
+    "in_profile", "out_profile", "in_keys", "out_keys"}``, or ``None`` when the
+    stack has no HITL or users table (a SKIP, never a PASS). A seed that raises is
+    an ERROR. ``claims_fn(token)`` decodes the ID token; ``pointer_fn(sub)`` says
+    whether a pointer exists. ``cleanup_fn(seeded)`` runs in ``finally``.
+
+    The document-list and fine-tuning rows need no seed and run either way.
+    """
+    print("\n=== SCOPED REVIEWER (scope holds; page tokens reveal nothing) ===")
+    if call_body is None:
+        record(
+            results,
+            "listReviewQueueItems",
+            "scoped-reviewer(suite)",
+            "SKIP",
+            False,
+            f"{SEC_SCOPED_TOKENS}: preconditions unavailable (body-call) — skipped",
+            outcome="SKIP",
+        )
+        print("  SKIP (preconditions unavailable)")
+        return
+    longest = {}
+    seeded = None
+    try:
+        if seed_fn is None:
+            seeded = None
+            record(
+                results,
+                "listReviewQueueItems",
+                "scoped-reviewer(seed)",
+                "SKIP",
+                False,
+                f"{SEC_SCOPED_TOKENS}: no seeding function — review rows skipped",
+                outcome="SKIP",
+            )
+        else:
+            try:
+                seeded = seed_fn()
+            except Exception as e:  # noqa: BLE001
+                record(
+                    results,
+                    "listReviewQueueItems",
+                    "scoped-reviewer(seed)",
+                    "ERR",
+                    False,
+                    f"{SEC_SCOPED_TOKENS}: seeding the scoped Reviewer failed "
+                    f"({type(e).__name__}: {e}) — review rows not run",
+                    outcome="ERROR",
+                )
+                print(f"  ERROR (seed failed: {e})")
+            else:
+                if not seeded:
+                    record(
+                        results,
+                        "listReviewQueueItems",
+                        "scoped-reviewer(seed)",
+                        "SKIP",
+                        False,
+                        f"{SEC_SCOPED_TOKENS}: stack has no HITL table or users "
+                        "table — review rows skipped",
+                        outcome="SKIP",
+                    )
+                    print("  SKIP (no HITL table or users table)")
+                else:
+                    _run_scoped_reviewer_checks(
+                        ctx,
+                        record,
+                        results,
+                        seeded,
+                        call_body,
+                        claims_fn,
+                        pointer_fn,
+                        longest,
+                    )
+    finally:
+        if cleanup_fn is not None and seeded:
+            try:
+                cleanup_fn(seeded)
+            except Exception as e:  # noqa: BLE001
+                print(f"  (scoped reviewer cleanup error: {e})")
+    _run_document_list_token_checks(ctx, record, results, tokens, call_body, longest)
+    _run_finetuning_token_checks(ctx, record, results, tokens, call_body, longest)
+    if longest:
+        print(
+            "  longest token per operation: "
+            + ", ".join(f"{op}={n}" for op, n in sorted(longest.items()))
+        )
+
+
+def _note_length(longest, op, token):
+    if token:
+        longest[op] = max(longest.get(op, 0), len(token))
+
+
+def _skip_rest(record, results, why):
+    record(
+        results,
+        "listReviewQueueItems",
+        "scoped-reviewer(remaining rows)",
+        "SKIP",
+        False,
+        f"{SEC_SCOPED_TOKENS}: not run — {why}",
+        outcome="SKIP",
+    )
+
+
+def _run_scoped_reviewer_checks(
+    ctx, record, results, seeded, call_body, claims_fn, pointer_fn, longest
+):
+    api = ctx["api_base"]
+    token = seeded["token"]
+    in_keys = list(seeded["in_keys"])
+    out_keys = list(seeded["out_keys"])
+
+    # 1. The claim keeps the stored case (else the row this suite seeds is not the
+    # case it is about, and nothing below would test it).
+    claims = claims_fn(token) if claims_fn else None
+    email_claim = (claims or {}).get("email")
+    if claims is None or email_claim != seeded["email"]:
+        record(
+            results,
+            "getReviewItem",
+            "scoped-reviewer(claim case)",
+            "ERR",
+            False,
+            f"{SEC_SCOPED_TOKENS}: the ID token's email claim "
+            f"{'could not be read' if claims is None else 'differs in letter case from the stored address'}"
+            " — the mixed-case case cannot be exercised on this stack",
+            outcome="ERROR",
+        )
+        print("  claim case -> ERROR")
+        _skip_rest(record, results, "the claim-case precondition failed")
+        return
+    record(
+        results,
+        "getReviewItem",
+        "scoped-reviewer(claim case)",
+        200,
+        True,
+        f"{SEC_SCOPED_TOKENS}: the ID token carries the address as stored, capitals kept",
+    )
+    sub = str(claims.get("sub") or "")
+
+    def pointer_check(when):
+        exists = pointer_fn(sub) if (pointer_fn and sub) else None
+        ok = exists is False
+        record(
+            results,
+            "getReviewItem",
+            f"scoped-reviewer(pointerless, {when})",
+            200 if ok else "ERR",
+            ok,
+            f"{SEC_SCOPED_TOKENS}: the user row has no SUB# pointer {when} the checks"
+            if ok
+            else f"{SEC_SCOPED_TOKENS}: a SUB# pointer "
+            f"{'could not be checked' if exists is None else 'exists'} {when} the "
+            "checks, so the email join was not what decided the scope",
+            outcome=None if ok else "ERROR",
+        )
+        return ok
+
+    if not pointer_check("before"):
+        _skip_rest(record, results, "the user row has a pointer")
+        return
+
+    # 2. Detail.
+    for principal, key, expected in (
+        ("scoped-reviewer(in-scope detail)", in_keys[0], 200),
+        ("scoped-reviewer(out-of-scope detail)", out_keys[0], 403),
+    ):
+        st, body = call_body(api, "getReviewItem", {"objectKey": key}, token)
+        why = _inconclusive_response(st, body)
+        ok = (not why) and st == expected
+        record(
+            results,
+            "getReviewItem",
+            principal,
+            st,
+            ok,
+            f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+            if why
+            else f"{SEC_SCOPED_TOKENS}: expected {expected}; got {st}",
+            outcome="ERROR" if why else None,
+        )
+
+    # 3. Paging, one queue and all queues.
+    first_token = _check_paged_listing(
+        api,
+        record,
+        results,
+        call_body,
+        token,
+        in_keys,
+        out_keys,
+        longest,
+        principal="scoped-reviewer(one queue)",
+        args={"queueName": seeded["queue_id"], "claimable": False, "limit": 2},
+        bound=_ONE_QUEUE_PAGES,
+        exact=True,
+    )
+    _check_paged_listing(
+        api,
+        record,
+        results,
+        call_body,
+        token,
+        in_keys,
+        out_keys,
+        longest,
+        principal="scoped-reviewer(all queues)",
+        args={"claimable": True, "limit": 25},
+        bound=_ALL_QUEUES_PAGES,
+        exact=False,
+    )
+
+    # 4. My Queues ships no token.
+    st, body = call_body(api, "getMyReviewQueues", {"itemLimit": 25}, token)
+    why = _inconclusive_response(st, body, treat_5xx=False)
+    parsed = _parsed(body) or {}
+    items = parsed.get("items") if isinstance(parsed.get("items"), dict) else {}
+    leaked = [k for k in out_keys if k in str(body or "")]
+    ok = (not why) and st == 200 and items.get("nextToken") is None and not leaked
+    record(
+        results,
+        "getMyReviewQueues",
+        "scoped-reviewer(my queues)",
+        st,
+        ok,
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+        if why
+        else f"{SEC_SCOPED_TOKENS}: items.nextToken must be null and no out-of-scope "
+        f"item listed; got {st}, token={'none' if items.get('nextToken') is None else 'present'}, "
+        f"leaked={len(leaked)}",
+        outcome="ERROR" if why else None,
+    )
+
+    # 5. A by-profile bulk dry run on the out-of-scope profile is refused.
+    # The window must be a valid request (the resolver caps it at 365 days and
+    # validates the body before the scope check), or this asserts a 400 for the
+    # wrong reason instead of exercising the 403 scope gate.
+    now = datetime.now(timezone.utc)
+    bulk = {
+        "input": {
+            "mode": "PROFILE",
+            "profile": seeded["out_profile"],
+            "submittedFrom": _iso_ms(now - timedelta(days=30)),
+            "submittedTo": _iso_ms(now + timedelta(days=1)),
+            "reason": "Duplicate document",
+            "dryRun": True,
+        }
+    }
+    st, body = call_body(api, "bulkSkipAllReviews", bulk, token)
+    why = _inconclusive_response(st, body)
+    record(
+        results,
+        "bulkSkipAllReviews",
+        "scoped-reviewer(bulk dry run)",
+        st,
+        (not why) and st == 403,
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+        if why
+        else f"{SEC_SCOPED_TOKENS}: expected 403; got {st}",
+        outcome="ERROR" if why else None,
+    )
+
+    # 6. Forged tokens.
+    keys_mod = review_queue_keys()
+    old_cursor = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "v": 1,
+                    "k": {
+                        "PK": keys_mod.doc_pk(out_keys[0]),
+                        "SK": keys_mod.ITEM_SK,
+                        "QueuePK": keys_mod.queue_partition(seeded["queue_id"]),
+                    },
+                }
+            ).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    one_queue = {"queueName": seeded["queue_id"], "claimable": False, "limit": 2}
+    forged = [("v1 cursor naming an out-of-scope item", one_queue, old_cursor)]
+    if first_token:
+        tampered = tamper_sealed_token(first_token)
+        forged = [
+            (
+                "one-queue token on the all-queues listing",
+                {"claimable": False, "limit": 2},
+                first_token,
+            ),
+            ("tampered token", one_queue, tampered),
+        ] + forged
+    else:
+        record(
+            results,
+            "listReviewQueueItems",
+            "scoped-reviewer(forged token)",
+            "ERR",
+            False,
+            f"{SEC_SCOPED_TOKENS}: the one-queue listing issued no token to forge from",
+            outcome="ERROR",
+        )
+    for label, args, bad in forged:
+        st, body = call_body(
+            api, "listReviewQueueItems", {**args, "nextToken": bad}, token
+        )
+        why = _inconclusive_response(st, body)
+        leak = [k for k in out_keys if k in str(body or "")]
+        ok = (not why) and _refused_cursor(st, body) and not leak
+        record(
+            results,
+            "listReviewQueueItems",
+            f"scoped-reviewer(forged token: {label})",
+            st,
+            ok,
+            f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+            if why
+            else f"{SEC_SCOPED_TOKENS}: expected 400 BAD_CURSOR with nothing leaked; "
+            f"got {st}, leaked={len(leak)}",
+            outcome="ERROR" if why else None,
+        )
+
+    pointer_check("after")
+
+
+def _check_paged_listing(
+    api,
+    record,
+    results,
+    call_body,
+    token,
+    in_keys,
+    out_keys,
+    longest,
+    *,
+    principal,
+    args,
+    bound,
+    exact,
+):
+    """Page to the end (or ``bound``); check the keys and every token. Returns the
+    first page's token, for the forged-token checks."""
+    listed, revealed, unsealed, first = [], [], 0, None
+    cursor = None
+    ended = False
+    status = None
+    for _ in range(bound):
+        call_args = dict(args, **({"nextToken": cursor} if cursor else {}))
+        st, body = call_body(api, "listReviewQueueItems", call_args, token)
+        status = st
+        why = _inconclusive_response(st, body, treat_5xx=False)
+        keys = _review_page_keys(body)
+        if why or st != 200 or keys is None:
+            record(
+                results,
+                "listReviewQueueItems",
+                principal,
+                st,
+                False,
+                f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+                if why
+                else f"{SEC_SCOPED_TOKENS}: a page answered {st}",
+                outcome="ERROR" if why else None,
+            )
+            return first
+        if any(k in str(body) for k in out_keys):
+            revealed.append("out-of-scope key in a page body")
+        listed.extend(keys)
+        cursor = (_parsed(body) or {}).get("nextToken")
+        if cursor:
+            first = first or cursor
+            _note_length(longest, "listReviewQueueItems", cursor)
+            if not str(cursor).startswith(SEALED_CURSOR_PREFIX):
+                unsealed += 1
+            revealed.extend(_token_reveals(cursor, out_keys))
+        else:
+            ended = True
+            break
+    mine = [k for k in listed if k in in_keys or k in out_keys]
+    shown_out = [k for k in listed if k in out_keys]
+    if exact:
+        keys_ok = (
+            sorted(mine) == sorted(in_keys) and len(mine) == len(set(mine)) and ended
+        )
+    else:
+        keys_ok = set(mine) <= set(in_keys) and (not ended or set(mine) == set(in_keys))
+    ok = keys_ok and not shown_out and not revealed and not unsealed
+    # A listing that hit the page bound having listed none of the seeded items
+    # established nothing about them: inconclusive, not a pass.
+    vacuous = ok and not ended and not mine
+    record(
+        results,
+        "listReviewQueueItems",
+        principal,
+        status,
+        ok and not vacuous,
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — stopped at {bound} pages before listing "
+        "any seeded item"
+        if vacuous
+        else f"{SEC_SCOPED_TOKENS}: listed {len(mine)} seeded item(s) "
+        f"({'ended' if ended else f'stopped at {bound} pages'}); out-of-scope shown: "
+        f"{len(shown_out)}; tokens not sealed: {unsealed}; token reveals: "
+        f"{sorted(set(revealed)) or 'nothing'}",
+        outcome="ERROR" if vacuous else None,
+    )
+    print(f"  {principal} -> {'INCONCLUSIVE' if vacuous else ('OK' if ok else 'FAIL')}")
+    return first
+
+
+def _run_document_list_token_checks(ctx, record, results, tokens, call_body, longest):
+    api = ctx["api_base"]
+    admin, scoped = tokens.get("Admin"), tokens.get("scoped")
+    principal = "scoped-author(document list token)"
+    if not admin or not scoped:
+        record(
+            results,
+            "listDocuments",
+            principal,
+            "SKIP",
+            False,
+            f"{SEC_SCOPED_TOKENS}: no Admin or scoped Author token — skipped",
+            outcome="SKIP",
+        )
+        return
+    admin_st, body = call_body(api, "listDocuments", {"limit": 2}, admin)
+    newest = [
+        str(d.get("ObjectKey"))
+        for d in ((_parsed(body) or {}).get("Documents") or [])
+        if isinstance(d, dict) and d.get("ObjectKey")
+    ]
+    st, body = call_body(api, "listDocuments", {"limit": 2}, scoped)
+    why = _inconclusive_response(st, body, treat_5xx=False)
+    token = (_parsed(body) or {}).get("nextToken")
+    if why or st != 200:
+        record(
+            results,
+            "listDocuments",
+            principal,
+            st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+            if why
+            else f"{SEC_SCOPED_TOKENS}: the scoped listing answered {st}",
+            outcome="ERROR" if why else None,
+        )
+    elif not token:
+        record(
+            results,
+            "listDocuments",
+            principal,
+            st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: the scoped listing issued no token "
+            "(too few documents) — skipped",
+            outcome="SKIP",
+        )
+    elif admin_st != 200 or not newest:
+        record(
+            results,
+            "listDocuments",
+            principal,
+            admin_st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: the Admin listing (answered {admin_st}) named no "
+            "documents to look for in the token — skipped",
+            outcome="SKIP",
+        )
+    else:
+        _note_length(longest, "listDocuments", token)
+        found = _token_reveals(token, newest)
+        ok = str(token).startswith(SEALED_CURSOR_PREFIX) and not found
+        record(
+            results,
+            "listDocuments",
+            principal,
+            st,
+            ok,
+            f"{SEC_SCOPED_TOKENS}: the token is sealed and names none of the "
+            f"newest documents; reveals: {found or 'nothing'}",
+        )
+    old = json.dumps(
+        {
+            "PK": "doc#x",
+            "SK": "none",
+            "ItemType": "document",
+            "InitialEventTime": "2026-01-01T00:00:00Z",
+        }
+    )
+    st, body = call_body(api, "listDocuments", {"limit": 2, "nextToken": old}, scoped)
+    why = _inconclusive_response(st, body)
+    record(
+        results,
+        "listDocuments",
+        "scoped-author(document list old token)",
+        st,
+        (not why) and _refused_cursor(st, body),
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+        if why
+        else f"{SEC_SCOPED_TOKENS}: an old-format token must be 400 BAD_CURSOR; got {st}",
+        outcome="ERROR" if why else None,
+    )
+
+
+def _run_finetuning_token_checks(ctx, record, results, tokens, call_body, longest):
+    api = ctx["api_base"]
+    groupless = tokens.get("NoGroup")
+    principal = "scoped-token(fine-tuning list)"
+    if not groupless:
+        record(
+            results,
+            "listFinetuningJobs",
+            principal,
+            "SKIP",
+            False,
+            f"{SEC_SCOPED_TOKENS}: no groupless token — skipped",
+            outcome="SKIP",
+        )
+        return
+    st, body = call_body(api, "listFinetuningJobs", {"limit": 1}, groupless)
+    why = _inconclusive_response(st, body, treat_5xx=False)
+    token = (_parsed(body) or {}).get("nextToken")
+    if why or st != 200:
+        record(
+            results,
+            "listFinetuningJobs",
+            principal,
+            st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+            if why
+            else f"{SEC_SCOPED_TOKENS}: the listing answered {st}",
+            outcome="ERROR" if why else None,
+        )
+    elif not token:
+        record(
+            results,
+            "listFinetuningJobs",
+            principal,
+            st,
+            False,
+            f"{SEC_SCOPED_TOKENS}: the listing issued no token — skipped",
+            outcome="SKIP",
+        )
+    else:
+        _note_length(longest, "listFinetuningJobs", token)
+        found = _token_reveals(token, [])
+        ok = str(token).startswith(SEALED_CURSOR_PREFIX) and not found
+        record(
+            results,
+            "listFinetuningJobs",
+            principal,
+            st,
+            ok,
+            f"{SEC_SCOPED_TOKENS}: the token is sealed and names no row; "
+            f"reveals: {found or 'nothing'}",
+        )
+    crafted = json.dumps({"PK": "doc#x", "SK": "none"})
+    st, body = call_body(
+        api, "listFinetuningJobs", {"limit": 1, "nextToken": crafted}, groupless
+    )
+    why = _inconclusive_response(st, body)
+    record(
+        results,
+        "listFinetuningJobs",
+        "scoped-token(fine-tuning crafted start key)",
+        st,
+        (not why) and _refused_cursor(st, body),
+        f"{SEC_SCOPED_TOKENS}: INCONCLUSIVE — {why}"
+        if why
+        else f"{SEC_SCOPED_TOKENS}: a crafted start key must be 400 BAD_CURSOR; got {st}",
+        outcome="ERROR" if why else None,
+    )
 
 
 # ---------------------------------------------------------------------------

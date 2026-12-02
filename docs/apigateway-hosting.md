@@ -82,6 +82,11 @@ The Web UI and the data API are served from **one origin and one stage**, so:
 > the other gateway-level errors carry the same headers minus the CSP (they are
 > JSON error bodies, already `nosniff`). Keep the two policies in sync when
 > either changes.
+>
+> **Error bodies**: a 404 or 500 from either S3-proxy method returns a fixed
+> plain-text body (`Not Found` or `Internal Server Error`), never the error
+> document S3 returned to API Gateway, which describes the signed request (the
+> bucket, the account and the integration role).
 
 ### How the SPA is served
 

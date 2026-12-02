@@ -35,10 +35,18 @@
       "Admin",
       "Author"
     ],
+    "bulkSkipAllReviews": [
+      "Admin",
+      "Reviewer"
+    ],
     "calculateCapacity": [
       "Admin",
       "Author",
       "Viewer"
+    ],
+    "cancelBulkReviewJob": [
+      "Admin",
+      "Reviewer"
     ],
     "checkFeatureEntitlement": "ANY",
     "claimNextReviewItem": [
@@ -91,6 +99,11 @@
       "Annotator",
       "Reviewer"
     ],
+    "convertRoutingDmn": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "copyToBaseline": [
       "Admin",
       "Author"
@@ -102,6 +115,9 @@
     "createFinetuningJob": [
       "Admin",
       "Author"
+    ],
+    "createMcpCredential": [
+      "Admin"
     ],
     "createReviewQueue": [
       "Admin"
@@ -116,12 +132,19 @@
       "Reviewer",
       "Viewer"
     ],
+    "deleteBulkReviewJob": [
+      "Admin",
+      "Reviewer"
+    ],
     "deleteChatSession": [
       "Admin",
       "Annotator",
       "Author",
       "Reviewer",
       "Viewer"
+    ],
+    "deleteConfigAttributeMapping": [
+      "Admin"
     ],
     "deleteConfigPrefixMapping": [
       "Admin"
@@ -196,6 +219,10 @@
       "Admin",
       "Annotator",
       "Author"
+    ],
+    "getBulkReviewJob": [
+      "Admin",
+      "Reviewer"
     ],
     "getChatMessages": [
       "Admin",
@@ -315,10 +342,26 @@
       "Author",
       "Viewer"
     ],
+    "getProcessChangesPlan": [
+      "Admin",
+      "Reviewer"
+    ],
+    "getReprocessOptions": [
+      "Admin",
+      "Author"
+    ],
+    "getReviewCompletionPlan": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
+    ],
     "getReviewItem": [
       "Admin",
       "Annotator",
       "Reviewer"
+    ],
+    "getReviewQueueReferences": [
+      "Admin"
     ],
     "getReviewQueuesOverview": [
       "Admin"
@@ -380,8 +423,18 @@
     "listBucketFiles": [
       "Admin"
     ],
+    "listBulkReviewJobs": [
+      "Admin",
+      "Reviewer"
+    ],
     "listCatalogFeatures": "ANY",
     "listChatSessions": "ANY",
+    "listConfigAttributeMappings": [
+      "Admin"
+    ],
+    "listConfigPrefixMappingHistory": [
+      "Admin"
+    ],
     "listConfigPrefixMappings": [
       "Admin"
     ],
@@ -423,16 +476,12 @@
     "listDocumentsDateHour": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listDocumentsDateShard": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listFinetuningJobs": "ANY",
     "listInboxMessages": [
@@ -442,7 +491,17 @@
       "Reviewer",
       "Viewer"
     ],
+    "listIndexedAttributeKeys": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
     "listInstalledFeatures": "ANY",
+    "listMcpCredentials": [
+      "Admin"
+    ],
     "listMyReviewWork": [
       "Admin",
       "Annotator",
@@ -475,6 +534,11 @@
     ],
     "listUsers": [
       "Admin"
+    ],
+    "lookupDocumentsByAttribute": [
+      "Admin",
+      "Author",
+      "Viewer"
     ],
     "markAllInboxMessagesRead": [
       "Admin",
@@ -511,6 +575,9 @@
     "publishTestSetVersion": [
       "Admin",
       "Author"
+    ],
+    "putConfigAttributeMapping": [
+      "Admin"
     ],
     "putConfigPrefixMapping": [
       "Admin"
@@ -582,6 +649,12 @@
     "resumeCircuitBreaker": [
       "Admin"
     ],
+    "revokeMcpCredential": [
+      "Admin"
+    ],
+    "rotateMcpCredential": [
+      "Admin"
+    ],
     "saveReviewDraft": [
       "Admin",
       "Annotator",
@@ -601,10 +674,22 @@
       "Annotator",
       "Author"
     ],
+    "selectActiveTenant": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
     "sendAgentChatMessage": [
       "Admin",
       "Author",
       "Viewer"
+    ],
+    "sendBackReviewItem": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
     ],
     "sendChatDocumentMessage": [
       "Admin",
@@ -617,9 +702,16 @@
       "Admin",
       "Author"
     ],
+    "sendToReview": [
+      "Admin",
+      "Reviewer"
+    ],
     "setActiveVersion": [
       "Admin",
       "Author"
+    ],
+    "setMcpCredentialTenant": [
+      "Admin"
     ],
     "setUserTenant": [
       "Admin"
@@ -656,6 +748,9 @@
     "takeOverReviewItem": [
       "Admin"
     ],
+    "testRoutingTable": [
+      "Admin"
+    ],
     "unassignTestSetDocuments": [
       "Admin"
     ],
@@ -679,6 +774,9 @@
       "Author",
       "Reviewer",
       "Viewer"
+    ],
+    "updateMcpCredential": [
+      "Admin"
     ],
     "updateModelConfigLimits": [
       "Admin"

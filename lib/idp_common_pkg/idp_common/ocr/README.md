@@ -137,6 +137,20 @@ When `backend="bedrock"` and `model_id="LambdaHook"`, the hook receives a Conver
 - Comprehensive error handling
 - Rich markdown output for tables and forms when using enhanced features
 
+## File types the OCR step routes (`file_types.py`)
+
+`OcrService` decides a file's type by its extension first, and by its content only
+when the extension is not one it routes by name (a PDF header, an Office zip, UTF-8
+text, and otherwise PDF). The by-name decision is
+`idp_common.ocr.file_types.routed_file_type(filename)`, which returns the type or
+`None`, so a caller can ask before an upload whether a file will be routed. The same
+module holds `is_legacy_ole2_office_file`, the check that refuses a legacy binary
+Word document. It imports only the standard library, and `idp_common.ocr` imports
+`OcrService` on first use, so `file_types` can be imported without pypdfium2 or
+Pillow. `scripts/check_solution_profile.py` reads the routed extensions from
+`routed_file_type`, so a format added there must be described in the solution
+profile.
+
 ## Usage Example
 
 ### New Simplified Pattern (Recommended)
@@ -174,6 +188,44 @@ for page_id, page in processed_document.pages.items():
     print(f"Page {page_id}: Text confidence data at {page.text_confidence_uri}")
 ```
 
+### Failed pages and transient errors
+
+`process_document` does not raise when a page fails. It appends the failure's text
+to `document.errors`, sets `document.status` to `FAILED`, and keeps the exception
+itself on `ocr_service.failure_causes`, in the order the failures were recorded
+(the list is reset at the start of each call). Text cannot tell a throttle, a read
+timeout or a bare HTTP 5xx from a deterministic failure, so a caller that wants to
+retry should judge the exceptions, not the messages:
+
+```python
+from idp_common.utils.transient_errors import TransientError, is_transient_error
+
+processed_document = ocr_service.process_document(document)
+transient = next((c for c in ocr_service.failure_causes if is_transient_error(c)), None)
+if transient is not None:
+    raise TransientError(transient, where="ocr") from transient
+```
+
+The OCR Lambda does exactly this, so `OCRStep` retries such a document instead of
+failing it.
+
+### Pages recovered by a retry are still metered
+
+For a PDF, `process_document` skips a page that already has its image, raw text
+and parsed text URIs on `document.pages`. That is how a retried `OCRStep` avoids
+processing the pages a failed attempt finished: the OCR Lambda finds them in S3
+and hands them in. The failed attempt was billed for those pages, but its metering
+was lost with it, so each processed page also writes its own usage to
+`<input_key>/pages/<page_id>/metering.json` (the same dict the page adds to
+`document.metering`: Textract pages under the key for its API and features,
+Bedrock OCR tokens, or the BDA page unit). When a page is skipped, its record is
+read back and merged into `document.metering`, so the retry reports every page
+once. The record is written before the page's text artifacts, so a page complete
+enough to be recovered has one. Writing it is best-effort: a failed write is logged
+and does not fail the page. A skipped page with no record, such as one written
+before the record existed, adds nothing and is logged (a missing record and an
+unreadable one are logged differently); it is not processed again.
+
 ### Legacy Pattern (Deprecated)
 
 ```python
@@ -199,6 +251,10 @@ ocr:
   features:
     - name: "TABLES"
     - name: "FORMS"
+  # Textract only: follow text Textract read as handwriting with "(HANDWRITING)"
+  # in the page text, so a prompt can prefer printed values (default: false).
+  # See "Handwriting markers" below.
+  mark_handwriting: false
   image:
     dpi: 300  # DPI for PDF page extraction (default: 300)
     # Out-of-memory ceiling, not a cost control (defaults: 2600x3600).
@@ -213,6 +269,9 @@ ocr:
   bda_project_arn: null
   # For Bedrock backend only:
   model_id: "anthropic.claude-3-sonnet-20240229-v1:0"
+  # Output cap for each page call (shipped 10000); empty requests the model's
+  # maximum output, resolved from config_library/model_config_limits.yaml.
+  max_tokens: "10000"
   system_prompt: "You are an OCR system..."
   task_prompt: "Extract all text from this image..."
 ```
@@ -333,6 +392,11 @@ For each page, the OCR service creates:
 - **`pageData.json`** - **NEW** - Consolidated, backend-agnostic OCR page data
   (text + confidence + geometry) — see [Consolidated OCR Page Data](#consolidated-ocr-page-data-pagedatajson)
 
+For each page of a PDF, and for a BDA-processed image, it also writes:
+
+- **`metering.json`** - The usage the page was billed for, read back when a retry
+  recovers the page — see [Pages recovered by a retry are still metered](#pages-recovered-by-a-retry-are-still-metered)
+
 ### Text Confidence Data Format
 
 The format varies by OCR backend:
@@ -347,7 +411,7 @@ The format varies by OCR backend:
 The `text` field contains a markdown table with two columns:
 - **Text**: The extracted text content (with pipe characters escaped as `\|`)
 - **Confidence**: OCR confidence score rounded to 1 decimal point
-- Handwriting is indicated with "(HANDWRITING)" suffix in the text column
+- A line gets a "(HANDWRITING)" suffix only when its LINE block carries `TextType: HANDWRITING`. This field is read from LINE blocks, which Textract does not generally populate: the response shape in [Lines and words of text](https://docs.aws.amazon.com/textract/latest/dg/how-it-works-lines-words.html) carries `TextType` on the WORD blocks and not on the LINE. So a Textract page does not usually get the suffix, while an OCR backend that types LINE blocks, such as a LambdaHook backend, does. To mark handwriting in the page text from Textract's WORD-level `TextType`, see [Handwriting markers](#handwriting-markers-ocrmark_handwriting).
 
 **Bedrock Backend (no confidence data):**
 ```json
@@ -366,7 +430,7 @@ The `text` field contains a markdown table with two columns:
 ### Benefits
 
 - **85-95% token reduction** compared to raw Textract output (markdown table format is more compact than JSON)
-- **Preserved assessment data**: Text content, OCR confidence scores (rounded to 1 decimal), text type (PRINTED/HANDWRITING)
+- **Preserved assessment data**: Text content and OCR confidence scores (rounded to 1 decimal)
 - **Removed overhead**: Geometric data, relationships, block IDs, verbose metadata, and unnecessary JSON syntax
 - **Improved readability**: Markdown table format is human-readable in both UI and assessment prompts
 - **Cost efficiency**: Significantly reduced LLM inference costs for assessment workflows
@@ -513,6 +577,44 @@ With a confidence-threshold rule in the field descriptions, the entry above pass
 
 The block is deliberately **not** formatted as a markdown table, since page text is
 scanned by the agentic extraction table parser.
+
+### Handwriting markers (`ocr.mark_handwriting`)
+
+With `ocr.mark_handwriting: true` (Textract backend only; default `false`), the
+parsed page text (`result.json`) marks which text Textract read as handwriting.
+Textract types each WORD block as `PRINTED` or `HANDWRITING`; the page text
+otherwise drops that, so a model reading it cannot prefer a printed value over a
+handwritten copy without the page image.
+
+Two things are added to `result.json`, and only on a page with handwriting:
+
+- **An inline marker.** `(HANDWRITING)` after the last word of each run of
+  handwritten words on a LINE, read from WORD-level `TextType`, so a handwritten
+  paragraph carries one marker per line. A line mixing a printed label
+  and a handwritten value marks only the value (`Name: Jane Smlth (HANDWRITING)`),
+  and two runs on one line get one marker each. It appears wherever the words land
+  in the markdown, including table cells and form values.
+- **A legend.** An `OCR handwriting markers` block appended after the text (before
+  the signature block, when there is one), explaining the marker and telling the
+  model not to copy it into a value.
+
+How it is built: `_parse_textract_response` parses a *copy* of the Textract
+response in which the handwritten WORD texts and their LINE texts carry the
+marker (`_mark_handwriting_blocks`). The response itself is not changed, so
+`rawText.json`, `textConfidence.json` and `pageData.json` (and the OCR grounding
+that reads `pageData.json`) are the same with the setting on or off. A page with no
+handwriting gets byte-identical text either way.
+
+This is separate from the `(HANDWRITING)` suffix in `textConfidence.json` (see
+[Text Confidence Data Format](#text-confidence-data-format)), which is read from
+LINE-level `TextType` and so does not usually appear on Textract pages. With any
+other backend the setting has no effect, and a warning is logged when the service
+starts.
+
+`classification/page_order.py` removes the marker and skips the appended OCR
+notes (the handwriting legend and the signature-detection summary) when it reads
+printed page numbers, so a hand-numbered page is still ordered. For prompt
+guidance and limits, see [Marking handwriting in the page text](../../../../docs/configuration.md#marking-handwriting-in-the-page-text).
 
 ## Lambda Integration Example
 

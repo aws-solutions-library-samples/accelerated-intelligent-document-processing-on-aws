@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createIntl, defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
+
 /**
  * Extract a human-readable error message from whatever shape Amplify / AppSync
  * threw at us.
@@ -59,6 +61,7 @@ export function extractGraphQLErrorMessage(err: unknown): string {
     }
   }
 
+  // English on purpose: it stands where the server's own text goes.
   return 'Unknown error';
 }
 
@@ -136,6 +139,21 @@ export function isNetworkError(err: unknown): boolean {
 }
 
 /**
+ * True when the API refused a page token (`nextToken`) as a bad argument.
+ *
+ * Page tokens are sealed and bound to the caller and the listing, and they expire,
+ * so a token issued before an upgrade, an hour ago, or for another listing is
+ * refused with `BAD_CURSOR` rather than restarting the listing silently. The page
+ * can then offer to load the list again from the start.
+ */
+const REFUSED_PAGE_TOKEN = /\bBAD_CURSOR\b/;
+
+export function isRefusedPageToken(err: unknown): boolean {
+  if (err === undefined || err === null) return false;
+  return REFUSED_PAGE_TOKEN.test(extractGraphQLErrorMessage(err));
+}
+
+/**
  * The message to show the user for a failed call, with permission failures given
  * copy they can act on.
  *
@@ -154,12 +172,65 @@ export function isNetworkError(err: unknown): boolean {
  * X. Please try again." and fixing one of them would have left the others giving
  * advice that cannot work.
  */
-export const FILE_ACCESS_DENIED_MESSAGE =
-  'You do not have permission to view this file. If your account is new, ask an administrator to assign it a role.';
+export const fileAccessMessages = defineMessages<{ denied: NoMessageValues }>({
+  denied: {
+    id: 'common.fileAccess.denied',
+    defaultMessage: 'You do not have permission to view this file. If your account is new, ask an administrator to assign it a role.',
+    description: 'Shown where a file or page image could not be loaded because the user lacks permission to read it.',
+  },
+});
 
-export function describeApiError(err: unknown, action: string): string {
-  if (isAuthorizationError(err)) {
-    return `You do not have permission to ${action}. If your account is new, ask an administrator to assign it a role.`;
+/** The same message in English, written once: the export manifest records it, and tests compare with it. */
+export const FILE_ACCESS_DENIED_MESSAGE = String(fileAccessMessages.denied.defaultMessage);
+
+/** The two sentences `describeApiError` words, written once for both of its forms. */
+const apiErrorMessages = defineMessages<{
+  permissionDenied: { readonly action: string };
+  pageTokenRefused: { readonly action: string };
+  failed: { readonly action: string; readonly error: string };
+}>({
+  pageTokenRefused: {
+    id: 'common.apiError.pageTokenRefused',
+    defaultMessage: 'Could not {action}: your place in this list is no longer valid. Load the list again from the start.',
+    description:
+      'Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as "load jobs".',
+  },
+  permissionDenied: {
+    id: 'common.apiError.permissionDenied',
+    defaultMessage: 'You do not have permission to {action}. If your account is new, ask an administrator to assign it a role.',
+    description:
+      'Error shown when the server refused a call because the user lacks permission. {action} is an infinitive verb phrase from another message, such as "load jobs".',
+  },
+  failed: {
+    id: 'common.apiError.failed',
+    defaultMessage: 'Failed to {action}: {error}',
+    description:
+      'Error shown when a call to the server failed. {action} is an infinitive verb phrase from another message, such as "load jobs"; {error} is the text the server sent, shown as it is.',
+  },
+});
+
+/** Words the English form, for the screens not translated yet. */
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/** The sentence in English, for a screen not translated yet: `action` is an English phrase. */
+export function describeApiError(err: unknown, action: string): string;
+/** The sentence in the UI's language: `action` is a phrase message, worded with `intl` like the sentence around it. */
+export function describeApiError(
+  err: unknown,
+  action: TypedMessageDescriptor<NoMessageValues>,
+  intl: Pick<IntlShape, 'formatMessage'>,
+): string;
+export function describeApiError(
+  err: unknown,
+  action: string | TypedMessageDescriptor<NoMessageValues>,
+  intl: Pick<IntlShape, 'formatMessage'> = englishIntl,
+): string {
+  const phrase = typeof action === 'string' ? action : intl.formatMessage(action);
+  if (isRefusedPageToken(err)) {
+    return intl.formatMessage(apiErrorMessages.pageTokenRefused, { action: phrase });
   }
-  return `Failed to ${action}: ${extractGraphQLErrorMessage(err)}`;
+  if (isAuthorizationError(err)) {
+    return intl.formatMessage(apiErrorMessages.permissionDenied, { action: phrase });
+  }
+  return intl.formatMessage(apiErrorMessages.failed, { action: phrase, error: extractGraphQLErrorMessage(err) });
 }

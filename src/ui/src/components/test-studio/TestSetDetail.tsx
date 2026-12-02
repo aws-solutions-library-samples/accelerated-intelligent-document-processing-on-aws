@@ -10,7 +10,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import {
   Alert,
   AppLayout,
@@ -49,11 +49,13 @@ import {
 } from '../../graphql/generated';
 import useAppContext from '../../contexts/app';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { isRefusedPageToken } from '../../hooks/utils/graphql-error';
+import ListRestartAlert from '../common/ListRestartAlert';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import Navigation from '../genaiidp-layout/navigation';
-import { EDIT_GROUND_TRUTH_LABEL, LABEL_SOURCE_BADGES, appLayoutLabels } from '../common/labels';
+import { EDIT_GROUND_TRUTH_LABEL, LABEL_SOURCE_BADGES, useAppLayoutLabels } from '../common/labels';
 import { TEST_STUDIO_PATH, testSetAnnotateHref, testSetReviewedHref } from '../../routes/constants';
 import TestDocThumbnail from './TestDocThumbnail';
 import ReviewEffortModal from './ReviewEffortModal';
@@ -64,6 +66,8 @@ import PublishVersionModal, { type PublishVersionInput } from './PublishVersionM
 import RemoveDocumentsModal from './RemoveDocumentsModal';
 import type { TestSetDocumentSectionRef } from '../edit-screen/test-set-editor-slots';
 import { createLatestResponseGuard } from './latestResponseOnly';
+import { formatFixed, formatPercent, useFormatters } from '../../i18n/format';
+import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
 const logger = new ConsoleLogger('TestSetDetail');
@@ -115,7 +119,11 @@ export const renderLabelSource = (labelSource?: string | null): React.JSX.Elemen
 const DEFAULT_CONFIDENCE_THRESHOLD_PCT = 80;
 const NEAR_THRESHOLD_MARGIN_PCT = 10;
 
-export const renderConfidence = (value?: number | null, threshold?: number | null): React.JSX.Element | string => {
+export const renderConfidence = (
+  value: number | null | undefined,
+  threshold: number | null | undefined,
+  locale: Locale,
+): React.JSX.Element | string => {
   if (value === null || value === undefined) return '-';
   const pct = value <= 1 ? value * 100 : value;
   const rawThreshold = threshold ?? null;
@@ -125,7 +133,7 @@ export const renderConfidence = (value?: number | null, threshold?: number | nul
   const color = below ? 'text-status-error' : near ? 'text-status-warning' : 'text-status-success';
   return (
     <Box color={color} fontWeight={below ? 'bold' : 'normal'}>
-      {pct.toFixed(1)}%
+      {formatPercent(pct / 100, locale, { fractionDigits: 1 })}
     </Box>
   );
 };
@@ -247,6 +255,16 @@ export const renderLabelAccuracy = (
   return <Box color="text-status-inactive">Not assessed yet</Box>;
 };
 
+/**
+ * The "98.2% est." figure of a rated tier. `renderQualityTier` and `renderLabelAccuracy` are
+ * plain functions that the Test Sets list and their tests call directly, so they cannot read
+ * the UI locale themselves; this component does, where the figure is rendered.
+ */
+const EstimatedAccuracy = ({ accuracy, decimals }: { accuracy: number; decimals: number }): React.JSX.Element => {
+  const { locale } = useFormatters();
+  return <Box variant="span">{formatPercent(accuracy, locale, { fractionDigits: decimals })} est.</Box>;
+};
+
 export const renderQualityTier = (
   tier?: string | null,
   reason?: string | null,
@@ -283,7 +301,7 @@ export const renderQualityTier = (
     <Popover dismissButton={false} position="top" size="medium" triggerType="custom" content={detail}>
       <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
         {accuracy !== null && accuracy !== undefined ? (
-          <Box variant="span">{(accuracy * 100).toFixed(decimals)}% est.</Box>
+          <EstimatedAccuracy accuracy={accuracy} decimals={decimals} />
         ) : (
           <Box variant="span" color="text-body-secondary">
             Not rated
@@ -301,21 +319,25 @@ export const renderQualityTier = (
  * lowest score stays in the popover because the calibration curve is built on it.
  */
 export const renderAlertCount = (
-  alertCount?: number | null,
-  fieldCount?: number | null,
-  minConfidence?: number | null,
-  threshold?: number | null,
+  alertCount: number | null | undefined,
+  fieldCount: number | null | undefined,
+  minConfidence: number | null | undefined,
+  threshold: number | null | undefined,
+  locale: Locale,
 ): React.JSX.Element | string => {
   if (alertCount === null || alertCount === undefined) return '-';
   const detail = (
     <SpaceBetween size="xxs">
       <Box variant="span">
-        Lowest field confidence: {minConfidence === null || minConfidence === undefined ? '-' : renderConfidence(minConfidence, threshold)}
+        Lowest field confidence:{' '}
+        {minConfidence === null || minConfidence === undefined ? '-' : renderConfidence(minConfidence, threshold, locale)}
       </Box>
       <Box variant="span" fontSize="body-s" color="text-body-secondary">
         {threshold === null || threshold === undefined
           ? 'Alerts count fields below the default 80% threshold.'
-          : `Alerts count fields below their configured threshold (${((threshold <= 1 ? threshold * 100 : threshold) as number).toFixed(0)}%).`}
+          : `Alerts count fields below their configured threshold (${formatPercent(threshold <= 1 ? threshold : threshold / 100, locale, {
+              fractionDigits: 0,
+            })}).`}
       </Box>
     </SpaceBetween>
   );
@@ -346,11 +368,11 @@ export const renderReviewState = (labelSource?: string | null): React.JSX.Elemen
   return <StatusIndicator type="success">Ground truth</StatusIndicator>;
 };
 
-export const formatSize = (size?: number | null): string => {
+export const formatSize = (size: number | null | undefined, locale: Locale): string => {
   if (size === null || size === undefined) return '-';
   if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size < 1024 * 1024) return `${formatFixed(size / 1024, locale, 1)} KB`;
+  return `${formatFixed(size / (1024 * 1024), locale, 1)} MB`;
 };
 
 /**
@@ -396,7 +418,9 @@ const TestSetDetail = (): React.JSX.Element => {
   const { testSetId } = useParams<{ testSetId: string }>();
   const navigate = useNavigate();
   const { navigationOpen, setNavigationOpen } = useAppContext();
+  const appLayoutLabels = useAppLayoutLabels();
   const { settings } = useSettingsContext();
+  const { formatDateTime, locale } = useFormatters();
   const testSetBucket = (settings as Record<string, unknown>).TestSetBucket as string | undefined;
 
   const [documents, setDocuments] = useState<TestSetDocumentItem[]>([]);
@@ -410,6 +434,13 @@ const TestSetDetail = (): React.JSX.Element => {
   const [setStatus, setSetStatus] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The server refused the token for the page asked for (BAD_CURSOR: tokens are
+   * sealed, bound to the caller and this listing, and expire after an hour). The
+   * documents already shown stay, paging is off, and the list can be loaded again
+   * from its first page.
+   */
+  const [tokenRefused, setTokenRefused] = useState(false);
   /** What is in the search box. */
   const [filterText, setFilterText] = useState('');
   /**
@@ -524,6 +555,7 @@ const TestSetDetail = (): React.JSX.Element => {
         setSetStatus(page?.status ?? null);
         setMatchCount(page?.matchCount ?? null);
         setSearchTruncated(Boolean(page?.searchTruncated));
+        setTokenRefused(false);
         setPageTokens((prev) => {
           const next = [...prev];
           next[pageIndex] = page?.nextToken ?? null;
@@ -543,7 +575,19 @@ const TestSetDetail = (): React.JSX.Element => {
         // Same reasoning as the success path: a superseded request's failure must
         // not put an error banner over a later request that worked.
         if (isCurrentFetch()) {
-          setError('Failed to load test set documents. Please try again.');
+          if (tokens[pageIndex - 1] && isRefusedPageToken(err)) {
+            // Every token held was issued with or before the refused one, so none
+            // is kept; the list restarts from its first page when asked.
+            setTokenRefused(true);
+            setHasMore(false);
+            setPageTokens([null]);
+            // Page 1 is the only page the remaining token (none) can reach, so a
+            // refetch from elsewhere (a finished draft-label job) loads page 1 under
+            // page 1's index rather than writing its token under the refused page's.
+            setCurrentPageIndex(1);
+          } else {
+            setError('Failed to load test set documents. Please try again.');
+          }
         }
       } finally {
         // Only the current request owns the spinner. An earlier one clearing it
@@ -603,6 +647,14 @@ const TestSetDetail = (): React.JSX.Element => {
   const handlePageChange = (pageIndex: number) => {
     setCurrentPageIndex(pageIndex);
     fetchPage(pageIndex, pageTokens);
+  };
+
+  /** Load the list again from its first page, after a refused page token. */
+  const restartFromFirstPage = () => {
+    setTokenRefused(false);
+    setPageTokens([null]);
+    setCurrentPageIndex(1);
+    fetchPage(1, [null]);
   };
 
   const stopArrivalWatch = () => {
@@ -1070,6 +1122,7 @@ const TestSetDetail = (): React.JSX.Element => {
         >
           <SpaceBetween size="l">
             {error && <Alert type="error">{error}</Alert>}
+            {tokenRefused && <ListRestartAlert onRestart={restartFromFirstPage} restarting={isLoading} />}
 
             {labelJob && labelJob.status === 'RUNNING' && (
               <Alert type="info">
@@ -1209,7 +1262,11 @@ const TestSetDetail = (): React.JSX.Element => {
                           Remove
                         </Button>
                       </span>
-                      <Button iconName="refresh" onClick={() => fetchPage(currentPageIndex, pageTokens)} disabled={isLoading}>
+                      <Button
+                        iconName="refresh"
+                        onClick={() => (tokenRefused ? restartFromFirstPage() : fetchPage(currentPageIndex, pageTokens))}
+                        disabled={isLoading}
+                      >
                         Refresh
                       </Button>
                     </SpaceBetween>
@@ -1246,7 +1303,7 @@ const TestSetDetail = (): React.JSX.Element => {
                   id: 'alertCount',
                   header: 'Confidence alerts',
                   cell: (item: TestSetDocumentItem) =>
-                    renderAlertCount(item.alertCount, item.fieldCount, item.minConfidence, item.confidenceThreshold),
+                    renderAlertCount(item.alertCount, item.fieldCount, item.minConfidence, item.confidenceThreshold, locale),
                   sortingComparator: compareByAlertCount,
                 },
                 {
@@ -1261,12 +1318,12 @@ const TestSetDetail = (): React.JSX.Element => {
                 {
                   id: 'size',
                   header: 'Size',
-                  cell: (item: TestSetDocumentItem) => formatSize(item.size),
+                  cell: (item: TestSetDocumentItem) => formatSize(item.size, locale),
                 },
                 {
                   id: 'lastModified',
                   header: 'Last modified',
-                  cell: (item: TestSetDocumentItem) => (item.lastModified ? new Date(item.lastModified).toLocaleString() : '-'),
+                  cell: (item: TestSetDocumentItem) => (item.lastModified ? formatDateTime(new Date(item.lastModified)) : '-'),
                 },
                 {
                   id: 'sections',
@@ -1317,6 +1374,7 @@ const TestSetDetail = (): React.JSX.Element => {
                   currentPageIndex={currentPageIndex}
                   pagesCount={hasMore ? currentPageIndex + 1 : currentPageIndex}
                   openEnd={hasMore}
+                  disabled={tokenRefused}
                   onChange={({ detail }) => handlePageChange(detail.currentPageIndex)}
                 />
               }

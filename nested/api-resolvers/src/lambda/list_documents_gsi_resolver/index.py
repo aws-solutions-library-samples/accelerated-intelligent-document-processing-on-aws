@@ -14,6 +14,10 @@ Uses two GSIs on TrackingTable that share one key schema (ItemType, InitialEvent
 
 RBAC (Role-Based Access Control):
 - Admin/Author/Viewer: See all documents (scoped by allowedConfigVersions if set)
+- A caller holding none of Admin, Author and Annotator (a Viewer or a Reviewer)
+  is not shown documents Test Studio runs submitted: the Test Studio view is empty
+  for them, and the production view leaves out a row under a run's folder (see
+  `_hidden_test_run_row`)
 - Reviewer: See only documents a review is owed on that are unclaimed (pending, or
   released back to the queue) or claimed by them, plus finished reviews they own on
   rows carrying the legacy HITLTriggered flag — see `_reviewer_filter_expression`
@@ -36,13 +40,19 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-# Vendored verbatim from idp_common/config_scope.py: this function has no
-# idp_common layer (it is on the hottest UI query and is kept dependency-free).
-# test_config_scope_vendored.py fails if the copies drift.
+# page_tokens and config_scope are vendored verbatim from idp_common/page_tokens.py
+# and idp_common/config_scope.py: this function has no idp_common layer (it is on
+# the hottest UI query and is kept dependency-free). page_tokens seals this
+# listing's nextToken. test_page_tokens_vendored.py and
+# test_config_scope_vendored.py fail if the copies drift. testrun_documents is
+# vendored from idp_common/testrun_documents.py the same way, and
+# lib/idp_common_pkg/tests/unit/test_testrun_documents.py fails if it drifts.
 # The sys.path insert makes the sibling import work both in Lambda (where the
 # handler directory is already on the path) and when another suite loads this
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import page_tokens  # noqa: E402
+import testrun_documents  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -54,58 +64,27 @@ from config_scope import (  # noqa: E402
 # Vendored verbatim from idp_common/review_queues/statuses.py, for the same
 # reason; test_review_modules_vendored.py fails if the copies drift.
 from review_statuses import (  # noqa: E402
-    LegacyHitlStatus,
-    ReviewStatus,
-    normalize_hitl_status,
+    FINISHED_HITL_STATUSES,
+    REVIEWER_ACTIVE_STATUSES,
+    is_review_finished,
 )
 
-#: Legacy HITL statuses that make a document part of a Reviewer's working set.
-#: ``Review Pending`` is what ``releaseReview`` writes: a released review goes back
-#: to the queue for another Reviewer to claim. Matched exactly, in both document-list
-#: resolvers, so the two lists agree row for row.
-_REVIEWER_ACTIVE_STATUSES = (
-    LegacyHitlStatus.PENDING_REVIEW.value,
-    LegacyHitlStatus.REVIEW_PENDING.value,
-    LegacyHitlStatus.IN_PROGRESS.value,
-    LegacyHitlStatus.REVIEW_IN_PROGRESS.value,
-)
-
-
-def _review_finished(hitl_status):
-    """Whether a stored HITLStatus says the document's review has finished.
-
-    A legacy review completed or skipped, or a queue review that ended complete or
-    rejected. Neither queue outcome is accompanied by ``HITLCompleted``: no
-    review-queue writer sets it. ``COMPLETED`` is the one finished spelling a real
-    writer stored that the exact-match normaliser does not know (the earlier
-    SageMaker A2I flow). The web UI's ``isHitlReviewFinished`` is the same rule.
-    """
-    return (
-        normalize_hitl_status(hitl_status).kind in ("complete", "rejected", "skipped")
-        or hitl_status == "COMPLETED"
-    )
-
-
-#: Every stored HITLStatus value that reads as a finished review, derived from the
-#: declared vocabularies through ``_review_finished`` so a FilterExpression can test
-#: it. Exact values: the normaliser also accepts surrounding whitespace, which no
-#: writer stores.
-_FINISHED_HITL_STATUSES = tuple(
-    sorted(
-        value
-        for value in (
-            *(s.value for s in ReviewStatus),
-            *(s.value for s in LegacyHitlStatus),
-            "COMPLETED",
-        )
-        if _review_finished(value)
-    )
-)
+#: The shared review vocabulary (``review_statuses``, vendored from
+#: ``idp_common/review_queues/statuses.py``), under the names this module uses.
+_REVIEWER_ACTIVE_STATUSES = REVIEWER_ACTIVE_STATUSES
+_review_finished = is_review_finished
+_FINISHED_HITL_STATUSES = FINISHED_HITL_STATUSES
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 dynamodb = boto3.resource("dynamodb")
+
+#: The operation a listDocuments page token is bound to.
+_PAGING_OPERATION = "listDocuments"
+#: The principal a direct invoke (no verified claims) pages as.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+_TOKEN_KEYS = frozenset({"PK", "SK", "ItemType", "InitialEventTime"})
 
 # User scope cache (TTL-based, per Lambda container)
 _user_scope_cache = {}
@@ -162,6 +141,7 @@ ITEM_TYPE_TEST_DOCUMENT = "test-document"
 
 class DecimalEncoder(json.JSONEncoder):
     """JSON encoder that handles Decimal objects from DynamoDB."""
+
     def default(self, obj):
         if isinstance(obj, Decimal):
             if obj % 1 == 0:
@@ -201,12 +181,20 @@ def _get_caller_identity(event):
         "is_author": "Author" in groups,
         "is_reviewer": "Reviewer" in groups,
         "is_viewer": "Viewer" in groups,
+        # A Viewer or Reviewer holding none of the groups that have Test Studio is
+        # not shown the documents Test Studio runs submitted.
+        "may_read_test_runs": testrun_documents.may_read_test_run_documents(groups),
     }
 
 
 def _is_reviewer_only(caller):
     """Check if caller is a reviewer-only user (no Admin/Author/Viewer groups)."""
-    return caller["is_reviewer"] and not caller["is_admin"] and not caller["is_author"] and not caller["is_viewer"]
+    return (
+        caller["is_reviewer"]
+        and not caller["is_admin"]
+        and not caller["is_author"]
+        and not caller["is_viewer"]
+    )
 
 
 def _get_user_allowed_config_versions(caller_email, caller_sub=""):
@@ -304,14 +292,14 @@ def _reviewer_filter_expression(caller):
     )
     return hitl_active & (
         (
-            ~review_finished &
-            (
-                Attr("HITLReviewOwner").not_exists() |
-                Attr("HITLReviewOwner").eq("") |
-                owner_is_me
+            ~review_finished
+            & (
+                Attr("HITLReviewOwner").not_exists()
+                | Attr("HITLReviewOwner").eq("")
+                | owner_is_me
             )
-        ) |
-        owner_is_me
+        )
+        | owner_is_me
     )
 
 
@@ -339,15 +327,50 @@ def _item_in_config_scope(item, allowed_versions):
     return scope_allows(allowed_versions, doc_version)
 
 
+def _test_run_filter(caller, table):
+    """The run-record lookup that hides test-run rows from ``caller``, or ``None``.
+
+    ``None`` for a caller who may see them (an Admin, Author or Annotator), so their
+    listing reads nothing extra.
+    """
+    if caller.get("may_read_test_runs"):
+        return None
+    return testrun_documents.RunRecordLookup(table)
+
+
+def _hidden_test_run_row(item, test_runs):
+    """Whether this index row is a test-run document the caller may not see.
+
+    ``test_runs`` is ``None`` for a caller who has Test Studio. The index rows carry
+    neither TestSetId nor SubmissionSource (a document that has either is written to
+    the ``test-document`` partition instead), so in the production view it is the
+    key that decides: a row under a test run's folder that the GSI backfill has not
+    yet moved. Applied by listDocuments, beside ``_item_in_config_scope``, at one
+    run-record read per distinct first folder on a page of at most
+    ``MAX_PAGE_SIZE`` rows. getDocumentCount does not apply it (see there).
+    """
+    if test_runs is None:
+        return False
+    object_key = item.get("ObjectKey") or str(item.get("PK", "")).removeprefix("doc#")
+    return testrun_documents.is_test_run_document(object_key, item, test_runs)
+
+
+def _view_hidden_from(caller, item_type):
+    """Whether the whole view is hidden: the Test Studio view, for a caller without
+    Test Studio. Answered with an empty page rather than a refusal, as the other
+    rows the caller may not see are left out rather than refused."""
+    return item_type == ITEM_TYPE_TEST_DOCUMENT and not caller.get("may_read_test_runs")
+
+
 def handler(event, context):
     """
     AppSync Lambda resolver handler.
-    
+
     Routes to listDocuments or getDocumentCount based on the field name.
     """
     field_name = event.get("info", {}).get("fieldName", "")
     logger.info(f"Resolver invoked for field: {field_name}")
-    
+
     if field_name == "listDocuments":
         return list_documents(event)
     elif field_name == "getDocumentCount":
@@ -368,19 +391,23 @@ def _item_type_for_view(view):
     page of 50 can return a single row plus a nextToken, with no indication that
     the rest were dropped.
     """
-    return ITEM_TYPE_TEST_DOCUMENT if str(view or "").upper() == "TEST" else ITEM_TYPE_DOCUMENT
+    return (
+        ITEM_TYPE_TEST_DOCUMENT
+        if str(view or "").upper() == "TEST"
+        else ITEM_TYPE_DOCUMENT
+    )
 
 
 def list_documents(event):
     """
     List documents using TypeDateIndex GSI with server-side pagination and RBAC filtering.
-    
+
     Args (from GraphQL):
         startDateTime: ISO 8601 start time
-        endDateTime: ISO 8601 end time  
+        endDateTime: ISO 8601 end time
         limit: Page size (default 50, max 200)
         nextToken: Pagination token from previous response
-    
+
     Returns:
         {
             Documents: [Document],
@@ -393,15 +420,17 @@ def list_documents(event):
     end_dt = args.get("endDateTime")
     limit = min(int(args.get("limit") or DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE)
     next_token = args.get("nextToken")
-    
+
     table_name = os.environ["TRACKING_TABLE_NAME"]
     table = dynamodb.Table(table_name)
-    
+
     # Get caller identity for RBAC
     caller = _get_caller_identity(event)
     reviewer_only = _is_reviewer_only(caller)
 
-    logger.info(f"Caller groups: {caller['groups']}, reviewer_only: {reviewer_only}, username: {caller['username']}")
+    logger.info(
+        f"Caller groups: {caller['groups']}, reviewer_only: {reviewer_only}, username: {caller['username']}"
+    )
 
     # Resolve the config-version scope BEFORE querying: a caller whose scope
     # cannot be evaluated is denied, and there is no point reading the table for
@@ -413,57 +442,61 @@ def list_documents(event):
         "Limit": limit,
         "ScanIndexForward": False,  # Newest first
     }
-    
+
     # Key condition: the ItemType selects the view (production vs test-submitted).
     item_type = _item_type_for_view(args.get("view"))
+    if _view_hidden_from(caller, item_type):
+        logger.info("Test Studio view requested by a caller without Test Studio")
+        return {"Documents": [], "nextToken": None}
     if start_dt and end_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").between(start_dt, end_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).between(start_dt, end_dt)
     elif start_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").gte(start_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).gte(start_dt)
     elif end_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").lte(end_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).lte(end_dt)
     else:
         query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type)
-    
+
     # RBAC: Server-side filtering for Reviewer-only users
     list_filter = _list_filter(caller, reviewer_only)
     if list_filter is not None:
         query_kwargs["FilterExpression"] = list_filter
         logger.info("Applied reviewer filter for the caller")
 
-
-    # Handle pagination token
+    # The page token is sealed and bound to the caller and to the view and date
+    # range (not to the index: V2 and TypeDateIndex keys are interchangeable while
+    # the fallback is in use). A token that cannot be opened is a bad argument,
+    # never a silent restart.
+    principal = _token_principal(event)
+    listing = {"view": item_type, "start": start_dt, "end": end_dt}
     if next_token:
-        try:
-            query_kwargs["ExclusiveStartKey"] = json.loads(next_token)
-        except (json.JSONDecodeError, TypeError):
-            logger.warning(f"Invalid nextToken: {next_token}")
-    
+        query_kwargs["ExclusiveStartKey"] = _open_next_token(
+            next_token, principal=principal, listing=listing, item_type=item_type
+        )
+
     logger.info(f"Querying {LIST_INDEX}: limit={limit}, start={start_dt}, end={end_dt}")
-    
+
     try:
         response = _query_list_index(table, query_kwargs)
     except Exception as e:
         logger.error(f"GSI query failed: {e}")
         raise
-    
+
     items = response.get("Items", [])
     last_key = response.get("LastEvaluatedKey")
-    
+
     logger.info(f"Query returned {len(items)} items, has more: {last_key is not None}")
 
     # Transform GSI projection items to match the Document GraphQL type
     # Apply config-version scope filtering (post-query filter since ConfigVersion is in GSI projection)
     documents = []
+    test_runs = _test_run_filter(caller, table)
     for item in items:
         if not _item_in_config_scope(item, allowed_versions):
             logger.info(
@@ -472,17 +505,81 @@ def list_documents(event):
                 f"not in {allowed_versions}"
             )
             continue  # Skip documents outside user's scope
+        if _hidden_test_run_row(item, test_runs):
+            logger.info(
+                f"Test Studio filter rejected PK={item.get('PK')}: a test run's "
+                "document, and the caller has no Test Studio role"
+            )
+            continue
         doc = _gsi_item_to_document(item)
         documents.append(doc)
-    
-    logger.info(f"After scope filtering: {len(documents)} documents from {len(items)} items")
-    
+
+    logger.info(
+        f"After scope filtering: {len(documents)} documents from {len(items)} items"
+    )
+
     result = {
         "Documents": documents,
-        "nextToken": json.dumps(last_key, cls=DecimalEncoder) if last_key else None,
+        "nextToken": (
+            _seal_next_token(last_key, principal=principal, listing=listing)
+            if last_key
+            else None
+        ),
     }
-    
+
     return result
+
+
+def _token_principal(event):
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _bad_token():
+    return ValueError("BAD_CURSOR: nextToken is not valid")
+
+
+def _open_next_token(token, *, principal, listing, item_type):
+    """The ExclusiveStartKey sealed in ``token``, or ``BAD_CURSOR``.
+
+    The key must be exactly a tracking-table document key plus the index key of
+    this view, so a token cannot steer the query anywhere else.
+    """
+    try:
+        position = page_tokens.unseal(
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
+        raise _bad_token() from None
+    key = position.get("k")
+    if (
+        not isinstance(key, dict)
+        or set(key) != _TOKEN_KEYS
+        or not all(isinstance(v, str) for v in key.values())
+        or not key["PK"].startswith("doc#")
+        or key["ItemType"] != item_type
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
+        )
+        raise _bad_token()
+    return key
+
+
+def _seal_next_token(last_key, *, principal, listing):
+    """A sealed token for the query's LastEvaluatedKey (from the caller's own read)."""
+    return page_tokens.seal(
+        {"k": _plain(last_key)},
+        operation=_PAGING_OPERATION,
+        principal=principal,
+        listing=listing,
+    )
+
+
+def _plain(value):
+    """``value`` with DynamoDB's Decimals as JSON numbers, so it can be sealed."""
+    return json.loads(json.dumps(value, cls=DecimalEncoder))
 
 
 def _list_index_unavailable(error):
@@ -610,30 +707,35 @@ def get_document_count(event, context=None):
     # Build GSI count query. Must use the same view as listDocuments, or the
     # header count would not match the rows on screen.
     item_type = _item_type_for_view(args.get("view"))
+    if _view_hidden_from(caller, item_type):
+        return {"count": 0}
+    # A scoped caller needs the projected ConfigVersion of each row to decide
+    # whether it counts, so only an unscoped caller can use COUNT. The count does
+    # not apply the Test Studio key rule (`_hidden_test_run_row`), scoped or not.
+    # With the Test Studio view answered above, all it would change is a row under
+    # a test run's folder that the GSI backfill has not yet moved to the
+    # test-document partition, and applying it costs a run-record read per distinct
+    # folder: a COUNT would become a bounded, possibly approximate tally for every
+    # such caller, and a scoped tally of up to `_COUNT_MAX_PAGES` pages would make
+    # reads its budget was never sized for.
+    tally = bool(allowed_versions)
     query_kwargs = {
         "IndexName": TYPE_DATE_INDEX,
-        # A scoped caller needs the projected ConfigVersion of each row to decide
-        # whether it counts, so only an unscoped caller can use COUNT.
-        "Select": "ALL_PROJECTED_ATTRIBUTES"
-        if allowed_versions
-        else "COUNT",
+        "Select": "ALL_PROJECTED_ATTRIBUTES" if tally else "COUNT",
     }
 
     if start_dt and end_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").between(start_dt, end_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).between(start_dt, end_dt)
     elif start_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").gte(start_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).gte(start_dt)
     elif end_dt:
-        query_kwargs["KeyConditionExpression"] = (
-            Key("ItemType").eq(item_type) &
-            Key("InitialEventTime").lte(end_dt)
-        )
+        query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type) & Key(
+            "InitialEventTime"
+        ).lte(end_dt)
     else:
         query_kwargs["KeyConditionExpression"] = Key("ItemType").eq(item_type)
 
@@ -653,8 +755,11 @@ def get_document_count(event, context=None):
     while True:
         response = table.query(**query_kwargs)
         pages += 1
-        if allowed_versions:
-            # Same row decisions as listDocuments, so the count equals the rows.
+        if tally:
+            # The same configuration-scope decision as listDocuments. The Test
+            # Studio key rule is not applied here (see above), so for a Viewer
+            # or Reviewer a run's row the backfill has not moved is counted
+            # although the list leaves it out.
             total_count += sum(
                 1
                 for item in response.get("Items") or []
@@ -668,7 +773,7 @@ def get_document_count(event, context=None):
             break
         # Only the scoped path carries the per-page item payload that can run this
         # invocation out of time; the COUNT path paginates to completion as before.
-        if allowed_versions:
+        if tally:
             bounded_by = _count_budget_exhausted(pages, context)
             if bounded_by:
                 break
@@ -691,17 +796,19 @@ def get_document_count(event, context=None):
 def _gsi_item_to_document(item):
     """
     Transform a GSI projection item to match the Document GraphQL type.
-    
+
     The GSI INCLUDE projection has a subset of Document fields.
     We map them to the expected GraphQL field names.
     """
     # Extract PK to get ObjectKey if not directly available
     pk = item.get("PK", "")
-    object_key = item.get("ObjectKey") or (pk.replace("doc#", "", 1) if pk.startswith("doc#") else pk)
-    
+    object_key = item.get("ObjectKey") or (
+        pk.replace("doc#", "", 1) if pk.startswith("doc#") else pk
+    )
+
     # Build confidence alert count from ConfidenceAlertCount attribute
     confidence_alert_count = item.get("ConfidenceAlertCount")
-    
+
     doc = {
         "PK": item.get("PK"),
         "SK": item.get("SK", "none"),

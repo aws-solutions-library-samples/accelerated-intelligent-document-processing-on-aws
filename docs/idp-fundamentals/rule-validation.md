@@ -356,7 +356,7 @@ fewer chances for a stray fact to sway a verdict.
 - **Turn it on and set the models, chunking and recommendation options:**
   [Rule Validation](../rule-validation.md), including its
   [configuration parameters](../rule-validation.md#configuration-parameters) and the
-  [Quick Start with Healthcare Example](../rule-validation.md#quick-start-with-healthcare-example).
+  [Quick Start with the Bank Statement Example](../rule-validation.md#quick-start-with-the-bank-statement-example).
 - **Choose the engine for each rule, and generate a Z3 rule:**
   [Per-Rule Engine Selection](../rule-validation-z3.md#per-rule-engine-selection) and the
   [Validation Engine dropdown](../rule-validation-z3.md#ui-schema-builder-dropdown).

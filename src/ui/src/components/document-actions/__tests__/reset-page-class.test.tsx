@@ -13,7 +13,8 @@
  */
 
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, waitFor } from '@testing-library/react';
+import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -65,9 +66,9 @@ vi.mock('../../document-panel/DocumentVersionsPanel', () => ({
 vi.mock('../../document-panel/DocumentDownloadModals', () => ({ DownloadOptionsModal: () => null, DownloadProgressModal: () => null }));
 vi.mock('../../document-viewer/FileViewer', () => ({ default: () => <div data-testid="source-viewer" /> }));
 vi.mock('../../document-viewer/MarkdownViewer', () => ({
-  MarkdownReport: ({ title, emptyMessage, reportUri }: { title: string; emptyMessage: string; reportUri: string }) => (
+  MarkdownReport: ({ report, emptyMessage, reportUri }: { report: string; emptyMessage: string; reportUri: string }) => (
     <div data-testid="markdown-report">
-      {title}|{emptyMessage}|{reportUri}
+      {report}|{emptyMessage}|{reportUri}
     </div>
   ),
 }));
@@ -123,7 +124,7 @@ const doc = (over: Record<string, unknown> = {}) => ({
 
 const getDocumentDetailsFromIds = vi.fn();
 const renderPanel = (item = doc()) =>
-  render(
+  renderWithIntl(
     <DocumentPanel
       item={item as never}
       getDocumentDetailsFromIds={getDocumentDetailsFromIds}

@@ -245,7 +245,8 @@ def _text_pattern(case: str) -> str:
     start with a digit -- while letting the fragment sit at position zero. This was a
     divergence between the surfaces rather than a deliberate narrowing, and the
     ``_matches_name`` parity case below is what now pins the two together in both
-    directions. Measured over this tree: one further variable.
+    directions. The leading-position case is pinned by the synthetic per-fragment
+    probes rather than by any variable in this tree.
     """
     alternation = "|".join(NAME_VOCABULARY)
     if case == "upper":
@@ -294,6 +295,9 @@ TEXT_SOURCES: tuple[tuple[str, str], ...] = (
     ("*/pytest.ini", r"^(norecursedirs|ignore)\b"),
     (".pre-commit-config.yaml", r"^\s*(exclude|exclude_types)\s*:"),
     (".ash/.ash.yaml", r"^\s*(ignore-findings|suppressions|ignore_findings)\s*:"),
+    # A cross-feature edge's own reason for having no UX coverage turns
+    # test_feature_edge_ux_coverage.py's requirement off for that edge.
+    ("scripts/tests/feature_edges.yaml", r"^\s*(ux_gap)\s*:"),
 )
 
 #: TOML files whose exemption surfaces are keys, and the keys that are one.

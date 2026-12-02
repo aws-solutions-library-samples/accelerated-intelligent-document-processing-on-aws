@@ -29,8 +29,11 @@ import type { SelectProps } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { getConfigVersions, getTestSetDocuments } from '../../graphql/generated';
+import { isRefusedPageToken } from '../../hooks/utils/graphql-error';
+import ListRestartAlert from '../common/ListRestartAlert';
 import { renderConfidence, renderLabelSource } from './TestSetDetail';
 import type { TestSetDocumentItem } from './TestSetDetail';
+import { useFormatters } from '../../i18n/format';
 
 const client = generateClient();
 const logger = new ConsoleLogger('GenerateDraftLabelsModal');
@@ -67,6 +70,7 @@ interface Props {
 }
 
 const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss, onSubmit, submitting }: Props): React.JSX.Element => {
+  const { locale } = useFormatters();
   // null = the profile's current configuration.
   const [configRevision, setConfigRevision] = useState<number | null>(null);
   const [configVersion, setConfigVersion] = useState<SelectProps.Option>({
@@ -88,6 +92,10 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
   const [pageIndex, setPageIndex] = useState(1);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
+  // The server refused the token for the page asked for (BAD_CURSOR, e.g. one more
+  // than an hour old): the documents shown stay, and the list can be loaded again
+  // from its first page.
+  const [tokenRefused, setTokenRefused] = useState(false);
 
   const selected = useMemo(() => [...selectedByKey.values()], [selectedByKey]);
   // Only the current page can be shown as ticked; the rest of the selection is
@@ -119,14 +127,21 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
         });
         const page = response.data?.getTestSetDocuments;
         setPageDocs((page?.documents ?? []) as TestSetDocumentItem[]);
+        setTokenRefused(false);
         setPageTokens((prev) => {
           const next = [...prev];
           next[index] = page?.nextToken ?? null;
           return next;
         });
       } catch (err) {
-        logger.error('Could not load documents for selection:', err);
-        setDocsError('Could not load documents. Close and reopen the dialog to retry.');
+        if (tokens[index - 1] && isRefusedPageToken(err)) {
+          setTokenRefused(true);
+          setPageTokens([null]);
+          setPageIndex(1);
+        } else {
+          logger.error('Could not load documents for selection:', err);
+          setDocsError('Could not load documents. Close and reopen the dialog to retry.');
+        }
       } finally {
         setLoadingDocs(false);
       }
@@ -273,6 +288,17 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
             )}
 
             {!selectAll && docsError && <Alert type="error">{docsError}</Alert>}
+            {!selectAll && tokenRefused && (
+              <ListRestartAlert
+                restarting={loadingDocs}
+                onRestart={() => {
+                  setTokenRefused(false);
+                  setPageTokens([null]);
+                  setPageIndex(1);
+                  fetchDocPage(1, [null]);
+                }}
+              />
+            )}
 
             {!selectAll && selected.length > 0 && (
               <Box variant="small" color="text-body-secondary">
@@ -314,7 +340,7 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
                       currentPageIndex={pageIndex}
                       pagesCount={hasMorePages ? pageIndex + 1 : pageIndex}
                       openEnd={hasMorePages}
-                      disabled={loadingDocs}
+                      disabled={loadingDocs || tokenRefused}
                       onChange={({ detail }) => {
                         setPageIndex(detail.currentPageIndex);
                         fetchDocPage(detail.currentPageIndex, pageTokens);
@@ -336,7 +362,7 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
                   {
                     id: 'confidence',
                     header: 'Confidence',
-                    cell: (item: TestSetDocumentItem) => renderConfidence(item.minConfidence, item.confidenceThreshold),
+                    cell: (item: TestSetDocumentItem) => renderConfidence(item.minConfidence, item.confidenceThreshold, locale),
                   },
                   {
                     id: 'note',

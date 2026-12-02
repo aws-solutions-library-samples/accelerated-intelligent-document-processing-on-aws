@@ -53,7 +53,8 @@ deployed MCP server.
 ## Verify with
 - `cd lib/idp_sdk && pytest -m "not integration" -v`
 - `cd lib/idp_cli_pkg && python -m pytest -v`
-- `make test-packages-cicd` and `make ruff-lint`
+- `python3 scripts/coverage_all.py --only idp_sdk --only idp_cli` (the CI run of both
+  suites) and `make ruff-lint`
 - `scripts/tests/test_config_region_threading.py` and
   `scripts/tests/test_doc_install_commands.py`
 
@@ -65,5 +66,5 @@ deployed MCP server.
 - [docs/mcp-connector.md](../../docs/mcp-connector.md) and
   [docs/custom-MCP-agent.md](../../docs/custom-MCP-agent.md): connector
   architecture and MCP security practices
-- [.claude/skills/backend-lambda.md](../skills/backend-lambda.md): the banned
+- [.claude/skills/backend-lambda/SKILL.md](../skills/backend-lambda/SKILL.md): the banned
   imports

@@ -63,45 +63,50 @@ https://github.com/user-attachments/assets/24547356-6d68-4935-b0fd-ddeed9c25ba8
 
 ### State Machine Workflow
 ```
-InvokeDataAutomation (with waitForTaskToken)
+InvokeDataAutomationStep (with waitForTaskToken)
     |
-    ├── Success -> ProcessResultsStep
+    ├── Success -> BDA_AssembleDocumentStep -> shared tail
     |
-    └── Failure -> FailState
+    └── Failure -> WorkflowFailed
 ```
+
+The shared tail is the same in both modes: policy rule validation, `RoutingStep`
+(Review Routing), summarization and evaluation. A reprocess of a BDA-mode document can
+start at the beginning or at a step of the shared tail (see
+[Reprocessing](./document-versions.md#reprocessing)).
 
 ## Deployment
 
 ### Prerequisites
-- Bedrock Data Automation project already set up and configured
+- A BDA project does not have to exist beforehand. The solution creates one for a
+  configuration profile when the profile first needs one — for example the first
+  time the profile is synced with BDA — and records it on the profile
 - Required AWS permissions for Bedrock, Lambda, Step Functions, and S3
-- S3 buckets created for input, working, and output storage
 
 ### Configuration
 
 **Stack Deployment Parameters:**
-- `BDAProjectArn`: ARN of your Bedrock Data Automation project
-- **Summarization**: Control summarization via configuration file `summarization.enabled` property (replaces `IsSummarizationEnabled` parameter)
-- `ConfigurationDefaultS3Uri`: Optional S3 URI to custom configuration (uses default configuration if not specified)
-- `InputBucket`: S3 bucket for input documents
-- `WorkingBucket`: S3 bucket for temporary BDA job output
-- `OutputBucket`: S3 bucket for final processed results
-- `TrackingTable`: DynamoDB table for task token tracking
-- `CustomerManagedEncryptionKeyArn`: KMS key ARN for encryption
-- `LogRetentionDays`: CloudWatch log retention period
-- `ExecutionTimeThresholdMs`: Latency threshold for alerts
 
-**Stack Outputs:**
-- `SageMakerA2IReviewPortalURL`: URL for the SageMaker A2I human review portal (when HITL is enabled)
+BDA mode has no deployment parameters of its own. The stack is deployed with the
+main template's parameters, and the starting configuration is chosen with
+`ConfigurationPreset` (a directory under `config_library/unified/`) or
+`CustomConfigPath` (the S3 URI of your own configuration file). The BDA project is
+not a stack parameter: it is linked to each configuration profile (see
+[discovery.md](./discovery.md#bdaidp-sync-feature)). Summarization is controlled by
+the configuration's `summarization.enabled` property.
 
 **Configuration Management:**
-- Configuration now supports multiple presets per pattern (e.g., default, checkboxed_attributes_extraction, medical_records_summarization)
+- The presets are the directories under `config_library/unified/`. None is specific to BDA mode: set `use_bda: true` on whichever you choose
 - Configuration can be updated through the Web UI without stack redeployment
 - Summarization functionality is controlled through the configuration file `summarization.enabled` property rather than CloudFormation parameters
-- BDA-specific configuration is handled within the Bedrock Data Automation project rather than the IDP stack configuration
 
 **Note on BDA Configuration:**
-Unlike Patterns 2 and 3, Pattern 1 delegates most document processing configuration to the Bedrock Data Automation (BDA) project itself. Classification and extraction behaviors are configured within the BDA project using BDA Blueprints rather than through the IDP configuration system.
+In BDA mode, classification and extraction are performed by BDA, using the
+blueprints of the BDA project linked to the configuration profile. Those blueprints
+correspond to the profile's document classes, and **Sync to BDA…** and **Sync from
+BDA…** on the Configuration page keep the two in step in either direction, so the classes
+can be defined in the solution's configuration and pushed to BDA, or defined in BDA
+and pulled into the configuration. See [discovery.md](./discovery.md#bdaidp-sync-feature).
 
 ## Monitoring and Metrics
 
@@ -207,12 +212,19 @@ payload = {
 
 ### Human-in-the-Loop (HITL)
 
-Pattern-1 supports Human-in-the-Loop (HITL) review capabilities using Amazon SageMaker Augmented AI (A2I). This feature allows human reviewers to validate and correct extracted information when the system's confidence falls below a specified threshold.
+Human review is built into the solution's Web UI; it does not use Amazon SageMaker
+Augmented AI (A2I). Reviewers validate and correct extracted information when the
+system's confidence falls below a specified threshold, or when a
+[routing rule](./review-routing.md) of the configuration sends the document to a
+review queue.
 
-**Pattern-1 Specific Configuration:** HITL is enabled through the configuration
-(Web UI **Configuration → Human-in-the-Loop (HITL) Review (Optional)**, or the
-`hitl.enabled` key in the config YAML),
+**Configuration:** Whether documents are held for review is the **Review Routing**
+switch of the configuration (Web UI **Configuration → Processing Settings → Review
+Routing (Optional)**, or the `hitl.enabled` key in the config YAML),
 not a CloudFormation parameter — the `EnableHITL` parameter was removed in v0.4.11.
+A newly created stack turns it on; see
+[The Review Routing switch](./review-routing.md#the-review-routing-switch) for how
+to turn it off for unattended processing.
 
 For comprehensive HITL documentation including workflow details, configuration steps, best practices, and troubleshooting, see the [Human-in-the-Loop Review Guide](./human-review.md). 
 
@@ -232,7 +244,10 @@ section or page change to such a document for every role; see
 - **Modify Predictions**: Update predicted field values and review confidence scores
 - **Edit the evaluation baseline**: With **Show Evaluation** on, edit the baseline values the document is evaluated against. A test set's ground truth is edited in Test Studio
 - **Process the corrections**: The edit page's **Process Changes** saves the edits and
-  re-runs evaluation and summarization on them, without BDA re-invocation
+  processes the document again from policy rule validation, without BDA re-invocation:
+  policy rule validation, Review Routing, summarization and evaluation run on the
+  corrected values. The confirmation lists the steps before the run starts (see
+  [What Process Changes runs](./web-ui.md#what-process-changes-runs))
 - **Regroup pages**: **More Actions › Edit Page Grouping › Save page grouping** on the
   document page saves a new page grouping and keeps the extracted values; nothing is
   reprocessed
@@ -247,13 +262,20 @@ Correct values with **Edit Data** (the edit page) instead.
 
 ### How It Works
 
-When the edit page's **Process Changes** runs on a document with existing pages and
-sections data:
+When the edit page's **Process Changes** runs on a document whose sections all have
+their extracted values:
 
-1. The workflow detects existing document data (pages > 0 and sections present)
-2. BDA invocation step is automatically skipped
-3. Process proceeds directly to evaluation and summarization
-4. Document status updates to COMPLETED when finished
+1. The run starts at policy rule validation, so the BDA branch of the workflow is not
+   entered and Bedrock Data Automation is not invoked
+2. Policy rule validation runs when it is enabled for the profile, then Review
+   Routing, which can hold the document for review when the profile's routing rules
+   say so
+3. Summarization and evaluation run
+4. Document status updates to COMPLETED when finished, unless the document is held
+
+A document that is not ready for that start runs from the beginning instead. When it
+has pages and sections, the workflow detects them, skips the BDA invocation, and goes
+on to the same steps.
 
 This is useful for:
 - Correcting extraction errors on the edit page
@@ -263,13 +285,12 @@ This is useful for:
 
 ## Best Practices
 1. **BDA Project Configuration**:
-   - Configure classification and extraction within the BDA project using BDA Blueprints
+   - Define the document classes in the configuration profile, or in the BDA project's blueprints, and keep the two in step with **Sync to BDA…** and **Sync from BDA…**
    - Use BDA's built-in capabilities for document type detection and field extraction
    - Test BDA configuration thoroughly before integrating with IDP stack
 
 2. **Configuration Management**:
    - Use the configuration library for IDP-specific settings (summarization, evaluation, etc.)
-   - BDA-specific configuration should be managed within the BDA project
    - Leverage the Web UI for IDP configuration updates without redeployment
 
 3. **Monitoring and Scaling**:
@@ -291,6 +312,6 @@ This is useful for:
    - Implement proper error handling for BDA job failures
 
 6. **HITL Management**:
-   - Configure confidence thresholds through the Web UI Portal Configuration tab based on business requirements
-   - Regularly check the Review Portal for pending tasks to avoid processing delays
+   - Set the confidence threshold (`hitl.confidence_threshold`) in the configuration based on business requirements
+   - Regularly check the review queues for pending items to avoid processing delays
    - Establish consistent correction guidelines if multiple reviewers are involved

@@ -887,11 +887,14 @@ Resources:
     Properties:
       Name: app-sdlc
       ServiceRole: !If [CreateCodeBuildRole, !GetAtt CodeBuildRole.Arn, !Ref CodeBuildRoleArn]
-      # 180, not 120: the weekly variant-probe run joins the probes after the
-      # primary suite, and PROBE_JOIN_DEADLINE_SECONDS in codebuild_deployment.py
-      # (150 min) sits 30 minutes below this so its final summary is written. The
-      # nightly finishes well inside either value; this is a backstop, not a budget.
-      TimeoutInMinutes: 180
+      # 240: the weekly Terraform-migration run needs it
+      # (TERRAFORM_MIGRATION_MIN_TIMEOUT_MINUTES in codebuild_deployment.py, which
+      # refuses a shorter build before publish): two deployments, two one-hour
+      # DynamoDB time-to-live waits and both teardowns. The weekly variant-probe run
+      # needs at least 180, with PROBE_JOIN_DEADLINE_SECONDS (150 min) 30 minutes
+      # below it. Every other run finishes well inside it; for those it is a
+      # backstop, not a budget.
+      TimeoutInMinutes: 240
       VpcConfig:
         !If
           - DeployInVPC
@@ -940,8 +943,9 @@ Resources:
           # Read-only credentials the agent runs on. Built by convention from
           # the IAM stack's role name rather than imported, because that stack
           # (scripts/sdlc/cfn/sdlc-iam-role.yml) exports nothing and is deployed
-          # independently of this one. If the assume fails the agent logs loudly
-          # and degrades — it does NOT silently run on this role's credentials.
+          # independently of this one. If the variable is unset or the assume
+          # fails, the agent is skipped and the single-shot summary is used: it
+          # never runs on this role's credentials.
           - Name: IDP_FAILURE_AGENT_ROLE_ARN
             Value: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${FailureAgentRoleName}'
           # Keep a failed stack alive for inspection instead of tearing it down
@@ -972,8 +976,7 @@ Resources:
               runtime-versions:
                 python: 3.12
               commands:
-                - n 22.14.0 && node --version || { echo "Node setup failed"; exit 1; }
-                - npm install -g npm@11 || echo "npm upgrade skipped, using bundled $(npm --version)"
+                - n 26.13.1 && node --version && npm --version || { echo "Node setup failed"; exit 1; }
                 - pip install uv || { echo "uv installation failed"; exit 1; }
                 - export IDP_ADMIN_EMAIL=$(aws s3api head-object --bucket ${SOURCE_BUCKET} --key deploy/code.zip --query 'Metadata."gitlab-user-email"' --output text 2>/dev/null || echo "")
                 # Deployment-variant probes, carried on the same S3 metadata channel

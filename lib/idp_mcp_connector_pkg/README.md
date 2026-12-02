@@ -22,8 +22,10 @@ Cline/Kiro ←─stdio (MCP)─→ idp_mcp_connector ←─HTTPS + OAuth─→ A
 - The following values from your CloudFormation stack outputs:
   - `MCPServerEndpoint`
   - `MCPTokenURL`
-  - `MCPClientId`
-  - `MCPClientSecret`
+- A service credential from the IDP **MCP Configuration** page (client ID and
+  secret, shown once), or the stack-created client: `MCPConnectorClientId` and the
+  secret at `MCPConnectorClientSecretArn`
+  (`aws secretsmanager get-secret-value --secret-id <MCPConnectorClientSecretArn>`)
 
 ## Installation
 
@@ -59,8 +61,8 @@ On macOS this expands to `/Users/<your-username>/.cline/data/settings/cline_mcp_
       "env": {
         "IDP_MCP_ENDPOINT": "<MCPServerEndpoint>",
         "IDP_MCP_TOKEN_URL": "<MCPTokenURL>",
-        "IDP_MCP_CLIENT_ID": "<MCPClientId>",
-        "IDP_MCP_CLIENT_SECRET": "<MCPClientSecret>"
+        "IDP_MCP_CLIENT_ID": "<service credential client ID>",
+        "IDP_MCP_CLIENT_SECRET": "<service credential client secret>"
       }
     }
   }
@@ -82,12 +84,13 @@ Both options open the same `~/.cline/data/settings/cline_mcp_settings.json` file
 - Click the **MCP Servers icon** in the Cline panel (top right)
 - Select the **"Installed"** tab (or **"Configure"** tab)
 - Look for **`idp-accelerator`** with a **🟢 green dot** — this means the connector is running and authenticated
-- Click on **`idp-accelerator`** to expand it — you should see all 5 tools listed:
+- Click on **`idp-accelerator`** to expand it — you should see all 6 tools listed:
   - `search`
   - `process`
   - `reprocess`
   - `status`
   - `get_results`
+  - `lookup_documents`
 - A **🔴 red dot** means the connector failed to start — check the troubleshooting section below
 
 See `settings/cline_mcp_settings.json` and `settings/kiro_mcp_settings.json` for ready-to-edit configuration templates.
@@ -102,8 +105,8 @@ All configuration is via environment variables:
 |----------|----------|----------------------|-------------|
 | `IDP_MCP_ENDPOINT` | ✅ | `MCPServerEndpoint` | AgentCore Gateway URL |
 | `IDP_MCP_TOKEN_URL` | ✅ | `MCPTokenURL` | Cognito token endpoint |
-| `IDP_MCP_CLIENT_ID` | ✅ | `MCPClientId` | Cognito client ID |
-| `IDP_MCP_CLIENT_SECRET` | ✅ | `MCPClientSecret` | Cognito client secret |
+| `IDP_MCP_CLIENT_ID` | ✅ | a service credential, or `MCPConnectorClientId` | Cognito client ID (client-credentials flow) |
+| `IDP_MCP_CLIENT_SECRET` | ✅ | a service credential, or the secret at `MCPConnectorClientSecretArn` | Cognito client secret |
 
 ## Available Tools
 
@@ -113,7 +116,7 @@ The connector dynamically discovers tools from the IDP MCP Server at startup. Cu
 |------|-------------|
 | `search` | Natural language queries on document analytics |
 | `process` | Submit documents for processing (S3 URI or base64) |
-| `reprocess` | Re-run classification or extraction on documents |
+| `reprocess` | Process documents again, starting at a chosen pipeline step and optionally skipping later optional steps |
 | `status` | Check batch processing status |
 | `get_results` | Retrieve extracted fields and confidence scores |
 
@@ -131,7 +134,7 @@ python -m idp_mcp_connector
 # Authenticating with Cognito...
 # Authentication successful. Token valid for 3600s.
 # Discovering tools from IDP MCP Server...
-# Discovered 5 tools: search, process, reprocess, status, get_results
+# Discovered 6 tools: search, process, reprocess, status, get_results, lookup_documents
 # IDP MCP Connector ready. Listening on stdio.
 ```
 

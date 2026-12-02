@@ -21,7 +21,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon DynamoDB** | Tracks document processing, manages configurations and concurrency, stores each user's [Inbox](./web-ui.md#inbox) messages (`NotificationsTable`), and holds HITL review queues, assignments and Test Studio queue summaries (`HITLTable`) | ✓ | ✓ |
 | **AWS Lambda** | Executes document processing functions and business logic | ✓ | ✓ |
 | **AWS Step Functions** | Orchestrates document processing workflows and the data-mart rollup schema-migration (`DataMartMigrationStateMachine`, retry-safe/chunked/resumable — see [reporting-sql-layer.md](./reporting-sql-layer.md) §Track A and [data-mart-migration-runbook.md](./data-mart-migration-runbook.md)) | ✓ | ✓ |
-| **Amazon SQS** | Queues documents for processing and handles throttling | ✓ | ✓ |
+| **Amazon SQS** | Queues documents for processing and handles throttling; carries bulk Skip All Reviews jobs (`BulkReviewJobQueue` and its dead-letter queue, in the API resolvers stack) | ✓ | ✓ |
 | **Amazon EventBridge** | Triggers document processing workflows when files are uploaded | ✓ | ✓ |
 | **Amazon CloudFront** | Delivers the web UI with global distribution (default hosting mode) | ✓ | ✓ |
 | **Amazon API Gateway** | Backs the web UI's data API — a REST API with a Cognito User Pools authorizer in front of a dispatcher Lambda, which is how every UI query and mutation reaches the backend (see [AppSync → REST API Migration](./migration-appsync-to-rest.md)). Can alternatively serve the web UI itself (S3 proxy) for VPC-based deployments (see [API Gateway Hosting](./apigateway-hosting.md)) | ✓ | ✓ |
@@ -57,7 +57,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | Service | Usage | Deployment | Runtime |
 |---------|-------|------------|---------|
 | **Amazon Cognito** | Manages user authentication and authorization. The User Pool fronts the UI's REST API as a **User Pools authorizer** (authentication only — per-role authorization is enforced in each resolver, see [rbac.md](./rbac.md)), and the Identity Pool's authenticated role SigV4-signs the chat streaming Lambda Function URL | ✓ | ✓ |
-| **AWS WAF** | Protects the UI's REST API from unwanted sources (optional) — a REGIONAL WAFv2 WebACL associated with the REST API stage, enabled when `WAFAllowedIPv4Ranges` is set to anything other than the allow-all default | ✓ | ✓ |
+| **AWS WAF** | Protects the UI's REST API from unwanted sources (optional) — a REGIONAL WAFv2 WebACL associated with the REST API stage, enabled when `WAFAllowedIPv4Ranges` is set to anything other than the allow-all default. The web ACL logs every request it allows or blocks to the CloudWatch Logs group `aws-waf-logs-<StackName>-api` (retention `LogRetentionDays`, customer-managed key); WAF adds its delivery permission to the account's CloudWatch Logs resource policy when the logging configuration is created | ✓ | ✓ |
 | **AWS Marketplace (Agreement / Catalog / Entitlement)** | Subscription checks for paid Feature Platform extensions. In the **host** stack, buyer-side `SearchAgreements`. In the optional **Seller Entitlement Service** (deployed separately, into a *seller* account), seller-side `SearchAgreements` + `ListEntities` | — | ✓ |
 
 ### Monitoring & Operations
@@ -76,7 +76,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 |---------|-------|------------|---------|
 | **AWS Glue** | Data Catalog (database + tables) and crawler for evaluation/reporting metrics, including the `metering_hourly`, `metering_daily`, `metering_docs_hourly`, `metering_docs_daily`, `control_plane_hourly`, and `data_plane_lambda_hourly` rollup tables added by the Reporting SQL Layer | ✓ | ✓ |
 | **Amazon Athena** | Queries evaluation/metering/rollup tables for analytics; scheduled `DataMartRollupFunction` writes `INSERT INTO` the rollup tables hourly + daily | ✓ | ✓ |
-| **AWS Resource Groups Tagging API** | The `DataMartRollupFunction` uses `tag:GetResources` to discover Lambdas in this stack's tree (root + nested) for control-plane cost attribution | | ✓ |
+| **AWS Resource Groups Tagging API** | The `DataMartRollupFunction` uses `tag:GetResources` both to discover Lambdas in this stack's tree (root, nested, and default-named feature stacks, the last discovered under `aws:cloudformation:stack-name` on either deployment type) and to read the `idp:feature-id` tag those Lambdas carry, for control-plane cost attribution | | ✓ |
 | **Amazon OpenSearch Serverless** | Optional vector store for the Bedrock Knowledge Base (the default vector store is S3 Vectors; `KnowledgeBaseVectorStore: OPENSEARCH_SERVERLESS` selects this instead) | ✓ | ✓ |
 
 ## IAM Role Requirements
@@ -130,9 +130,10 @@ Deploying this solution requires an IAM role/user with the following permissions
 > access. See also [Deployment → Administrator Access Requirements](./deployment.md#administrator-access-requirements).
 >
 > That role is a **deployment** role, not a least-privilege one. It still holds
-> `cloudformation:*` plus service wildcards on 25 services, because a
-> CloudFormation service role must be able to create, update, **and roll back**
-> every resource type in every optional feature of the templates. What contains
+> `cloudformation:*` plus a service wildcard for each service the templates
+> deploy, because a CloudFormation service role must be able to create, update,
+> **and roll back** every resource type in every optional feature of the
+> templates. What contains
 > it is not narrow actions but three constraints, which its own template now
 > requires: a mandatory `CreatedRolePermissionsBoundaryArn` (its `iam:CreateRole`
 > grant carries an `iam:PermissionsBoundary` condition, so it cannot mint a role
@@ -230,13 +231,33 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:PutObject`
   * `logs:*`
 
+* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues or ends as rejected):
+  * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item, the queue definitions, the item of a document it places and its history. No delete
+  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row)
+  * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix (the configuration at the revision the document is pinned to). No write
+  * `s3:GetObject` on the Output bucket (section results and the policy rule validation summary) and `s3:DeleteObject` limited to `*/review/*` in it (the status object of a review the run withdraws). No write to the Output bucket
+  * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+  * `cloudwatch:PutMetricData`, limited to the stack's namespace
+  * `logs:CreateLogStream`, `logs:PutLogEvents`
+
+* **Apply Review Changes Role** (the first step of the run that follows a completed review, which writes the reviewer's corrections onto the section results):
+  * `dynamodb:GetItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item and the reviewer's drafts. It creates no item
+  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the document's row after the review is applied)
+  * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix. No write
+  * `s3:GetObject`, `s3:PutObject` on the Output bucket (the section results it rewrites and the drafts it reads). No delete
+  * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+  * `cloudwatch:PutMetricData`, limited to the stack's namespace
+  * `logs:CreateLogStream`, `logs:PutLogEvents`
+
 * **BDA Integration Role** (BDA mode, `use_bda: true`):
   * `bedrock:InvokeDataAutomationAsync`
   * `bedrock:GetDataAutomationProject`, `bedrock:ListDataAutomationProjects`, `bedrock:GetBlueprint`, `bedrock:GetBlueprintRecommendation`
   * `s3:GetObject`, `s3:PutObject`
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`
-  * `ssm:GetParameter`, `ssm:PutParameter`
   * `cloudwatch:PutMetricData`
+  * No SSM action: the results function reads no Parameter Store parameter
   * `logs:*`
 
 #### Web UI & API Roles
@@ -246,9 +267,9 @@ The solution creates various IAM roles to run different components of the system
   * `lambda:InvokeFunction` on the stack's resolver functions (by function-name prefix) and the main-stack resolver ARNs in its field → function map
   * `ssm:GetParameter` on the stack's field → function map parameter, read at cold start
 
-* **API Gateway CloudWatch Logging Role** (created when `LogLevel` is `INFO` or `DEBUG`):
+* **API Gateway CloudWatch Logging Role** (created when `LogLevel` is `INFO` or `DEBUG` and `ManageApiGatewayAccountSettings` is `true`, the default):
   * Managed policy `AmazonAPIGatewayPushToCloudWatchLogs` (assumed by `apigateway.amazonaws.com`)
-  * Registered as the account-level API Gateway CloudWatch role (`AWS::ApiGateway::Account`) to enable REST API stage access logging. This setting is per account per region and is retained on stack deletion so other stacks' logging keeps working.
+  * Registered as the account-level API Gateway CloudWatch role (`AWS::ApiGateway::Account`) to enable REST API stage access logging. This setting is per account per region and is retained on stack deletion so other stacks' logging keeps working. With `ManageApiGatewayAccountSettings=false` neither the role nor the setting is created and the deployment uses the role the Region already has — see [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
 
 * **Configuration Resolver Role** (API resolver Lambda for configuration CRUD + Z3 RuleJSON generation):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:Query`
@@ -256,20 +277,74 @@ The solution creates various IAM roles to run different components of the system
   * `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey*`
   * `bedrock:InvokeModel` (foundation models + inference profiles, for Z3 RuleJSON translation via `generateRuleJson` mutation)
   * `bedrock:DeleteDataAutomationProject`, `bedrock:GetDataAutomationProject`, `bedrock:DeleteBlueprint`, `bedrock:ListBlueprints`
+  * `dynamodb:GetItem`, `dynamodb:Query` on `HITLTable` (the table only, and only on a stack that has one), to check that each review queue a [routing rule](./review-routing.md) names is a production queue when a profile's routing rules are saved. No write: this role never creates, changes or seeds a queue
 
 * **Notifications Resolver Role** (API resolver Lambda that serves each user's own [Inbox](./web-ui.md#inbox)):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query`, `dynamodb:BatchGetItem`, `dynamodb:BatchWriteItem` on `NotificationsTable` and its `UnreadIndex`. Deletes go through `BatchWriteItem`; there is no `DeleteItem`, Cognito or configuration access
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
 
+* **Review Queues Resolver Role** (API resolver Lambda for the review queue operations: queue lists, claims, drafts, dispositions and the Admin supervisor actions):
+  * `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, `BatchGetItem`, `BatchWriteItem`, `ConditionCheckItem` on `HITLTable` and its indexes, and the Inbox producer set on `NotificationsTable`
+  * `dynamodb:GetItem`, `Query`, `UpdateItem` on the Tracking table; `Scan`, `GetItem`, `Query` on the Configuration table; `GetItem`, `Query` on the Users table
+  * `sqs:SendMessage` on the DocumentQueue (finalize runs); S3 read/write of `review/` objects in the Output bucket and writes to the Working bucket
+  * `cognito-idp:ListUsersInGroup`, `ListUsers`, `AdminListGroupsForUser` on the user pool; the customer-managed key (data encryption, and sealing page tokens); `cloudwatch:PutMetricData` in the stack's namespace
+  * `lambda:InvokeFunction` on the Reprocess Document Resolver function only (`sendBackReviewItem` asks it for the run), and `s3:GetObject` on `config_revisions/*` in the Configuration bucket with `s3:ListBucket` limited to that prefix (`testRoutingTable` reads the configuration a document is pinned to). The bulk review roles below do not have these two
+
+* **Bulk Review Resolver Role** (API resolver Lambda for `bulkSkipAllReviews`, `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` and `sendToReview`):
+  * The Review Queues Resolver's grants (the skips go through the same review queue service), including the customer-managed key for sealing the job list and job result page tokens
+  * `dynamodb:BatchGetItem` and `Query` on the Tracking table and its `TypeDateIndex` (selection by configuration profile and date)
+  * `sqs:SendMessage` on `BulkReviewJobQueue` (requests above `hitl.bulk_skip_sync_limit`), and `sqs:GetQueueAttributes` on the DocumentQueue
+
+* **Bulk Review Worker Role** (SQS-triggered Lambda that advances bulk Skip All Reviews jobs):
+  * The Bulk Review Resolver's DynamoDB, S3, KMS, Inbox and metric grants
+  * `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes`, `ChangeMessageVisibility` and `SendMessage` on `BulkReviewJobQueue` and its dead-letter queue (continuations, and failing a dead-lettered job)
+  * `sqs:SendMessage` and `GetQueueAttributes` on the DocumentQueue (resubmissions, paced by its depth)
+
+* **Document List Resolver Role** (API resolver Lambda for `listDocuments` and `getDocumentCount`):
+  * `dynamodb:Query` on the Tracking table's `TypeDateIndex` and `TypeDateIndexV2`
+  * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's configuration scope)
+  * `kms:Decrypt`, `kms:DescribeKey` on the customer-managed key, and `kms:Encrypt` on it only with the encryption context `purpose = idp-page-token` (sealing `listDocuments` page tokens)
+
+* **Fine-tuning Jobs Resolver Role** (API resolver Lambda for the fine-tuning job operations and `listAvailableModels`):
+  * SAM `DynamoDBCrudPolicy` on the Tracking table, and SAM `StepFunctionsExecutionPolicy` on the fine-tuning state machine
+  * `bedrock:GetCustomModel`, `ListCustomModels`, `GetCustomModelDeployment`, `ListCustomModelDeployments`, `DeleteCustomModelDeployment`, `DeleteCustomModel` on the account's custom models and deployments
+  * `kms:Decrypt`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key, and `kms:Encrypt` on it only with the encryption context `purpose = idp-page-token` (sealing `listFinetuningJobs` page tokens)
+
 * **Upload Resolver Role** (API resolver Lambda for `uploadDocument`, `listSampleDocuments` and `uploadSampleDocument`):
-  * SAM `S3WritePolicy` on the Input, Configuration, Output, Evaluation Baseline and Test Set buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples)
+  * SAM `S3WritePolicy` on the Input, Output and Evaluation Baseline buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples). No write on the Configuration or Test Set bucket
   * SAM `DynamoDBReadPolicy` on the Configuration table (the config prefix mappings)
-  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused
+  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused, and the document that owns an Output- or Evaluation-Baseline-bucket upload
   * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's configuration scope)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
 
-* **Inbox producers** (none in this release). A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):
+* **Reprocess Document Resolver Role** (API resolver Lambda for `reprocessDocument`, which runs a document again from the beginning or from a later step):
+  * SAM `DynamoDBCrudPolicy` on the Tracking table: the document's row is recreated for a run from the beginning and updated for a run from a later step
+  * `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, `ConditionCheckItem`, `BatchWriteItem` on `HITLTable` and its indexes (only on a stack that has one), to withdraw the document's review, and the Inbox producer set on `NotificationsTable`
+  * SAM `DynamoDBReadPolicy` on the Configuration table (the config prefix mappings and each profile's processing mode). No write
+  * `s3:GetObject` on `config_revisions/*` in the Configuration bucket, and `s3:ListBucket` limited to that prefix: the configuration at the revision a document is pinned to, which decides the steps a run can start at
+  * `sqs:SendMessage` on the DocumentQueue
+  * SAM `S3ReadPolicy` on the Input bucket and `S3CrudPolicy` on the Output bucket (deleting the output a run produces again)
+  * `s3:PutObject` on `compressed_documents/*` in the Working bucket: the document a run from a later step queues. No read
+  * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's configuration scope)
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+  * `cloudwatch:PutMetricData`, limited to the stack's namespace
+
+* **Process Changes Resolver Role** (API resolver Lambda for `processChanges`, which queues a run after saved edits, `getProcessChangesPlan`, which reads where that run would start and its steps and writes nothing, and `updateDocumentSections`, which saves a new page grouping):
+  * SAM `DynamoDBCrudPolicy` on the Tracking table (the document's row)
+  * `dynamodb:GetItem`, `dynamodb:DeleteItem` on `HITLTable` (the table only, and only on a stack that has one): the document's review item, to check that the caller holds it before a page grouping is saved during a review, and the reviewer's drafts of the sections that grouping removes. It creates and changes no item
+  * `dynamodb:GetItem`, `dynamodb:Scan` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix: the processing mode of the configuration a document is pinned to. No write
+  * `sqs:SendMessage` on the DocumentQueue
+  * SAM `S3CrudPolicy` on the Output and Working buckets
+  * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's test-set and configuration scope)
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+
+* **Delete Document Resolver Role** (API resolver Lambda for deleting documents from the web UI):
+  * SAM `S3CrudPolicy` on the Input and Output buckets
+  * `s3:ListBucketVersions` on the Input and Output buckets and `s3:DeleteObjectVersion` on their objects: both buckets are versioned, and a delete removes every version and delete marker of the document's keys. `S3CrudPolicy` grants only the unversioned forms. Its `s3:ListBucket` on the Input bucket also covers the listing that finds documents stored beneath a deleted key, as the Reprocess resolver's `S3ReadPolicy` does for a reprocess
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+
+* **Inbox producers**. A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):
   * `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:GetItem`, `dynamodb:Query`, `dynamodb:BatchGetItem`, `dynamodb:BatchWriteItem`, `dynamodb:ConditionCheckItem` on `NotificationsTable` and its `UnreadIndex`
   * read access to the Configuration table (for retention and the per-user cap)
   * `cognito-idp:ListUsersInGroup` on the user pool, only when it posts to Cognito groups
@@ -281,8 +356,11 @@ The solution creates various IAM roles to run different components of the system
 * **PII Anonymizer Feature API Role**: `ssm:GetParameter` on the single parameter `/<StackName>/tenant-isolation-mode`, which carries the stack's `TenantIsolationMode`.
 
 * **API Dispatcher, Document Versions, Delete Document, Abort Workflow, Copy-to-Baseline and Test Results resolver roles**, scope additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to resolve the caller's configuration scope before acting on one document or test run.
+* **Document Versions and Copy-to-Baseline resolver roles**: `s3:ListBucket` on the Input bucket (list only, no object access), to find the documents stored beneath a document's key, whose outputs share its output prefix and which a version delete or a baseline copy must leave alone.
+* **Document Versions Resolver Role**, attribute-lookup additions (`lookupDocumentsByAttribute`, `listIndexedAttributeKeys`; see [Document Attributes](./document-attributes.md#looking-documents-up-by-attribute)): `dynamodb:GetItem` on the Configuration table, conditioned on `dynamodb:LeadingKeys` so it reads only the one item holding the indexed attribute keys; the lookup index itself is reached through the role's existing SAM `DynamoDBCrudPolicy` on the Tracking table, and its page tokens are sealed under the customer-managed key it already holds.
+* **AgentCore MCP Handler Role**, the `lookup_documents` tool: `dynamodb:Query` on the Tracking table's `AttributeLookupIndex` only, and `dynamodb:BatchGetItem` on the Tracking table, to read the matching document items.
 
-* **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers` and `setUserTenant`):
+* **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers`, `setUserTenant` and `selectActiveTenant`, with which a user chooses their active tenant when [`TenantSelection`](./multi-tenancy.md#letting-a-user-choose-among-their-tenants) is `UserSelect`):
   * `dynamodb` CRUD on the UsersTable
   * `dynamodb:GetItem` on the ConfigurationTable, restricted by a `dynamodb:LeadingKeys` condition to the single key `TenantIndex#__index` (reads the [tenant declarations](./multi-tenancy.md) so that a user's configuration scope cannot be set across tenants)
   * `cognito-idp:AdminCreateUser`, `AdminDeleteUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminListGroupsForUser`, `ListUsers`, `ListUsersInGroup` on the stack's user pool
@@ -329,6 +407,7 @@ The solution creates various IAM roles to run different components of the system
 
 * **Workflow Tracking Role**:
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`
+  * `s3:ListBucketVersions` on the Input and Output buckets, and `s3:DeleteObjectVersion` on their objects: when a redacted copy supersedes an original, every version of the original's upload and of its output objects is deleted
   * `cloudwatch:PutMetricData`
   * `logs:*`
   
@@ -345,6 +424,12 @@ The solution creates various IAM roles to run different components of the system
   * `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:GetQueryResults`, `athena:StopQueryExecution`
   * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (reporting/Athena results buckets)
   * `logs:*`
+
+* **Agent Roles** (the functions that run the analytics agent: `AgentChatProcessorFunction`, `ChatStreamProcessorFunction`, `AgentProcessorFunction`, and `AgentCoreMCPHandlerFunction` for the MCP `search` tool):
+  * `bedrock-agentcore:*CodeInterpreter*` session actions on the AWS-managed interpreter only (`arn:<partition>:bedrock-agentcore:*:aws:code-interpreter/*`)
+  * `lambda:InvokeFunction` on the document lookup function (`LookupFunction`) only. `AgentCoreMCPHandlerFunction` may also invoke the reprocess resolver (`ReprocessDocumentResolverFunction`), which is what its `reprocess` tool asks to process documents again: the resolver checks the caller the tool acts for, clears the outputs the run produces again and queues the documents under its own role. The MCP handler holds no `s3:DeleteObject`
+  * On the reporting bucket, the three chat and agent processors hold read (`S3ReadPolicy`) plus `s3:PutObject` under `athena-results/` (where Athena writes query results with the caller's credentials); `ChatStreamProcessorFunction` also reads the output bucket and writes only `<document key>/summary/fulltext.txt` there, for Chat with Document
+  * Asserted, with the S3 object access each function declares, by `scripts/tests/test_analytics_role_grants.py`
 
 * **Save Reporting Data Role** (`SaveReportingDataFunctionV2`, writes each document's reporting Parquet):
   * Read and write on the reporting bucket (SAM `S3CrudPolicy`), read on the output bucket (`S3ReadPolicy`)
@@ -384,6 +469,11 @@ The solution creates various IAM roles to run different components of the system
   * KMS on the stack CMK
   * See [Reporting SQL Layer](reporting-sql-layer.md) §2.3 for the migration's purpose (backwards-compat upgrade to the `hour`-partitioned metering layout)
 
+* **Customer Managed KMS Key Check Role** (`CustomerManagedKmsKeyCheckFunction`, the `Custom::CustomerManagedKmsKeyCheck` handler that keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice):
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a new stack from an existing one being updated and an update from a rollback
+  * `kms:DescribeKey` on the supplied key's ARN only, and only when a key is supplied
+  * No data-plane access and no other KMS action
+
 * **Control-Plane Lambda cost-telemetry (in-band, all control-plane Lambdas that hit Athena or Bedrock):**
   * `cloudwatch:PutMetricData` scoped to namespace `IDPControlPlane` (already granted via the existing app-metrics grant)
   * The `idp_common.metrics.emit_control_plane_cost_metric` helper emits `IDPControlPlane/{AthenaBytesScanned,BedrockInputTokens,BedrockOutputTokens}` with dims `[Component, FunctionName, Model?]` for the rollup Lambda to aggregate.
@@ -397,8 +487,9 @@ The solution creates various IAM roles to run different components of the system
 * **CodeBuild Roles** (UI build and pattern container-image build):
   * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (artifacts)
   * `ecr:*` (push/scan container images), `cloudfront:CreateInvalidation` (UI)
-  * `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`
+  * `logs:CreateLogStream`, `logs:PutLogEvents` on the project's own log group, `/<StackName>/codebuild/<ProjectLogicalId>`, which the stack creates with `LogRetentionDays` retention and the customer-managed key. No `logs:CreateLogGroup`
   * `ec2:*` networking actions (when deploying into a VPC)
+  * The UI build runs with CodeBuild privileged mode off; only the two container-image builds, which run `docker build`, have it on
 
 * **Malware Scan Role** (optional malware scanning, `MalwareScanning: CREATE_PLAN`) — assumed by `malware-protection-plan.guardduty.<url-suffix>`, never by a Lambda:
   * `s3:GetObject`, `s3:GetObjectVersion` on the input bucket's objects — reading what it scans.
@@ -454,7 +545,7 @@ When deploying this solution, consider the following security best practices:
 
 1. **Encryption**:
    * Enable SSE-KMS encryption for all S3 buckets
-   * Use customer-managed CMKs for sensitive data
+   * Use customer-managed CMKs for sensitive data; to use a centrally managed key of your own rather than the one the stack creates, see [Customer Managed KMS Key](./customer-managed-kms-key.md)
    * Enable encryption for DynamoDB tables
 
 2. **Network Security**:

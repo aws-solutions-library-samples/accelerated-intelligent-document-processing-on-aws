@@ -17,14 +17,13 @@ Supports two document source modes:
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import boto3
 
 from idp_common.bedrock.client import BedrockClient
-from idp_common.config.class_names import sanitize_class_name
 from idp_common.discovery.clustering_service import ClusteringService, ClusterResult
 from idp_common.discovery.discovery_agent import DiscoveredClass, DiscoveryAgent
 from idp_common.discovery.embedding_service import EmbeddingResult, EmbeddingService
@@ -61,6 +60,23 @@ class MultiDocDiscoveryResult:
     num_failed_schemas: int
     """Number of clusters where schema generation failed."""
 
+    noise_document_keys: List[str] = field(default_factory=list)
+    """Documents that were embedded but that clustering left in no class.
+
+    These are the documents labelled noise (``-1``): their cluster was smaller
+    than ``min_cluster_size`` and was dropped. A document whose embedding failed
+    never reaches clustering and is in ``failed_embedding_keys`` instead, so the
+    two lists are disjoint.
+    """
+
+    failed_embedding_keys: List[str] = field(default_factory=list)
+    """Documents whose embedding generation failed, so they were never clustered."""
+
+    @property
+    def num_noise_documents(self) -> int:
+        """Number of documents clustering assigned to noise."""
+        return len(self.noise_document_keys)
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to JSON-serializable dict."""
         return {
@@ -71,7 +87,32 @@ class MultiDocDiscoveryResult:
             "num_failed_embeddings": self.num_failed_embeddings,
             "num_successful_schemas": self.num_successful_schemas,
             "num_failed_schemas": self.num_failed_schemas,
+            "num_noise_documents": self.num_noise_documents,
+            "noise_document_keys": list(self.noise_document_keys),
+            "failed_embedding_keys": list(self.failed_embedding_keys),
         }
+
+
+def noise_document_keys(
+    embedding_result: EmbeddingResult, cluster_result: ClusterResult
+) -> List[str]:
+    """Return the documents clustering labelled noise (``-1``), in input order.
+
+    ``cluster_labels`` is indexed like ``embedding_result.valid_keys``: only
+    documents that were embedded are clustered, so a failed embedding can never
+    appear here.
+    """
+    labels = [int(label) for label in cluster_result.cluster_labels]
+    if len(labels) != len(embedding_result.valid_keys):
+        raise ValueError(
+            f"{len(labels)} cluster labels for "
+            f"{len(embedding_result.valid_keys)} embedded documents"
+        )
+    return [
+        key
+        for key, label in zip(embedding_result.valid_keys, labels, strict=True)
+        if label == -1
+    ]
 
 
 class MultiDocumentDiscovery:
@@ -343,15 +384,20 @@ class MultiDocumentDiscovery:
                 # Merge the discovered class into the config version
                 classes_discovery._merge_and_save_class(dc.json_schema)
                 # Report the id that was actually written: the merge normalizes
-                # the schema in place, while dc.classification is the raw LLM
-                # label — preferring it would name a class the config does not
-                # contain ("Bank Statement" vs the saved "Bank-Statement").
-                class_name = (
-                    dc.json_schema.get("$id")
-                    or dc.json_schema.get("x-aws-idp-document-type")
-                    or sanitize_class_name(dc.classification)
-                    or f"cluster-{dc.cluster_id}"
+                # the schema's $id in place, and the model writes $id and
+                # dc.classification separately, so the two can differ
+                # ("BankStatement" vs "Bank-Statement"); the label would name a
+                # class the config does not contain. A schema with no id is not
+                # saved by the merge, so nothing is reported for it.
+                class_name = dc.json_schema.get("$id") or dc.json_schema.get(
+                    "x-aws-idp-document-type"
                 )
+                if not class_name:
+                    logger.warning(
+                        f"Cluster {dc.cluster_id} ('{dc.classification}') produced "
+                        "a schema with no $id, so no class was saved for it"
+                    )
+                    continue
                 saved_classes.append(class_name)
                 logger.info(f"Saved class '{class_name}' from cluster {dc.cluster_id}")
 
@@ -416,6 +462,9 @@ class MultiDocumentDiscovery:
         # Step 3: Cluster
         _update("clustering", {"num_documents": len(embedding_result.valid_keys)})
         cluster_result = self.cluster_documents(embedding_result)
+        # Derived before anything is saved, so a label/key mismatch stops the run
+        # before save_to_config writes schemas.
+        noise_keys = noise_document_keys(embedding_result, cluster_result)
         _update("clustering_complete", cluster_result.to_serializable())
 
         # Step 4: Prepare images for agent analysis
@@ -464,6 +513,8 @@ class MultiDocumentDiscovery:
             num_failed_embeddings=len(embedding_result.failed_keys),
             num_successful_schemas=num_successful,
             num_failed_schemas=num_failed,
+            noise_document_keys=noise_keys,
+            failed_embedding_keys=list(embedding_result.failed_keys),
         )
 
         _update("pipeline_complete", result.to_dict())
@@ -692,6 +743,9 @@ class MultiDocumentDiscovery:
         # Step 3: Cluster
         _update("clustering", {"num_documents": len(embedding_result.valid_keys)})
         cluster_result = self.cluster_documents(embedding_result)
+        # Derived before anything is saved, so a label/key mismatch stops the run
+        # before save_to_config writes schemas.
+        noise_keys = noise_document_keys(embedding_result, cluster_result)
         _update("clustering_complete", cluster_result.to_serializable())
 
         # Step 4: Prepare images for agent analysis
@@ -740,6 +794,8 @@ class MultiDocumentDiscovery:
             num_failed_embeddings=len(embedding_result.failed_keys),
             num_successful_schemas=num_successful,
             num_failed_schemas=num_failed,
+            noise_document_keys=noise_keys,
+            failed_embedding_keys=list(embedding_result.failed_keys),
         )
 
         _update("pipeline_complete", result.to_dict())

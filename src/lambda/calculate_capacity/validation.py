@@ -9,6 +9,7 @@ is present and valid before processing capacity calculations.
 """
 
 import json
+import math
 import os
 from typing import Dict, Any, List, Optional
 
@@ -16,6 +17,75 @@ from typing import Dict, Any, List, Optional
 class ValidationError(Exception):
     """Raised when validation fails."""
     pass
+
+
+# Upper bounds on what one request may ask the calculator to do. The work is linear
+# in the number of document types and time slots, so these bound the cost of one
+# estimate as well as rejecting values no real plan has. Each is well above what the
+# Capacity Planning screen produces: it offers one document type per configured
+# class, and fills at most one slot per type per hour.
+MAX_DOCUMENT_CONFIGS = 200
+MAX_TIME_SLOTS = 24 * MAX_DOCUMENT_CONFIGS
+MAX_DOCUMENT_TYPE_LENGTH = 256
+# JSON nesting of the parsed request. The deepest legitimate path is the request
+# object, a list, and an entry object.
+MAX_INPUT_DEPTH = 8
+# The screen's longest history window is "All time", 8760 hours.
+MAX_LATENCY_METRICS_HOURS = 8760
+MAX_LATENCY_SECONDS = 3600
+MAX_DOCS_PER_HOUR = 10_000_000
+MAX_AVG_PAGES = 100_000
+MAX_TOKENS_PER_DOCUMENT = 1_000_000_000
+MAX_EVALUATION_COMPARISONS = 100_000
+
+# documentConfigs[] numeric fields and the largest value each may take.
+DOCUMENT_CONFIG_NUMERIC_LIMITS = {
+    'avgPages': MAX_AVG_PAGES,
+    'docsPerHour': MAX_DOCS_PER_HOUR,
+    'ocrTokens': MAX_TOKENS_PER_DOCUMENT,
+    'classificationTokens': MAX_TOKENS_PER_DOCUMENT,
+    'extractionTokens': MAX_TOKENS_PER_DOCUMENT,
+    'assessmentTokens': MAX_TOKENS_PER_DOCUMENT,
+    'summarizationTokens': MAX_TOKENS_PER_DOCUMENT,
+    'evaluationTokens': MAX_TOKENS_PER_DOCUMENT,
+    'evaluationComparisons': MAX_EVALUATION_COMPARISONS,
+}
+
+
+def _finite_number(value: Any) -> Optional[float]:
+    """``value`` as a finite float, or ``None`` when it is not a number.
+
+    ``float()`` accepts ``"nan"``, ``"inf"`` and JSON's ``NaN``/``Infinity``, and
+    every comparison against NaN is false, so a range check alone lets NaN through.
+    Booleans are not numbers here.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _depth_exceeds(value: Any, limit: int) -> bool:
+    """True when ``value`` nests lists and objects more than ``limit`` deep.
+
+    Iterative, so the check itself cannot hit the recursion limit.
+    """
+    stack = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > limit:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
 
 
 def validate_required_env_vars() -> Dict[str, Any]:
@@ -164,11 +234,14 @@ def sanitize_json_input(input_str: str, max_size_bytes: int = 1_000_000) -> Dict
     if len(input_str.encode('utf-8')) > max_size_bytes:
         raise ValidationError(f'Input exceeds maximum size of {max_size_bytes} bytes')
 
-    # Parse JSON with error handling
+    # Parse JSON with error handling. A deeply nested document exhausts the parser's
+    # recursion limit before any check below could run.
     try:
         data = json.loads(input_str)
     except json.JSONDecodeError as e:
         raise ValidationError(f'Invalid JSON format: {e}')
+    except RecursionError:
+        raise ValidationError(f'Input nests deeper than {MAX_INPUT_DEPTH} levels')
 
     if not isinstance(data, dict):
         raise ValidationError(f'Input must be a JSON object, got {type(data).__name__}')
@@ -187,6 +260,11 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
         ValidationError: If input parameters are invalid
     """
     errors = []
+
+    if _depth_exceeds(input_data, MAX_INPUT_DEPTH):
+        raise ValidationError(
+            f'Input validation failed:\n  - input nests deeper than {MAX_INPUT_DEPTH} levels'
+        )
 
     # Validate pattern
     pattern = input_data.get('pattern')
@@ -212,14 +290,25 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
     if max_latency is None:
         errors.append('maxAllowedLatency or max_allowed_latency is required')
     else:
-        try:
-            max_latency_float = float(max_latency)
+        max_latency_float = _finite_number(max_latency)
+        if max_latency_float is None:
+            errors.append(f'maxAllowedLatency must be a number, got: {str(max_latency)[:50]}')
+        else:
             if max_latency_float <= 0:
                 errors.append('maxAllowedLatency must be positive')
-            if max_latency_float > 3600:
+            if max_latency_float > MAX_LATENCY_SECONDS:
                 errors.append('maxAllowedLatency cannot exceed 3600 seconds (1 hour)')
-        except (ValueError, TypeError):
-            errors.append(f'maxAllowedLatency must be a number, got: {max_latency}')
+
+    # Validate latencyMetricsHours if present: the history window, in whole hours.
+    metrics_hours = input_data.get('latencyMetricsHours')
+    if metrics_hours is not None and metrics_hours != '':
+        hours = _finite_number(metrics_hours)
+        if hours is None or hours != int(hours):
+            errors.append('latencyMetricsHours must be a whole number of hours')
+        elif not 1 <= hours <= MAX_LATENCY_METRICS_HOURS:
+            errors.append(
+                f'latencyMetricsHours must be between 1 and {MAX_LATENCY_METRICS_HOURS}'
+            )
 
     # Validate documentConfigs
     doc_configs = input_data.get('documentConfigs', [])
@@ -227,27 +316,46 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
         errors.append('documentConfigs is required and cannot be empty')
     elif not isinstance(doc_configs, list):
         errors.append(f'documentConfigs must be a list, got {type(doc_configs).__name__}')
+    elif len(doc_configs) > MAX_DOCUMENT_CONFIGS:
+        errors.append(f'documentConfigs cannot have more than {MAX_DOCUMENT_CONFIGS} entries')
     else:
         for idx, config in enumerate(doc_configs):
             if not isinstance(config, dict):
                 errors.append(f'documentConfigs[{idx}] must be an object')
                 continue
 
-            # Validate required fields
-            if not config.get('type'):
+            # Validate required fields. A string, because the type is the key time
+            # slots are matched on.
+            doc_type = config.get('type')
+            if not doc_type:
                 errors.append(f'documentConfigs[{idx}].type is required')
+            elif not isinstance(doc_type, str) or len(doc_type) > MAX_DOCUMENT_TYPE_LENGTH:
+                errors.append(
+                    f'documentConfigs[{idx}].type must be a string of at most '
+                    f'{MAX_DOCUMENT_TYPE_LENGTH} characters'
+                )
 
             # Validate numeric fields
-            numeric_fields = ['avgPages', 'ocrTokens', 'classificationTokens',
-                            'extractionTokens', 'assessmentTokens', 'summarizationTokens']
-            for field in numeric_fields:
-                if field in config and config[field] != '':
-                    try:
-                        value = float(config[field])
-                        if value < 0:
-                            errors.append(f'documentConfigs[{idx}].{field} cannot be negative')
-                    except (ValueError, TypeError):
+            for field, maximum in DOCUMENT_CONFIG_NUMERIC_LIMITS.items():
+                if field in config and config[field] != '' and config[field] is not None:
+                    value = _finite_number(config[field])
+                    if value is None:
                         errors.append(f'documentConfigs[{idx}].{field} must be a number')
+                    elif value < 0:
+                        errors.append(f'documentConfigs[{idx}].{field} cannot be negative')
+                    elif value > maximum:
+                        errors.append(
+                            f'documentConfigs[{idx}].{field} cannot exceed {maximum}'
+                        )
+
+    # Validate escalationRate if present: a share of documents, so 0 to 1.
+    escalation_rate = input_data.get('escalationRate')
+    if escalation_rate is not None and escalation_rate != '':
+        rate = _finite_number(escalation_rate)
+        if rate is None:
+            errors.append(f'escalationRate must be a number, got: {str(escalation_rate)[:50]}')
+        elif not 0 <= rate <= 1:
+            errors.append('escalationRate must be between 0 and 1')
 
     # Validate timeSlots if present
     time_slots = input_data.get('timeSlots', [])
@@ -258,7 +366,11 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
             errors.append('timeSlots must be valid JSON if provided as string')
             time_slots = []
 
-    if time_slots and isinstance(time_slots, list):
+    if isinstance(time_slots, list) and len(time_slots) > MAX_TIME_SLOTS:
+        errors.append(f'timeSlots cannot have more than {MAX_TIME_SLOTS} entries')
+    elif isinstance(time_slots, list) and _depth_exceeds(time_slots, MAX_INPUT_DEPTH):
+        errors.append(f'timeSlots nests deeper than {MAX_INPUT_DEPTH} levels')
+    elif time_slots and isinstance(time_slots, list):
         for idx, slot in enumerate(time_slots):
             if not isinstance(slot, dict):
                 errors.append(f'timeSlots[{idx}] must be an object')
@@ -270,8 +382,12 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
                     hour = int(slot['hour'])
                     if hour < 0 or hour > 23:
                         errors.append(f'timeSlots[{idx}].hour must be between 0 and 23')
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     errors.append(f'timeSlots[{idx}].hour must be an integer')
+
+            # The document type is looked up among documentConfigs by value.
+            if 'documentType' in slot and not isinstance(slot['documentType'], str):
+                errors.append(f'timeSlots[{idx}].documentType must be a string')
 
             # Validate docsPerHour
             if 'docsPerHour' in slot:
@@ -279,7 +395,11 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
                     docs = int(slot['docsPerHour'])
                     if docs < 0:
                         errors.append(f'timeSlots[{idx}].docsPerHour cannot be negative')
-                except (ValueError, TypeError):
+                    elif docs > MAX_DOCS_PER_HOUR:
+                        errors.append(
+                            f'timeSlots[{idx}].docsPerHour cannot exceed {MAX_DOCS_PER_HOUR}'
+                        )
+                except (ValueError, TypeError, OverflowError):
                     errors.append(f'timeSlots[{idx}].docsPerHour must be an integer')
 
     # Validate userConfig if present

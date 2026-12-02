@@ -4,23 +4,27 @@
 """Test Set Generator feature API.
 
 Fronted by the host's Cognito JWT authorizer (template.yaml FeatureApi), so this
-handler only does application logic. It is the endpoint the host's Quick Start
-tools discover (via listInstalledFeatures.featureApiEndpoint) and POST jobs to,
-and the surface the feature UI page calls.
+handler only does application logic. The host web UI's Test Studio calls it, at
+the featureApiEndpoint this feature registers. Host Quick Start does not: it sends
+jobs straight to the BootstrapQueue, in the shape
+contracts/generation-job.schema.json specifies.
 
 Routes
 ------
 POST /generate
     Body (one of):
-      - { prompt: str, className?: str, docCount?: int, threshold?: int,
-          augment?: bool } — the processor authors a schema from the prompt.
-      - { schema: <json-schema obj>, configVersion: str, docCount?: int,
-          threshold?: int, augment?: bool } — preauthored schema.
+      - { prompt: str, className?: str, scenario?: str, docCount?: int,
+          threshold?: int, augment?: bool } — the processor authors a schema
+          from the prompt.
+      - { schema: <json-schema obj>, configVersion: str, scenario?: str,
+          docCount?: int, threshold?: int, augment?: bool } — preauthored schema.
+    Either shape also names its destination: testSetName: str (a new set) or
+    testSetId: str (append to an existing one).
     Enqueues a generation job. Returns { jobId }.
 
 POST /generate-from-config
-    Body: { versionName: str, className: str, docCount?: int, threshold?: int,
-            augment?: bool }
+    Body: { versionName: str, className: str, scenario?: str, docCount?: int,
+            threshold?: int, augment?: bool } plus testSetName or testSetId
     Reads the class schema from an existing config version and enqueues. Returns
     { jobId }. (The processor resolves the class -> generator schema; see
     bootstrap-processor.)
@@ -52,7 +56,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -66,9 +70,28 @@ _TRACKING_TABLE = os.environ.get("BOOTSTRAP_TRACKING_TABLE", "")
 _HOST_TRACKING_TABLE = os.environ.get("HOST_TRACKING_TABLE", "")
 _CONFIG_TABLE = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 _FEATURE_VERSION = os.environ.get("FEATURE_VERSION", "")
-_SUGGEST_MODEL_ID = os.environ.get(
-    "SUGGEST_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-)
+#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Haiku
+#: 4.5. ``template.yaml`` always sets it from the ``GeneratorModelId`` parameter, so
+#: in a deployed stack this runs only when that parameter is left empty; the
+#: parameter's own default is a ``us.`` model and is not translated here. A ``us.``
+#: profile cannot be invoked from an EU Region, so the Region family's own profile
+#: is used there. This function cannot import ``idp_common``, so the row is
+#: a copy of ``idp_common.regional_models``' for the same id, held equal to it by
+#: ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada keeps the
+#: ``us.`` profile, which is callable there.
+_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+
+
+def _regional_suggest_model_id() -> str:
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or ""
+    for prefix, model_id in _REGIONAL_SUGGEST_MODEL_IDS.items():
+        if region.startswith(prefix):
+            return model_id
+    return _DEFAULT_SUGGEST_MODEL_ID
+
+
+_SUGGEST_MODEL_ID = os.environ.get("SUGGEST_MODEL_ID") or _regional_suggest_model_id()
 
 _sqs = boto3.client("sqs")
 _dynamodb = boto3.resource("dynamodb")
@@ -143,7 +166,8 @@ def _test_set_dest(body: Dict[str, Any]) -> Dict[str, Any]:
     Either testSetId (append to an existing set) or testSetName (create a new
     one). The id is derived from the name with the host's rule so it matches the
     console (name.replace(' ', '-').lower()). Returns testSetId/testSetName/append
-    fields to merge into the SQS message.
+    fields to merge into the SQS message. Validation only: a new set's id is
+    claimed by :func:`_reserve_test_set`, once the rest of the request is valid.
     """
     existing_id = (body.get("testSetId") or "").strip()
     if existing_id:
@@ -159,36 +183,125 @@ def _test_set_dest(body: Dict[str, Any]) -> Dict[str, Any]:
             "underscores (max 50 characters)"
         )
     new_id = name.replace(" ", "-").lower()
-    if _test_set_exists(new_id):
-        raise _BadRequest(
-            f"A test set named '{name}' already exists. Choose a different name, "
-            "or add to the existing test set."
-        )
     return {"testSetId": new_id, "testSetName": name, "append": False}
 
 
-def _test_set_exists(test_set_id: str) -> bool:
-    """Backstop for the UI's collision check: is there already a host test-set
-    record with this id? Best-effort — if the lookup fails, don't block."""
+def _reserve_test_set(dest: Dict[str, Any]) -> None:
+    """Create a new set's host record, refusing an id that already has one.
+
+    The record is the claim on the id: written conditionally, so two requests for
+    the same new name, or this one and a Test Studio create, cannot both proceed —
+    the second is refused with the host resolver's own 400 rather than generating
+    into the first one's folder. A read-then-enqueue check could not do that, and
+    when its read failed it let the request through. Any failure other than the
+    refusal propagates, so the request fails instead of proceeding unchecked.
+
+    The record has the shape the processor's ``_register_test_set`` writes, whose
+    ``if_not_exists`` clauses then leave it as written, plus ``generatorJobId``:
+    the processor writes into a claimed set, or fails it, only while the record
+    still names its job, so a redelivered job cannot take over a set created under
+    the id after this one was deleted. UpdateItem rather than
+    PutItem because that is the action this function is granted on the host table.
+    """
+    if dest["append"]:
+        return
     if not _HOST_TRACKING_TABLE:
-        return False
+        raise RuntimeError("HOST_TRACKING_TABLE is not configured")
+    test_set_id = dest["testSetId"]
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     try:
-        item = (
-            _dynamodb.Table(_HOST_TRACKING_TABLE)
-            .get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"})
-            .get("Item")
+        _dynamodb.Table(_HOST_TRACKING_TABLE).update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression=(
+                "SET #status = :status, #statusUpdatedAt = :now, "
+                "#itemType = :itemType, #id = :id, #name = :name, "
+                "#createdAt = :now, #iet = :now, #description = :description, "
+                "#claim = :claim"
+            ),
+            ConditionExpression="attribute_not_exists(PK)",
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#statusUpdatedAt": "statusUpdatedAt",
+                "#itemType": "ItemType",
+                "#id": "id",
+                "#name": "name",
+                "#createdAt": "createdAt",
+                "#iet": "InitialEventTime",
+                "#description": "description",
+                "#claim": "generatorJobId",
+            },
+            ExpressionAttributeValues={
+                ":claim": dest["jobId"],
+                ":status": "GENERATING",
+                ":now": now,
+                ":itemType": "testset",
+                ":id": test_set_id,
+                ":name": dest["testSetName"],
+                ":description": "Generated by Test Set Generator",
+            },
         )
-        return item is not None
-    except Exception:  # noqa: BLE001 — best-effort, don't block generation
-        logger.warning(
-            "Could not check test set existence for %s", test_set_id, exc_info=True
-        )
-        return False
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise _BadRequest(f"A test set with id '{test_set_id}' already exists")
+        raise
+
+
+def _enqueue_job(message: Dict[str, Any]) -> str:
+    """Claim a new destination set, then enqueue; release the claim if the send fails.
+
+    Only after every other field is validated, so a refused request claims nothing.
+    """
+    dest = {k: message[k] for k in ("jobId", "testSetId", "testSetName", "append")}
+    _reserve_test_set(dest)
+    # Tells the processor the record is this job's claim (see its CLAIM_ATTRIBUTE),
+    # as opposed to a message queued before the API claimed ids.
+    message["claimed"] = not dest["append"]
+    try:
+        return _enqueue(message)
+    except Exception:
+        if not dest["append"]:
+            _release_host_test_set(
+                dest["testSetId"], "The generation job could not be queued"
+            )
+        raise
+
+
+_TEST_SET_FIELDS = ("testSetId", "testSetName")
+_GENERATE_TEXT_FIELDS = ("prompt", "className", "configVersion", "scenario")
+_FROM_CONFIG_TEXT_FIELDS = ("versionName", "className", "scenario")
+_SUGGEST_TEXT_FIELDS = ("className", "versionName", "prompt")
+
+
+def _require_body_shape(
+    body: Dict[str, Any],
+    text_fields: Tuple[str, ...],
+    object_fields: Tuple[str, ...] = (),
+) -> None:
+    """Refuse a body whose named fields are present with the wrong JSON type.
+
+    The generate routes call this before the destination test set is reserved, so
+    a refused body leaves nothing behind. The fields it guards become the job
+    fields that ``contracts/generation-job.schema.json`` declares: an object for
+    ``preauthoredSchema``, strings for the rest.
+    """
+    if not isinstance(body, dict):
+        raise _BadRequest("the request body must be a JSON object")
+    for name in object_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, dict):
+            raise _BadRequest(f"{name} must be a JSON object")
+    for name in text_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, str):
+            raise _BadRequest(f"{name} must be a string")
 
 
 def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
     # Two shapes: a natural-language prompt (the processor authors a schema), or
     # a preauthored schema + target version. Require one or the other.
+    _require_body_shape(
+        body, _GENERATE_TEXT_FIELDS + _TEST_SET_FIELDS, object_fields=("schema",)
+    )
     prompt = (body.get("prompt") or "").strip()
     schema = body.get("schema")
     if not prompt and not schema:
@@ -210,10 +323,11 @@ def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
         # into targetVersion (defaults to a bootstrap-<class> version otherwise).
         message["preauthoredSchema"] = schema
         message["targetVersion"] = body.get("configVersion")
-    return _resp(202, {"jobId": _enqueue(message)})
+    return _resp(202, {"jobId": _enqueue_job(message)})
 
 
 def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _FROM_CONFIG_TEXT_FIELDS + _TEST_SET_FIELDS)
     version_name = body.get("versionName")
     class_name = body.get("className")
     if not version_name or not class_name:
@@ -234,7 +348,7 @@ def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
         "fromExistingConfig": True,
         **_test_set_dest(body),
     }
-    return _resp(202, {"jobId": _enqueue(message)})
+    return _resp(202, {"jobId": _enqueue_job(message)})
 
 
 def _estimate_cost(count: int, threshold: int) -> Dict[str, Any]:
@@ -257,6 +371,7 @@ def _handle_estimate_cost(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _handle_suggest_scenario(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _SUGGEST_TEXT_FIELDS)
     class_name = (body.get("className") or "").strip()
     version_name = (body.get("versionName") or "").strip()
     prompt = (body.get("prompt") or "").strip()

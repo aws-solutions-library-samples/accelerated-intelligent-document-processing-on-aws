@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef } from 'react';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
@@ -11,8 +12,58 @@ import { streamChat, type StreamCredentials, type StreamEvent } from '../api/str
 import { pollForAssistantReply, fetchAssistantKeys } from '../api/chat-poll';
 import { streamUrl } from '../aws-exports';
 import useCurrentSessionCreds from './use-current-session-creds';
+import {
+  SESSION_DATA_RESULTS_EVENT,
+  SESSION_REPLACED_EVENT,
+  NEW_SESSION_NOTICE,
+  messagesForNewSession,
+  optInChange,
+  replacedSessionId,
+  type OptInKey,
+} from '../components/agent-chat/session-opt-ins';
 
 const logger = new ConsoleLogger('useAgentChat');
+
+const uiMessages = defineMessages<{
+  chartTitle: NoMessageValues;
+  generating: NoMessageValues;
+  connectionLost: NoMessageValues;
+  sendFailed: NoMessageValues;
+  accessDenied: { readonly error: string };
+  loadFailed: NoMessageValues;
+}>({
+  chartTitle: {
+    id: 'agentChat.session.chartTitle',
+    defaultMessage: 'Chart',
+    description: "Title above a chart in an Agent Chat answer when the agent's chart has no title of its own.",
+  },
+  generating: {
+    id: 'agentChat.session.generating',
+    defaultMessage: 'Generating final result...',
+    description: 'Placeholder shown in the Agent Chat while the agent prepares a table or chart answer. The answer replaces it.',
+  },
+  connectionLost: {
+    id: 'agentChat.session.connectionLost',
+    defaultMessage: 'Connection to chat service lost. Please refresh the page.',
+    description: 'Error above the Agent Chat messages when the connection that delivers the answers fails.',
+  },
+  sendFailed: {
+    id: 'agentChat.session.sendFailed',
+    defaultMessage: 'Failed to send message. Please try again.',
+    description: 'Error above the Agent Chat messages when a message could not be sent and the server gave no reason.',
+  },
+  accessDenied: {
+    id: 'agentChat.session.accessDenied',
+    defaultMessage: 'Access denied: {error}. Check your role permissions.',
+    description:
+      "Error above the Agent Chat messages when the user's role may not use the chat. {error} is the server's explanation, in English.",
+  },
+  loadFailed: {
+    id: 'agentChat.session.loadFailed',
+    defaultMessage: 'Failed to load chat session. Please try again.',
+    description: 'Error above the Agent Chat messages when a previous conversation could not be loaded.',
+  },
+});
 const client = generateClient();
 // Chat responses are delivered by streaming from the Lambda Function URL when
 // one is configured (VITE_STREAM_URL). When it is absent — e.g. AWS GovCloud,
@@ -39,13 +90,20 @@ interface GraphQLSubscribable {
   };
 }
 
+interface SendOptions {
+  enableCodeIntelligence?: boolean;
+  enableExternalMcpAgents?: boolean;
+}
+
 interface UseAgentChatReturn {
   messages: ChatMessage[];
   isLoading: boolean;
   waitingForResponse: boolean;
   error: string | null;
   sessionId: string;
-  sendMessage: (prompt: string, options?: { enableCodeIntelligence?: boolean }) => Promise<unknown>;
+  sendMessage: (prompt: string, options?: SendOptions) => Promise<unknown>;
+  /** Change an opt-in checkbox; in a session holding data results this starts a new session. */
+  setOptIn: (key: OptInKey, checked: boolean) => void;
   cancelResponse: () => void;
   clearError: () => void;
   clearChat: () => void;
@@ -63,9 +121,16 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
   };
 
   const agentConfig: AgentChatConfig = { ...defaultConfig, ...config };
+  const intl = useIntl();
 
   // Use context for persistent state
-  const { agentChatState, updateAgentChatState, resetAgentChatState, updateMessages: updateMessagesTyped } = useAgentChatContext();
+  const {
+    agentChatState,
+    updateAgentChatState,
+    resetAgentChatState,
+    startNewAgentChatSession,
+    updateMessages: updateMessagesTyped,
+  } = useAgentChatContext();
   const updateMessages = updateMessagesTyped;
 
   // Extract state from context
@@ -86,15 +151,11 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
 
   // Cognito Identity Pool credentials for SigV4-signing the streaming request
   // (httpapi transport only). Unused under the appsync transport.
-  const { currentSession, currentCredentials } = useCurrentSessionCreds({});
+  // The caller's identity is not sent in the body: streamChat presents the
+  // Cognito ID token and the endpoint takes the caller from it.
+  const { currentCredentials } = useCurrentSessionCreds({});
   const credentialsRef = useRef<unknown>(undefined);
   credentialsRef.current = currentCredentials;
-
-  // Caller identity for server-side history persistence. Matches the user_id
-  // the read resolvers key on (identity.username=email, falling back to sub).
-  const callerSubRef = useRef<string>('');
-  const idClaims = (currentSession as { tokens?: { idToken?: { payload?: Record<string, unknown> } } })?.tokens?.idToken?.payload;
-  callerSubRef.current = String(idClaims?.email || idClaims?.['cognito:username'] || idClaims?.sub || '');
 
   // Handle tool execution start messages - creates standalone tool message chronologically
   const handleToolExecutionStart = (newMessage: ChatMessage): void => {
@@ -424,7 +485,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
                 plugins: {
                   title: {
                     display: true,
-                    text: parsed.title || 'Chart',
+                    text: parsed.title || intl.formatMessage(uiMessages.chartTitle),
                   },
                 },
               },
@@ -466,6 +527,9 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     return null;
   };
 
+  // The placeholder below is written with this text and found later by its id, never by the text.
+  const generating = intl.formatMessage(uiMessages.generating);
+
   // Handle streaming messages with proper phase management
   const handleStreamingMessage = (newMessage: ChatMessage): void => {
     // Handle new tool message types using the messageType field from GraphQL
@@ -486,11 +550,13 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     if (newMessage.messageType === 'structured_data_start') {
       structuredDataModeRef.current = true;
 
-      // Add a placeholder message to show we're generating the final result
+      // Add a placeholder message to show we're generating the final result. Its text is
+      // written here, when the answer starts, and a language switch does not re-word it; the
+      // final response replaces it.
       updateMessages((prevMessages) => {
         const placeholderMessage: ChatMessage = {
           role: 'assistant',
-          content: 'Generating final result...',
+          content: generating,
           messageType: 'text',
           toolUseData: null,
           isProcessing: true,
@@ -541,7 +607,8 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
 
         const updatedMessages = [...prevMessages];
         const placeholderIndex = updatedMessages.findIndex(
-          (msg) => msg.content === 'Generating final result...' && msg.sessionId === newMessage.sessionId && msg.isProcessing,
+          (msg) =>
+            typeof msg.id === 'string' && msg.id.endsWith('-generating') && msg.sessionId === newMessage.sessionId && msg.isProcessing,
         );
 
         if (placeholderIndex >= 0) {
@@ -802,7 +869,40 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     });
   };
 
+  // The server moved this turn to a new session (it opted in to an agent that a
+  // session holding data results does not get). Follow it there.
+  const moveToSession = (newSessionId: string): void => {
+    updateAgentChatState({
+      sessionId: newSessionId,
+      sessionHoldsDataResults: false,
+      sessionNotice: NEW_SESSION_NOTICE,
+    });
+    updateMessages((prevMessages) => messagesForNewSession(prevMessages, newSessionId));
+  };
+
+  const setOptIn = (key: OptInKey, checked: boolean): void => {
+    const { startNewSession, updates } = optInChange(agentChatState, key, checked);
+    if (startNewSession) {
+      // Keep a typed draft: only the conversation is new.
+      startNewAgentChatSession({ ...updates, inputValue: agentChatState.inputValue });
+      sentMessagesRef.current = new Set();
+      return;
+    }
+    updateAgentChatState(updates);
+  };
+
   const addMessage = (newMessage: ChatMessage): void => {
+    // Session-level events carry state, not a message to show.
+    if (newMessage.messageType === SESSION_DATA_RESULTS_EVENT) {
+      updateAgentChatState({ sessionHoldsDataResults: true });
+      return;
+    }
+    if (newMessage.messageType === SESSION_REPLACED_EVENT) {
+      const newSessionId = replacedSessionId(newMessage.content);
+      if (newSessionId) moveToSession(newSessionId);
+      return;
+    }
+
     // Filter out messages with isProcessing=true and content containing responseType (JSON data)
     // BUT allow structured_data_start messages through
     if (
@@ -863,7 +963,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
       },
       error: (err: unknown) => {
         logger.error('Subscription error:', err);
-        updateAgentChatState({ error: 'Connection to chat service lost. Please refresh the page.' });
+        updateAgentChatState({ error: intl.formatMessage(uiMessages.connectionLost) });
       },
     });
 
@@ -875,7 +975,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
   }, [sessionId, agentConfig.subscription]);
 
   // Send a chat message
-  const sendMessage = async (prompt: string, options: { enableCodeIntelligence?: boolean } = {}): Promise<unknown> => {
+  const sendMessage = async (prompt: string, options: SendOptions = {}): Promise<unknown> => {
     if (!prompt.trim()) return undefined;
 
     updateAgentChatState({
@@ -917,7 +1017,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
             sessionId,
             method: agentConfig.method,
             enableCodeIntelligence: options.enableCodeIntelligence,
-            callerSub: callerSubRef.current,
+            enableExternalMcpAgents: options.enableExternalMcpAgents,
           },
           credentials: creds,
           onEvent: (event: StreamEvent) => addMessage(event as unknown as ChatMessage),
@@ -932,24 +1032,35 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         // until the full answer lands. Baseline the existing assistant messages
         // BEFORE sending so the poll matches only the NEW reply (clock-
         // independent — no client/server timestamp comparison).
-        const knownAssistantKeys = await fetchAssistantKeys(client, sessionId);
+        let knownAssistantKeys = await fetchAssistantKeys(client, sessionId);
         pollAbortRef.current?.abort();
         pollAbortRef.current = new AbortController();
 
-        await client.graphql({
+        const sent = (await client.graphql({
           query: agentConfig.mutation,
           variables: {
             prompt,
             sessionId,
             method: agentConfig.method,
             enableCodeIntelligence: options.enableCodeIntelligence,
+            enableExternalMcpAgents: options.enableExternalMcpAgents,
           },
-        } as unknown as Parameters<typeof client.graphql>[0]);
+        } as unknown as Parameters<typeof client.graphql>[0])) as { data?: { sendAgentChatMessage?: { sessionId?: string } } };
+
+        // The resolver answers with a different session id when this message
+        // started a new session; the reply is written there.
+        let replySessionId = sessionId;
+        const returnedSessionId = sent?.data?.sendAgentChatMessage?.sessionId;
+        if (returnedSessionId && returnedSessionId !== sessionId) {
+          moveToSession(returnedSessionId);
+          replySessionId = returnedSessionId;
+          knownAssistantKeys = new Set();
+        }
 
         try {
           const reply = await pollForAssistantReply({
             client,
-            sessionId,
+            sessionId: replySessionId,
             knownAssistantKeys,
             signal: pollAbortRef.current.signal,
           });
@@ -960,7 +1071,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
               messageType: reply.messageType ?? 'assistant_final_response',
               method: reply.messageType ?? 'assistant_final_response',
               isProcessing: false,
-              sessionId,
+              sessionId: replySessionId,
               timestamp: reply.timestamp,
               id: `assistant-${reply.timestamp}`,
             } as unknown as ChatMessage);
@@ -985,6 +1096,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
           sessionId,
           method: agentConfig.method,
           enableCodeIntelligence: options.enableCodeIntelligence,
+          enableExternalMcpAgents: options.enableExternalMcpAgents,
         },
       } as unknown as Parameters<typeof client.graphql>[0]);
 
@@ -992,11 +1104,11 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     } catch (err) {
       // Extract detailed error message from GraphQL errors
       const gqlErr = err as { errors?: { message: string; errorType?: string }[]; message?: string };
-      let errorMessage = 'Failed to send message. Please try again.';
+      let errorMessage = intl.formatMessage(uiMessages.sendFailed);
       if (gqlErr.errors && gqlErr.errors.length > 0) {
         const firstError = gqlErr.errors[0];
         if (firstError.errorType === 'Unauthorized') {
-          errorMessage = `Access denied: ${firstError.message}. Check your role permissions.`;
+          errorMessage = intl.formatMessage(uiMessages.accessDenied, { error: String(firstError.message) });
         } else {
           errorMessage = firstError.message || errorMessage;
         }
@@ -1088,6 +1200,9 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         sessionId: targetSessionId,
         waitingForResponse: false,
         lastMessageCount: formattedMessages.length,
+        // Not known for a loaded session until the server reports it.
+        sessionHoldsDataResults: false,
+        sessionNotice: null,
       });
 
       sentMessagesRef.current = new Set();
@@ -1098,7 +1213,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
 
       logger.info(`Loaded chat session ${targetSessionId} with ${formattedMessages.length} messages`);
     } catch (err) {
-      updateAgentChatState({ error: 'Failed to load chat session. Please try again.' });
+      updateAgentChatState({ error: intl.formatMessage(uiMessages.loadFailed) });
       logger.error('Error loading chat session:', err);
       throw err;
     } finally {
@@ -1113,6 +1228,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
     error,
     sessionId,
     sendMessage,
+    setOptIn,
     cancelResponse,
     clearError,
     clearChat,

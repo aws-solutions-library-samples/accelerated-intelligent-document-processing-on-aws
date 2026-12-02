@@ -109,9 +109,11 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 - **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
-  sync and optimization, the Quick Start bootstrap, a discovery Replace and an update
-  through the API or `idp-cli config-upload` can all save a managed profile, and none
-  of them makes it a custom one. A save never clears the flag, including one whose
+  sync and optimization, a discovery Replace and an update through the API or
+  `idp-cli config-upload` can all save a managed profile, and none of them makes it a
+  custom one. Quick Start, `idp-cli bootstrap` and the Test Set Generator do not write
+  to it at all: they refuse `default` and every managed profile as a target and save
+  into a profile of their own. A save never clears the flag, including one whose
   configuration says `managed: false`, and an update through the editor, API, SDK or
   CLI cannot set it either. The stack's presets set it, and so does restoring a
   revision saved while the profile was managed. A profile created by copying a
@@ -166,7 +168,8 @@ From the panel you can:
   word-level inline diff that makes prompt edits easy to read. (The profiles table's
   *Compare profiles* button is the other axis: across profiles rather than within
   one.)
-- **Restore an earlier revision** — Admin or Author. Restoring is **forward-only**:
+- **Restore an earlier revision** — Admin, or an Author on a profile an Author may
+  save (not `default` or a stack-managed profile). Restoring is **forward-only**:
   the restored configuration is saved as a *new* revision, so the configuration it
   replaced remains in the history and can itself be restored. History is never
   rewritten.
@@ -175,7 +178,11 @@ From the panel you can:
   but the label does not stop its body expiring `DataRetentionInDays` after it was
   cut (see [Retention](#retention)).
 - **Delete a revision** (Admin only) — permanently removes that revision's stored
-  configuration. The current revision cannot be deleted.
+  configuration. The current revision cannot be deleted, and neither can a revision
+  a [prefix mapping](#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  pins, whether the mapping is enabled or disabled: repoint or delete the mapping
+  first, so documents arriving under its prefix are never routed to a configuration
+  that no longer exists, including after the mapping is enabled again.
 
 ### What a revision records
 
@@ -190,11 +197,28 @@ From the panel you can:
 
 ### A save that changes nothing records nothing
 
-Saving a profile whose configuration is byte-for-byte unchanged does not create a
-revision. This matters because every stack deployment re-saves `default` and each
-managed profile whether or not the shipped configuration moved — without this, a
-handful of upgrades would fill the retention window with identical revisions and
+A save records a revision only when it changes the configuration new documents run,
+which is the profile's current revision. Saving the same configuration again does
+not create one. This matters because every stack deployment re-saves `default` and
+each managed profile whether or not the shipped configuration moved — without this,
+a handful of upgrades would fill the retention window with identical revisions and
 push your real history out of it.
+
+The save is compared with the current revision as the running release reads it,
+not with the profile's stored configuration, because after an upgrade the two can
+read differently:
+
+- **A setting the release adds** reads as its shipped default from the revision and
+  from the profile alike. It changes nothing documents run, so it records nothing.
+- **A setting whose shipped default changed from empty to a value**, as `max_tokens`
+  did for the classification calls and LLM evaluation, can differ. A profile does
+  not store an empty value while empty is the default, so a profile saved before the
+  change reads the new value. Its current revision stores the empty value, so
+  documents running it request the model's maximum. The stack update that ships the
+  change therefore records a revision of `default` and of each stack-managed profile,
+  with the notes **Updated by stack deployment**, and new documents run the new value
+  from then on. A custom profile gets its revision from the same update, as a
+  [setting filled in from `default`](#settings-filled-in-from-default-are-recorded-as-a-revision).
 
 ### Selecting a revision for processing or testing
 
@@ -211,6 +235,55 @@ profile is chosen you can instead pin an earlier one:
 
 The revision picker appears only when the profile actually has history — a
 dropdown whose only entry is "Current" is noise rather than a choice.
+
+A pinned revision is read the way the profile itself is read. Every setting the
+revision holds is used as saved, an empty one included: a revision that stored an
+empty `max_tokens` still requests the model's maximum output. A setting the revision
+does not have, which is usually one a later release added, takes the current
+`default` profile's value instead of the code's built-in default, which for a prompt
+is empty. Two things follow:
+
+- The stored revision is never changed. Revision History, **Compare** and
+  `idp-cli config-download --config-revision` show it as it was saved.
+- A pinned revision reproduces every setting it holds exactly. A setting it lacks
+  follows `default`, so changing that setting in `default` changes it for documents
+  and test runs pinned to the revision too.
+
+**Restore** saves the revision as a pinned read runs it, so the restored profile
+includes the settings filled in from `default`.
+
+### Reprocessing from a later step
+
+**Reprocess** can start a document at any step of its processing mode, not only at
+the beginning (see [Document Versions](./document-versions.md#reprocessing)). The
+configuration a later start may run under is limited, because a run that starts
+later reuses what the earlier steps produced under the document's own
+configuration:
+
+| Reprocess with … | Start steps offered |
+|---|---|
+| The document's profile at the revision it was processed with | Every step whose inputs the document has |
+| Another revision of the document's profile | Every step, unless that revision has an enabled preprocessing hook or a different processing mode; then only the beginning |
+| Another profile | The beginning only |
+
+The Reprocess dialog greys out a step that is not available and says why. The
+runs that follow a review (completing it, removing it, sending the document back)
+always use the revision the document was processed with.
+
+### Routing rules are part of a profile
+
+A profile's review routing table (the **Routing Rules** tab; see
+[Review Routing](./review-routing.md)) is in its `routing` section, so it is saved,
+compared, restored and pinned with the rest of the configuration: a revision's
+diff shows a changed routing rule, restoring a revision restores its routing rules,
+and a document is routed by the table of the revision it runs under. A revision that
+holds no `routing` section, such as one saved before routing tables existed, routes
+with the table the `default` profile holds, as a pinned revision takes every setting
+it lacks from `default`: the built-in routing rules unless an Admin changed
+`default`'s. Only Admins can
+save a change to that section. **Routing rules that use this queue**, on a review
+queue's page, lists the routing rules of each profile's current configuration and of
+its newer revisions that are not yet the one documents run.
 
 ### Revisions from the CLI and SDK
 
@@ -353,7 +426,10 @@ state is flagged: the editor shows **New documents do not run this configuration
 naming the revision they do run, the revision history marks that revision
 **Differs from profile**, and the revision picker says so beside **Current**. To
 repair it, make any change in the editor and save, which records a revision matching
-what the editor shows; saving it unchanged does not.
+what the editor shows; saving it unchanged in the editor does not. Uploading its
+configuration with `idp-cli config-upload` repairs it too, changed or not, because a
+save is compared with the revision documents run. `default` and stack-managed
+profiles are repaired by the next stack update, which re-saves them.
 
 ### Settings filled in from `default` are recorded as a revision
 
@@ -368,8 +444,10 @@ editor, the history and what new documents run stay the same configuration.
 Some things follow from that:
 
 - Documents submitted after the new revision use `default`'s values for the
-  filled-in settings. Documents already pinned to the earlier revision keep it, and
-  so does a Test Studio run.
+  filled-in settings. Documents and Test Studio runs already pinned to the earlier
+  revision keep it, and read it with the same fill-in
+  ([see above](#selecting-a-revision-for-processing-or-testing)), so they run the
+  same values until `default` changes again.
 - Once recorded, those values belong to the profile. A later change to the same
   settings in `default` no longer reaches it, the way it reaches a setting the
   profile still lacks. To take a later `default` value, set it on the profile
@@ -693,9 +771,11 @@ draining across a revision promotion runs entirely on the revision published whe
 document arrived instead of splitting across both. And **a mapping is not a security
 boundary on ingest**: a principal holding `s3:PutObject` on the Input bucket chooses
 its own prefix, and therefore its own profile, with no API call for anything to check.
-It can also set `x-amz-meta-submission-source`, which is the stronger of the two
-levers — an object carrying it is exempt from mappings **entirely**, so a refusing
-mapping does not refuse it. Neither is reachable through the web UI: the presigned
+It can also set `x-amz-meta-submission-source` to `test-studio` or `pii-anonymizer`,
+the two values this solution's own producers write, which is the stronger of the two
+levers — an object carrying one of those is exempt from mappings **entirely**, so a
+refusing mapping does not refuse it. Any *other* value is ignored and the object is
+mapped like any upload. Neither lever is reachable through the web UI: the presigned
 POST it mints lists the fields the browser may send, and S3 rejects any other, so a
 UI upload cannot claim to be an internal producer. [Strict tenant
 isolation](multi-tenancy.md#strict-mode) closes the visibility half of this — a document
@@ -756,7 +836,11 @@ worry about.
 
 Some documents are written into the Input bucket by the solution itself, with a
 profile it chose on purpose, and a mapping never overrides those. They are identified
-by a `submission-source` marker on the object:
+by a `submission-source` marker on the object, and **only by its exact value**:
+`test-studio` or `pii-anonymizer`. An object carrying any other value — including a
+differently-cased spelling of one of those — is treated as an ordinary upload, so it is
+mapped, and refused by a "Refuse the conflict" mapping, like any other. These are the
+only two producers in the solution that write the marker:
 
 - **Test Studio runs** carry the profile and revision the run is defined by.
   Overriding it would not fail the run — it would produce accuracy and confidence
@@ -767,6 +851,58 @@ by a `submission-source` marker on the object:
 The **Jobs/batch API** is *not* exempt, which is intended: it stamps metadata only
 when its caller chose a profile, so a job with a choice is adjudicated by the conflict
 mode like any other upload, and a job without one is mapped.
+
+For prefixes with strict ownership, use **Mapping wins** or **Refuse the conflict**
+rather than **Upload metadata wins**: metadata lets whoever uploads choose any profile.
+A team that runs several profiles is best given one mapping per sub-prefix, and leaving
+those mappings on **Published** keeps promotion an ordinary publish.
+
+### A mapping whose profile does not exist
+
+A document that lands under a mapping naming a Configuration Profile that does not
+exist is **refused**: it is recorded as **Failed**, with a reason naming the mapping's
+prefix and the missing profile, and it is not processed under the profile its upload
+named or under the active profile. The routing policy for that prefix is known and
+says the documents belong to a profile that cannot run, so processing them under any
+other profile is exactly the re-routing a mapping exists to prevent. The same holds
+on reprocess, which refuses the request, and in the **Test a key** dry run, which
+reports the refusal.
+
+It cannot normally happen: creating a mapping refuses a profile that does not exist,
+and deleting a profile is refused while any mapping names it. Reaching it means the
+profile went by another route, such as a direct write to the configuration table. Fix
+it by recreating the profile or changing or deleting the mapping, then submit the
+document again.
+
+### When the mappings cannot be read
+
+If the mapping set cannot be read when a document arrives — a throttle, a KMS or
+table-policy denial, a misconfigured stack — the document is **not** held: it is
+processed under the profile its upload named, or the active profile, with no mapping
+applied, and `PrefixMappingLookupFailed` is published. Each such document (other than
+the Test Studio and PII-anonymizer documents mappings never apply to) also carries
+a **warning processing issue** (`config_prefix_mapping_lookup_failed`), shown beside its
+configuration in the Document Details panel and counted in the document list's issue
+badge, so the documents affected by the window can be found and reprocessed once the
+mappings are readable. The issue records the error's type, never its message, because
+an AWS error message can carry a role ARN.
+
+### Change history
+
+Every create, edit and delete made through the API appends a record to the mappings'
+**change history**: who made it, when, and the mapping as it was before and after. The
+record is written in the same DynamoDB transaction as the change, so the history cannot
+record a change that did not happen or miss one that did. It is append-only — nothing in
+the solution updates or deletes a record — and it is kept for mappings that have since
+been deleted. A principal with direct write access to the configuration table can still
+alter records, as it can alter the mappings themselves; point-in-time recovery on that
+table is the control for that, and a direct table write records no history at all.
+
+On the **Prefix Mappings** page, open **Change history** to see the log newest first,
+or use a mapping's **History** action to see only that mapping's changes. The API is
+`listConfigPrefixMappingHistory`, below. The number of records is not capped: each one
+is a separate item holding two entries' worth of fields, so it neither grows the item
+ingest reads nor approaches DynamoDB's item-size limit.
 
 ### Checking a mapping before trusting it
 
@@ -823,16 +959,16 @@ upload resolver when it mints a presigned POST.
 
 | Metric | Meaning |
 |---|---|
-| `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata, and when the mapped profile turned out to be missing |
+| `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata |
 | `PrefixMappingConflict` | A mapping and upload metadata disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document |
-| `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour |
-| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that no longer exists. A missing **revision** is not detected — see below |
+| `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour. Each such document carries a warning processing issue |
+| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused. It is not also counted as `PrefixMappingRejected`. A missing **revision** is not detected — see below |
 
 **Three of the five are alarmed.** `PrefixMappingLookupFailed` and
-`PrefixMappingUnresolvable` fire on the *first* occurrence, because both mean documents
-are being processed under something other than what was configured and neither is
-otherwise visible. `PrefixMappingRejected` alarms on volume instead — more than five
+`PrefixMappingUnresolvable` fire on the *first* occurrence: the first means documents
+are being processed with no mapping applied, and the second that every document
+arriving at a prefix is being refused until the mapping or its profile is fixed. `PrefixMappingRejected` alarms on volume instead — more than five
 refusals in each of two consecutive five-minute periods — because one refusal is the
 mapping working as configured; a sustained stream of them means a producer is
 submitting to a prefix whose mapping it does not satisfy. A read failure is deliberately
@@ -849,6 +985,43 @@ two ways a pinned revision goes missing, and why pinning does not prevent them, 
 under [Revisions](#revisions) above. Do not read a quiet
 `PrefixMappingUnresolvable` as "every mapping still resolves".
 
+## Attribute Mappings: assigning a profile by a document attribute
+
+A profile can also be chosen by a [document attribute](./document-attributes.md), the
+key-value pairs a producer attaches at upload: `document_type = bordereau` → profile
+`bordereaux`. Manage them in the **Attribute mappings** section of **Configuration →
+Prefix Mappings**; like prefix mappings, they are **Admin-only**, for the same reason.
+
+An attribute mapping does not outrank anything. Attributes are set by whoever writes
+the document, exactly as the `config-version` upload metadata is, so a matching
+attribute mapping makes the same kind of claim that metadata naming a profile would
+make, and the existing rules then decide:
+
+| Order | Rule |
+|---|---|
+| 1 | A document this deployment submits itself is exempt from attribute mappings, as it is from prefix mappings |
+| 2 | Upload metadata that names a profile wins over attribute mappings. Naming a profile outright is more specific than a rule that derives one |
+| 3 | Otherwise the enabled attribute mappings the document's attributes match make the claim. A list-valued attribute matches when any of its elements is the value; values are typed, so the text `1` and the number `1` are different mappings. Matches that name different profiles refuse the document rather than guess, and a match naming a profile that does not exist refuses it |
+| 4 | A prefix mapping that governs the document weighs the claim exactly as it weighs upload metadata, by its conflict mode: **mapping** (the default) keeps the prefix mapping's profile, **metadata** uses the claimed one, **reject** refuses a document whose claim disagrees. With no prefix mapping, the claim is used |
+
+So an attribute cannot move a document out from under a prefix mapping that does not
+defer to its producer, and **every scope check that applies to a named profile applies
+to an attribute-claimed one**: an upload, a reprocess, an MCP submission and the
+**Test a key** preview are refused for a scoped caller when an attribute mapping would
+claim a profile outside the caller's scope. The tenant boundary at ingest applies to the
+resolved profile whatever chose it, so an attribute mapping cannot carry a document
+across a tenant boundary either; such a document is refused.
+
+An attribute mapping follows its profile's published revision; it does not pin one, and
+an entry has no revision field. A
+profile an attribute mapping names cannot be deleted until the mapping is deleted or
+repointed. Each change is recorded in the mappings' own change log. A document's
+**Config source** reads `attribute-mapping` when an attribute mapping chose its
+profile. The upload page's preview takes the attributes you enter into account.
+Attribute mappings publish `AttributeMappingApplied` when one chose a document's
+profile and `AttributeMappingLookupFailed` when they could not be read; see
+[Monitoring](monitoring.md#configuration-prefix-mappings).
+
 ## Profile Tracking in Document Processing
 
 ### How the Profile Is Tracked
@@ -858,17 +1031,18 @@ When a document is processed, the configuration profile used is recorded:
 1. **S3 Metadata**: The profile name is stored as object metadata on the document in S3
 2. **DynamoDB**: The `ConfigVersion` attribute is saved with the document tracking record
 3. **Provenance**: `ConfigSource` records *where* that profile came from, because the
-   profile name alone does not answer "why this one?" It takes one of seven values:
+   profile name alone does not answer "why this one?" It takes one of these values:
 
    | `ConfigSource` | Shown as | Meaning |
    |---|---|---|
    | `metadata` | Specified at upload | The object's own `x-amz-meta-config-version` named it |
    | `prefix-mapping` | Assigned by prefix mapping | A mapping decided it; `ConfigMappingPrefix` names which one |
+   | `attribute-mapping` | Assigned by attribute mapping | An attribute mapping matched one of the document's attributes and decided it; `ConfigMappingPrefix` names the prefix mapping that deferred to it, when one governed the document |
    | `active-profile` | Active profile | Nothing named a profile, so the globally active one applied |
    | `document-pin` | Kept from the previous run | A reprocess with no explicit profile reused what the document already carried |
    | `explicit-request` | Chosen when reprocessing | A profile named in the Reprocess dialog |
    | `internal-producer` | Pinned by the submitting feature | A `submission-source` producer (Test Studio, the PII anonymizer) pinned its own |
-   | `rejected` | Refused at ingest | A "Refuse the conflict" mapping failed the document, and no configuration was applied to it. The row still shows the profile the **upload** declared — that is deliberate, since a document with no profile is invisible to every scope-restricted user, including the one whose upload was refused |
+   | `rejected` | Refused at ingest | A "Refuse the conflict" mapping failed the document, or a mapping named a profile that does not exist, and no configuration was applied to it. The row still shows the profile the **upload** declared — that is deliberate, since a document with no profile is invisible to every scope-restricted user, including the one whose upload was refused |
 
 4. **UI Display**: The profile appears in the Document List table; the profile,
    its source, and the mapping prefix when one applied appear in the Document Details
@@ -1005,7 +1179,12 @@ rather than failing the read.
   shipped one, and the write-back then freezes it into the profile. Set the field
   explicitly on the profile if you want it pinned.
 
-## GraphQL API Reference
+## API Reference
+
+The Web UI calls each operation below through the REST API dispatcher at
+`POST /op/<operation>`. The operation names, parameters and return types are
+declared in `nested/api-resolvers/src/api/schema.graphql`, which is the API
+contract; no GraphQL service runs.
 
 ### Queries
 
@@ -1030,6 +1209,7 @@ rather than failing the read.
 | `deleteConfigProfileRevision` | `profileName: String!`, `revision: Int!` | Delete one revision (Admin only; cannot delete the current one) |
 | `putConfigPrefixMapping` | `prefix: String!`, `configProfile: String!`, `configRevision: Int`, `metadataPrecedence: String`, `enabled: Boolean`, `description: String` | Create or replace the mapping for `prefix`, which is its identity. Admin only. Omit `configRevision` to follow the profile's published revision; `metadataPrecedence` is `mapping`, `metadata` or `reject` |
 | `deleteConfigPrefixMapping` | `prefix: String!` | Remove one mapping. Admin only. Does **not** release a revision pin the mapping made |
+| `listConfigPrefixMappingHistory` | `prefix: String`, `limit: Int`, `before: Int` | The mappings' append-only change log, newest first: each entry's `seq`, `timestamp`, `actor`, `prefix`, `action` (`create`, `update` or `delete`) and the mapping `before` and `after`. `prefix` narrows it to one mapping, including one since deleted; `limit` is at most 100; pass the response's `nextBefore` as `before` for the next page. **Admin only**, and not scope-filtered, for the reason the list is not |
 
 All revision operations are scope-checked at the **profile**: a revision is content
 inside a profile, never its own access-control object. See [RBAC](rbac.md).
@@ -1041,9 +1221,10 @@ inside a profile, never its own access-control object. See [RBAC](rbac.md).
 When you upgrade the IDP solution to a new release:
 
 1. **`default` profile is updated** with new settings, prompts, or model defaults from the deployment — recorded as a new revision, so `default` r(n-1) → r(n) is a diff of exactly what the upgrade changed
-2. **All other profiles remain unchanged** — they are locked snapshots
-3. **Trade-off**: New default features (e.g., improved prompts, new model options) do NOT automatically propagate to existing profiles
-4. **Rollback**: If an upgrade's configuration changes are unwanted, restore the previous revision of `default` from its revision history
+2. **Managed profiles are overwritten** with the versions shipped in the release, so they always reflect its defaults
+3. **Custom profiles keep every setting they hold** — a changed prompt or model default in `default` does not replace a value your profile already has
+4. **Settings a custom profile lacks come from `default`** — typically a section the release adds. Every profile is read against `default` ([see above](#every-profile-resolves-against-default)), and for a profile with revision history the deployment records the filled-in result as a new revision by `system` ([see above](#settings-filled-in-from-default-are-recorded-as-a-revision)). From then on those values belong to the profile and later changes to them in `default` no longer reach it
+5. **Rollback**: If an upgrade's configuration changes are unwanted, restore the previous revision of `default` from its revision history
 
 ### Managing Divergence
 

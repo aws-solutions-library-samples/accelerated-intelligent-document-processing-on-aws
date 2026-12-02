@@ -11,6 +11,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, FormField, Input } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
 import { getDraftLabelJob, reextractTestSetDocument, updateTestSetDocumentSections } from '../../graphql/generated';
@@ -29,10 +30,309 @@ import type { EditBoard, EditorSlot } from './edit-model';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
 
+type Bold = { readonly b: MessageTag };
+type Classes = { readonly b: MessageTag; readonly previousClass: string; readonly documentClass: string };
+type Failure = { readonly error: string };
+
+/** Renders a `<b>...</b>` element value: a control's or a class's name inside a sentence. */
+const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
+
+const messages = defineMessages<{
+  reextractTimeout: NoMessageValues;
+  classCorrectedSection: { readonly documentClass: string; readonly sectionId: string };
+  classCorrectedDocument: { readonly documentClass: string };
+  reextractedSection: { readonly documentClass: string; readonly sectionId: string };
+  reextractedDocument: { readonly documentClass: string };
+  reextractFailedSection: Failure;
+  reextractFailedDocument: Failure;
+  saveGroupingFailed: Failure;
+  pagesMovedHeader: { readonly count: number; readonly ids: string };
+  pagesMovedBody: Bold;
+  pagesMovedBodyPerSection: Bold;
+  previousClassHeader: NoMessageValues;
+  regroupPending: NoMessageValues;
+  reextractSectionAria: { readonly sectionId: string };
+  reextracting: NoMessageValues;
+  reextract: NoMessageValues;
+  previousClassSection: Classes & { readonly others: number };
+  sectionTailReviewed: NoMessageValues;
+  sectionTailDraft: NoMessageValues;
+  sectionTailAuthored: NoMessageValues;
+  mergeWarning: { readonly count: number };
+  previousClassDocument: Classes;
+  documentTailReviewed: NoMessageValues;
+  documentTailDraft: NoMessageValues;
+  documentTailAuthored: NoMessageValues;
+  pagesInSection: NoMessageValues;
+  pagesInSectionHelp: NoMessageValues;
+  emptyHeader: NoMessageValues;
+  emptyNoClass: NoMessageValues;
+  emptyEmptyResult: NoMessageValues;
+  emptyNoInference: NoMessageValues;
+  emptyOtherSections: NoMessageValues;
+  emptyHintPerSection: Bold;
+  emptyHintSingle: Bold;
+  emptyHintMerge: Bold;
+  tiffPreview: NoMessageValues;
+  regroupConsequence: Bold;
+}>({
+  reextractTimeout: {
+    id: 'editScreen.testSetSlots.reextractTimeout',
+    defaultMessage:
+      'Re-extraction is taking longer than expected. It is still running — reopen this document shortly to see the new fields.',
+    description:
+      "Notice in the section editor of a test-set item's edit page when a re-extract started with Re-extract has not finished after five minutes and is still running.",
+  },
+  classCorrectedSection: {
+    id: 'editScreen.testSetSlots.classCorrectedSection',
+    defaultMessage:
+      'Class corrected to {documentClass} on section {sectionId}. This section has authored ground truth, so its field values were kept rather than re-extracted; if they need to change, edit them here or in the JSON Editor tab.',
+    description:
+      "Notice in the section editor of a test-set item's edit page after Re-extract on one section of a document with several sections, when the section's labels are authored ground truth: its class changed and its field values stayed. {documentClass} is the section's document class and {sectionId} its number, both shown as is. JSON Editor is a tab of the section editor.",
+  },
+  classCorrectedDocument: {
+    id: 'editScreen.testSetSlots.classCorrectedDocument',
+    defaultMessage:
+      'Class corrected to {documentClass}. This document has authored ground truth, so its field values were kept rather than re-extracted; if they need to change, edit them here or in the JSON Editor tab.',
+    description:
+      "Notice in the section editor of a test-set item's edit page after Re-extract on a document with one section, when its labels are authored ground truth: its class changed and its field values stayed. {documentClass} is the document class, shown as is. JSON Editor is a tab of the section editor.",
+  },
+  reextractedSection: {
+    id: 'editScreen.testSetSlots.reextractedSection',
+    defaultMessage: 'Re-extracted section {sectionId} as {documentClass}. The other sections were not changed.',
+    description:
+      "Notice in the section editor of a test-set item's edit page after Re-extract replaced the fields of one section of a document with several sections. {sectionId} is the section's number; {documentClass} is the document class it was extracted as, shown as is.",
+  },
+  reextractedDocument: {
+    id: 'editScreen.testSetSlots.reextractedDocument',
+    defaultMessage: 'Re-extracted as {documentClass}.',
+    description:
+      "Notice in the section editor of a test-set item's edit page after Re-extract replaced the fields of a document with one section. {documentClass} is the document class it was extracted as, shown as is.",
+  },
+  reextractFailedSection: {
+    id: 'editScreen.testSetSlots.reextractFailedSection',
+    defaultMessage: 'Could not re-extract this section: {error}',
+    description:
+      "Error in the section editor of a test-set item's edit page when Re-extract failed on one section of a document with several sections. {error} is why, as the request reported it, shown as is.",
+  },
+  reextractFailedDocument: {
+    id: 'editScreen.testSetSlots.reextractFailedDocument',
+    defaultMessage: 'Could not re-extract this document: {error}',
+    description:
+      "Error in the section editor of a test-set item's edit page when Re-extract failed on a document with one section. {error} is why, as the request reported it, shown as is.",
+  },
+  saveGroupingFailed: {
+    id: 'editScreen.testSetSlots.saveGroupingFailed',
+    defaultMessage: 'Could not save the page grouping: {error}',
+    description:
+      "Error in the Edit Page Grouping dialog of a test-set item's edit page when the page grouping could not be saved. {error} is why, as the request reported it, shown as is.",
+  },
+  pagesMovedHeader: {
+    id: 'editScreen.testSetSlots.pagesMovedHeader',
+    defaultMessage: '{count, plural, one {Pages moved in section {ids}} other {Pages moved in sections {ids}}}',
+    description:
+      "Heading of the warning in the section editor of a test-set item's edit page after Edit Page Grouping saved a grouping that changed the pages of some sections. {count} is how many sections; {ids} lists their numbers, separated by commas.",
+  },
+  pagesMovedBody: {
+    id: 'editScreen.testSetSlots.pagesMovedBody',
+    defaultMessage:
+      "The grouping is saved and your field values are untouched — but those sections were extracted from a different set of pages, so their values may no longer match. Check them, and change the section's class and use <b>Re-extract</b> if you would rather the model redo it.",
+    description:
+      "Text of the warning, in the section editor of a test-set item's edit page, that a saved grouping changed the pages of some sections, on a document with one section. <b>…</b> marks bold text; Re-extract is a button of the section editor.",
+  },
+  pagesMovedBodyPerSection: {
+    id: 'editScreen.testSetSlots.pagesMovedBodyPerSection',
+    defaultMessage:
+      "The grouping is saved and your field values are untouched — but those sections were extracted from a different set of pages, so their values may no longer match. Check them, and change the section's class and use <b>Re-extract</b> if you would rather the model redo it (on this document it re-extracts that one section).",
+    description:
+      "Text of the warning, in the section editor of a test-set item's edit page, that a saved grouping changed the pages of some sections, on a document with several sections, where Re-extract works on one section. <b>…</b> marks bold text; Re-extract is a button of the section editor.",
+  },
+  previousClassHeader: {
+    id: 'editScreen.testSetSlots.previousClassHeader',
+    defaultMessage: 'Fields still reflect the previous class',
+    description:
+      "Heading of the notice in the section editor of a test-set item's edit page when Edit Page Grouping changed the open section's class: its fields were extracted under the class it had before.",
+  },
+  regroupPending: {
+    id: 'editScreen.testSetSlots.regroupPending',
+    defaultMessage: 'Loading the saved grouping…',
+    description:
+      "Why Re-extract, in the section editor of a test-set item's edit page, is unavailable: a page grouping was just saved and the page is still re-reading the saved sections.",
+  },
+  reextractSectionAria: {
+    id: 'editScreen.testSetSlots.reextractSectionAria',
+    defaultMessage: 'Re-extract section {sectionId}',
+    description:
+      "Accessible name of Re-extract, in the section editor of a test-set item's edit page, on a document with several sections. {sectionId} is the number of the section it extracts again.",
+  },
+  reextracting: {
+    id: 'editScreen.testSetSlots.reextracting',
+    defaultMessage: 'Re-extracting…',
+    description: "Text of Re-extract, in the section editor of a test-set item's edit page, while the re-extract runs.",
+  },
+  reextract: {
+    id: 'editScreen.testSetSlots.reextract',
+    defaultMessage: 'Re-extract',
+    description:
+      "Button of the notice that the open section's fields still reflect its previous class, in the section editor of a test-set item's edit page: extracts the fields again under the section's class (the whole document's when it has one section).",
+  },
+  previousClassSection: {
+    id: 'editScreen.testSetSlots.previousClassSection',
+    defaultMessage:
+      "These fields were extracted as <b>{previousClass}</b>. Re-extract replaces this section's fields with ones the <b>{documentClass}</b> schema produces; the other {others, plural, one {# section keeps its} other {# sections keep their}} pages, class and fields.",
+    description:
+      "Text of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page. <b>…</b> marks bold text. {previousClass} is the class the fields were extracted under and {documentClass} the section's class now, both shown as is; {others} is how many other sections the document has. Re-extract is the notice's button.",
+  },
+  sectionTailReviewed: {
+    id: 'editScreen.testSetSlots.sectionTailReviewed',
+    defaultMessage: 'This section was already marked reviewed; re-extracting discards its confirmed values.',
+    description:
+      "Sentence of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page: the section's labels are marked reviewed.",
+  },
+  sectionTailDraft: {
+    id: 'editScreen.testSetSlots.sectionTailDraft',
+    defaultMessage: "This section's draft labels are replaced.",
+    description:
+      "Sentence of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page: the section's labels are draft labels.",
+  },
+  sectionTailAuthored: {
+    id: 'editScreen.testSetSlots.sectionTailAuthored',
+    defaultMessage: 'The class is corrected, but this section has authored ground truth, so its field values are kept.',
+    description:
+      "Sentence of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page: the section's labels are authored ground truth, which Re-extract does not replace.",
+  },
+  mergeWarning: {
+    id: 'editScreen.testSetSlots.mergeWarning',
+    defaultMessage:
+      'Changing the class for the whole document would merge all {count} sections into one and discard their ground truth, so Re-extract here works on this section only.',
+    description:
+      "Last sentence of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page. {count} is how many sections the document has, two or more. Re-extract is the notice's button.",
+  },
+  previousClassDocument: {
+    id: 'editScreen.testSetSlots.previousClassDocument',
+    defaultMessage:
+      'These fields were extracted as <b>{previousClass}</b>. Re-extract to replace them with ones the <b>{documentClass}</b> schema produces. This re-runs the document through the pipeline and usually takes under a minute; you can leave this page and come back.',
+    description:
+      "Text of the notice that the fields still reflect the previous class, on a document with one section, in the section editor of a test-set item's edit page. <b>…</b> marks bold text. {previousClass} is the class the fields were extracted under and {documentClass} the document's class now, both shown as is. Re-extract is the notice's button.",
+  },
+  documentTailReviewed: {
+    id: 'editScreen.testSetSlots.documentTailReviewed',
+    defaultMessage: 'This document was already marked reviewed; re-extracting discards those confirmed values.',
+    description:
+      "Last sentence of the notice that the fields still reflect the previous class, on a document with one section, in the section editor of a test-set item's edit page: the document's labels are marked reviewed.",
+  },
+  documentTailDraft: {
+    id: 'editScreen.testSetSlots.documentTailDraft',
+    defaultMessage: 'The current draft labels for this document are replaced.',
+    description:
+      "Last sentence of the notice that the fields still reflect the previous class, on a document with one section, in the section editor of a test-set item's edit page: the document's labels are draft labels.",
+  },
+  documentTailAuthored: {
+    id: 'editScreen.testSetSlots.documentTailAuthored',
+    defaultMessage: 'The class is corrected, but this document has authored ground truth, so its field values are kept.',
+    description:
+      "Last sentence of the notice that the fields still reflect the previous class, on a document with one section, in the section editor of a test-set item's edit page: the document's labels are authored ground truth, which Re-extract does not replace.",
+  },
+  pagesInSection: {
+    id: 'editScreen.testSetSlots.pagesInSection',
+    defaultMessage: 'Pages in this section',
+    description:
+      "Label of the field, in the section editor of a test-set item's edit page, that lists the page numbers the open section covers.",
+  },
+  pagesInSectionHelp: {
+    id: 'editScreen.testSetSlots.pagesInSectionHelp',
+    defaultMessage:
+      "Which pages of the document this section covers, in reading order. Use Edit Page Grouping at the top to move or reorder pages, or change a section's class.",
+    description:
+      "Help text of the field that lists the open section's page numbers, in the section editor of a test-set item's edit page. Edit Page Grouping is a button in the section editor's header.",
+  },
+  emptyHeader: {
+    id: 'editScreen.testSetSlots.emptyHeader',
+    defaultMessage: 'No field values for this section',
+    description: "Heading of the notice in the section editor of a test-set item's edit page when the open section has no field values.",
+  },
+  emptyNoClass: {
+    id: 'editScreen.testSetSlots.emptyNoClass',
+    defaultMessage:
+      'This section has no document class, so there is no schema to extract against — that is why it has no fields. Set its class in Edit Page Grouping first; re-extracting before that will not produce anything.',
+    description:
+      "Text of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has no document class. Edit Page Grouping is a button in the section editor's header.",
+  },
+  emptyEmptyResult: {
+    id: 'editScreen.testSetSlots.emptyEmptyResult',
+    defaultMessage:
+      'This section has an empty result: extraction ran but produced no fields, or the section was added when the pages were re-grouped and nothing has extracted it as a group yet.',
+    description:
+      "Text of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section's extraction result is empty.",
+  },
+  emptyNoInference: {
+    id: 'editScreen.testSetSlots.emptyNoInference',
+    defaultMessage: 'This section has no inference_result at all.',
+    description:
+      "Text of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section's file has no extraction result. inference_result is the name of that field in the file, shown as is.",
+  },
+  emptyOtherSections: {
+    id: 'editScreen.testSetSlots.emptyOtherSections',
+    defaultMessage: 'Other sections of this document may still have values — choose one from the Section list above.',
+    description:
+      "Sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, on a document with several sections. The Section list is the section editor's section selector.",
+  },
+  emptyHintPerSection: {
+    id: 'editScreen.testSetSlots.emptyHintPerSection',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with several sections. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
+  emptyHintSingle: {
+    id: 'editScreen.testSetSlots.emptyHintSingle',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the <b>JSON Editor</b> tab to enter values by hand.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
+  emptyHintMerge: {
+    id: 'editScreen.testSetSlots.emptyHintMerge',
+    defaultMessage:
+      'If the pages belong with another section instead, <b>Edit Page Grouping</b> can merge them rather than classifying this one separately.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has no document class. <b>…</b> marks bold text; Edit Page Grouping is a button in the section editor's header.",
+  },
+  tiffPreview: {
+    id: 'editScreen.testSetSlots.tiffPreview',
+    defaultMessage: 'Preview is not available for TIFF documents — use View Source Document to download. Ground truth editing still works.',
+    description:
+      "Notice above the page images of a test-set item's edit page when its document is a TIFF file, whose pages the page does not show.",
+  },
+  regroupConsequence: {
+    id: 'editScreen.testSetSlots.regroupConsequence',
+    defaultMessage:
+      "Moving pages rewrites this document's <b>section grouping</b> — the ground truth for how the packet splits. Your extracted field values, their <b>Reviewed</b> provenance and the edit history are all kept. Sections are renumbered so their ids follow page order.",
+    description:
+      "What saving a new page grouping does, in Edit Page Grouping opened from a test-set item's edit page. <b>…</b> marks bold text; Reviewed is the label source of labels marked reviewed.",
+  },
+});
+
+/**
+ * What the last re-extract did, as codes with their values: `target` is the section a
+ * per-section run re-extracted (null for the whole document), and `documentClass` the class
+ * it ran under. Worded when the note shows.
+ */
+type ReextractNote = { sectionId: string } & (
+  | { kind: 'timeout' }
+  | { kind: 'authored' | 'reextracted'; target: string | null; documentClass: string }
+);
+
 const client = generateClient();
 const logger = new ConsoleLogger('TestSetEditorSlots');
 
 const REEXTRACT_POLL_MS = 3000;
+/** Where a section's file records the class its fields were extracted under (#1816). */
+const EXTRACTED_AS_KEY = 'extractedAsClass';
+
+/** The class to name in the note, or null: none recorded, or the section is that class again. */
+const extractedAsNote = (stamp: unknown, documentClass: unknown): string | null =>
+  typeof stamp === 'string' && stamp !== '' && stamp !== documentClass ? stamp : null;
 // A re-extract is a full extraction + assessment pass, so the budget is generous;
 // timing out early would report failure on a run that is about to succeed.
 const REEXTRACT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -71,14 +371,11 @@ export interface TestSetEditorSlotsOptions {
   openSectionId: string | null;
   /** The open section's working copy, from the editor. */
   openData: Record<string, unknown> | null;
-  /** Section ids, classes or labels moved on the server: the caller re-reads its refs. */
-  onChanged: () => void;
   /**
-   * Where Edit Page Grouping is: `external` (the default) is the edit page's More Actions;
-   * `structure` is a button beside the section selector. Only the pages field's
-   * description differs.
+   * Section ids, classes or labels moved on the server: the caller re-reads its refs. A
+   * returned promise settles once they are re-read.
    */
-  regroupPlacement?: 'external' | 'structure';
+  onChanged: () => void | Promise<unknown>;
 }
 
 export interface TestSetEditorSlots {
@@ -89,7 +386,8 @@ export interface TestSetEditorSlots {
   loadSection: (sectionId: string) => Promise<LoadedSection>;
   /** Bumped to re-read the open section after a regroup or re-extract rewrites it (its key is unchanged). */
   reloadToken: number;
-  onLoaded: (sectionId: string) => void;
+  /** The open section was read; `data` is what was read, which may carry `extractedAsClass`. */
+  onLoaded: (sectionId: string, data?: Record<string, unknown>) => void;
   classOptions: ConfigClassOption[];
   classConfig: ReturnType<typeof resolveClassConfigVersion>;
   /** The configuration the set was labelled with (null until read, or unreadable for this role). */
@@ -98,8 +396,10 @@ export interface TestSetEditorSlots {
   classSlot: EditorSlot;
   emptyFieldsSlot: EditorSlot;
   board: EditBoard;
-  /** There is a grouping to edit: the board has pages and sections to show. */
+  /** There is a grouping to edit: the board has pages and sections, and the refs are not behind a save. */
   canRegroup: boolean;
+  /** The last saved grouping has not been re-read yet: section ids on the page may be stale. */
+  refsPending: boolean;
 }
 
 export const useTestSetEditorSlots = ({
@@ -112,10 +412,11 @@ export const useTestSetEditorSlots = ({
   mayChangeClass,
   openData,
   onChanged,
-  regroupPlacement = 'external',
 }: TestSetEditorSlotsOptions): TestSetEditorSlots => {
+  const intl = useIntl();
   const { pages, isLoading: pagesLoading, error: pagesError, previewUnavailable } = useTestDocPages(bucket, inputKey);
-  const [error, setError] = useState<string | null>(null);
+  /** The last re-extract that failed: which section it ran on (null for the whole document) and the reason it gave. */
+  const [reextractFailure, setReextractFailure] = useState<{ target: string | null; error: string } | null>(null);
   /**
    * Sections whose pages changed in the last re-grouping.
    *
@@ -131,10 +432,12 @@ export const useTestSetEditorSlots = ({
    * so clearing on any load hid the note before it was ever seen — and cleared once a
    * different section is opened, where it would describe something else.
    */
-  const [reextractNote, setReextractNote] = useState<{ text: string; sectionId: string; kept?: boolean } | null>(null);
-  // Sections whose class Edit Page Grouping just changed, by section id, with the class
-  // their fields were extracted under: their fields no longer match their class until
-  // they are re-extracted.
+  const [reextractNote, setReextractNote] = useState<ReextractNote | null>(null);
+  // Sections whose class Edit Page Grouping changed, by section id, with the class their
+  // fields were extracted under: their fields no longer match their class until they are
+  // re-extracted. The server records that class on the section as `extractedAsClass`
+  // (#1816): a save returns it for every section, and opening a section reads it from the
+  // section's file, which is how the note survives a reload.
   const [reclassified, setReclassified] = useState<Record<string, string>>({});
   // How many sections the last saved grouping wrote, until the caller's refs catch up.
   const [savedSectionCount, setSavedSectionCount] = useState<number | null>(null);
@@ -179,7 +482,6 @@ export const useTestSetEditorSlots = ({
 
   /** Pages for the board, in the 1-based page-id space. */
   const boardPages = useMemo(() => pages.map((page) => ({ id: Number(page.Id), imageUri: page.ImageUri })), [pages]);
-  const canRegroup = boardPages.length > 0 && sections.length > 0;
   /**
    * Which Re-extract this document gets. A whole-document re-extract forces one class
    * onto every page as one section, so on a document with several sections it would
@@ -199,6 +501,9 @@ export const useTestSetEditorSlots = ({
   // waits for them.
   const refsPending = savedSectionCount !== null;
   useEffect(() => setSavedSectionCount(null), [sections]);
+  // The board is built from the refs, so while they lag a save it would send ids that now
+  // name other sections on the server, and the save would move their fields (#1895).
+  const canRegroup = boardPages.length > 0 && sections.length > 0 && !refsPending;
 
   /**
    * Every section's grouping, in the board's 1-based page-id space, from the queue's
@@ -233,7 +538,9 @@ export const useTestSetEditorSlots = ({
       written = response.data?.updateTestSetDocumentSections?.sections ?? [];
     } catch (err) {
       logger.error('Re-grouping failed:', err);
-      throw new Error(`Could not save the page grouping: ${getErrorMessage(err)}`);
+      // Worded with this render's intl when the board's Save runs this: the board shows the
+      // text of the error it catches.
+      throw new Error(intl.formatMessage(messages.saveGroupingFailed, { error: getErrorMessage(err) }));
     }
 
     // Which sections actually changed, compared before the reload replaces the refs.
@@ -242,15 +549,36 @@ export const useTestSetEditorSlots = ({
       .filter((sec) => sec && before.get(sec.sectionId) !== JSON.stringify(sec.pageIndices ?? []))
       .map((sec) => (sec as { sectionId: string }).sectionId);
     setRegroupedSectionIds(changed);
-    const classByFirstPage = new Map(sections.map((sec) => [sec.pageIndices?.[0], sec.documentClass ?? '']));
-    const nextClassByFirstPage = new Map(payload.map((sec) => [sec.pageIndices[0], sec.documentClass ?? '']));
+    // Which sections' fields no longer match their class. The server says, for every
+    // section, including ones not opened in this visit; what follows is the same rule
+    // worked out here, for a response that does not carry it. A section's fields follow the
+    // section through a save, not its first page: the server keeps each sent section's
+    // fields and only renumbers it, so a written section is the sent one with the same
+    // pages (no page is in two sections). The class those fields were extracted under is
+    // the one recorded when an earlier save first changed it, if one did — they have not
+    // been re-extracted since, so a second change (Invoice → W2 → Payslip) still names
+    // Invoice — and otherwise the section's class before this save. A section the reviewer
+    // added has no fields, so no class to name: the board never gives it an id a ref has,
+    // even one deleted in the same edit (#1895).
+    const sentByPages = new Map(payload.map((sec) => [JSON.stringify(sec.pageIndices), sec]));
+    const refById = new Map(sections.map((sec) => [sec.sectionId, sec]));
+    const refByFirstPage = new Map(sections.map((sec) => [sec.pageIndices?.[0], sec]));
     const moved: Record<string, string> = {};
     written.forEach((sec) => {
       if (!sec) return;
-      const first = (sec.pageIndices ?? [])[0];
-      const was = classByFirstPage.get(first);
+      if (sec.extractedAsClass !== undefined) {
+        const stamp = extractedAsNote(sec.extractedAsClass, sec.documentClass);
+        if (stamp) moved[sec.sectionId] = stamp;
+        return;
+      }
+      const sent = sentByPages.get(JSON.stringify(sec.pageIndices ?? []));
+      // A written section matching none sent is not what this save wrote; the section
+      // that held its first page is the best remaining guess.
+      const ref = sent ? refById.get(sent.sectionId) : refByFirstPage.get((sec.pageIndices ?? [])[0]);
+      if (!ref) return;
+      const was = reclassified[ref.sectionId] ?? ref.documentClass ?? '';
       // What was saved, as the server reports it; what the board sent if it does not say.
-      const after = sec.documentClass ?? nextClassByFirstPage.get(first);
+      const after = sec.documentClass ?? sent?.documentClass ?? '';
       if (was && after && was !== after) moved[sec.sectionId] = was;
     });
     setReclassified(moved);
@@ -275,7 +603,7 @@ export const useTestSetEditorSlots = ({
     // the run: the class is corrected and the values stay, so "Re-extracted" would be untrue.
     const authored = labelSource !== 'reviewed-human' && labelSource !== 'draft-machine';
     setIsReextracting(true);
-    setError(null);
+    setReextractFailure(null);
     setReextractNote(null);
     try {
       const started = await client.graphql({
@@ -306,34 +634,20 @@ export const useTestSetEditorSlots = ({
       }
       if (status === 'RUNNING') {
         // Not an error: the job is still running and the harvest is idempotent.
-        setReextractNote({
-          text: 'Re-extraction is taking longer than expected. It is still running — reopen this document shortly to see the new fields.',
-          sectionId,
-        });
+        setReextractNote({ kind: 'timeout', sectionId });
         return;
       }
+      // The write-back deleted the section's draft, so the caller's refs still name an
+      // object that is gone: re-read them before the section is read again.
+      await onChanged();
       setReloadToken((token) => token + 1);
-      setReclassified({});
-      setReextractNote(
-        authored
-          ? {
-              text: `Class corrected to ${documentClassType}${target ? ` on section ${target}` : ''}. This ${
-                target ? 'section' : 'document'
-              } has authored ground truth, so its field values were kept rather than re-extracted; if they need to change, edit them here or in the JSON Editor tab.`,
-              sectionId,
-              kept: true,
-            }
-          : {
-              text: target
-                ? `Re-extracted section ${target} as ${documentClassType}. The other sections were not changed.`
-                : `Re-extracted as ${documentClassType}.`,
-              sectionId,
-            },
-      );
-      onChanged();
+      // Only the re-extracted section's fields now match its class; every other section's
+      // still reflect the class they were extracted under.
+      setReclassified((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== sectionId)));
+      setReextractNote({ kind: authored ? 'authored' : 'reextracted', sectionId, target, documentClass: documentClassType });
     } catch (err) {
       logger.error('Re-extraction failed:', err);
-      setError(`Could not re-extract this ${target ? 'section' : 'document'}: ${getErrorMessage(err)}`);
+      setReextractFailure({ target, error: getErrorMessage(err) });
     } finally {
       setIsReextracting(false);
     }
@@ -347,18 +661,40 @@ export const useTestSetEditorSlots = ({
       {regroupedSectionIds.length > 0 && (
         <Alert
           type="warning"
-          header={`Pages moved in section${regroupedSectionIds.length > 1 ? 's' : ''} ${regroupedSectionIds.join(', ')}`}
+          header={intl.formatMessage(messages.pagesMovedHeader, {
+            count: regroupedSectionIds.length,
+            ids: regroupedSectionIds.join(', '),
+          })}
           dismissible
           onDismiss={() => setRegroupedSectionIds([])}
         >
-          The grouping is saved and your field values are untouched — but those sections were extracted from a different set of pages, so
-          their values may no longer match. Check them, and change the section&apos;s class and use <b>Re-extract</b> if you would rather
-          the model redo it{perSection ? ' (on this document it re-extracts that one section)' : ''}.
+          <FormattedMessage {...(perSection ? messages.pagesMovedBodyPerSection : messages.pagesMovedBody)} values={{ b: bold }} />
         </Alert>
       )}
-      {error && <Alert type="error">{error}</Alert>}
+      {reextractFailure && (
+        <Alert type="error">
+          <FormattedMessage
+            {...(reextractFailure.target ? messages.reextractFailedSection : messages.reextractFailedDocument)}
+            values={{ error: reextractFailure.error }}
+          />
+        </Alert>
+      )}
     </>
   );
+
+  /** The note the last re-extract left, worded at render. */
+  const reextractNoteText = (note: ReextractNote): string => {
+    if (note.kind === 'timeout') return intl.formatMessage(messages.reextractTimeout);
+    const { target, documentClass } = note;
+    if (note.kind === 'authored') {
+      return target
+        ? intl.formatMessage(messages.classCorrectedSection, { documentClass, sectionId: target })
+        : intl.formatMessage(messages.classCorrectedDocument, { documentClass });
+    }
+    return target
+      ? intl.formatMessage(messages.reextractedSection, { documentClass, sectionId: target })
+      : intl.formatMessage(messages.reextractedDocument, { documentClass });
+  };
 
   /* Rendered whenever a baseline is loaded, including when it carries no class. */
   const classSlot: EditorSlot = (ctx) => (
@@ -368,65 +704,68 @@ export const useTestSetEditorSlots = ({
       {ctx.data && reclassified[ctx.selectedSectionId] && testSetId && perSection && (
         <Alert
           type="info"
-          header="Fields still reflect the previous class"
+          header={intl.formatMessage(messages.previousClassHeader)}
           action={
             <Button
               onClick={() => void handleReextract(ctx.selectedSectionId, ctx.data?.labelSource)}
               loading={isReextracting}
               disabled={!mayChangeClass || refsPending}
-              disabledReason={refsPending ? 'Loading the saved grouping…' : undefined}
-              ariaLabel={`Re-extract section ${ctx.selectedSectionId}`}
+              disabledReason={refsPending ? intl.formatMessage(messages.regroupPending) : undefined}
+              ariaLabel={intl.formatMessage(messages.reextractSectionAria, { sectionId: ctx.selectedSectionId })}
             >
-              {isReextracting ? 'Re-extracting…' : 'Re-extract'}
+              <FormattedMessage {...(isReextracting ? messages.reextracting : messages.reextract)} />
             </Button>
           }
         >
-          These fields were extracted as <b>{reclassified[ctx.selectedSectionId]}</b>. Re-extract replaces this section&apos;s fields with
-          ones the <b>{documentClassType}</b> schema produces; the other {sectionCount - 1} section
-          {sectionCount > 2 ? 's keep their' : ' keeps its'} pages, class and fields.
-          {ctx.data?.labelSource === 'reviewed-human'
-            ? ' This section was already marked reviewed; re-extracting discards its confirmed values.'
-            : ctx.data?.labelSource === 'draft-machine'
-              ? " This section's draft labels are replaced."
-              : ' The class is corrected, but this section has authored ground truth, so its field values are kept.'}{' '}
-          Changing the class for the whole document would merge all {sectionCount} sections into one and discard their ground truth, so
-          Re-extract here works on this section only.
+          <FormattedMessage
+            {...messages.previousClassSection}
+            values={{
+              b: bold,
+              previousClass: reclassified[ctx.selectedSectionId],
+              documentClass: documentClassType ?? '',
+              others: sectionCount - 1,
+            }}
+          />{' '}
+          <FormattedMessage
+            {...(ctx.data?.labelSource === 'reviewed-human'
+              ? messages.sectionTailReviewed
+              : ctx.data?.labelSource === 'draft-machine'
+                ? messages.sectionTailDraft
+                : messages.sectionTailAuthored)}
+          />{' '}
+          <FormattedMessage {...messages.mergeWarning} values={{ count: sectionCount }} />
         </Alert>
       )}
       {ctx.data && reclassified[ctx.selectedSectionId] && testSetId && !perSection && (
         <Alert
           type="info"
-          header="Fields still reflect the previous class"
+          header={intl.formatMessage(messages.previousClassHeader)}
           action={
             <Button
               onClick={() => void handleReextract(ctx.selectedSectionId, ctx.data?.labelSource)}
               loading={isReextracting}
               disabled={!mayChangeClass}
             >
-              {isReextracting ? 'Re-extracting…' : 'Re-extract'}
+              <FormattedMessage {...(isReextracting ? messages.reextracting : messages.reextract)} />
             </Button>
           }
         >
-          These fields were extracted as <b>{reclassified[ctx.selectedSectionId]}</b>. Re-extract to replace them with ones the{' '}
-          <b>{documentClassType}</b> schema produces. This re-runs the document through the pipeline and usually takes under a minute; you
-          can leave this page and come back.
-          {ctx.data?.labelSource === 'reviewed-human'
-            ? ' This document was already marked reviewed; re-extracting discards those confirmed values.'
-            : ctx.data?.labelSource === 'draft-machine'
-              ? ' The current draft labels for this document are replaced.'
-              : ' The class is corrected, but this document has authored ground truth, so its field values are kept.'}
+          <FormattedMessage
+            {...messages.previousClassDocument}
+            values={{ b: bold, previousClass: reclassified[ctx.selectedSectionId], documentClass: documentClassType ?? '' }}
+          />{' '}
+          <FormattedMessage
+            {...(ctx.data?.labelSource === 'reviewed-human'
+              ? messages.documentTailReviewed
+              : ctx.data?.labelSource === 'draft-machine'
+                ? messages.documentTailDraft
+                : messages.documentTailAuthored)}
+          />
         </Alert>
       )}
-      {reextractNote && <Alert type={reextractNote.kept ? 'info' : 'success'}>{reextractNote.text}</Alert>}
+      {reextractNote && <Alert type={reextractNote.kind === 'authored' ? 'info' : 'success'}>{reextractNoteText(reextractNote)}</Alert>}
       {splitPageIndices !== undefined && (
-        <FormField
-          label="Pages in this section"
-          description={
-            regroupPlacement === 'external'
-              ? "Which pages of the document this section covers, in reading order. Use Edit Page Grouping at the top to move or reorder pages, or change a section's class."
-              : "Which pages of the document this section covers, in reading order. Use Edit Page Grouping, above, to move or reorder pages, or change a section's class."
-          }
-        >
+        <FormField label={intl.formatMessage(messages.pagesInSection)} description={intl.formatMessage(messages.pagesInSectionHelp)}>
           <Input value={splitPageIndices.map((index) => index + 1).join(', ')} disabled />
         </FormField>
       )}
@@ -442,29 +781,23 @@ export const useTestSetEditorSlots = ({
       (ctx.data?.inferenceResult as Record<string, unknown> | undefined) ??
       null;
     return (
-      <Alert type="info" header="No field values for this section">
-        {!documentClassType
-          ? 'This section has no document class, so there is no schema to extract against — that is why it has no fields. Set its class in Edit Page Grouping first; re-extracting before that will not produce anything.'
-          : inferenceResult
-            ? 'This section has an empty result: extraction ran but produced no fields, or the section was added when the pages were re-grouped and nothing has extracted it as a group yet.'
-            : 'This section has no inference_result at all.'}{' '}
-        {sections.length > 1 ? 'Other sections of this document may still have values — choose one from the Section list above. ' : ''}
-        {documentClassType && perSection ? (
+      <Alert type="info" header={intl.formatMessage(messages.emptyHeader)}>
+        <FormattedMessage
+          {...(!documentClassType ? messages.emptyNoClass : inferenceResult ? messages.emptyEmptyResult : messages.emptyNoInference)}
+        />{' '}
+        {sections.length > 1 && (
           <>
-            To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts
-            this section only and leaves the others as they are, or use the <b>JSON Editor</b> tab to enter values by hand.
-          </>
-        ) : documentClassType ? (
-          <>
-            To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or use the{' '}
-            <b>JSON Editor</b> tab to enter values by hand.
-          </>
-        ) : (
-          <>
-            If the pages belong with another section instead, <b>Edit Page Grouping</b> can merge them rather than classifying this one
-            separately.
+            <FormattedMessage {...messages.emptyOtherSections} />{' '}
           </>
         )}
+        <FormattedMessage
+          {...(documentClassType && perSection
+            ? messages.emptyHintPerSection
+            : documentClassType
+              ? messages.emptyHintSingle
+              : messages.emptyHintMerge)}
+          values={{ b: bold }}
+        />
       </Alert>
     );
   };
@@ -473,7 +806,7 @@ export const useTestSetEditorSlots = ({
     <>
       {previewUnavailable && (
         <Alert type="info">
-          Preview is not available for TIFF documents — use View Source Document to download. Ground truth editing still works.
+          <FormattedMessage {...messages.tiffPreview} />
         </Alert>
       )}
       {pagesError && <Alert type="error">{pagesError}</Alert>}
@@ -485,13 +818,7 @@ export const useTestSetEditorSlots = ({
     sections: boardSections,
     classOptions,
     canChangeClass: mayChangeClass,
-    consequence: (
-      <>
-        Moving pages rewrites this document&apos;s <b>section grouping</b> — the ground truth for how the packet splits. Your extracted
-        field values, their <b>Reviewed</b> provenance and the edit history are all kept. Sections are renumbered so their ids follow page
-        order.
-      </>
-    ),
+    consequence: <FormattedMessage {...messages.regroupConsequence} values={{ b: bold }} />,
     save: saveGrouping,
   };
 
@@ -502,7 +829,21 @@ export const useTestSetEditorSlots = ({
     reviewSections,
     loadSection,
     reloadToken,
-    onLoaded: (sectionId: string) => setReextractNote((note) => (note && note.sectionId !== sectionId ? null : note)),
+    onLoaded: (sectionId: string, data?: Record<string, unknown>) => {
+      setReextractNote((note) => (note && note.sectionId !== sectionId ? null : note));
+      // What the section's file records wins over what this visit worked out: it is the
+      // class the server recorded, and the only record of it after a reload. A file that
+      // records none leaves the visit's note alone, so a server that does not record it
+      // keeps the behaviour it had.
+      if (!data || !(EXTRACTED_AS_KEY in data)) return;
+      const docClass = (data.document_class as Record<string, unknown> | undefined)?.type;
+      const stamp = extractedAsNote(data[EXTRACTED_AS_KEY], docClass);
+      setReclassified((prev) => {
+        if (stamp) return prev[sectionId] === stamp ? prev : { ...prev, [sectionId]: stamp };
+        if (!(sectionId in prev)) return prev;
+        return Object.fromEntries(Object.entries(prev).filter(([id]) => id !== sectionId));
+      });
+    },
     classOptions,
     classConfig,
     mergedConfig,
@@ -511,5 +852,6 @@ export const useTestSetEditorSlots = ({
     emptyFieldsSlot,
     board,
     canRegroup,
+    refsPending,
   };
 };

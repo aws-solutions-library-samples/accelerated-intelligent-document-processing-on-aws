@@ -25,7 +25,17 @@ the re-sync procedure.
 2. The `preprocessing` hook (`hook/handler.py`) runs first. It detects + redacts
    PII and writes a **de-identified copy** into the Input bucket beside the
    original with a `(REDACTED)` marker in its name (e.g. `report(REDACTED).pdf`),
-   stamped with S3 metadata `config-version=<companion>`.
+   stamped with S3 metadata `config-version=<companion>`. When the original
+   carries [document attributes](../../docs/document-attributes.md), the hook first
+   writes them as an attributes sidecar beside the copy
+   (`report(REDACTED).pdf.idp-attributes.json`) and names it in the copy's
+   `idp-attributes-uri` metadata, so the redacted copy's results carry the same
+   attributes. Intake validates them again by the usual rules. Attributes are
+   producer-supplied identifiers, not document content, so they are carried
+   unchanged rather than redacted. Carrying them is best-effort: if the sidecar
+   cannot be written, or the copy's key is not printable ASCII (S3 user metadata
+   is ASCII-only), the copy is written and processed without them, with a
+   warning in the hook's log.
 3. That upload re-triggers processing — the redacted copy is processed under the
    **companion** configuration profile (which has **no** preprocessing hook, so it is
    not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).
@@ -77,6 +87,9 @@ Redaction adds a detection pass per page **before** processing. PDFs use the
 image path (Textract + vision per page), so `redactcopy_and_continue` on scanned
 docs runs ~2× the whole pipeline. Claude Haiku is the default detection model
 (large output budget for dense forms); Nova Lite is cheaper but can truncate.
+A hook configuration that names no `model_id` uses Claude Haiku 4.5 through the
+stack's own region family: `eu.anthropic.claude-haiku-4-5-20251001-v1:0` in an EU
+region, the `us.` profile elsewhere, as the deploy-time model mapping does.
 
 ## Formats (v1)
 

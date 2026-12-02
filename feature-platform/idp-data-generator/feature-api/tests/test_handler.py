@@ -100,8 +100,7 @@ class TestTestSetDest:
         with pytest.raises(mod._BadRequest):
             mod._test_set_dest({"testSetId": "a" * 51})
 
-    def test_create_new_valid(self, mod, monkeypatch):
-        monkeypatch.setattr(mod, "_test_set_exists", lambda _id: False)
+    def test_create_new_valid(self, mod):
         dest = mod._test_set_dest({"testSetName": "W2 Synthetic"})
         assert dest == {
             "testSetId": "w2-synthetic",
@@ -109,13 +108,7 @@ class TestTestSetDest:
             "append": False,
         }
 
-    def test_create_new_collision_rejected(self, mod, monkeypatch):
-        monkeypatch.setattr(mod, "_test_set_exists", lambda _id: True)
-        with pytest.raises(mod._BadRequest):
-            mod._test_set_dest({"testSetName": "W2 Synthetic"})
-
-    def test_create_new_bad_name_rejected(self, mod, monkeypatch):
-        monkeypatch.setattr(mod, "_test_set_exists", lambda _id: False)
+    def test_create_new_bad_name_rejected(self, mod):
         with pytest.raises(mod._BadRequest):
             mod._test_set_dest({"testSetName": "bad/name"})
 
@@ -152,6 +145,125 @@ class TestRbac:
         )
         assert resp["statusCode"] == 202
         assert json.loads(resp["body"])["jobId"]
+
+
+class TestGenerateBodyShape:
+    @pytest.mark.parametrize(
+        "body,error",
+        [
+            ({"schema": [1, 2], "testSetName": "X"}, "schema must be a JSON object"),
+            ({"schema": "a W2", "testSetName": "X"}, "schema must be a JSON object"),
+            ({"prompt": 5, "testSetName": "X"}, "prompt must be a string"),
+            (
+                {"prompt": "a W2", "className": ["W2"], "testSetName": "X"},
+                "className must be a string",
+            ),
+            (
+                {"schema": {"type": "object"}, "configVersion": 1, "testSetName": "X"},
+                "configVersion must be a string",
+            ),
+            (
+                {"prompt": "a W2", "scenario": {"a": 1}, "testSetName": "X"},
+                "scenario must be a string",
+            ),
+            ({"prompt": True, "testSetName": "X"}, "prompt must be a string"),
+            ({"prompt": "a W2", "testSetName": 5}, "testSetName must be a string"),
+            ({"prompt": "a W2", "testSetId": ["x"]}, "testSetId must be a string"),
+            (["a W2"], "the request body must be a JSON object"),
+        ],
+    )
+    def test_a_malformed_body_is_refused_before_anything_is_reserved(
+        self, mod, monkeypatch, body, error
+    ):
+        def _must_not_run(message):
+            raise AssertionError("a malformed body reached the reservation")
+
+        monkeypatch.setattr(mod, "_enqueue_job", _must_not_run)
+        resp = _post(mod, "/generate", body)
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == error
+
+    @pytest.mark.parametrize(
+        "body,error",
+        [
+            (
+                {"versionName": {"a": 1}, "className": "W2", "testSetName": "X"},
+                "versionName must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": ["W2"], "testSetName": "X"},
+                "className must be a string",
+            ),
+            (
+                {
+                    "versionName": "v1",
+                    "className": "W2",
+                    "scenario": 3,
+                    "testSetName": "X",
+                },
+                "scenario must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": "W2", "testSetName": 5},
+                "testSetName must be a string",
+            ),
+            (
+                {"versionName": "v1", "className": "W2", "testSetId": {"a": 1}},
+                "testSetId must be a string",
+            ),
+        ],
+    )
+    def test_a_malformed_from_config_body_is_refused_before_anything_is_reserved(
+        self, mod, monkeypatch, body, error
+    ):
+        def _must_not_run(message):
+            raise AssertionError("a malformed body reached the reservation")
+
+        monkeypatch.setattr(mod, "_enqueue_job", _must_not_run)
+        resp = _post(mod, "/generate-from-config", body)
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == error
+
+    def test_a_well_formed_from_config_body_still_reaches_the_reservation(
+        self, mod, monkeypatch
+    ):
+        sent = []
+        monkeypatch.setattr(
+            mod, "_enqueue_job", lambda message: sent.append(message) or "j"
+        )
+        resp = _post(
+            mod,
+            "/generate-from-config",
+            {"versionName": "v1", "className": "W2", "testSetName": "X"},
+        )
+        assert resp["statusCode"] == 202
+        assert sent[0]["targetVersion"] == "v1"
+
+    @pytest.mark.parametrize("name", ["className", "versionName", "prompt"])
+    def test_a_malformed_suggest_body_is_refused_before_the_model_is_called(
+        self, mod, monkeypatch, name
+    ):
+        class _NoModel:
+            def invoke_model(self, **_kwargs):
+                raise AssertionError("a malformed body reached the model")
+
+        monkeypatch.setattr(mod, "_bedrock", _NoModel())
+        resp = _post(mod, "/suggest-scenario", {name: 7})
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"])["error"] == f"{name} must be a string"
+
+    def test_a_well_formed_body_still_reaches_the_reservation(self, mod, monkeypatch):
+        sent = []
+        monkeypatch.setattr(
+            mod, "_enqueue_job", lambda message: sent.append(message) or "j"
+        )
+        resp = _post(
+            mod,
+            "/generate",
+            {"schema": {"type": "object"}, "configVersion": "v1", "testSetName": "X"},
+        )
+        assert resp["statusCode"] == 202
+        assert sent[0]["preauthoredSchema"] == {"type": "object"}
 
 
 def _make_tracking_table(mod):
@@ -316,3 +428,52 @@ class TestWritePathsAreGranted:
             "cannot clear a reaped job's test set off GENERATING — the spinner then "
             "waits for the host resolver's much longer window instead."
         )
+
+
+def _import_with(monkeypatch, **env):
+    for name in ("SUGGEST_MODEL_ID", "AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", env.get("AWS_DEFAULT_REGION", "us-west-2"))
+    sys.path.insert(0, str(_HANDLER_DIR))
+    sys.modules.pop("handler", None)
+    try:
+        return importlib.import_module("handler")
+    finally:
+        sys.path.remove(str(_HANDLER_DIR))
+        sys.modules.pop("handler", None)
+
+
+_HAIKU = "anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+@pytest.mark.parametrize(
+    ("region", "expected"),
+    [
+        ("us-east-1", f"us.{_HAIKU}"),
+        ("us-west-2", f"us.{_HAIKU}"),
+        ("eu-central-1", f"eu.{_HAIKU}"),
+        ("eu-west-1", f"eu.{_HAIKU}"),
+        # The deploy-time swap leaves Haiku 4.5 alone in Canada: its us. profile
+        # is callable there.
+        ("ca-central-1", f"us.{_HAIKU}"),
+    ],
+)
+def test_the_suggest_fallback_is_callable_from_the_region(
+    monkeypatch, region, expected
+):
+    """The template always sets SUGGEST_MODEL_ID; this is the path without it."""
+    assert _import_with(monkeypatch, AWS_REGION=region)._SUGGEST_MODEL_ID == expected
+
+
+def test_the_suggest_fallback_reads_the_session_region(monkeypatch):
+    mod = _import_with(monkeypatch, AWS_DEFAULT_REGION="eu-west-3")
+    assert mod._SUGGEST_MODEL_ID == f"eu.{_HAIKU}"
+
+
+def test_a_configured_suggest_model_is_used_as_given(monkeypatch):
+    mod = _import_with(
+        monkeypatch, AWS_REGION="eu-west-1", SUGGEST_MODEL_ID=f"us.{_HAIKU}"
+    )
+    assert mod._SUGGEST_MODEL_ID == f"us.{_HAIKU}"

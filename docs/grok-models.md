@@ -82,7 +82,7 @@ the two, so prefer it unless you need US data-residency routing.
 | **Flex / Priority service tiers** | The model card advertises both, but Converse returns *"The provided service tier is not supported for this model"* on both prefixes in `us-west-2` and `us-east-1`. No tier-suffixed Grok IDs are offered. |
 | **Explicit prompt caching** (`<<CACHEPOINT>>`) | `cachePoint` blocks raise `AccessDeniedException`. The accelerator strips `<<CACHEPOINT>>` markers from the prompt text for Grok, so prompts still work — they simply are not cached. |
 | **`temperature` / `topP` / `top_k`** | Rejected with a 400 naming the field. The accelerator omits the whole sampling group for Grok, so your configured values are silently ignored rather than causing a failure. |
-| **Structured outputs / hard grammar** | Not available on `bedrock-runtime` for any model. A forced `toolChoice` is the strongest schema enforcement (same as Claude). |
+| **Structured outputs / hard grammar** | Not used. The accelerator does not use Bedrock structured outputs for any model (see [Extraction](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default)); a forced `toolChoice` is the strongest schema enforcement it applies. |
 | **GovCloud** | Unverified. The model card claims geo CRIS in `us-gov-east-1`/`us-gov-west-1`, but the accelerator has a live finding that `us.`/`global.` prefixes are rejected in GovCloud regions. Treat as unsupported until verified. |
 | **Count tokens** | Not supported by the model. |
 
@@ -162,10 +162,14 @@ Reach for Grok 4.6 when you want:
 
 - **A very large context window** (500K) with a genuinely large shard budget —
   useful for long documents you would rather not split finely.
-- **Agentic extraction with a non-Anthropic model.** Grok is currently the only
-  non-Claude/non-Nova option that supports the Strands tool-use loop.
-- **Low cost per token at frontier quality** — $2.00 / $6.00 per 1M on the global
-  profile is materially cheaper than Claude Opus or GPT-5.6 Sol.
+- **Agentic extraction with a non-Anthropic model.** Grok supports the Strands
+  tool-use loop, as does OpenAI GPT-6 Astra (GPT-5.x does not); Astra's advanced-mode results are in
+  [config-guidance](./benchmarking/config-guidance.md).
+- **Low cost per token** — $2.00 / $6.00 per 1M input / output tokens on the
+  global profile (`config_library/pricing.yaml`). Its extraction accuracy has not
+  been measured: Grok is not in any benchmark sweep
+  ([benchmarking](./benchmarking/index.md)), so A/B test it on your own documents
+  before relying on it.
 
 Prefer a **Claude** model when you need Discovery, verified prompt caching,
 GovCloud, `temperature` control, or the `max` reasoning effort level.

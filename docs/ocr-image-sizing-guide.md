@@ -2,6 +2,9 @@
 title: "OCR Image Sizing Best Practices Guide"
 ---
 
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: MIT-0
+
 # OCR Image Sizing Best Practices Guide
 
 ## Overview
@@ -50,13 +53,16 @@ raise `dpi`.
 
 ## Do not lower resolution to save tokens
 
-Lowering resolution saves far less than it appears to, because Bedrock
-downscales images to its own long-edge ceiling before tokenizing. Token spend
-therefore saturates: beyond roughly 1568px on the long edge, extra pixels are
-free.
+Lowering resolution saves less than it appears to, because Bedrock downscales
+images to the model's own long-edge ceiling before tokenizing, so token spend
+stops growing once a page exceeds that ceiling. The ceiling depends on the model:
+about 1,568px for Sonnet 4.6, Sonnet 4.5, Haiku 4.5 and the 3.x family, and about 2,576px for
+Claude 4.7 and later, Opus 5 and Sonnet 5, which therefore keep spending tokens
+on pixels up to that size
+([configuration](./configuration.md#a-request-with-more-than-20-page-images-caps-every-image-at-2000-px)).
 
-Measured end to end on a 4-page scanned document (Sonnet 4.5, all three LLM
-stages):
+The saturation was measured on one model only — end to end on a 4-page scanned
+document (Sonnet 4.5, all three LLM stages):
 
 | Stored page image | Total input tokens |
 |---|---|
@@ -131,8 +137,12 @@ Textract's synchronous `Bytes` limits are 5 MB and 10,000×10,000 pixels. A
   three settings are consistent.) An **empty** value is not an error: it means "not
   configured", which is how the web UI and the YAML presets express it, so the
   defaults above apply.
-- A partial configuration (only width **or** only height) disables the ceiling
-  entirely, preserving legacy behavior.
+- A partial configuration (only width **or** only height) behaves differently by
+  input type. For **PDF pages** it disables the ceiling entirely: the page is
+  rendered at the configured DPI with no size limit. For **image files** (JPEG, PNG,
+  TIFF and so on) the one given dimension is the ceiling: an image larger than it
+  is scaled down to that width or height, with the other dimension following the
+  aspect ratio.
 - Resizing always preserves aspect ratio and never upscales.
 
 ## Logging

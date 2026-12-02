@@ -14,7 +14,8 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_common.dynamodb.client import DynamoDBClient as RealDynamoDBClient
-from idp_common.dynamodb.client import DynamoDBError
+from idp_common.dynamodb.client import DynamoDBError, _condition_failure_item
+from idp_common.evaluation.confidence_curve import MAX_BURNDOWN_POINTS
 from idp_common.forced_sections import decode_forced_sections
 from idp_common.review_queues.testset_docs import (
     SUMMARY_BUILDING,
@@ -27,6 +28,8 @@ from idp_common.review_queues.testset_docs import (
 from idp_common.review_queues.testset_docs import (
     TestSetDocStore as DocStore,  # aliased: pytest would try to collect "Test*"
 )
+from idp_common.review_queues.testset_labels import LabelEditor
+from tests.unit.notifications._cfn_yaml import load_cfn_yaml
 from tests.unit.review_queues._table import create_review_table
 
 #: The resolver's per-set check: the shared `assert_can_access_test_set`, given its
@@ -245,12 +248,17 @@ def _db_client_on(table):
         expression_attribute_values=None,
         return_values="ALL_NEW",
         condition_expression=None,
+        return_values_on_condition_check_failure=None,
     ):
         kwargs = {
             "Key": key,
             "UpdateExpression": update_expression,
             "ReturnValues": return_values,
         }
+        if return_values_on_condition_check_failure:
+            kwargs["ReturnValuesOnConditionCheckFailure"] = (
+                return_values_on_condition_check_failure
+            )
         if expression_attribute_names:
             kwargs["ExpressionAttributeNames"] = expression_attribute_names
         if expression_attribute_values:
@@ -270,10 +278,34 @@ def _db_client_on(table):
             raise DynamoDBError(
                 f"Update item failed: {exc.response['Error']['Message']}",
                 exc.response["Error"]["Code"],
+                item=_condition_failure_item(exc),
             ) from exc
 
-    def _delete_item(key):
-        return table.delete_item(Key=key)
+    def _delete_item(
+        key,
+        *,
+        condition_expression=None,
+        expression_attribute_names=None,
+        expression_attribute_values=None,
+        return_values=None,
+    ):
+        kwargs = {"Key": key}
+        # Evaluated by moto, as in `_update_item`, never dropped.
+        if condition_expression:
+            kwargs["ConditionExpression"] = condition_expression
+        if expression_attribute_names:
+            kwargs["ExpressionAttributeNames"] = expression_attribute_names
+        if expression_attribute_values:
+            kwargs["ExpressionAttributeValues"] = expression_attribute_values
+        if return_values:
+            kwargs["ReturnValues"] = return_values
+        try:
+            return table.delete_item(**kwargs)
+        except ClientError as exc:
+            raise DynamoDBError(
+                f"Delete item failed: {exc.response['Error']['Message']}",
+                exc.response["Error"]["Code"],
+            ) from exc
 
     def _query(
         key_condition_expression,
@@ -626,16 +658,6 @@ class TestTestSetResolver:
             assert "createdAt" in result
 
     @patch.dict(os.environ, {"TEST_SET_BUCKET": "test-set-bucket"})
-    def test_delete_test_sets_calls_client(self):
-        """Test delete_test_sets uses DynamoDB client"""
-        with patch.object(test_set_index.db_client, "delete_item") as mock_delete:
-            args = {"testSetIds": ["id1", "id2"]}
-            result = test_set_index.delete_test_sets(args)
-
-            assert mock_delete.call_count == 2
-            assert result is True
-
-    @patch.dict(os.environ, {"TEST_SET_BUCKET": "test-set-bucket"})
     def test_delete_test_sets_paginates_beyond_1000_objects(self):
         """Every object is deleted, not just the first list page.
 
@@ -669,7 +691,10 @@ class TestTestSetResolver:
             deleted.extend(o["Key"] for o in batch)
             return {}
 
-        with patch.object(test_set_index.db_client, "delete_item"):
+        with (
+            patch.object(test_set_index.db_client, "update_item"),
+            patch.object(test_set_index.db_client, "delete_item"),
+        ):
             with patch.object(
                 test_set_index.s3_client, "list_objects_v2", side_effect=fake_list
             ):
@@ -689,7 +714,11 @@ class TestTestSetResolver:
 
     @patch.dict(os.environ, {"TEST_SET_BUCKET": "test-set-bucket"})
     def test_delete_test_sets_stops_on_truncated_page_without_token(self):
-        """A truncated response with no continuation token must not loop forever."""
+        """A truncated response with no continuation token must not loop forever.
+
+        It stops, and reports the set as not deleted: the objects past that page
+        were never listed, so the row must stay.
+        """
         responses = [
             {
                 "Contents": [{"Key": "s/input/a.pdf"}],
@@ -698,14 +727,22 @@ class TestTestSetResolver:
             }
         ]
 
-        with patch.object(test_set_index.db_client, "delete_item"):
+        with (
+            patch.object(test_set_index.db_client, "update_item"),
+            patch.object(test_set_index.db_client, "delete_item") as row_delete,
+        ):
             with patch.object(
                 test_set_index.s3_client, "list_objects_v2", side_effect=responses * 5
             ):
-                with patch.object(test_set_index.s3_client, "delete_objects"):
-                    result = test_set_index.delete_test_sets({"testSetIds": ["s"]})
+                with patch.object(
+                    test_set_index.s3_client, "delete_objects", return_value={}
+                ):
+                    with pytest.raises(
+                        test_set_index.ReportedServerError, match="truncated"
+                    ):
+                        test_set_index.delete_test_sets({"testSetIds": ["s"]})
 
-        assert result is True
+        row_delete.assert_not_called()
 
     @patch.dict(os.environ, _GET_TEST_SETS_ENV)
     def test_get_test_sets_uses_gsi_and_batch(self):
@@ -3232,7 +3269,10 @@ class TestTestSetResolver:
         """
         table, s3 = labeling_env
         _seed_test_set(table, "ts1", fileCount=2008)
-        # Only three documents actually exist in S3 to sample from.
+        # Only three documents are sampled (the cap), and a fourth exists beyond it,
+        # so the listing does not reach the end of the set.
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 3)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/z.pdf", Body=b"x")
         for name in ("a.pdf", "b.pdf", "c.pdf"):
             s3.put_object(Bucket="test-set-bucket", Key=f"ts1/input/{name}", Body=b"x")
             s3.put_object(
@@ -3253,7 +3293,83 @@ class TestTestSetResolver:
         # Review depth and audit pool are bounded by the real size, not the sample.
         assert result["docsToReview"] <= 2008
         assert result["docsToReviewHigh"] <= 2008
-        assert len(result["burndown"]) == 2009  # 0..N inclusive
+        # The chart is capped, and still runs from no review to the whole set.
+        depths = [p["docsReviewed"] for p in result["burndown"]]
+        assert len(depths) == MAX_BURNDOWN_POINTS
+        assert (depths[0], depths[-1]) == (0, 2008)
+        assert result["docsToReview"] in depths
+
+    def _seed_drafts(self, s3, confidences):
+        for i, confidence in enumerate(confidences):
+            name = f"d{i:04d}.pdf"
+            s3.put_object(Bucket="test-set-bucket", Key=f"ts1/input/{name}", Body=b"x")
+            s3.put_object(
+                Bucket="test-set-bucket",
+                Key=f"ts1/baseline/{name}/sections/1/result.json",
+                Body=json.dumps(
+                    {
+                        "labelSource": "draft-machine",
+                        "explainability_info": [{"f": {"confidence": confidence}}],
+                    }
+                ).encode(),
+            )
+
+    @pytest.mark.parametrize(
+        "file_count, points",
+        [
+            # Below the cap: one point per review depth, 0..N.
+            (120, 121),
+            # At the cap: 499 documents have exactly 500 review depths.
+            (MAX_BURNDOWN_POINTS - 1, MAX_BURNDOWN_POINTS),
+            # Far above it: the same 500 points for a set of ten million.
+            (10_000_000, MAX_BURNDOWN_POINTS),
+        ],
+    )
+    def test_estimate_burndown_is_bounded_by_the_point_cap(
+        self, labeling_env, monkeypatch, file_count, points
+    ):
+        """The chart's size does not grow with the set, its endpoints are the whole
+        set unreviewed and fully reviewed, and the totals are the set's own."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=file_count)
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 4)
+        # Four sampled drafts and one past the cap, so the sample is extrapolated.
+        self._seed_drafts(s3, [0.2, 0.5, 0.8, 0.95, 0.99])
+        passed_lengths = []
+        real_estimate = test_set_index.estimate_for_target
+
+        def recording_estimate(*args, **kwargs):
+            passed_lengths.append(len(kwargs.get("doc_confidences") or []))
+            return real_estimate(*args, **kwargs)
+
+        monkeypatch.setattr(test_set_index, "estimate_for_target", recording_estimate)
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        # The sample goes to the estimator with its multiplicities, not repeated
+        # into a list as long as the set.
+        assert passed_lengths == [4]
+        assert result["totalDocs"] == file_count
+        assert result["sampledDocs"] == 4
+        burndown = result["burndown"]
+        assert len(burndown) == points
+        depths = [p["docsReviewed"] for p in burndown]
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, file_count)
+        assert result["docsToReview"] in depths
+        assert burndown[0]["residualErrorPct"] == pytest.approx(
+            result["baselineError"] * 100.0, abs=1e-4
+        )
+        assert burndown[-1]["residualErrorPct"] == 0.0
+        # The best-confidence sampled document is the last one reviewed.
+        assert burndown[-1]["cutoff"] == 0.95
+        target_point = next(
+            p for p in burndown if p["docsReviewed"] == result["docsToReview"]
+        )
+        assert target_point["residualErrorPct"] == pytest.approx(
+            result["residualError"] * 100.0, abs=1e-4
+        )
+        assert result["docsToReview"] <= result["docsToReviewHigh"] <= file_count
 
     def test_estimate_stops_sampling_before_the_lambda_times_out(
         self, labeling_env, monkeypatch
@@ -4455,11 +4571,15 @@ class TestTestSetResolver:
         after = self._read_sections(s3)
         assert after["1"]["split_document"]["page_indices"] == [0, 1, 2]
         assert after["2"]["split_document"]["page_indices"] == [3]
-        # Untouched: the values, their provenance, and the edit trail.
+        # Untouched: the values, their provenance, and the edit trail, which gains
+        # one entry recording the regroup.
         assert after["1"]["inference_result"] == {"field": "value-from-1"}
         assert after["2"]["inference_result"] == {"field": "value-from-2"}
         assert after["1"]["labelSource"] == "reviewed-human"
-        assert after["1"]["_editHistory"] == [{"editedBy": "someone"}]
+        assert after["1"]["_editHistory"][:1] == [{"editedBy": "someone"}]
+        assert [e["source"] for e in after["1"]["_editHistory"][1:]] == [
+            "test-set-regroup"
+        ]
 
     # ------------------------------------------- annotation drafts and versioning
 
@@ -6372,7 +6492,7 @@ class TestTestSetResolver:
         assert result["wholeSetInspected"] is False
 
     def test_estimate_applies_the_samples_reviewable_fraction_to_the_set(
-        self, labeling_env
+        self, labeling_env, monkeypatch
     ):
         """Half the sample is ground truth, so half the set is reviewable work."""
         table, s3 = labeling_env
@@ -6380,6 +6500,9 @@ class TestTestSetResolver:
         self._seed_labelled(
             s3, ground_truth=["gt0.pdf", "gt1.pdf"], drafts=["d0.pdf", "d1.pdf"]
         )
+        # A document past the sampling cap, so the sample is not the whole set.
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 4)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/z.pdf", Body=b"x")
 
         result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
 
@@ -9363,13 +9486,14 @@ class TestStatusUpdatedAtIsWritten:
             ),
             encoding="utf-8",
         ).read()
-        # Both UPDATING writes in this resolver must stamp it, or the UPDATING window
-        # in STALE_STATUS_HOURS is unreachable.
-        updating_writes = source.count('":status": "UPDATING"')
-        stamped = source.count("statusUpdatedAt = :now")
-        assert updating_writes == stamped == 2, (
-            f"{updating_writes} UPDATING writes but {stamped} stamped"
-        )
+        # Both append paths write UPDATING through one helper, which must stamp it,
+        # or the UPDATING window in STALE_STATUS_HOURS is unreachable.
+        helper = source.split("def _mark_test_set_updating(", 1)[1].split("\ndef ", 1)[
+            0
+        ]
+        assert '":status": "UPDATING"' in helper
+        assert "statusUpdatedAt = :now" in helper
+        assert source.count("    _mark_test_set_updating(table, test_set_id)\n") == 2
 
     def test_the_copier_stamps_the_status_time(self):
         source = open(
@@ -9527,6 +9651,82 @@ class TestMembershipEditing:
         row = table.get_item(Key={"PK": "testset#ts1", "SK": "metadata"})["Item"]
         assert row["fileCount"] == 0
 
+    def _nested_set(self, table, s3):
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=2,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        objects = [
+            "ts1/input/folder",
+            "ts1/input/folder/a.pdf",
+            "ts1/baseline/folder/sections/1/result.json",
+            "ts1/baseline/folder/a.pdf/sections/1/result.json",
+        ]
+        for key in objects:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+        return objects
+
+    def _set_keys(self, s3):
+        listed = s3.list_objects_v2(Bucket="test-set-bucket", Prefix="ts1/")
+        return {o["Key"] for o in listed.get("Contents", [])}
+
+    def test_a_name_that_is_not_a_member_removes_nothing(self, labeling_env):
+        # ``dir`` is a directory segment of ``dir/a.pdf``, not a document; its
+        # baseline folder holds that member's labels.
+        table, s3 = labeling_env
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=1,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        keys = {"ts1/input/dir/a.pdf", "ts1/baseline/dir/a.pdf/sections/1/result.json"}
+        for key in keys:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+
+        with (
+            patch.object(test_set_index, "s3_client", s3),
+            pytest.raises(test_set_index.ResourceNotFound, match="dir"),
+        ):
+            test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["dir"]}
+            )
+
+        assert self._set_keys(s3) == keys
+
+    def test_removing_a_member_keeps_the_labels_of_members_beneath_it(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        objects = self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder"]}
+            )
+
+        assert result["lastAddResult"] == "Removed 1 document(s)"
+        assert self._set_keys(s3) == {objects[1], objects[3]}
+
+    def test_a_missing_name_beside_a_member_is_reported(self, labeling_env):
+        table, s3 = labeling_env
+        self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder/a.pdf", "ghost.pdf"]}
+            )
+
+        assert result["lastAddResult"] == (
+            "Removed 1 document(s); not in the set: ghost.pdf"
+        )
+
     def test_removing_some_documents_writes_no_marker(self, labeling_env):
         table, s3 = labeling_env
         _seed_test_set(
@@ -9612,6 +9812,1082 @@ class TestMembershipEditing:
         assert "Item" not in publish_table.get_item(
             Key={"PK": "testset#ts1", "SK": "version#000001"}
         )
+
+
+def _tracking_table_definition():
+    """The parent template's TrackingTable keys and indexes, as create_table takes them."""
+    template = load_cfn_yaml(
+        pathlib.Path(__file__).resolve().parents[4] / "template.yaml"
+    )
+    props = template["Resources"]["TrackingTable"]["Properties"]
+    definition = {
+        key: props[key]
+        for key in ("AttributeDefinitions", "KeySchema", "GlobalSecondaryIndexes")
+    }
+    # Non-empty, or a renamed resource would build a table with no key at all.
+    assert {k["AttributeName"] for k in definition["KeySchema"]} == {"PK", "SK"}
+    return definition
+
+
+@pytest.fixture
+def create_env():
+    """The resolver's real DynamoDBClient over a moto table shaped like TrackingTable.
+
+    Real client rather than the module's mock or ``_db_client_on``: the refusal
+    depends on the error code the real client raises for a failed condition, so
+    a double translating that error would be testing itself.
+    """
+    region_env = {
+        "AWS_DEFAULT_REGION": "us-east-1",
+        "AWS_REGION": "us-east-1",
+        "TRACKING_TABLE": "tracking-for-create",
+        "TEST_SET_BUCKET": "test-set-bucket",
+        "TEST_SET_COPY_QUEUE_URL": (
+            "https://sqs.us-east-1.amazonaws.com/123456789012/create-copy-queue"
+        ),
+    }
+    with mock_aws(), patch.dict(os.environ, region_env):
+        ddb = boto3.resource("dynamodb", region_name="us-east-1")
+        table = ddb.create_table(
+            TableName="tracking-for-create",
+            BillingMode="PAY_PER_REQUEST",
+            **_tracking_table_definition(),
+        )
+        sqs = boto3.client("sqs", region_name="us-east-1")
+        queue_url = sqs.create_queue(QueueName="create-copy-queue")["QueueUrl"]
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="test-set-bucket")
+        client = RealDynamoDBClient(
+            table_name="tracking-for-create", region="us-east-1"
+        )
+        with (
+            patch.object(test_set_index, "db_client", client),
+            patch.object(test_set_index, "s3_client", s3),
+        ):
+            yield table, sqs, queue_url, s3
+
+
+def _existing_set(table, test_set_id="my-set"):
+    row = {
+        "PK": f"testset#{test_set_id}",
+        "SK": "metadata",
+        "ItemType": "testset",
+        "InitialEventTime": "2026-01-01T00:00:00Z",
+        "id": test_set_id,
+        "name": "My Set",
+        "description": "the original",
+        "filePattern": "orig/*",
+        "fileCount": 7,
+        "source": "uploaded",
+        "status": "COMPLETED",
+        "labelState": "labeled",
+        "createdAt": "2026-01-01T00:00:00Z",
+    }
+    table.put_item(Item=row)
+    return row
+
+
+def _row(table, test_set_id="my-set"):
+    return table.get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"}).get(
+        "Item"
+    )
+
+
+def _queued_messages(sqs, queue_url):
+    return sqs.receive_message(QueueUrl=queue_url, MaxNumberOfMessages=10).get(
+        "Messages", []
+    )
+
+
+@pytest.mark.unit
+class TestCreatingATestSetNeverReplacesAnExistingOne:
+    """Every create path refuses an id that already has a row.
+
+    The id is the slugged name, so "my-set" and "My Set" are the same set. Only
+    ``createEmptyTestSet`` used to refuse; the bucket-pattern and zip paths wrote
+    unconditionally and replaced the existing set's record.
+    """
+
+    def _add(self, name):
+        return test_set_index.add_test_set(
+            {
+                "name": name,
+                "filePattern": "new/*",
+                "fileCount": 1,
+                "bucketType": "input",
+            }
+        )
+
+    def _upload(self, name):
+        return test_set_index.add_test_set_from_upload(
+            {"input": {"fileName": "Archive.zip", "fileSize": 1, "name": name}}
+        )
+
+    @pytest.mark.parametrize("name", ["my-set", "My Set"])
+    def test_a_bucket_pattern_create_is_refused_and_queues_no_copy(
+        self, create_env, name
+    ):
+        table, sqs, queue_url, _s3 = create_env
+        original = _existing_set(table)
+
+        with pytest.raises(ValueError, match="'my-set' already exists"):
+            self._add(name)
+
+        assert _row(table) == original
+        assert _queued_messages(sqs, queue_url) == []
+
+    @pytest.mark.parametrize("name", ["my-set", "My Set"])
+    def test_a_zip_upload_create_is_refused(self, create_env, name):
+        table, _sqs, _queue_url, _s3 = create_env
+        original = _existing_set(table)
+
+        with pytest.raises(ValueError, match="'my-set' already exists"):
+            self._upload(name)
+
+        assert _row(table) == original
+
+    def test_an_empty_create_is_refused_and_writes_no_marker(self, create_env):
+        table, _sqs, _queue_url, s3 = create_env
+        original = _existing_set(table)
+
+        with pytest.raises(ValueError, match="'my-set' already exists"):
+            test_set_index.create_empty_test_set({"name": "My Set"})
+
+        assert _row(table) == original
+        assert "Contents" not in s3.list_objects_v2(
+            Bucket="test-set-bucket", Prefix="my-set/"
+        )
+
+    def test_each_path_still_creates_a_new_id(self, create_env):
+        # The other half: a condition that refused everything would pass the
+        # three tests above.
+        table, sqs, queue_url, _s3 = create_env
+
+        self._add("from pattern")
+        self._upload("from zip")
+        test_set_index.create_empty_test_set({"name": "from empty"})
+
+        assert _row(table, "from-pattern")["status"] == "QUEUED"
+        assert _row(table, "from-zip")["status"] == "QUEUED"
+        assert _row(table, "from-empty")["status"] == "COMPLETED"
+        assert len(_queued_messages(sqs, queue_url)) == 1
+
+    def test_the_refusal_reaches_the_caller_as_a_bad_argument(self, create_env):
+        # ValueError is what the dispatcher maps to 400; anything else is a 500.
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+        event = {
+            "info": {"fieldName": "addTestSet"},
+            "arguments": {
+                "name": "my-set",
+                "filePattern": "new/*",
+                "fileCount": 1,
+                "bucketType": "input",
+            },
+            "identity": _ADMIN_IDENTITY,
+        }
+
+        with pytest.raises(ValueError, match="already exists"):
+            test_set_index.handler(event, {})
+
+    def test_a_failure_other_than_the_condition_is_not_reported_as_a_duplicate(
+        self, create_env
+    ):
+        table, _sqs, _queue_url, _s3 = create_env
+        table.delete()
+
+        with pytest.raises(DynamoDBError) as raised:
+            self._add("my-set")
+
+        assert raised.value.error_code == "ResourceNotFoundException"
+
+    def test_discovery_keeps_a_row_created_since_the_scan_read_the_table(
+        self, create_env
+    ):
+        # getTestSets registers a folder it found with no row. A create landing
+        # between that read and this write owns the row; discovery must not
+        # replace it with a description-less, discovery-shaped one.
+        table, _sqs, _queue_url, _s3 = create_env
+        original = _existing_set(table)
+
+        registered = test_set_index._create_test_set_tracking_entry(
+            "my-set", "my-set", 3, "COMPLETED", source="uploaded"
+        )
+
+        assert registered is False
+        assert _row(table) == original
+
+    def test_a_scan_that_loses_the_race_does_not_list_its_own_copy(self, create_env):
+        # End to end through getTestSets: the folder has no row when the scan
+        # reads the table, and a create takes the id before discovery writes.
+        table, _sqs, _queue_url, s3 = create_env
+        s3.put_object(Bucket="test-set-bucket", Key="my-set/input/a.pdf", Body=b"x")
+        real_check = test_set_index._is_valid_test_set_structure
+
+        def create_lands_mid_scan(client, bucket, prefix):
+            if prefix == "my-set":
+                _existing_set(table)
+            return real_check(client, bucket, prefix)
+
+        with patch.object(
+            test_set_index, "_is_valid_test_set_structure", create_lands_mid_scan
+        ):
+            listed = test_set_index.get_test_sets()
+
+        assert _row(table)["description"] == "the original"
+        assert [
+            s for s in listed if s["id"] == "my-set" and s["name"] == "my-set"
+        ] == []
+
+    def test_discovery_still_registers_a_folder_with_no_row(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+
+        registered = test_set_index._create_test_set_tracking_entry(
+            "found", "found", 3, "COMPLETED", source="uploaded"
+        )
+
+        assert registered is True
+        assert _row(table, "found")["fileCount"] == 3
+
+
+@pytest.mark.unit
+class TestTheNamePreCheckDoesNotFailOpen:
+    """``validateTestFileName`` is the wizard's check before it creates a set."""
+
+    def _event(self, name):
+        return {
+            "info": {"fieldName": "validateTestFileName"},
+            "arguments": {"fileName": name},
+            "identity": _ADMIN_IDENTITY,
+        }
+
+    def test_a_taken_id_is_reported_under_either_spelling(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        for name in ("my-set", "My Set"):
+            assert test_set_index.handler(self._event(name), {}) == {
+                "exists": True,
+                "testSetId": "my-set",
+            }
+
+    def test_a_free_id_is_reported_free(self, create_env):
+        assert test_set_index.handler(self._event("Other Set"), {}) == {
+            "exists": False,
+            "testSetId": None,
+        }
+
+    def test_a_failed_lookup_is_an_error_not_a_free_name(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+        table.delete()
+
+        with pytest.raises(DynamoDBError) as raised:
+            test_set_index.handler(self._event("My Set"), {})
+
+        assert raised.value.error_code == "ResourceNotFoundException"
+
+
+def _set_files(s3, test_set_id="my-set"):
+    listed = s3.list_objects_v2(Bucket="test-set-bucket", Prefix=f"{test_set_id}/")
+    return sorted(o["Key"] for o in listed.get("Contents", []))
+
+
+def _put_set_files(s3, test_set_id="my-set", count=3):
+    keys = [f"{test_set_id}/input/doc{i}.pdf" for i in range(count)]
+    for key in keys:
+        s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"x")
+    return keys
+
+
+def _busy(row, status):
+    """``row`` as a job that is still running holds it: in ``status``, stamped now."""
+    return {
+        **row,
+        "status": status,
+        "statusUpdatedAt": datetime.utcnow().isoformat() + "Z",
+    }
+
+
+def _in_progress_statuses():
+    statuses = sorted(test_set_index.IN_FLUX_TEST_SET_STATUSES)
+    # Non-empty, or the parametrised refusal below collects as a skip.
+    assert statuses
+    return statuses
+
+
+@pytest.mark.unit
+class TestDeletingATestSet:
+    """``deleteTestSets`` refuses a set a job is writing, and keeps the row until
+    every file is gone.
+
+    Both halves protect the same thing: a folder left with no row is what
+    ``getTestSets`` registers as a user upload, after which a dataset deployer
+    finds its id taken and stops refreshing it.
+    """
+
+    def _delete(self, *ids):
+        return test_set_index.delete_test_sets({"testSetIds": list(ids)})
+
+    @pytest.mark.parametrize("status", _in_progress_statuses())
+    def test_a_set_in_progress_is_refused_and_left_whole(self, create_env, status):
+        table, _sqs, _queue_url, s3 = create_env
+        original = _busy(_existing_set(table), status)
+        table.put_item(Item=original)
+        keys = _put_set_files(s3)
+
+        with pytest.raises(ValueError, match=f"'my-set' is busy \\({status}\\)"):
+            self._delete("my-set")
+
+        assert _row(table) == original
+        assert _set_files(s3) == sorted(keys)
+
+    def test_the_refusal_is_the_write_condition_not_a_read(self, create_env):
+        # The read that names the status in the message can be stale; the decision
+        # must come from the conditional write, or a copier starting between a read
+        # and the delete would have its files deleted underneath it.
+        table, _sqs, _queue_url, s3 = create_env
+        original = _busy(_existing_set(table), "COPYING")
+        table.put_item(Item=original)
+        keys = _put_set_files(s3)
+        stale = {**original, "status": "COMPLETED"}
+
+        with (
+            patch.object(test_set_index.db_client, "get_item", return_value=stale),
+            pytest.raises(ValueError),
+        ):
+            self._delete("my-set")
+
+        assert _row(table) == original
+        assert _set_files(s3) == sorted(keys)
+
+    def test_the_refusal_names_the_status_the_condition_saw(self, create_env):
+        # The job finishes between the refused claim and the message: the row is
+        # COMPLETED by then, and a re-read would report "busy (COMPLETED)", a
+        # contradiction. The message must name the status that was refused.
+        table, _sqs, _queue_url, s3 = create_env
+        original = _busy(_existing_set(table), "COPYING")
+        table.put_item(Item=original)
+        _put_set_files(s3)
+        real_update = test_set_index.db_client.table.update_item
+
+        def update_then_finish(**kwargs):
+            try:
+                return real_update(**kwargs)
+            except ClientError:
+                table.put_item(Item={**original, "status": "COMPLETED"})
+                raise
+
+        with (
+            patch.object(
+                test_set_index.db_client.table,
+                "update_item",
+                side_effect=update_then_finish,
+            ),
+            pytest.raises(ValueError) as raised,
+        ):
+            self._delete("my-set")
+
+        assert "'my-set' is busy (COPYING)" in str(raised.value)
+        assert _row(table)["status"] == "COMPLETED"
+
+    def test_a_refusal_without_the_item_on_the_error_is_still_a_refusal(
+        self, create_env
+    ):
+        # Should a failed condition ever come back without the item (a client or
+        # SDK that does not parse it), the set must still be refused, not read as
+        # "no row" with its files then deleted.
+        table, _sqs, _queue_url, s3 = create_env
+        original = _busy(_existing_set(table), "COPYING")
+        table.put_item(Item=original)
+        keys = _put_set_files(s3)
+        real_update = test_set_index.db_client.update_item
+
+        def update_without_item(*args, **kwargs):
+            try:
+                return real_update(*args, **kwargs)
+            except DynamoDBError as e:
+                e.item = None
+                raise
+
+        with (
+            patch.object(
+                test_set_index.db_client, "update_item", side_effect=update_without_item
+            ),
+            pytest.raises(ValueError, match="'my-set' is busy \\(COPYING\\)"),
+        ):
+            self._delete("my-set")
+
+        assert _row(table) == original
+        assert _set_files(s3) == sorted(keys)
+
+    def test_a_claim_failure_other_than_the_condition_is_not_a_refusal(
+        self, create_env
+    ):
+        # A throttled claim is a fault to surface, not "busy" and not "no row";
+        # and no file may be deleted without the claim.
+        table, _sqs, _queue_url, s3 = create_env
+        original = _existing_set(table)
+        keys = _put_set_files(s3)
+        throttled = DynamoDBError("slow down", "ProvisionedThroughputExceededException")
+
+        with (
+            patch.object(
+                test_set_index.db_client, "update_item", side_effect=throttled
+            ),
+            pytest.raises(DynamoDBError) as raised,
+        ):
+            self._delete("my-set")
+
+        assert raised.value.error_code == "ProvisionedThroughputExceededException"
+        assert _row(table) == original
+        assert _set_files(s3) == sorted(keys)
+
+    def test_the_refusal_reaches_the_caller_as_a_bad_argument(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        table.put_item(Item=_busy(_existing_set(table), "UPDATING"))
+        event = {
+            "info": {"fieldName": "deleteTestSets"},
+            "arguments": {"testSetIds": ["my-set"]},
+            "identity": _ADMIN_IDENTITY,
+        }
+
+        with pytest.raises(ValueError, match="busy"):
+            test_set_index.handler(event, {})
+
+    @pytest.mark.parametrize("status", ["COMPLETED", "FAILED", "DELETING"])
+    def test_a_finished_set_is_deleted_with_its_files(self, create_env, status):
+        # DELETING too: a delete that stopped partway must be retryable.
+        table, _sqs, _queue_url, s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": status})
+        _put_set_files(s3)
+
+        assert self._delete("my-set") is True
+
+        assert _row(table) is None
+        assert _set_files(s3) == []
+
+    def test_a_folder_with_no_row_is_refused_and_left_alone(self, create_env):
+        # A delete names a registered set. Every set getTestSets lists has a row
+        # (it registers a valid folder as it lists it), so a rowless id names
+        # nothing the product shows, and its prefix may hold data no set owns.
+        _table, _sqs, _queue_url, s3 = create_env
+        keys = _put_set_files(s3, "stray")
+
+        with pytest.raises(test_set_index.ResourceNotFound, match="'stray' not found"):
+            self._delete("stray")
+
+        assert _set_files(s3, "stray") == sorted(keys)
+        assert _row(_table, "stray") is None
+
+    @pytest.mark.parametrize(
+        "bad_id", ["my-set/input", "my-set/versions/1", "my-set/", "..", "", " "]
+    )
+    def test_an_id_that_is_not_one_folder_deletes_nothing(self, create_env, bad_id):
+        table, _sqs, _queue_url, s3 = create_env
+        original = _existing_set(table)
+        keys = _put_set_files(s3)
+        snapshot = "my-set/versions/1/baseline/doc0.pdf/sections/1/result.json"
+        s3.put_object(Bucket="test-set-bucket", Key=snapshot, Body=b"{}")
+
+        with pytest.raises(ValueError, match="Invalid test set id"):
+            self._delete(bad_id)
+
+        assert _set_files(s3) == sorted(keys + [snapshot])
+        assert _row(table) == original
+
+    def test_keys_delete_objects_reports_failing_keep_the_row(self, create_env):
+        # DeleteObjects answers 200 with per-key failures in Errors; reading only
+        # exceptions takes that for a complete delete and drops the row.
+        table, _sqs, _queue_url, s3 = create_env
+        _existing_set(table)
+        keys = _put_set_files(s3)
+        real_delete = s3.delete_objects
+        stuck = keys[1]
+
+        def delete_all_but_one(**kwargs):
+            batch = [o for o in kwargs["Delete"]["Objects"] if o["Key"] != stuck]
+            result = real_delete(Bucket=kwargs["Bucket"], Delete={"Objects": batch})
+            result["Errors"] = [
+                {"Key": stuck, "Code": "AccessDenied", "Message": "Access Denied"}
+            ]
+            return result
+
+        with (
+            patch.object(s3, "delete_objects", side_effect=delete_all_but_one),
+            pytest.raises(
+                test_set_index.ReportedServerError, match="1 object\\(s\\) could not"
+            ),
+        ):
+            self._delete("my-set")
+
+        row = _row(table)
+        assert row is not None
+        assert row["status"] == "FAILED"
+        assert stuck in row["error"]
+        assert _set_files(s3) == [stuck]
+
+        # The row that stays is the original set's, not a folder re-registered as a
+        # new upload, and deleting again finishes the job.
+        assert row["description"] == "the original"
+        assert self._delete("my-set") is True
+        assert _row(table) is None
+        assert _set_files(s3) == []
+
+    def test_an_s3_exception_keeps_the_row_and_does_not_echo_aws_text(self, create_env):
+        table, _sqs, _queue_url, s3 = create_env
+        _existing_set(table)
+        keys = _put_set_files(s3)
+        failure = ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "arn:aws:iam::123456789012:role/secret-role",
+                }
+            },
+            "DeleteObjects",
+        )
+
+        with (
+            patch.object(s3, "delete_objects", side_effect=failure),
+            pytest.raises(test_set_index.ReportedServerError) as raised,
+        ):
+            self._delete("my-set")
+
+        assert "arn:" not in str(raised.value)
+        assert "a storage request failed" in str(raised.value)
+        assert _row(table)["status"] == "FAILED"
+        assert _set_files(s3) == sorted(keys)
+
+    def test_a_truncated_listing_without_a_token_is_a_failure(self, create_env):
+        table, _sqs, _queue_url, s3 = create_env
+        _existing_set(table)
+        page = {"Contents": [{"Key": "my-set/input/a.pdf"}], "IsTruncated": True}
+
+        with (
+            patch.object(s3, "list_objects_v2", return_value=page),
+            pytest.raises(test_set_index.ReportedServerError, match="truncated"),
+        ):
+            self._delete("my-set")
+
+        assert _row(table)["status"] == "FAILED"
+
+    @pytest.mark.parametrize(
+        "status", [s for s in _in_progress_statuses() if s != "QUEUED"]
+    )
+    def test_a_busy_row_the_reaper_can_never_age_is_still_deletable(
+        self, create_env, status
+    ):
+        # No statusUpdatedAt: written before the stamp existed, so the reaper
+        # leaves it alone forever. Refusing it would make the set undeletable.
+        table, _sqs, _queue_url, s3 = create_env
+        row = {**_existing_set(table), "status": status}
+        assert "statusUpdatedAt" not in row
+        table.put_item(Item=row)
+        _put_set_files(s3)
+
+        test_set_index.get_test_sets()
+        assert _row(table)["status"] == status  # the reaper did not move it
+
+        assert self._delete("my-set") is True
+        assert _row(table) is None
+        assert _set_files(s3) == []
+
+    def test_an_unstamped_queued_row_is_still_refused(self, create_env):
+        # QUEUED is aged by createdAt, so it does not need the way through.
+        table, _sqs, _queue_url, s3 = create_env
+        row = {**_existing_set(table), "status": "QUEUED"}
+        table.put_item(Item=row)
+        keys = _put_set_files(s3)
+
+        with pytest.raises(ValueError, match="busy \\(QUEUED\\)"):
+            self._delete("my-set")
+
+        assert _row(table) == row
+        assert _set_files(s3) == sorted(keys)
+
+    def test_a_batch_with_a_failure_and_a_refusal_is_a_server_error(self, create_env):
+        # The fault outranks the bad argument, and both are reported.
+        table, _sqs, _queue_url, s3 = create_env
+        table.put_item(Item=_busy(_existing_set(table), "COPYING"))
+        _existing_set(table, "other")
+        _put_set_files(s3, "other")
+        failure = ClientError({"Error": {"Code": "InternalError"}}, "DeleteObjects")
+
+        with (
+            patch.object(s3, "delete_objects", side_effect=failure),
+            pytest.raises(test_set_index.ReportedServerError) as raised,
+        ):
+            self._delete("my-set", "other")
+
+        assert "'other'" in str(raised.value)
+        assert "'my-set' is busy" in str(raised.value)
+
+    def test_one_busy_set_does_not_stop_the_others(self, create_env):
+        table, _sqs, _queue_url, s3 = create_env
+        table.put_item(Item=_busy(_existing_set(table), "GENERATING"))
+        _existing_set(table, "other")
+        _put_set_files(s3, "other")
+
+        with pytest.raises(ValueError, match="'my-set' is busy"):
+            self._delete("my-set", "other")
+
+        assert _row(table)["status"] == "GENERATING"
+        assert _row(table, "other") is None
+        assert _set_files(s3, "other") == []
+
+    def test_a_row_rewritten_during_the_delete_is_kept(self, create_env):
+        # A dataset deployer may reclaim its own id while the files go; deleting
+        # its fresh row with ours would leave its folder rowless again.
+        table, _sqs, _queue_url, s3 = create_env
+        _existing_set(table)
+        _put_set_files(s3)
+        real_delete = s3.delete_objects
+
+        def deployer_reclaims(**kwargs):
+            result = real_delete(**kwargs)
+            table.put_item(
+                Item={
+                    "PK": "testset#my-set",
+                    "SK": "metadata",
+                    "status": "UPDATING",
+                    "source": "huggingface:example",
+                }
+            )
+            return result
+
+        with patch.object(s3, "delete_objects", side_effect=deployer_reclaims):
+            assert self._delete("my-set") is True
+
+        assert _row(table)["status"] == "UPDATING"
+
+    def test_getTestSets_does_not_reregister_a_set_being_deleted(self, create_env):
+        # The claim is what keeps the scan off the folder while files remain.
+        table, _sqs, _queue_url, s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": "DELETING"})
+        s3.put_object(Bucket="test-set-bucket", Key="my-set/input/a.pdf", Body=b"x")
+
+        test_set_index.get_test_sets()
+
+        assert _row(table)["description"] == "the original"
+
+    def test_getTestSets_does_not_probe_labels_of_a_set_being_deleted(self, create_env):
+        # Reconciliation writes labelState unconditionally; on a set mid-delete
+        # that write could recreate a stub row once the delete finishes.
+        table, _sqs, _queue_url, s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": "DELETING"})
+        s3.put_object(Bucket="test-set-bucket", Key="my-set/input/a.pdf", Body=b"x")
+        _existing_set(table, "other")
+        s3.put_object(Bucket="test-set-bucket", Key="other/input/a.pdf", Body=b"x")
+
+        test_set_index.get_test_sets()
+
+        # Non-vacuous: the set not being deleted is probed.
+        assert "labelProbedFileCount" in _row(table, "other")
+        assert "labelProbedFileCount" not in _row(table)
+
+    def test_getTestSets_removes_a_deleting_row_whose_folder_is_gone(self, create_env):
+        # A delete that died after its files went and before the row did.
+        table, _sqs, _queue_url, _s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": "DELETING"})
+        _existing_set(table, "kept")
+
+        test_set_index.get_test_sets()
+
+        assert _row(table) is None
+
+
+def _stamp_forms(moment):
+    """``moment`` (aware, UTC) spelled the way each writer of a test-set row spells it."""
+    naive = moment.replace(tzinfo=None)
+    return {
+        # The resolver and the dataset deployers: utcnow().isoformat() + "Z".
+        "utcnow_z": naive.isoformat() + "Z",
+        # The extensions: now(timezone.utc).isoformat().replace("+00:00", "Z").
+        "aware_z": moment.isoformat().replace("+00:00", "Z"),
+        # A folder found in S3: LastModified.isoformat(), and the generator runtime.
+        "aware_offset": moment.isoformat(),
+        # strftime(...%f) + "Z", as the resolver writes users.
+        "strftime_z": moment.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z",
+        # Whole seconds, as a stamp with no microseconds renders.
+        "seconds_z": moment.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        # The same instant in another zone.
+        "other_offset": moment.astimezone(
+            timezone(timedelta(hours=5, minutes=30))
+        ).isoformat(),
+        # No offset at all: a legacy or hand-written row, meant as UTC.
+        "naive": naive.isoformat(),
+    }
+
+
+_STAMP_FORM_NAMES = sorted(_stamp_forms(datetime.now(timezone.utc)))
+
+
+@pytest.mark.unit
+class TestOrphanCleanupReadsEveryTimestampForm:
+    """getTestSets removes rows whose S3 folder is gone, and one row cannot stop it.
+
+    A FAILED row is removed once its ``createdAt`` is an hour old. That age was a naive
+    ``utcnow()`` compared with an aware parse of a ``Z`` stamp, which raises, and the
+    raise ended the whole cleanup pass: no orphan on the stack was removed again.
+    """
+
+    @staticmethod
+    def _orphan(table, test_set_id, status, created_at):
+        table.put_item(
+            Item={
+                **_existing_set(table, test_set_id),
+                "status": status,
+                "createdAt": created_at,
+            }
+        )
+
+    @pytest.mark.parametrize("form", _STAMP_FORM_NAMES)
+    def test_an_old_failed_orphan_is_removed_and_does_not_stop_the_rest(
+        self, create_env, form
+    ):
+        table, _sqs, _queue_url, _s3 = create_env
+        old = datetime.now(timezone.utc) - timedelta(hours=3)
+        self._orphan(table, "old-failed", "FAILED", _stamp_forms(old)[form])
+        _existing_set(table, "completed-orphan")
+
+        listed = test_set_index.get_test_sets()
+
+        assert _row(table, "old-failed") is None
+        assert _row(table, "completed-orphan") is None
+        assert {entry["id"] for entry in listed} == set()
+
+    @pytest.mark.parametrize("form", _STAMP_FORM_NAMES)
+    def test_a_recent_failed_orphan_is_kept(self, create_env, form):
+        # Non-vacuous for the age check: the same forms, inside the hour, stay.
+        table, _sqs, _queue_url, _s3 = create_env
+        recent = datetime.now(timezone.utc) - timedelta(minutes=10)
+        self._orphan(table, "new-failed", "FAILED", _stamp_forms(recent)[form])
+        _existing_set(table, "completed-orphan")
+
+        listed = test_set_index.get_test_sets()
+
+        assert _row(table, "new-failed")["status"] == "FAILED"
+        assert _row(table, "completed-orphan") is None
+        assert [entry["id"] for entry in listed] == ["new-failed"]
+
+    @pytest.mark.parametrize("created_at", ["", "not a date", "2026-13-45T00:00:00Z"])
+    def test_a_failed_orphan_of_unknown_age_is_kept_and_the_rest_cleaned(
+        self, create_env, created_at
+    ):
+        table, _sqs, _queue_url, _s3 = create_env
+        self._orphan(table, "undated-failed", "FAILED", created_at)
+        _existing_set(table, "completed-orphan")
+
+        test_set_index.get_test_sets()
+
+        assert _row(table, "undated-failed")["status"] == "FAILED"
+        assert _row(table, "completed-orphan") is None
+
+    def test_a_row_the_check_cannot_read_does_not_stop_the_rest(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        self._orphan(table, "unreadable", "FAILED", old)
+        self._orphan(table, "old-failed", "FAILED", old)
+        _existing_set(table, "completed-orphan")
+        real_parse = test_set_index._parse_utc_timestamp
+        seen = []
+
+        def fail_once(value):
+            seen.append(value)
+            if len(seen) == 1:
+                raise RuntimeError("unreadable row")
+            return real_parse(value)
+
+        with patch.object(test_set_index, "_parse_utc_timestamp", fail_once):
+            test_set_index.get_test_sets()
+
+        assert len(seen) == 2  # both FAILED rows were examined
+        remaining = {
+            test_set_id
+            for test_set_id in ("unreadable", "old-failed")
+            if _row(table, test_set_id) is not None
+        }
+        assert len(remaining) == 1  # the one that raised is kept, the other removed
+        assert _row(table, "completed-orphan") is None
+
+    @pytest.mark.parametrize("status", ["UPDATING", "GENERATING", "COPYING", None])
+    def test_an_old_orphan_in_any_other_status_is_kept(self, create_env, status):
+        # Only COMPLETED, DELETING and aged FAILED rows are cleanup's to remove.
+        table, _sqs, _queue_url, _s3 = create_env
+        old = datetime.now(timezone.utc) - timedelta(hours=3)
+        self._orphan(table, "busy", status, _stamp_forms(old)["utcnow_z"])
+        _existing_set(table, "completed-orphan")
+
+        test_set_index.get_test_sets()
+
+        assert _row(table, "busy") is not None
+        assert _row(table, "completed-orphan") is None
+
+    def test_a_set_whose_folder_exists_is_never_removed(self, create_env):
+        table, _sqs, _queue_url, s3 = create_env
+        old = datetime.now(timezone.utc) - timedelta(hours=3)
+        self._orphan(table, "my-set", "FAILED", _stamp_forms(old)["utcnow_z"])
+        _put_set_files(s3)
+
+        test_set_index.get_test_sets()
+
+        assert _row(table) is not None
+
+
+@pytest.mark.unit
+class TestTimestampParsing:
+    @pytest.mark.parametrize("form", _STAMP_FORM_NAMES)
+    def test_every_writer_form_reads_as_the_same_aware_utc_instant(self, form):
+        moment = datetime(2026, 3, 4, 5, 6, 7, 891011, tzinfo=timezone.utc)
+        expected = moment.replace(microsecond=0) if form == "seconds_z" else moment
+
+        parsed = test_set_index._parse_utc_timestamp(_stamp_forms(moment)[form])
+
+        assert parsed == expected
+        assert parsed.utcoffset() == timedelta(0)
+
+    @pytest.mark.parametrize(
+        "value",
+        [None, "", "garbage", "2026-02-30T00:00:00Z", "9999-12-31T23:00:00-05:00"],
+    )
+    def test_a_missing_or_unreadable_stamp_is_none(self, value):
+        assert test_set_index._parse_utc_timestamp(value) is None
+
+    @pytest.mark.parametrize("value", ["", "garbage", "9999-12-31T23:00:00-05:00"])
+    def test_an_unreadable_claim_has_no_age(self, value):
+        # None means abandoned: a claim nothing can age would lock its token out.
+        assert test_set_index._claim_age_seconds(value) is None
+
+    def test_a_claim_is_aged_from_any_writer_form(self):
+        moment = datetime.now(timezone.utc) - timedelta(minutes=30)
+        for form, stamp in _stamp_forms(moment).items():
+            age = test_set_index._claim_age_seconds(stamp)
+            assert 1790 <= age <= 1900, form
+
+    def test_the_reaper_survives_a_stamp_past_the_end_of_time(self):
+        items = [
+            {
+                "id": "ts1",
+                "status": "GENERATING",
+                "statusUpdatedAt": "9999-12-31T23:00:00-05:00",
+            }
+        ]
+        with patch.object(test_set_index.boto3, "resource") as resource:
+            test_set_index._reap_abandoned_test_sets(items)
+
+        assert items[0]["status"] == "GENERATING"
+        resource.assert_not_called()
+
+    def test_the_reaper_ages_a_stamp_with_no_offset(self):
+        # Aware now minus a naive parse raises; the reaper runs inside getTestSets.
+        stamp = (datetime.now(timezone.utc) - timedelta(hours=30)).replace(tzinfo=None)
+        items = [
+            {"id": "ts1", "status": "GENERATING", "statusUpdatedAt": stamp.isoformat()}
+        ]
+        table = MagicMock()
+        with (
+            patch.object(test_set_index.boto3, "resource") as resource,
+            patch.dict(os.environ, {"TRACKING_TABLE": "t"}),
+        ):
+            resource.return_value.Table.return_value = table
+            test_set_index._reap_abandoned_test_sets(items)
+
+        assert items[0]["status"] == "FAILED"
+        table.update_item.assert_called_once()
+
+
+# Cutoffs the copier's matcher cannot read: a date in the wrong order, a word, a
+# time with no date, and a number where a string belongs. Each is checked against
+# find_matching_files itself below, so the list cannot hold one the copier accepts.
+_UNREADABLE_CUTOFFS = ["09/01/2026", "yesterday", "12:00", 1756684800]
+# What the UI sends (Date.toISOString), and the no-offset form the matcher reads as UTC.
+_READABLE_CUTOFFS = ["2026-09-01T00:00:00.000Z", "2026-09-01T00:00:00"]
+
+
+@pytest.mark.unit
+class TestAnUnreadableCutoffIsRefusedAtTheApi:
+    """addTestSet and addDocumentsToTestSet refuse a modifiedAfter the copier
+    cannot parse, before any row is written or claimed and before a copy is
+    queued. They used to queue it, so the set went QUEUED or UPDATING and then
+    FAILED in the copier with nothing to say the cutoff was the cause."""
+
+    @pytest.mark.parametrize("cutoff", _UNREADABLE_CUTOFFS)
+    def test_the_matcher_itself_refuses_each_value(self, create_env, cutoff):
+        _table, _sqs, _queue_url, s3 = create_env
+        import idp_common.s3 as s3_module
+
+        # The module's client is a process-wide singleton another test may have
+        # built outside moto, so this one is handed the fixture's.
+        with (
+            patch.object(s3_module, "get_s3_client", return_value=s3),
+            pytest.raises((ValueError, AttributeError)),
+        ):
+            s3_module.find_matching_files(
+                "test-set-bucket", "x/*", modified_after=cutoff
+            )
+
+    @pytest.mark.parametrize("cutoff", _UNREADABLE_CUTOFFS)
+    def test_a_create_is_refused_and_writes_nothing(self, create_env, cutoff):
+        table, sqs, queue_url, _s3 = create_env
+        with pytest.raises(ValueError, match="modifiedAfter"):
+            test_set_index.add_test_set(
+                {
+                    "name": "New Set",
+                    "filePattern": "x/*",
+                    "fileCount": 1,
+                    "bucketType": "input",
+                    "modifiedAfter": cutoff,
+                }
+            )
+        assert _row(table, "new-set") is None
+        assert _queued_messages(sqs, queue_url) == []
+
+    @pytest.mark.parametrize("cutoff", _UNREADABLE_CUTOFFS)
+    def test_an_append_is_refused_and_leaves_the_set_completed(
+        self, create_env, cutoff
+    ):
+        table, sqs, queue_url, _s3 = create_env
+        original = _existing_set(table)
+        with pytest.raises(ValueError, match="modifiedAfter"):
+            test_set_index.add_documents_to_test_set(
+                {
+                    "testSetId": "my-set",
+                    "filePattern": "x/*",
+                    "bucketType": "input",
+                    "fileCount": 1,
+                    "modifiedAfter": cutoff,
+                }
+            )
+        assert _row(table) == original
+        assert _queued_messages(sqs, queue_url) == []
+
+    def test_the_refusal_is_a_bad_request_through_the_handler(self, create_env):
+        with pytest.raises(ValueError, match="not an ISO 8601"):
+            test_set_index.handler(
+                {
+                    "info": {"fieldName": "addTestSet"},
+                    "arguments": {
+                        "name": "New Set",
+                        "filePattern": "x/*",
+                        "fileCount": 1,
+                        "bucketType": "input",
+                        "modifiedAfter": "yesterday",
+                    },
+                },
+                {},
+            )
+
+    @pytest.mark.parametrize("cutoff", ["", None])
+    def test_an_empty_cutoff_still_means_no_cutoff(self, create_env, cutoff):
+        """The UI's "any time" choice sends no cutoff; an empty one is the same."""
+        table, sqs, queue_url, _s3 = create_env
+        test_set_index.add_test_set(
+            {
+                "name": "New Set",
+                "filePattern": "x/*",
+                "fileCount": 1,
+                "bucketType": "input",
+                "modifiedAfter": cutoff,
+            }
+        )
+        (message,) = _queued_messages(sqs, queue_url)
+        assert "modifiedAfter" not in json.loads(message["Body"])
+        assert _row(table, "new-set")["status"] == "QUEUED"
+
+    @pytest.mark.parametrize("cutoff", _READABLE_CUTOFFS)
+    def test_a_readable_cutoff_is_queued_unchanged(self, create_env, cutoff):
+        table, sqs, queue_url, s3 = create_env
+        import idp_common.s3 as s3_module
+
+        # Written now, so after every cutoff above: the matcher reads the value
+        # and keeps the object.
+        s3.put_object(Bucket="test-set-bucket", Key="x/a.pdf", Body=b"%PDF")
+        with patch.object(s3_module, "get_s3_client", return_value=s3):
+            matched = s3_module.find_matching_files("test-set-bucket", "x/*", cutoff)
+        assert matched == ["x/a.pdf"]
+        _existing_set(table)
+        test_set_index.add_test_set(
+            {
+                "name": "New Set",
+                "filePattern": "x/*",
+                "fileCount": 1,
+                "bucketType": "input",
+                "modifiedAfter": cutoff,
+            }
+        )
+        test_set_index.add_documents_to_test_set(
+            {
+                "testSetId": "my-set",
+                "filePattern": "x/*",
+                "bucketType": "input",
+                "fileCount": 1,
+                "modifiedAfter": cutoff,
+            }
+        )
+        bodies = [json.loads(m["Body"]) for m in _queued_messages(sqs, queue_url)]
+        assert [b["modifiedAfter"] for b in bodies] == [cutoff, cutoff]
+        assert _row(table, "new-set")["status"] == "QUEUED"
+        assert _row(table)["status"] == "UPDATING"
+
+
+@pytest.mark.unit
+class TestAppendingRefusesASetThatIsNoLongerCompleted:
+    """Both append paths read COMPLETED and then write UPDATING; the write is
+    conditional so a delete that claimed the set in between keeps it."""
+
+    def _stale_read(self, table):
+        row = _row(table)
+        return {**row, "status": "COMPLETED"}
+
+    def test_add_documents_is_refused(self, create_env):
+        table, _sqs, queue_url, _s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": "DELETING"})
+        stale = self._stale_read(table)
+
+        with (
+            patch.object(test_set_index.db_client, "get_item", return_value=stale),
+            pytest.raises(ValueError, match="no longer in COMPLETED"),
+        ):
+            test_set_index.add_documents_to_test_set(
+                {"testSetId": "my-set", "filePattern": "x/*", "bucketType": "input"}
+            )
+
+        assert _row(table)["status"] == "DELETING"
+        assert _queued_messages(_sqs, queue_url) == []
+
+    def test_add_documents_from_upload_is_refused(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        table.put_item(Item={**_existing_set(table), "status": "DELETING"})
+        stale = self._stale_read(table)
+
+        with (
+            patch.object(test_set_index.db_client, "get_item", return_value=stale),
+            pytest.raises(ValueError, match="no longer in COMPLETED"),
+        ):
+            test_set_index.add_documents_to_test_set_from_upload(
+                {"input": {"testSetId": "my-set", "fileName": "more.zip"}}
+            )
+
+        assert _row(table)["status"] == "DELETING"
+
+    def test_a_completed_set_still_moves_to_updating(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        test_set_index.add_documents_to_test_set_from_upload(
+            {"input": {"testSetId": "my-set", "fileName": "more.zip"}}
+        )
+
+        assert _row(table)["status"] == "UPDATING"
+
+
+@pytest.mark.unit
+def test_every_in_progress_status_can_be_aged_out():
+    # Deletion refuses these, so one the reaper cannot fail would leave a set whose
+    # job died undeletable for good.
+    statuses = set(_in_progress_statuses())
+    assert statuses <= set(test_set_index.STALE_STATUS_HOURS)
 
 
 @pytest.mark.unit
@@ -13130,3 +14406,873 @@ class TestFailedJobIsNotADraftingRun:
             None,
             "mixed",
         )
+
+
+def _regroup_event(sections, object_key="a.pdf", groups=("Admin",)):
+    return {
+        "info": {"fieldName": "updateTestSetDocumentSections"},
+        "arguments": {
+            "input": {
+                "testSetId": "ts1",
+                "objectKey": object_key,
+                "sections": sections,
+            }
+        },
+        "identity": {
+            "claims": {"cognito:groups": list(groups), "email": "admin@example.com"}
+        },
+    }
+
+
+@pytest.mark.unit
+class TestExtractedAsClass:
+    """#1816: the class a section's fields were extracted under, kept on its label.
+
+    A regroup that changes a section's class records the class its fields were
+    extracted under as ``extractedAsClass``; it follows the fields through the
+    renumbering, survives a second change, goes when the class is changed back, and is
+    returned per section. Driven through the handler, on real (moto) S3.
+    """
+
+    KEY = "ts1/baseline/a.pdf/sections/{}/result.json"
+
+    def _seed(self, s3, sections=None):
+        sections = sections or {
+            "1": ("Invoice", [0, 1], "reviewed-human"),
+            "2": ("W2", [2], "draft-machine"),
+        }
+        for sid, (cls, pages, source) in sections.items():
+            s3.put_object(
+                Bucket="test-set-bucket",
+                Key=self.KEY.format(sid),
+                Body=json.dumps(
+                    {
+                        "document_class": {"type": cls},
+                        "split_document": {"page_indices": pages},
+                        "inference_result": {"field": f"value-from-{sid}"},
+                        "labelSource": source,
+                    }
+                ).encode(),
+            )
+
+    def _label(self, s3, sid):
+        return json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=self.KEY.format(sid))[
+                "Body"
+            ].read()
+        )
+
+    @staticmethod
+    def _regroup(*sections):
+        return test_set_index.handler(
+            _regroup_event(
+                [
+                    {"sectionId": sid, "documentClass": cls, "pageIndices": pages}
+                    for sid, cls, pages in sections
+                ]
+            ),
+            None,
+        )
+
+    def test_the_first_change_records_the_class_the_fields_came_from(self, drafts_env):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        result = self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+
+        assert self._label(s3, "1")["extractedAsClass"] == "Invoice"
+        assert "extractedAsClass" not in self._label(s3, "2")
+        assert [s["extractedAsClass"] for s in result["sections"]] == ["Invoice", None]
+
+    def test_a_second_change_keeps_the_first_class(self, drafts_env):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        result = self._regroup(("1", "Payslip", [0, 1]), ("2", "W2", [2]))
+
+        assert self._label(s3, "1")["extractedAsClass"] == "Invoice"
+        assert self._label(s3, "1")["document_class"]["type"] == "Payslip"
+        assert result["sections"][0]["extractedAsClass"] == "Invoice"
+
+    def test_changing_back_removes_it(self, drafts_env):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        self._regroup(("1", "Payslip", [0, 1]), ("2", "W2", [2]))
+        result = self._regroup(("1", "Invoice", [0, 1]), ("2", "W2", [2]))
+
+        assert "extractedAsClass" not in self._label(s3, "1")
+        assert result["sections"][0]["extractedAsClass"] is None
+
+    def test_a_save_that_changes_only_another_section_keeps_it(self, drafts_env):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        self._regroup(("1", "W2", [0, 1]), ("2", "Invoice", [2]))
+
+        assert self._label(s3, "1")["extractedAsClass"] == "Invoice"
+        assert self._label(s3, "2")["extractedAsClass"] == "W2"
+
+    def test_it_follows_the_fields_when_pages_move_and_sections_are_renumbered(
+        self, drafts_env
+    ):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        # Page 0 joins section 2, which now starts first: it is written as section 1,
+        # and the old section 1, with its fields and its record, as section 2.
+        result = self._regroup(("1", "W2", [1]), ("2", "W2", [0, 2]))
+
+        first, second = self._label(s3, "1"), self._label(s3, "2")
+        assert first["inference_result"] == {"field": "value-from-2"}
+        assert "extractedAsClass" not in first
+        assert second["inference_result"] == {"field": "value-from-1"}
+        assert second["extractedAsClass"] == "Invoice"
+        assert [s["extractedAsClass"] for s in result["sections"]] == [None, "Invoice"]
+
+    def test_an_added_section_records_nothing(self, drafts_env):
+        _table, s3, _store, _label = drafts_env
+        self._seed(s3)
+
+        self._regroup(("1", "Invoice", [0]), ("9", "W2", [1]), ("2", "W2", [2]))
+
+        added = self._label(s3, "2")
+        assert added["inference_result"] == {}
+        assert "extractedAsClass" not in added
+
+    def test_a_draft_follows_with_the_same_record(self, drafts_env):
+        """The editor opens a section's draft when it has one, so a draft saved before
+        the regroup is rewritten with the record, and without it once changed back."""
+        _table, s3, store, _label = drafts_env
+        self._seed(s3)
+        test_set_index.handler(
+            _draft_event(
+                ["Admin"],
+                "admin@example.com",
+                sectionId="1",
+                data=json.dumps({"inference_result": {"field": "edited"}}),
+            ),
+            None,
+        )
+
+        def draft_of_1():
+            (entry,) = [
+                d
+                for d in store.get("ts1", "a.pdf")["sectionDrafts"]
+                if d["section_id"] == "1"
+            ]
+            return json.loads(
+                s3.get_object(Bucket="test-set-bucket", Key=entry["s3_key"])[
+                    "Body"
+                ].read()
+            )
+
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        assert draft_of_1()["extractedAsClass"] == "Invoice"
+        assert draft_of_1()["inference_result"] == {"field": "edited"}
+
+        self._regroup(("1", "Invoice", [0, 1]), ("2", "W2", [2]))
+        assert "extractedAsClass" not in draft_of_1()
+
+    def _save_draft_of_1(self):
+        test_set_index.handler(
+            _draft_event(
+                ["Admin"],
+                "admin@example.com",
+                sectionId="1",
+                data=json.dumps({"inference_result": {"field": "edited"}}),
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _draft_of_1(s3, store):
+        (entry,) = [
+            d
+            for d in store.get("ts1", "a.pdf")["sectionDrafts"]
+            if d["section_id"] == "1"
+        ]
+        return json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=entry["s3_key"])["Body"].read()
+        )
+
+    def test_a_write_back_clears_it_from_the_sections_draft_too(self, drafts_env):
+        """The editor opens a section's draft when it has one, and a re-extract keeps
+        drafts: a draft still naming the old class would bring the note back over the
+        re-extracted section."""
+        _table, s3, store, _label = drafts_env
+        self._seed(
+            s3,
+            {
+                "1": ("Invoice", [0, 1], "draft-machine"),
+                "2": ("W2", [2], "draft-machine"),
+            },
+        )
+        self._save_draft_of_1()
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        assert self._draft_of_1(s3, store)["extractedAsClass"] == "Invoice"
+        s3.put_object(
+            Bucket="output-bucket",
+            Key="run/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                {
+                    "document_class": {"type": "W2"},
+                    "split_document": {"page_indices": [0, 1]},
+                    "inference_result": {"w2": "new"},
+                }
+            ).encode(),
+        )
+
+        test_set_index._write_draft_labels_for_doc(
+            "test-set-bucket",
+            "ts1",
+            "a.pdf",
+            [
+                {
+                    "Id": "1",
+                    "OutputJSONUri": "s3://output-bucket/run/a.pdf/sections/1/result.json",
+                }
+            ],
+            only_section_id="1",
+            only_section_expected=("W2", [0, 1]),
+        )
+
+        assert "extractedAsClass" not in self._label(s3, "1")
+        draft = self._draft_of_1(s3, store)
+        assert "extractedAsClass" not in draft
+        # The draft keeps the reviewer's edits, as a re-extract keeps drafts.
+        assert draft["inference_result"] == {"field": "edited"}
+        assert self._label(s3, "2").get("extractedAsClass") is None
+
+    def test_an_uploaded_labels_class_correction_clears_it_and_its_drafts(
+        self, drafts_env
+    ):
+        """``uploaded`` is authored ground truth too: the harvest never writes it, so
+        the class correction is the re-extract's last word on it."""
+        _table, s3, store, _label = drafts_env
+        self._seed(
+            s3,
+            {"1": ("Invoice", [0, 1], "uploaded"), "2": ("W2", [2], "draft-machine")},
+        )
+        self._save_draft_of_1()
+        self._regroup(("1", "W2", [0, 1]), ("2", "W2", [2]))
+        assert self._label(s3, "1")["extractedAsClass"] == "Invoice"
+
+        test_set_index._set_baseline_document_class(
+            "test-set-bucket",
+            "ts1",
+            "a.pdf",
+            "W2",
+            ["ts1/baseline/a.pdf/sections/1/result.json"],
+            editor=LabelEditor(name="au@example.com"),
+        )
+
+        label = self._label(s3, "1")
+        assert label["labelSource"] == "uploaded"
+        assert "extractedAsClass" not in label
+        assert "extractedAsClass" not in self._draft_of_1(s3, store)
+
+
+@pytest.mark.unit
+class TestReextractClearsExtractedAsClass:
+    """#1816: a re-extract of a section ends its ``extractedAsClass``.
+
+    A draft or reviewed section keeps it until the harvest writes the run's fields
+    back; authored ground truth, which the harvest never writes, loses it when the
+    re-extract corrects its class.
+    """
+
+    def _seed_stamped(self, table, s3):
+        helper = TestReextractOneSection()
+        helper._seed(table, s3)
+        for sid, stamp in (("1", "Invoice"), ("2", "Invoice"), ("3", "Invoice")):
+            key = f"ts1/baseline/packet.pdf/sections/{sid}/result.json"
+            body = json.loads(
+                s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+            )
+            body["extractedAsClass"] = stamp
+            s3.put_object(
+                Bucket="test-set-bucket", Key=key, Body=json.dumps(body).encode()
+            )
+        return helper
+
+    @staticmethod
+    def _label(s3, sid):
+        key = f"ts1/baseline/packet.pdf/sections/{sid}/result.json"
+        return json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+
+    @pytest.mark.parametrize("sid", ["1", "2"])
+    def test_a_draft_or_reviewed_section_keeps_it_until_the_write_back(
+        self, labeling_env, sid
+    ):
+        table, s3 = labeling_env
+        helper = self._seed_stamped(table, s3)
+
+        result, run_input = helper._reextract(sid)
+        # The run has not finished: the fields on the label are still the old ones.
+        assert self._label(s3, sid)["extractedAsClass"] == "Invoice"
+
+        helper._run_pipeline(table, s3, run_input)
+        test_set_index.get_draft_label_job(
+            {"testSetId": "ts1", "jobId": result["jobId"]}
+        )
+
+        written = self._label(s3, sid)
+        assert written["inference_result"] == {"new_field": f"new-{sid}"}
+        assert "extractedAsClass" not in written
+        # Every other section keeps its own.
+        for other in {"1", "2", "3"} - {sid}:
+            assert self._label(s3, other)["extractedAsClass"] == "Invoice"
+
+    def test_authored_ground_truth_loses_it_when_its_class_is_corrected(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        helper = self._seed_stamped(table, s3)
+
+        helper._reextract("3")
+
+        authored = self._label(s3, "3")
+        assert "labelSource" not in authored
+        assert authored["inference_result"] == {"Bank-checks_field": "old-3"}
+        assert "extractedAsClass" not in authored
+        assert self._label(s3, "1")["extractedAsClass"] == "Invoice"
+
+
+@pytest.mark.unit
+class TestReextractDiscardsTheSectionsDraft:
+    """D34: a re-extract that writes a section back deletes that section's draft.
+
+    The editor opens a section's draft in place of its label, and Process Changes
+    applies it, so a kept draft would put the edits made over the old fields back
+    over the re-extracted ones. A Generate draft labels run keeps drafts, and every
+    other section's draft is untouched. Real handlers (reextractTestSetDocument,
+    generateDraftLabels, then the getDraftLabelJob harvest) on moto S3/DynamoDB.
+    """
+
+    EDITED = {"inference_result": {"field": "edited"}}
+
+    def _seed(self, drafts_env):
+        table, s3, store, _label = drafts_env
+        helper = TestReextractOneSection()
+        helper._seed(table, s3)
+        store.upsert_summary(
+            "ts1",
+            {
+                "objectKey": "packet.pdf",
+                "inputKey": "ts1/input/packet.pdf",
+                "labelSource": "draft-machine",
+            },
+        )
+        labels = test_set_index._labels()
+        for sid in ("1", "2"):
+            labels.save_draft(
+                "ts1",
+                "packet.pdf",
+                sid,
+                {**self.EDITED, "extractedAsClass": "Old"},
+                0,
+                editor=LabelEditor(name="ann", email="ann@example.com"),
+            )
+        return helper, table, s3
+
+    @staticmethod
+    def _draft(sid):
+        labels = test_set_index._labels()
+        found = [d for d in labels.drafts("ts1", "packet.pdf") if d.section_id == sid]
+        if not found:
+            return None
+        body = labels.s3.get_object(Bucket=labels.bucket, Key=found[0].s3_key)
+        return json.loads(body["Body"].read())
+
+    @staticmethod
+    def _label(s3, sid):
+        key = f"ts1/baseline/packet.pdf/sections/{sid}/result.json"
+        return json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+
+    def test_the_written_sections_draft_is_gone_and_the_others_kept(self, drafts_env):
+        helper, table, s3 = self._seed(drafts_env)
+
+        result, run_input = helper._reextract("2")
+        # Not yet written back: the draft is still there.
+        assert self._draft("2") is not None
+        helper._run_pipeline(table, s3, run_input)
+        job = test_set_index.get_draft_label_job(
+            {"testSetId": "ts1", "jobId": result["jobId"]}
+        )
+
+        assert job["status"] == "COMPLETED"
+        assert self._label(s3, "2")["inference_result"] == {"new_field": "new-2"}
+        assert self._draft("2") is None
+        assert _draft_keys(s3, "ts1/drafts/packet.pdf/sections/2/") == []
+        # Section 1 was not written back, so its draft is exactly as saved.
+        assert self._draft("1") == {**self.EDITED, "extractedAsClass": "Old"}
+        assert len(_draft_keys(s3, "ts1/drafts/packet.pdf/sections/1/")) == 1
+
+    def test_a_generate_draft_labels_run_keeps_the_draft(self, drafts_env):
+        helper, table, s3 = self._seed(drafts_env)
+
+        with patch.object(test_set_index, "boto3") as mock_boto3:
+            mock_lambda = MagicMock()
+            mock_lambda.invoke.return_value = {
+                "Payload": MagicMock(
+                    read=lambda: json.dumps({"testRunId": "run3"}).encode()
+                )
+            }
+            mock_boto3.client.return_value = mock_lambda
+            result = test_set_index.generate_draft_labels(
+                {"input": {"testSetId": "ts1", "objectKeys": ["packet.pdf"]}}
+            )
+        key = "run3/packet.pdf/sections/2/result.json"
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "document_class": {"type": "W2"},
+                    "split_document": {"page_indices": [2]},
+                    "inference_result": {"new_field": "new-2"},
+                }
+            ),
+        )
+        _seed_completed_run(
+            table,
+            "run3",
+            "ts1",
+            ["packet.pdf"],
+            {"packet.pdf": [{"Id": "2", "OutputJSONUri": f"s3://output-bucket/{key}"}]},
+        )
+        test_set_index.get_draft_label_job(
+            {"testSetId": "ts1", "jobId": result["jobId"]}
+        )
+
+        assert self._label(s3, "2")["inference_result"] == {"new_field": "new-2"}
+        # Kept, losing only the class stamp the run's output no longer matches.
+        assert self._draft("2") == self.EDITED
+        assert self._draft("1") == {**self.EDITED, "extractedAsClass": "Old"}
+
+    def test_a_whole_document_reextract_deletes_its_draft_too(self, drafts_env):
+        table, s3, store, _label = drafts_env
+        helper = TestReextractOneSection()
+        helper._seed(table, s3, [("1", "Invoice", "draft-machine", [0, 1])])
+        store.upsert_summary(
+            "ts1",
+            {
+                "objectKey": "packet.pdf",
+                "inputKey": "ts1/input/packet.pdf",
+                "labelSource": "draft-machine",
+            },
+        )
+        test_set_index._labels().save_draft(
+            "ts1",
+            "packet.pdf",
+            "1",
+            self.EDITED,
+            0,
+            editor=LabelEditor(name="ann", email="ann@example.com"),
+        )
+
+        result, run_input = helper._reextract(None, document_class="W2")
+        assert "documentSections" not in run_input
+        key = "run2/packet.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "document_class": {"type": "W2"},
+                    "split_document": {"page_indices": [0, 1]},
+                    "inference_result": {"new_field": "new-1"},
+                }
+            ),
+        )
+        _seed_completed_run(
+            table,
+            "run2",
+            "ts1",
+            ["packet.pdf"],
+            {"packet.pdf": [{"Id": "1", "OutputJSONUri": f"s3://output-bucket/{key}"}]},
+        )
+        test_set_index.get_draft_label_job(
+            {"testSetId": "ts1", "jobId": result["jobId"]}
+        )
+
+        assert self._label(s3, "1")["inference_result"] == {"new_field": "new-1"}
+        assert self._draft("1") is None
+        assert _draft_keys(s3, "ts1/drafts/packet.pdf/") == []
+
+
+@pytest.mark.unit
+class TestAZipUploadNamesAnArchiveAndDoesNotPlaceIt:
+    """Both zip-upload operations put the archive at `<test_set_id>/<fileName>`,
+    the one depth the extractor acts on. A path in `fileName` would choose a
+    different key inside the set, such as a published version's baseline snapshot."""
+
+    @pytest.mark.parametrize(
+        "file_name",
+        [
+            "versions/1/baseline/doc.pdf/sections/1/result.json.zip",
+            "input/x.zip",
+            "../other-set/x.zip",
+            "a\\b.zip",
+        ],
+    )
+    def test_a_path_is_refused_when_creating_a_set(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_test_set_from_upload(
+                {"input": {"fileName": file_name, "name": "new-set"}}
+            )
+
+        assert "Item" not in table.get_item(
+            Key={"PK": "testset#new-set", "SK": "metadata"}
+        )
+
+    @pytest.mark.parametrize(
+        "file_name", ["versions/1/baseline/x.zip", "input/x.zip", "../x.zip"]
+    )
+    def test_a_path_is_refused_when_appending(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_documents_to_test_set_from_upload(
+                {"input": {"testSetId": "my-set", "fileName": file_name}}
+            )
+
+        # Refused before the set is moved to UPDATING.
+        assert _row(table)["status"] == "COMPLETED"
+
+    def test_a_plain_name_still_lands_at_the_set_root(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        result = test_set_index.add_documents_to_test_set_from_upload(
+            {"input": {"testSetId": "my-set", "fileName": "more.zip"}}
+        )
+
+        assert result["objectKey"] == "my-set/more.zip"
+
+
+# One request per operation that writes a test-set document's ground truth, and the
+# function its dispatch branch hands the request to.
+_GROUND_TRUTH_WRITES = {
+    "saveTestSetDocumentSection": (
+        {"sectionId": "1", "data": json.dumps({"inference_result": {"total": "9"}})},
+        "save_test_set_document_section",
+    ),
+    "saveTestSetDocumentSectionDraft": (
+        {"sectionId": "1", "data": json.dumps({"inference_result": {"total": "9"}})},
+        "save_test_set_document_section_draft",
+    ),
+    "updateTestSetDocumentSections": (
+        {
+            "input": {
+                "testSetId": "ts1",
+                "objectKey": "a.pdf",
+                "sections": [
+                    {"sectionId": "1", "documentClass": "Other", "pageIndices": [0]}
+                ],
+            }
+        },
+        "update_test_set_document_sections",
+    ),
+    "reextractTestSetDocument": (
+        {"input": {"testSetId": "ts1", "objectKey": "a.pdf", "documentClass": "Other"}},
+        "reextract_test_set_document",
+    ),
+}
+
+
+def _ground_truth_event(field, groups, email):
+    arguments = {"testSetId": "ts1", "objectKey": "a.pdf"}
+    arguments.update(_GROUND_TRUTH_WRITES[field][0])
+    return {
+        "info": {"fieldName": field},
+        "arguments": arguments,
+        "identity": {"claims": {"cognito:groups": list(groups), "email": email}},
+    }
+
+
+@pytest.mark.unit
+class TestGroundTruthWritesOnAReviewCopy:
+    """A document with a review copy is completed by Admins and Annotators, so an
+    Author is refused every write to its labels, not only the draft save."""
+
+    def test_the_guarded_operations_are_every_ground_truth_write(self):
+        # Derived from the resolver's own list, which must name every write; the
+        # table above must cover it exactly, or a listed field goes untested.
+        assert set(test_set_index.GROUND_TRUTH_WRITE_FIELDS) == set(
+            _GROUND_TRUTH_WRITES
+        )
+        assert test_set_index.GROUND_TRUTH_WRITE_FIELDS
+
+    def test_every_per_document_save_is_listed_and_calls_the_check(self):
+        """The list is closed over the dispatch: every branch that holds a caller to
+        the document's assignee is a per-document write, and each one either is in
+        GROUND_TRUTH_WRITE_FIELDS and calls the check, or is the one that writes no
+        label (skipping a document hands it back to the queue)."""
+        source = pathlib.Path(test_set_index.__file__).read_text(encoding="utf-8")
+        dispatch = source[source.index("def _dispatch(") :]
+        dispatch = dispatch[: dispatch.index("\ndef ")]
+        branches = re.split(r"\n    (?:el)?if field_name == ", dispatch)[1:]
+        per_document = {}
+        for branch in branches:
+            field = branch.split('"')[1]
+            if "_assert_assignee(" in branch:
+                per_document[field] = "_assert_author_may_edit(" in branch
+        writes_no_label = {"skipTestSetDocument"}
+        assert set(per_document) - writes_no_label == set(
+            test_set_index.GROUND_TRUTH_WRITE_FIELDS
+        )
+        for field in test_set_index.GROUND_TRUTH_WRITE_FIELDS:
+            assert per_document[field], f"{field} does not call _assert_author_may_edit"
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    def test_an_author_is_refused_a_document_with_a_review_copy(
+        self, drafts_env, field, caplog
+    ):
+        _table, s3, _store, label = drafts_env
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=True),
+            patch.object(test_set_index, "_refresh_summary"),
+            caplog.at_level("WARNING"),
+        ):
+            with pytest.raises(
+                test_set_index.ResourceAccessDenied, match="review copy"
+            ):
+                test_set_index.handler(
+                    _ground_truth_event(field, ["Author"], "au@example.com"), None
+                )
+        assert _stored_label(s3) == label
+        assert _draft_keys(s3) == []
+        assert "Denied" in caplog.text
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    def test_an_author_reaches_authored_ground_truth(self, drafts_env, field):
+        worker = _GROUND_TRUTH_WRITES[field][1]
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=False),
+            patch.object(test_set_index, "_refresh_summary"),
+            patch.object(test_set_index, worker, return_value={}) as called,
+        ):
+            test_set_index.handler(
+                _ground_truth_event(field, ["Author"], "au@example.com"), None
+            )
+        called.assert_called_once()
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    @pytest.mark.parametrize(
+        "groups, email",
+        [(["Admin"], "admin@example.com"), (["Annotator"], "ann@example.com")],
+        ids=["admin", "annotator"],
+    )
+    def test_admins_and_the_assigned_annotator_still_edit_a_review_copy(
+        self, drafts_env, field, groups, email
+    ):
+        worker = _GROUND_TRUTH_WRITES[field][1]
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=True),
+            patch.object(test_set_index, "_refresh_summary"),
+            patch.object(test_set_index, worker, return_value={}) as called,
+        ):
+            test_set_index.handler(_ground_truth_event(field, groups, email), None)
+        called.assert_called_once()
+
+
+@pytest.mark.unit
+class TestGroundTruthProvenance:
+    """The label's edit trail names who changed it, on every write path."""
+
+    def test_a_reextract_records_who_demoted_a_reviewed_label(self, labeling_env):
+        _table, s3 = labeling_env
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "labelSource": "reviewed-human",
+                    "document_class": {"type": "Invoice"},
+                    "inference_result": {"total": "1"},
+                    "_editHistory": [{"editedBy": "reviewer"}],
+                }
+            ).encode(),
+        )
+        test_set_index._set_baseline_document_class(
+            "test-set-bucket",
+            "ts1",
+            "a.pdf",
+            "W2",
+            [key],
+            editor=LabelEditor(name="au@example.com", email="au@example.com"),
+        )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert stored["labelSource"] == "draft-machine"
+        assert stored["_editHistory"][0] == {"editedBy": "reviewer"}
+        entry = stored["_editHistory"][-1]
+        assert len(stored["_editHistory"]) == 2
+        assert entry["editedBy"] == "au@example.com"
+        assert entry["source"] == "test-set-reextract"
+
+    def test_a_reextract_names_the_caller_from_the_token(self, labeling_env):
+        """The trail entry's editor comes from the verified token on the request."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=1)
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "labelSource": "reviewed-human",
+                    "document_class": {"type": "Invoice"},
+                    "split_document": {"page_indices": [0]},
+                    "inference_result": {"total": "1"},
+                }
+            ).encode(),
+        )
+        with patch.object(
+            test_set_index, "generate_draft_labels", return_value={"jobId": "j1"}
+        ):
+            test_set_index.reextract_test_set_document(
+                {
+                    "input": {
+                        "testSetId": "ts1",
+                        "objectKey": "a.pdf",
+                        "documentClass": "W2",
+                    }
+                },
+                _caller("au@example.com", "Admin"),
+            )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        entry = stored["_editHistory"][-1]
+        assert (entry["editedBy"], entry["source"]) == (
+            "au@example.com",
+            "test-set-reextract",
+        )
+
+    def test_the_trail_outlives_the_write_back_of_the_runs_labels(self, labeling_env):
+        """The re-extract's entry, and every earlier one, survive the harvest that
+        replaces the demoted label's values."""
+        _table, s3 = labeling_env
+        s3.create_bucket(Bucket="trail-output")
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        trail = [{"editedBy": "reviewer"}, {"editedBy": "au", "source": "x"}]
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {"labelSource": "draft-machine", "_editHistory": trail}
+            ).encode(),
+        )
+        s3.put_object(
+            Bucket="trail-output",
+            Key="run/a.pdf/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "2"}}).encode(),
+        )
+        with patch.object(test_set_index, "_clear_draft_extracted_as"):
+            wrote = test_set_index._write_draft_labels_for_doc(
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                [
+                    {
+                        "Id": "1",
+                        "OutputJSONUri": "s3://trail-output/run/a.pdf/sections/1/result.json",
+                    }
+                ],
+            )
+        assert wrote
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert stored["inference_result"] == {"total": "2"}
+        assert stored["_editHistory"] == trail
+
+    def test_an_unchanged_class_and_an_authored_label_get_no_entry(self, labeling_env):
+        _table, s3 = labeling_env
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {"document_class": {"type": "W2"}, "inference_result": {}}
+            ).encode(),
+        )
+        with patch.object(test_set_index, "_clear_draft_extracted_as"):
+            test_set_index._set_baseline_document_class(
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                "W2",
+                [key],
+                editor=LabelEditor(name="au@example.com"),
+            )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert "_editHistory" not in stored
+
+
+@pytest.mark.unit
+class TestReviewEffortSizing:
+    """The estimate's work is sized by the documents the set holds."""
+
+    def test_a_stored_count_ahead_of_a_fully_listed_set_does_not_size_the_estimate(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=20000)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                {
+                    "labelSource": "draft-machine",
+                    "explainability_info": [{"f": {"confidence": 0.5}}],
+                }
+            ).encode(),
+        )
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        assert result["wholeSetInspected"] is True
+        assert result["setDocs"] == 1
+        assert result["totalDocs"] == 1
+        assert len(result["burndown"]) == 2
+
+    def test_an_empty_set_with_a_stored_count_estimates_nothing(self, labeling_env):
+        table, _s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=20000)
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        assert (result["totalDocs"], result["setDocs"]) == (0, 0)
+        assert result["burndown"] == []
+
+    @pytest.mark.parametrize("count", [-1, 1.5, "20000", True, None])
+    def test_a_test_set_is_created_only_with_a_count(self, labeling_env, count):
+        with pytest.raises(ValueError, match="fileCount"):
+            test_set_index.add_test_set(
+                {
+                    "name": "my set",
+                    "filePattern": "*.pdf",
+                    "bucketType": "input",
+                    "fileCount": count,
+                }
+            )

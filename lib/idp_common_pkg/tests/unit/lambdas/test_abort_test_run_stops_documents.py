@@ -659,7 +659,8 @@ def test_an_invoke_with_no_answer_in_time_is_reported(stack):
 
     (error,) = result["errors"]
     assert "3 of 3 document(s) were not confirmed stopped" in error, error
-    assert "Read timeout" in error, error
+    # Named by class: the exception's text is logged, not returned.
+    assert "ReadTimeoutError" in error, error
 
 
 def test_documents_already_finished_are_not_reported_as_unstopped(stack):
@@ -1384,7 +1385,14 @@ def test_a_document_the_wait_never_read_is_reported_as_not_seen_to_finish(
     monkeypatch.setattr(abort, "time", real_time)
     monkeypatch.setattr(abort, "ABORT_BATCH_SIZE", 1)
     monkeypatch.setattr(abort, "ABORT_INVOKE_CONCURRENCY", 1)
-    monkeypatch.setattr(abort, "ABORT_WAIT_BUDGET_SECONDS", 3)
+    # a.pdf is waited for only if its invoke bound (connect + read) ends by
+    # deadline - pause, measured from the moment the handler sets its deadline,
+    # with the run read in between. Budget 4 and pause 1 leave 2.3s for that
+    # read; budget 3 and pause 2 left 0.3s, which a loaded CI runner exceeded,
+    # sending a.pdf unanswered too. c's send still outlasts the grace (ending
+    # 3.2s in), so the premise below is unchanged.
+    monkeypatch.setattr(abort, "ABORT_WAIT_BUDGET_SECONDS", 4)
+    monkeypatch.setattr(abort, "METRICS_START_PAUSE_SECONDS", 1)
     monkeypatch.setattr(abort, "ABORT_INVOKE_CONNECT_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(abort, "ABORT_INVOKE_READ_TIMEOUT_SECONDS", 0.5)
     run = stack["run_id"]
@@ -1401,7 +1409,7 @@ def test_a_document_the_wait_never_read_is_reported_as_not_seen_to_finish(
     def handler(event, context):
         (key,) = event["arguments"]["objectKeys"]
         if key.endswith("c.pdf"):
-            release.wait(5)
+            release.wait(10)
         if key.endswith("a.pdf"):
             document = workflow.document_service.get_document(key)
             document.status = Status.ABORTED
@@ -1464,26 +1472,34 @@ def test_a_failed_status_write_in_the_document_abort_is_reported(
     workflow = stack["workflow"]
     failing = sorted(stack["executions"])[0]
     service = workflow.document_service
-    real_update = service.update_document
+    real_mark = service.mark_aborted
 
-    def update_document(document, *args, **kwargs):
-        if document.input_key == failing:
+    def mark_aborted(object_key, *args, **kwargs):
+        if object_key == failing:
             if dynamodb_error:
                 raise workflow.DynamoDBError("boom", "InternalServerError")
             raise RuntimeError("boom")
-        return real_update(document, *args, **kwargs)
+        return real_mark(object_key, *args, **kwargs)
 
-    monkeypatch.setattr(service, "update_document", update_document)
+    monkeypatch.setattr(service, "mark_aborted", mark_aborted)
 
     result = stack["abort"].lambda_handler(
         {"arguments": {"testRunIds": [stack["run_id"]]}}, None
     )
 
+    # The failure is named by its AWS error code or exception class; its text
+    # ("boom") is logged and not returned.
+    expected = (
+        "an AWS call returned InternalServerError"
+        if dynamodb_error
+        else "an unexpected RuntimeError"
+    )
     (error,) = result["errors"]
     assert error.startswith(
         f"{stack['run_id']}: 1 of 3 document(s) were not confirmed stopped and may "
-        f"still be processing: {failing}: Failed to update status: boom"
+        f"still be processing: {failing}: Failed to update status: {expected}"
     ), error
+    assert "boom" not in error, error
     assert "terminal state" not in error, error
 
 

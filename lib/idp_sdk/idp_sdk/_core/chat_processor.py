@@ -17,12 +17,16 @@ from typing import TYPE_CHECKING, Optional
 
 import boto3
 
+from idp_sdk._core.region import resolve_region
 from idp_sdk._core.stack_info import StackInfo
 
 if TYPE_CHECKING:
     from idp_sdk.models.chat import ChatResponse
 
 logger = logging.getLogger(__name__)
+
+#: Owner of the conversation memory the SDK's local chat writes and reads.
+SDK_MEMORY_OWNER = "sdk-local"
 
 
 class ChatProcessor:
@@ -33,6 +37,8 @@ class ChatProcessor:
         self.region = region
         self._orchestrator = None
         self._session_id = None
+        self._agent_ids: list[str] = []
+        self._agent_names: list[str] = []
         self._env_ready = False
 
     def _setup_env(self):
@@ -60,7 +66,9 @@ class ChatProcessor:
 
         reporting_bucket = outputs.get("S3ReportingBucketName", "")
         reporting_db = outputs.get("ReportingDatabase", "")
-        resolved_region = self.region or boto3.Session().region_name or "us-east-1"
+        # The Region the stack was just found in (the client `info` used), so the
+        # agents' clients reach the same stack rather than a hard-coded Region's.
+        resolved_region = resolve_region(self.region)
 
         env = {
             "AWS_STACK_NAME": self.stack_name,
@@ -90,8 +98,19 @@ class ChatProcessor:
         self,
         session_id: Optional[str] = None,
         enable_code_intelligence: bool = False,
+        enable_external_mcp_agents: bool = False,
     ):
-        """Create orchestrator if not already created."""
+        """Create orchestrator if not already created.
+
+        The agents are chosen, and the session gate is built, the way the Agent
+        Chat processors do it (``idp_common.chat_session_agents``): the Quick
+        Start agent is never included, the Code Intelligence Agent and External
+        MCP agents only when asked for, and once a data agent (Analytics, Error
+        Analyzer) has returned a result in this session an opt-in agent answers
+        that it is not available instead of running. The gate lives as long as
+        the orchestrator, which is one session, so it covers every later turn of
+        that session in this process.
+        """
         if self._orchestrator:
             return
 
@@ -99,21 +118,44 @@ class ChatProcessor:
 
         from idp_common.agents.analytics.config import get_analytics_config
         from idp_common.agents.factory import agent_factory
+        from idp_common.chat_session_agents import (
+            orchestrator_selection,
+            requested_opt_ins,
+        )
 
         self._session_id = session_id or f"sdk-{uuid.uuid4().hex[:12]}"
         config = get_analytics_config()
         session = boto3.Session(region_name=self.region)
 
-        all_agents = agent_factory.list_available_agents()
-        agent_ids = [a["agent_id"] for a in all_agents]
-        if not enable_code_intelligence:
-            agent_ids = [aid for aid in agent_ids if aid != "Code-Intelligence-Agent"]
+        registered = agent_factory.list_available_agents()
+        agent_ids, session_gate = orchestrator_selection(
+            registered,
+            opt_ins=requested_opt_ins(
+                enable_code_intelligence=enable_code_intelligence,
+                enable_external_mcp_agents=enable_external_mcp_agents,
+            ),
+            # The SDK keeps no per-session flag, so a session starts holding no
+            # data-agent results. The opt-in agents are reachable only through
+            # the CLI's flags, and the CLI starts a new session on every run.
+            holds_data_results=False,
+        )
+        self._agent_ids = agent_ids
+        names = {
+            a["agent_id"]: a.get("agent_name") or a["agent_id"] for a in registered
+        }
+        self._agent_names = [names[agent_id] for agent_id in agent_ids]
 
         self._orchestrator = agent_factory.create_conversational_orchestrator(
             agent_ids=agent_ids,
             session_id=self._session_id,
             config=config,
             session=session,
+            # Memory is stored per user and session. This runs with the
+            # operator's own AWS credentials rather than as a signed-in web user,
+            # so its conversations get an owner of their own, which no Cognito
+            # sub (a UUID) can equal.
+            user_id=SDK_MEMORY_OWNER,
+            session_gate=session_gate,
         )
 
     def send_message(
@@ -127,7 +169,8 @@ class ChatProcessor:
             session_id: Optional session ID for conversation continuity
 
         Returns:
-            ChatResponse with response text and session_id
+            ChatResponse with response text, session_id, and the names of the
+            agents the session's orchestrator was built with
         """
         from idp_sdk._core.async_utils import run_async
         from idp_sdk.models.chat import ChatResponse
@@ -143,6 +186,7 @@ class ChatProcessor:
         return ChatResponse(
             response=text,
             session_id=self._session_id,
+            agent_names=list(self._agent_names),
         )
 
     async def _collect_response(self, prompt: str) -> str:
@@ -161,3 +205,13 @@ class ChatProcessor:
     @property
     def session_id(self) -> Optional[str]:
         return self._session_id
+
+    @property
+    def agent_names(self) -> list[str]:
+        """The names of the agents the current orchestrator was built with."""
+        return list(self._agent_names)
+
+    @property
+    def agent_ids(self) -> list[str]:
+        """The agents the current orchestrator was built with."""
+        return list(self._agent_ids)

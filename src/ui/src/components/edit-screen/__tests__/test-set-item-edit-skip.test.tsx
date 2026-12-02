@@ -8,7 +8,8 @@
  */
 
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { IntlProvider } from 'react-intl';
+import { MemoryRouter } from 'react-router';
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,6 @@ const skip = vi.fn();
 const exit = vi.fn();
 
 vi.mock('../test-set-item-edit-adapter', () => ({
-  NOT_ASSIGNED_MESSAGE: 'not assigned',
   useTestSetItemEdit: () => ({
     queue: { testSetId: 'ts-1', skipReasons: ['Out of time', 'Needs expert review'], documents: [] },
     doc: {
@@ -66,6 +66,13 @@ vi.mock('../../review-queues/ReviewQueuesLayout', () => ({ default: ({ children 
 import TestSetItemEdit from '../TestSetItemEdit';
 import { chooseMenuItem } from './edit-bar';
 
+/** English, as the app's LocaleProvider gives the page: the model formats its messages with react-intl. */
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
 beforeEach(() => {
   skip.mockReset().mockResolvedValue(undefined);
   exit.mockReset();
@@ -92,6 +99,7 @@ describe('Skip on a Test Studio document', () => {
       <MemoryRouter>
         <TestSetItemEdit testSetId="ts-1" objectKey="a.pdf" />
       </MemoryRouter>,
+      { wrapper: English },
     );
     buttonByText('Skip')!.click();
     expect(skip).not.toHaveBeenCalled();
@@ -114,6 +122,7 @@ describe('Skip on a Test Studio document', () => {
       <MemoryRouter>
         <TestSetItemEdit testSetId="ts-1" objectKey="a.pdf" />
       </MemoryRouter>,
+      { wrapper: English },
     );
     chooseMenuItem('Reports', 'History');
     const tabs = createWrapper(document.body).findTabs()!;
@@ -126,6 +135,7 @@ describe('Skip on a Test Studio document', () => {
       <MemoryRouter>
         <TestSetItemEdit testSetId="ts-1" objectKey="a.pdf" />
       </MemoryRouter>,
+      { wrapper: English },
     );
     const alert = createWrapper(document.body).findAlert()!;
     expect(alert.findHeader()!.getElement().textContent).toBe('Not available for your account');

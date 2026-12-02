@@ -18,6 +18,9 @@ query GetMyReviewQueues($itemLimit: Int) {
       definedInConfig
     }
     myClaimCount
+    defaultQueueEnabled
+    bulkSkipSyncLimit
+    reviewRoutingEnabled
     items {
       items {
         objectKey
@@ -52,8 +55,32 @@ query GetMyReviewQueues($itemLimit: Int) {
         disposedAt
         rejectReason
         version
+        sentToReview {
+          reason
+          note
+          requestedBy
+          requestedAt
+        }
+        queueName
+        routedBy {
+          tableId
+          ruleId
+          ruleLabel
+          placedQueue
+          fallbackReason
+          inputs
+          reason
+          reasonSource
+          policyFailures {
+            ruleId
+            policy
+            name
+            reason
+            pages
+          }
+          policyFailureCount
+        }
       }
-      nextToken
     }
   }
 }

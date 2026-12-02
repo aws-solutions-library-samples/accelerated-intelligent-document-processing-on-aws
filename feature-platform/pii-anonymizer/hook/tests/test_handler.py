@@ -12,9 +12,15 @@ the vendored redactor (redaction itself is exercised in integration/E2E):
   with the companion config-version stamped as S3 metadata
 - unsupported formats pass through unredacted (no halt, no crash)
 - config precedence: mode/companion come from the document's config version
+- caller-supplied attributes are carried onto the redacted copy through an
+  attributes sidecar, best-effort, and a document without them is copied
+  exactly as before
 """
 
 import importlib
+import io
+import json
+import logging
 import os
 import sys
 
@@ -121,6 +127,112 @@ def test_stop_mode_halts_and_writes_copy(monkeypatch):
         "config-version": "base__pii_target",
         "submission-source": "pii-anonymizer",
     }
+
+
+# ---------------------------------------------------------------------------
+# Caller-supplied attributes (#1851): the redacted copy carries the original's
+# ---------------------------------------------------------------------------
+_ATTRS = {
+    "account_id": "ACME-0042",
+    "claim-ref": "c/1 — é",  # not inline-safe: a hyphen and non-ASCII
+    "amount": 12.5,
+    "count": 3,
+    "flag": True,
+    "tags": ["a", "b"],
+}
+
+
+def _run_with_attributes(monkeypatch, attributes, input_key="in/foo.pdf", put=None):
+    mod = _load()
+    monkeypatch.setattr(
+        mod, "_redact_to_scratch", lambda doc, cfg, did: _redaction_stub()
+    )
+    calls = []
+    monkeypatch.setattr(
+        mod._s3,
+        "put_object",
+        put or (lambda **kw: calls.append(("put", kw)) or {}),
+    )
+    monkeypatch.setattr(
+        mod._s3, "copy_object", lambda **kw: calls.append(("copy", kw)) or {}
+    )
+    document = {
+        "input_key": input_key,
+        "id": input_key,
+        "config_version": "base__pii_stop",
+    }
+    if attributes is not None:
+        document["attributes"] = attributes
+    mod.lambda_handler(
+        {
+            "hookPoint": "preprocessing",
+            "argsMap": {"companion_config_version": "base__pii_target"},
+            "document": document,
+        },
+        None,
+    )
+    return calls
+
+
+def test_redacted_copy_carries_the_originals_attributes(monkeypatch):
+    calls = _run_with_attributes(monkeypatch, _ATTRS)
+    # The sidecar is written FIRST: the copy's arrival starts intake, which reads
+    # the sidecar exactly once.
+    assert [c[0] for c in calls] == ["put", "copy"]
+    put, copy = calls[0][1], calls[1][1]
+    assert put["Bucket"] == "input-bkt"
+    assert put["Key"] == "in/foo(REDACTED).pdf.idp-attributes.json"
+    # The role's Input-bucket PutObject grant is `*${RedactedSuffix}*`, so the
+    # sidecar is writable only because its key carries the marker.
+    assert "(REDACTED)" in put["Key"]
+    assert json.loads(put["Body"].decode("utf-8")) == _ATTRS
+    assert copy["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+        "idp-attributes-uri": "s3://input-bkt/in/foo(REDACTED).pdf.idp-attributes.json",
+    }
+
+
+def test_intake_reads_the_redacted_copys_attributes_back_unchanged(monkeypatch):
+    """End to end against the library's own intake reader, not a restatement of it.
+
+    This is what holds the hook's two spelled-out names (the metadata key and the
+    sidecar suffix) equal to ``idp_common.document_attributes``: if either drifts,
+    intake rejects the sidecar and the attributes come back empty.
+    """
+    from idp_common import document_attributes as da
+
+    calls = _run_with_attributes(monkeypatch, _ATTRS)
+    put, copy = calls[0][1], calls[1][1]
+
+    class _FakeS3:
+        def get_object(self, Bucket, Key, Range=None):
+            assert (Bucket, Key) == (put["Bucket"], put["Key"])
+            return {"Body": io.BytesIO(put["Body"])}
+
+    intake = da.read_object_attributes(
+        copy["Metadata"], copy["Bucket"], _FakeS3(), document_key=copy["Key"]
+    )
+    assert intake.dropped == []
+    assert intake.attributes == _ATTRS
+
+
+@pytest.mark.parametrize("attributes", [None, {}, "not-a-mapping"])
+def test_a_document_without_attributes_gets_the_copy_it_always_did(
+    monkeypatch, attributes
+):
+    calls = _run_with_attributes(monkeypatch, attributes)
+    assert [c[0] for c in calls] == ["copy"]
+    assert calls[0][1]["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+    }
+
+
+def test_attribute_values_are_not_logged(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    _run_with_attributes(monkeypatch, _ATTRS)
+    assert "ACME-0042" not in caplog.text
 
 
 def test_continue_mode_does_not_halt(monkeypatch):
@@ -244,6 +356,40 @@ def test_build_pii_config_from_args():
     assert cfg2["performance"]["dpi"] == 150
 
 
+_HAIKU = "anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+@pytest.mark.parametrize(
+    ("region", "expected"),
+    [
+        ("us-east-1", f"us.{_HAIKU}"),
+        ("us-west-2", f"us.{_HAIKU}"),
+        ("eu-central-1", f"eu.{_HAIKU}"),
+        ("eu-west-1", f"eu.{_HAIKU}"),
+        # The deploy-time swap leaves Haiku 4.5 alone in Canada: its us. profile
+        # is callable there.
+        ("ca-central-1", f"us.{_HAIKU}"),
+    ],
+)
+def test_the_default_model_is_callable_from_the_region(monkeypatch, region, expected):
+    monkeypatch.setenv("AWS_REGION", region)
+    mod = _load()
+    assert mod._build_pii_config({})["model"]["id"] == expected
+    assert mod._build_pii_config({"model_id": ""})["model"]["id"] == expected
+
+
+def test_the_default_model_reads_the_session_region(monkeypatch):
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-3")
+    assert _load()._build_pii_config({})["model"]["id"] == f"eu.{_HAIKU}"
+
+
+def test_a_configured_model_is_used_as_given(monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    cfg = _load()._build_pii_config({"model_id": f"us.{_HAIKU}"})
+    assert cfg["model"]["id"] == f"us.{_HAIKU}"
+
+
 def test_redacted_input_key_deterministic():
     mod = _load()
     # Marker appended to the stem, beside the original (same folder).
@@ -266,3 +412,31 @@ def test_is_redacted_key_guard():
     assert mod._is_redacted_key("foo.pdf") is False
     # marker only counts when it's the stem suffix, not anywhere in the name
     assert mod._is_redacted_key("foo(REDACTED)extra.pdf") is False
+
+
+def test_a_failed_sidecar_write_still_writes_the_copy(monkeypatch, caplog):
+    """The shipped posture is onError=fail, so a raise here would stop the document.
+
+    Carrying attributes is best-effort: the copy is written without them.
+    """
+
+    def refuse(**_kw):
+        raise RuntimeError("throttled")
+
+    caplog.set_level(logging.WARNING)
+    calls = _run_with_attributes(monkeypatch, _ATTRS, put=refuse)
+    assert [c[0] for c in calls] == ["copy"]
+    assert "idp-attributes-uri" not in calls[0][1]["Metadata"]
+    assert "could not be written" in caplog.text
+    assert "ACME-0042" not in caplog.text
+
+
+def test_a_non_ascii_key_writes_the_copy_without_attributes(monkeypatch):
+    """S3 user metadata is ASCII-only, so the URI naming the sidecar cannot be
+    sent for this key; the copy must still be written exactly as before."""
+    calls = _run_with_attributes(monkeypatch, _ATTRS, input_key="in/résumé.pdf")
+    assert [c[0] for c in calls] == ["copy"]
+    assert calls[0][1]["Metadata"] == {
+        "config-version": "base__pii_target",
+        "submission-source": "pii-anonymizer",
+    }

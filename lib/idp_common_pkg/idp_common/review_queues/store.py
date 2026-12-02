@@ -83,6 +83,17 @@ def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
 
 
+def _after_condition(
+    sort_name: str, start_key: Optional[dict[str, Any]], after: Optional[str]
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """The range condition that resumes a query strictly after a sort key."""
+    if start_key is not None and after is not None:
+        raise ValueError("give start_key or after, not both")
+    if after is None:
+        return "", None
+    return f" AND {sort_name} > :after", {":after": after}
+
+
 class ReviewStore:
     """Data access for the HITLTable."""
 
@@ -187,6 +198,51 @@ class ReviewStore:
         if history:
             txn.append(history)
         self.client.transact_write_items(txn)
+
+    def put_manual_holding(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Optional[dict[str, Any]] = None,
+    ) -> None:
+        """Create a Send to review item (HOLDING, no phase-1 run).
+
+        Allowed only where the document has no item, or its item's cycle has ended
+        (complete, rejected or withdrawn) at the ``Version`` read. Raises
+        ``DynamoDBTransactionCanceledError`` when that no longer holds.
+        """
+        terminal = (
+            QueueItemState.COMPLETE.value,
+            QueueItemState.REJECTED.value,
+            QueueItemState.WITHDRAWN.value,
+        )
+        put: dict[str, Any] = {"Item": item_to_dynamo(record)}
+        if replaces is None:
+            put["ConditionExpression"] = "attribute_not_exists(PK)"
+        else:
+            put["ConditionExpression"] = "#v = :old AND #st IN (:t0, :t1, :t2)"
+            put["ExpressionAttributeNames"] = {"#v": "Version", "#st": "State"}
+            put["ExpressionAttributeValues"] = to_dynamo(
+                {
+                    ":old": replaces.version,
+                    ":t0": terminal[0],
+                    ":t1": terminal[1],
+                    ":t2": terminal[2],
+                }
+            )
+        items = [{"Put": put}]
+        if history is not None:
+            items.append(history)
+        self.client.transact_write_items(items)
+
+    def delete_item_if_cycle(self, doc_key: str, cycle_id: str) -> None:
+        """Delete the document's item only while it is still ``cycle_id``'s."""
+        self.client.delete_item(
+            keys.item_key(doc_key),
+            condition_expression="CycleId = :c",
+            expression_attribute_values={":c": cycle_id},
+        )
 
     def replace_txn_item(
         self,
@@ -332,24 +388,24 @@ class ReviewStore:
         open_only: bool,
         limit: int,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
-        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED)."""
-        if open_only:
-            return self._query(
-                keys.OPEN_INDEX,
-                "OpenPK",
-                ref.partition,
-                limit=limit,
-                start_key=start_key,
-                client=client,
-            )
+        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED).
+
+        ``after`` resumes strictly after a ``QueueSK`` (a sealed list cursor's
+        position); ``start_key`` resumes from a ``LastEvaluatedKey`` (internal
+        paging). At most one of them may be given.
+        """
+        rc, vals = _after_condition("QueueSK", start_key, after)
         return self._query(
-            keys.QUEUE_INDEX,
-            "QueuePK",
+            keys.OPEN_INDEX if open_only else keys.QUEUE_INDEX,
+            "OpenPK" if open_only else "QueuePK",
             ref.partition,
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 
@@ -396,14 +452,19 @@ class ReviewStore:
         *,
         limit: Optional[int] = None,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
+        """The reviewer's claimed items, oldest first; ``after`` is an ``OwnerSK``."""
+        rc, vals = _after_condition("OwnerSK", start_key, after)
         return self._query(
             keys.OWNER_INDEX,
             "OwnerPK",
             keys.owner_pk(reviewer_key),
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 
@@ -615,6 +676,16 @@ class ReviewStore:
             out.extend(DraftRecord.from_item(i) for i in page.get("Items", []))
         return out
 
+    def delete_draft(self, doc_key: str, cycle_id: str, section_id: str) -> None:
+        """Delete a section's draft record of a cycle.
+
+        A record that is not there is not an error. The draft's objects in S3
+        are left where they are: nothing reads them without the record.
+        """
+        self.client.delete_item(
+            {"PK": keys.doc_pk(doc_key), "SK": keys.draft_sk(cycle_id, section_id)}
+        )
+
     # ---------------------------------------------------------------- history
 
     def history_txn_item(
@@ -641,6 +712,34 @@ class ReviewStore:
         if expires_after:
             item["ExpiresAfter"] = expires_after
         return {"Put": {"Item": to_dynamo(item)}}
+
+    def put_history(
+        self,
+        doc_key: str,
+        cycle_id: str,
+        event: str,
+        actor: Optional[str],
+        details: Mapping[str, Any],
+        expires_after: Optional[int],
+        *,
+        now_ms: int,
+        now_iso: str,
+    ) -> None:
+        """Append one history entry outside an item write (best-effort callers)."""
+        self.client.transact_write_items(
+            [
+                self.history_txn_item(
+                    doc_key,
+                    cycle_id,
+                    event,
+                    actor,
+                    details,
+                    expires_after,
+                    now_ms=now_ms,
+                    now_iso=now_iso,
+                )
+            ]
+        )
 
     def list_history(
         self, doc_key: str, cycle_id: str, limit: int = 200

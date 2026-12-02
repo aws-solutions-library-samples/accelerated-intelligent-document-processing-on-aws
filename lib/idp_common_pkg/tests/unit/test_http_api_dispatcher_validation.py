@@ -447,8 +447,24 @@ def test_required_arg_count_is_stable(spec):
     saveTestSetDocumentSectionDraft the 142nd, and the two tenant-declaration
     ops that take a required argument -- putTenant (tenantId, prefixes,
     profilePattern) and deleteTenant (tenantId) -- 143-144; listTenants takes none,
-    and setUserTenant (email) the 145th)."""
+    and setUserTenant (email) the 145th; bulk Skip All Reviews adds
+    bulkSkipAllReviews (input), getBulkReviewJob (jobId) and sendToReview
+    (objectKeys, reason), 146-148; listBulkReviewJobs takes none; cancelBulkReviewJob
+    and deleteBulkReviewJob (jobId) 149-150; and the five MCP credential ops that
+    take a required argument -- createMcpCredential (name, role),
+    updateMcpCredential, rotateMcpCredential, revokeMcpCredential and
+    setMcpCredentialTenant (clientId) -- 151-155; listMcpCredentials takes none;
+    and the five review-routing and reprocess ops -- sendBackReviewItem (objectKey,
+    cycleId), testRoutingTable (objectKey), getReviewQueueReferences
+    (queueId), convertRoutingDmn (direction, content) and getReprocessOptions
+    (objectKeys) -- 156-160; the paged listReviewQueues still takes none; and
+    getReviewCompletionPlan (objectKey, cycleId) the 161st,
+    getProcessChangesPlan (objectKey) the 162nd, selectActiveTenant (tenantId)
+    the 163rd, and lookupDocumentsByAttribute (key, value) the 164th;
+    listIndexedAttributeKeys takes none; putConfigAttributeMapping (attributeKey,
+    attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
+    attributeValue) 165-166; listConfigAttributeMappings takes none)."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 145
+    assert len(required) == 166

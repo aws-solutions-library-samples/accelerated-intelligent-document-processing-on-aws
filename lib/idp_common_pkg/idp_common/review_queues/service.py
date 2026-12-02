@@ -15,16 +15,21 @@ exceptions of :mod:`.exceptions`; the API resolver maps them to exactly
 
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
 
+from idp_common.config.feature_flags import step_enabled
 from idp_common.config_scope import normalize_scope, scope_allows
 from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
+from idp_common.run_plan.models import RunKind, RunPlan, encode
+from idp_common.run_plan.planned import planned_run
+from idp_common.run_plan.restart import RestartDecision, decide_restart
+from idp_common.run_plan.steps import APPLY_REVIEW_CHANGES, EXTRACTION, PIPELINE
 
 from . import keys, status_object
 from . import notify as notify_module
@@ -32,37 +37,60 @@ from .annotators import cognito_user_lookup  # noqa: F401 — re-exported
 from .api_models import (
     MAX_DRAFT_BYTES,
     MAX_DRAFT_DEPTH,
+    MAX_NOTE,
     ClaimNextResult,
+    CreateQueueArgs,
+    ListQueuesArgs,
     MyReviewQueues,
+    ReviewCompletionPlanView,
     ReviewDraftView,
     ReviewerLoad,
     ReviewHistoryEntryView,
     ReviewItemDetail,
     ReviewItemPage,
     ReviewItemView,
+    ReviewPolicyFailureView,
     ReviewQueueHealth,
     ReviewQueuesOverview,
     ReviewQueueSummary,
     ReviewReasonView,
+    ReviewRoutedByView,
     ReviewSectionDetail,
+    ReviewSendInfoView,
+    UpdateQueueArgs,
+    clamp_limit,
     draft_depth,
 )
 from .directory import QueueDirectory
+from .draft_diff import changed_fields
 from .exceptions import (
     ReviewAccessDenied,
     ReviewConflict,
+    ReviewHeldByOther,
     ReviewItemNotFound,
     ReviewValidationError,
 )
-from .finalize import FinalizeSender, finalize_execution_name, finalize_token
+from .finalize import (
+    DocumentResubmitter,
+    FinalizeSender,
+    finalize_execution_name,
+    finalize_token,
+)
 from .models import (
+    REVIEW_KEY,
     CallerContext,
     DraftRecord,
     QueueRef,
     ReviewItemRecord,
     UserInfo,
 )
-from .queue_defs import DEFAULT_QUEUE_ID, display_name
+from .queue_defs import (
+    DEFAULT_QUEUE_ID,
+    DEFAULT_TIME_LIMIT_MINUTES,
+    QUEUE_ID_PATTERN,
+    QueueDefinition,
+    display_name,
+)
 from .statuses import (
     LIVE_ITEM_STATES,
     TRACKING_REVIEW_ATTRIBUTES,
@@ -91,6 +119,15 @@ CLAIM_NEXT_TIER_PEEK = 5
 CLAIM_NEXT_MAX_PAGES = 10
 #: Draft objects live in the output bucket under the document's review segment.
 DRAFT_KEY_FORMAT = "{doc}/review/drafts/{cycle}/{section}/{revision:06d}.json"
+#: A copy of a section's result as the reviewer saw it, kept when the run after
+#: the review extracts the section again. The step that applies the review reads
+#: it to tell the values the reviewer changed from the ones they left.
+BASE_KEY_FORMAT = "{doc}/review/base/{cycle}/{section}.json"
+#: The most section ids a ``completed`` history entry names.
+MAX_HISTORY_RESTART_SECTIONS = 50
+
+#: "Not read yet", where ``None`` already means "could not be read".
+_UNREAD: Any = object()
 
 DISPOSITION_METRIC = "ReviewDispositions"
 #: History event and metric ``Kind`` of each disposition.
@@ -98,8 +135,71 @@ _HISTORY_EVENTS = {
     "complete": "completed",
     "rejected": "rejected",
     "removed": "removed",
+    "skipped": "skipped",
 }
-_METRIC_KINDS = {"complete": "complete", "rejected": "reject", "removed": "removed"}
+_METRIC_KINDS = {
+    "complete": "complete",
+    "rejected": "reject",
+    "removed": "removed",
+    "skipped": "skipped",
+}
+#: History event recorded when a skip's finalize message could not be sent (the
+#: sweeper resends it).
+FINALIZE_SEND_FAILED_EVENT = "finalize_send_failed"
+
+#: The operations a sealed review list cursor is bound to.
+OP_LIST_QUEUE_ITEMS = "listReviewQueueItems"
+OP_LIST_MY_WORK = "listMyReviewWork"
+OP_LIST_QUEUES = "listReviewQueues"
+
+_QUEUE_ID_RE = re.compile(QUEUE_ID_PATTERN)
+_HEX16_RE = re.compile(r"^[0-9a-f]{16}$")
+#: ``_resume_after``'s answer for a queue whose items all sort before the frontier.
+_SKIP = object()
+
+
+def _frontier_from(position: Mapping[str, Any]) -> tuple[int, int, str, str]:
+    """The all-queues merge frontier in a cursor position, or ``BAD_CURSOR``."""
+    value = position.get("f")
+    ok = isinstance(value, list) and len(value) == 4
+    if ok:
+        neg_p, ms, part, h = value
+        ok = (
+            type(neg_p) is int
+            and -100 <= neg_p <= 0
+            and type(ms) is int
+            and 0 <= ms < 10**13
+            and isinstance(part, str)
+            and part.startswith("Q#")
+            and len(part) <= 66
+            and isinstance(h, str)
+            and bool(_HEX16_RE.match(h))
+        )
+    if not ok:
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", OP_LIST_QUEUE_ITEMS
+        )
+        raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
+    return (neg_p, ms, part, h)
+
+
+def _resume_after(
+    neg_p: int, part: str, frontier: Optional[tuple[int, int, str, str]]
+) -> Any:
+    """Where one queue resumes for a merge frontier: a ``QueueSK`` bound, ``None``
+    (its start), or ``_SKIP`` (every item of it sorts at or before the frontier)."""
+    if frontier is None:
+        return None
+    fp, fms, fpart, fh = frontier
+    if neg_p < fp:
+        return _SKIP
+    if neg_p > fp:
+        return None
+    if part < fpart:
+        return f"{fms:013d}#~"
+    if part > fpart:
+        return f"{fms:013d}#"
+    return f"{fms:013d}#{fh}"
 
 
 def utc_now() -> datetime:
@@ -155,15 +255,46 @@ def _reason_views(
     ]
 
 
+def _routed_by_view(record: ReviewItemRecord) -> Optional[ReviewRoutedByView]:
+    routed = record.routed_by
+    if routed is None:
+        return None
+    return ReviewRoutedByView(
+        table_id=routed.table_id,
+        rule_id=routed.rule_id,
+        rule_label=routed.rule_label,
+        placed_queue=routed.placed_queue,
+        fallback_reason=routed.fallback_reason,
+        inputs=json.dumps(routed.inputs) if routed.inputs else None,
+        # Empty on an item placed before routing rules had a reason.
+        reason=routed.reason or None,
+        reason_source=routed.reason_source or None,
+        policy_failures=[
+            ReviewPolicyFailureView(**failure.model_dump())
+            for failure in routed.policy_failures
+        ],
+        policy_failure_count=routed.policy_failure_count,
+    )
+
+
 def item_view(
-    record: ReviewItemRecord, caller: Optional[CallerContext] = None
+    record: ReviewItemRecord,
+    caller: Optional[CallerContext] = None,
+    *,
+    queue_name: Optional[str] = None,
 ) -> ReviewItemView:
+    """The item as the API returns it.
+
+    ``queue_name`` is the name of the item's queue, where the caller has the
+    queue definitions at hand; it stays ``None`` when the definition is gone.
+    """
     status = review_status_for_state(record.state)
     return ReviewItemView(
         object_key=record.doc_key,
         cycle_id=record.cycle_id,
         profile=record.profile,
         queue=record.queue,
+        queue_name=queue_name,
         priority=record.priority,
         state=record.state,
         review_status=status.value if status else "withdrawn",
@@ -191,31 +322,19 @@ def item_view(
         disposed_at=record.disposed_at,
         reject_reason=record.reject_reason,
         version=record.version,
+        sent_to_review=(
+            ReviewSendInfoView(
+                reason=record.manual_request.reason,
+                note=record.manual_request.note,
+                requested_by=record.manual_request.requested_by,
+                requested_at=record.manual_request.requested_at,
+            )
+            if record.manual_request is not None
+            else None
+        ),
+        routed_by=_routed_by_view(record),
+        processing_mode=record.processing_mode,
     )
-
-
-def _leaf_paths(value: Any, prefix: str = "") -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    if isinstance(value, dict):
-        for k, v in value.items():
-            out.update(_leaf_paths(v, f"{prefix}.{k}" if prefix else str(k)))
-    elif isinstance(value, list):
-        for i, v in enumerate(value):
-            out.update(_leaf_paths(v, f"{prefix}[{i}]"))
-    else:
-        out[prefix] = value
-    return out
-
-
-def changed_fields(base: Any, new: Any) -> list[str]:
-    """Leaf paths under ``inference_result`` whose value differs (D71)."""
-    a = _leaf_paths(
-        (base or {}).get("inference_result", {}) if isinstance(base, dict) else {}
-    )
-    b = _leaf_paths(
-        (new or {}).get("inference_result", {}) if isinstance(new, dict) else {}
-    )
-    return sorted(p for p in set(a) | set(b) if a.get(p) != b.get(p))
 
 
 #: The tracking row's review owner. A queue item's assignee is written here, so the
@@ -242,7 +361,13 @@ class ReviewQueueService:
         user_lookup: Optional[Callable[[str], Optional[UserInfo]]] = None,
         output_bucket: str = "",
         document_service: Any = None,
+        configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
     ):
+        """``configuration_of(profile, revision)`` returns what
+        ``run_plan.mode.resolve_processing_mode`` returns for a profile at a
+        revision: an object with ``.mode`` and ``.config``. The API resolver
+        passes it; without it the mode of an item that records none is unknown.
+        """
         if s3 is None:
             import idp_common.s3 as s3_module
 
@@ -257,6 +382,7 @@ class ReviewQueueService:
         self.user_lookup = user_lookup
         self.output_bucket = output_bucket
         self.document_service = document_service
+        self.configuration_of = configuration_of
 
     # --------------------------------------------------------------- helpers
 
@@ -273,6 +399,22 @@ class ReviewQueueService:
     def _check_cycle(self, record: ReviewItemRecord, cycle_id: str) -> None:
         if record.cycle_id != cycle_id:
             raise ReviewConflict("STALE_CYCLE", "the item has a newer review cycle")
+
+    def _document(self, object_key: str) -> Any:
+        """The document of an item in review; ``None`` when no loader is wired.
+
+        A document that no longer exists has its review withdrawn, and the call
+        is refused as not found.
+        """
+        if self.document_loader is None:
+            return None
+        document = self.document_loader(object_key)
+        if document is None:
+            self.withdraw(object_key, "document_missing")
+            raise ReviewItemNotFound(
+                "DOCUMENT_NOT_FOUND", "the document no longer exists"
+            )
+        return document
 
     @staticmethod
     def _admits(caller: CallerContext, profile: Optional[str]) -> bool:
@@ -318,6 +460,23 @@ class ReviewQueueService:
     def _rq(self, profile: str):
         """The system-wide queue definitions (``QueuesView``); never ``None``."""
         return self.directory.queues_config(profile)
+
+    def _queue_names(self) -> dict[str, str]:
+        """Each queue's name by id, for the views. Empty when they can't be read."""
+        try:
+            return {d.id: d.name for d in self.directory.queue_defs.list()}
+        except Exception:  # noqa: BLE001 — a name is display only
+            logger.warning("event=review_queue_defs_unavailable", exc_info=True)
+            return {}
+
+    def _views(
+        self, records: Sequence[ReviewItemRecord], caller: CallerContext
+    ) -> list[ReviewItemView]:
+        """The items as views, each with its queue's name."""
+        if not records:
+            return []
+        names = self._queue_names()
+        return [item_view(r, caller, queue_name=names.get(r.queue)) for r in records]
 
     def _history(
         self,
@@ -492,12 +651,25 @@ class ReviewQueueService:
         with ThreadPoolExecutor(max_workers=8) as pool:
             summaries = list(pool.map(summarise, queues))
         summaries.sort(key=lambda s: (-s.priority, s.profile, s.name))
+        from .bulk_settings import effective_sync_limit
+        from .review_routing_setting import review_routing_enabled_provider
+        from .routing import default_queue
+
+        default = default_queue(self.store)
         return MyReviewQueues(
             queues=summaries,
             my_claim_count=len(owned),
             items=self.list_queue_items(
-                caller, None, claimable=False, limit=item_limit, cursor=None
+                caller,
+                None,
+                claimable=False,
+                limit=item_limit,
+                cursor=None,
+                with_token=False,
             ),
+            default_queue_enabled=bool(default is not None and default.enabled),
+            bulk_skip_sync_limit=effective_sync_limit(),
+            review_routing_enabled=review_routing_enabled_provider().get(),
         )
 
     def _caller_refs(
@@ -539,98 +711,138 @@ class ReviewQueueService:
         claimable: bool,
         limit: int,
         cursor: Optional[str],
+        with_token: bool = True,
     ) -> ReviewItemPage:
-        """One queue, or a k-way merge of all the caller's queues (FR-9 order)."""
+        """One queue, or a merge of all the caller's queues (FR-9 order).
+
+        The token is sealed and bound to the caller and the listing (the queue, or
+        all queues, and whether only claimable items are listed). Its position is a
+        sort key or a merge frontier, never a document key, so it names nothing the
+        caller was not returned. ``with_token=False`` returns the first page only.
+        """
         refs = self._caller_refs(caller, ref)
+        listing = {
+            "queue": ref.queue if ref is not None else None,
+            "claimable": claimable,
+        }
         if ref is not None:
-            start = keys.decode_cursor(cursor, multi=False) if cursor else None
+            after = None
+            if cursor:
+                position = keys.decode_cursor(
+                    cursor,
+                    operation=OP_LIST_QUEUE_ITEMS,
+                    principal=caller.reviewer_key,
+                    listing=listing,
+                )
+                after = keys.position_value(
+                    position, "a", keys.SORT_KEY_RE, operation=OP_LIST_QUEUE_ITEMS
+                )
             items, lek = self.store.query_queue(
-                ref, open_only=claimable, limit=limit, start_key=start
+                ref, open_only=claimable, limit=limit, after=after
             )
             # A page can be short, or empty with a token: the items outside the
-            # caller's scope are read and left out.
-            return ReviewItemPage(
-                items=[item_view(i, caller) for i in items if self._sees(caller, i)],
-                next_token=keys.encode_single_cursor(lek) if lek else None,
-            )
-        positions: dict[str, Optional[dict]] = {}
-        if cursor:
-            positions = keys.decode_cursor(cursor, multi=True)
-        priority_of = {r.partition: p for r, p in refs}
-        candidates: list[tuple[int, int, str, int, ReviewItemRecord]] = []
-        fetched: dict[str, tuple[list[ReviewItemRecord], Optional[dict]]] = {}
-        for r, _ in refs:
-            if r.partition in positions and positions[r.partition] is None:
-                continue  # exhausted
-            start = positions.get(r.partition)
-            items, lek = self.store.query_queue(
-                r, open_only=claimable, limit=limit, start_key=start
-            )
-            fetched[r.partition] = (items, lek)
-            for idx, item in enumerate(items):
-                candidates.append(
-                    (
-                        -priority_of[r.partition],
-                        item.enqueued_at_ms,
-                        r.partition,
-                        idx,
-                        item,
-                    )
+            # caller's scope are read and left out. The token carries the sort key
+            # of the last item read, sealed, so it reveals neither.
+            token = None
+            if lek and with_token:
+                token = keys.encode_cursor(
+                    {"a": lek["QueueSK"]},
+                    operation=OP_LIST_QUEUE_ITEMS,
+                    principal=caller.reviewer_key,
+                    listing=listing,
                 )
-        # The page is the first `limit` items the caller's scope admits. An item it
-        # leaves out still counts as read, up to the last one taken (all of them on a
-        # page that is not full), so the cursor moves past it and the next page never
-        # reads it again.
-        visible = [c for c in candidates if self._sees(caller, c[4])]
-        taken = heapq.nsmallest(limit, visible, key=lambda c: c[:4])
-        threshold = taken[-1][:4] if taken and len(taken) == limit else None
-        last_taken: dict[str, int] = {}
-        for c in candidates:
-            if threshold is None or c[:4] <= threshold:
-                last_taken[c[2]] = max(last_taken.get(c[2], -1), c[3])
-        new_positions: dict[str, Optional[dict]] = dict(positions)
-        more = False
-        for partition, (items, lek) in fetched.items():
-            taken_idx = last_taken.get(partition)
-            if taken_idx is None:
-                # Nothing taken: keep the previous position.
-                if items:
-                    more = True
-                else:
-                    new_positions[partition] = None
+            return ReviewItemPage(
+                items=self._views([i for i in items if self._sees(caller, i)], caller),
+                next_token=token,
+            )
+        frontier = None
+        if cursor:
+            position = keys.decode_cursor(
+                cursor,
+                operation=OP_LIST_QUEUE_ITEMS,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
+            frontier = _frontier_from(position)
+        # A merge over every queue the caller may list, ordered by
+        # K = (-priority, enqueued ms, partition, h16(document key)). The cursor is
+        # one frontier position F, the K of the last item settled: every item with
+        # a K up to F has been returned or left out. Each queue resumes just after
+        # F (or from its start, or is skipped), so the cursor has one size whatever
+        # the number of queues. A queue whose priority changes during a paging
+        # session may skip or repeat its items within that session.
+        candidates: list[tuple[tuple[int, int, str, str], ReviewItemRecord]] = []
+        cut: Optional[tuple[int, int, str, str]] = None
+        for r, priority in refs:
+            neg_p = -priority
+            part = r.partition
+            after = _resume_after(neg_p, part, frontier)
+            if after is _SKIP:
                 continue
-            if taken_idx == len(items) - 1 and not lek:
-                new_positions[partition] = None
-                continue
-            last = items[taken_idx]
-            index_key = {
-                "PK": keys.doc_pk(last.doc_key),
-                "SK": keys.ITEM_SK,
-                ("OpenPK" if claimable else "QueuePK"): partition,
-                "QueueSK": keys.queue_sk(last.enqueued_at_ms, last.doc_key),
-            }
-            new_positions[partition] = index_key
-            more = True
-        # A queue not read from yet stays out of the cursor, so the next page reads it
-        # from its start; only a queue read to its end is marked exhausted.
-        token = keys.encode_multi_cursor(new_positions) if more else None
+            items, lek = self.store.query_queue(
+                r, open_only=claimable, limit=limit, after=after
+            )
+            for item in items:
+                candidates.append(
+                    ((neg_p, item.enqueued_at_ms, part, keys.h16(item.doc_key)), item)
+                )
+            if lek and items:
+                last = items[-1]
+                k_last = (neg_p, last.enqueued_at_ms, part, keys.h16(last.doc_key))
+                cut = k_last if cut is None or k_last < cut else cut
+        # Only candidates up to the cut are settled: beyond it, a queue that stopped
+        # at its read limit may hold items that sort earlier.
+        settled = sorted(
+            (c for c in candidates if cut is None or c[0] <= cut), key=lambda c: c[0]
+        )
+        taken = [c for c in settled if self._sees(caller, c[1])][:limit]
+        next_frontier = None
+        if len(taken) == limit:
+            next_frontier = taken[-1][0]
+            more = cut is not None or any(c[0] > next_frontier for c in candidates)
+            if not more:
+                next_frontier = None
+        elif cut is not None:
+            next_frontier = cut
+        token = None
+        if next_frontier is not None and with_token:
+            token = keys.encode_cursor(
+                {"f": list(next_frontier)},
+                operation=OP_LIST_QUEUE_ITEMS,
+                principal=caller.reviewer_key,
+                listing=listing,
+            )
         return ReviewItemPage(
-            items=[item_view(c[4], caller) for c in taken], next_token=token
+            items=self._views([c[1] for c in taken], caller), next_token=token
         )
 
     def list_my_work(
         self, caller: CallerContext, *, limit: int, cursor: Optional[str]
     ) -> ReviewItemPage:
-        start = keys.decode_cursor(cursor, multi=False) if cursor else None
+        after = None
+        if cursor:
+            position = keys.decode_cursor(
+                cursor, operation=OP_LIST_MY_WORK, principal=caller.reviewer_key
+            )
+            after = keys.position_value(
+                position, "a", keys.SORT_KEY_RE, operation=OP_LIST_MY_WORK
+            )
         items, lek = self.store.query_owner(
-            caller.reviewer_key, limit=limit, start_key=start
+            caller.reviewer_key, limit=limit, after=after
         )
         if not cursor:
             self.repair_counter(caller.reviewer_key)
+        token = None
+        if lek:
+            token = keys.encode_cursor(
+                {"a": lek["OwnerSK"]},
+                operation=OP_LIST_MY_WORK,
+                principal=caller.reviewer_key,
+            )
         # The caller's own items, within their scope as it is now.
         return ReviewItemPage(
-            items=[item_view(i, caller) for i in items if self._sees(caller, i)],
-            next_token=keys.encode_single_cursor(lek) if lek else None,
+            items=self._views([i for i in items if self._sees(caller, i)], caller),
+            next_token=token,
         )
 
     def get_item_detail(
@@ -638,12 +850,7 @@ class ReviewQueueService:
     ) -> ReviewItemDetail:
         record = self._load(object_key)
         self._check_access(caller, record)
-        document = self.document_loader(object_key) if self.document_loader else None
-        if self.document_loader is not None and document is None:
-            self.withdraw(object_key, "document_missing")
-            raise ReviewItemNotFound(
-                "DOCUMENT_NOT_FOUND", "the document no longer exists"
-            )
+        document = self._document(object_key)
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         drafts = {
@@ -687,7 +894,9 @@ class ReviewQueueService:
             caller, record, my_count, rq.max_claims_per_reviewer
         )
         return ReviewItemDetail(
-            item=item_view(record, caller),
+            item=item_view(
+                record, caller, queue_name=definition.name if definition else None
+            ),
             queue_name=definition.name if definition else display_name(record.queue),
             sections=sections,
             checklist=list(definition.checklist) if definition else [],
@@ -978,6 +1187,10 @@ class ReviewQueueService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "draft data must be a JSON object"
             )
+        # The review record of a section result is written when a completed
+        # review is applied. A posted one is dropped, so a draft cannot mark a
+        # section as reviewed.
+        data = {k: v for k, v in data.items() if k != REVIEW_KEY}
         body = json.dumps(data, separators=(",", ":"))
         if len(body.encode("utf-8")) > MAX_DRAFT_BYTES:
             raise ReviewValidationError(
@@ -996,17 +1209,14 @@ class ReviewQueueService:
         s3_key = DRAFT_KEY_FORMAT.format(
             doc=object_key, cycle=cycle_id, section=section_id, revision=revision
         )
-        if current is not None:
-            base = self._read_json_uri(f"s3://{self.output_bucket}/{current.s3_key}")
-        else:
-            section = None
-            document = (
-                self.document_loader(object_key) if self.document_loader else None
-            )
-            for s in getattr(document, "sections", None) or []:
-                if str(s.section_id) == section_id:
-                    section = s
-            base = self._read_json_uri(getattr(section, "extraction_result_uri", None))
+        # Always against the stored section result, never the previous draft:
+        # the changed fields then cover every save of the cycle, not the last.
+        section = None
+        document = self.document_loader(object_key) if self.document_loader else None
+        for s in getattr(document, "sections", None) or []:
+            if str(s.section_id) == section_id:
+                section = s
+        base = self._read_json_uri(getattr(section, "extraction_result_uri", None))
         diff = changed_fields(base, data)
         self.s3.write_content(body, self.output_bucket, s3_key, "application/json")
         authors = sorted(set((current.authors if current else [])) | {caller.email})
@@ -1078,6 +1288,13 @@ class ReviewQueueService:
         """The item a disposition applies to: the caller's claim, or any claim (Admin)."""
         record = self._load(object_key)
         self._check_access(caller, record)
+        self._check_disposable(caller, record, cycle_id)
+        return record
+
+    def _check_disposable(
+        self, caller: CallerContext, record: ReviewItemRecord, cycle_id: str
+    ) -> None:
+        """Refuse a disposition of a record that is not the caller's to dispose."""
         self._check_cycle(record, cycle_id)
         if record.state != CLAIMED:
             raise ReviewConflict("INVALID_STATE", f"the item is {record.state}")
@@ -1086,7 +1303,6 @@ class ReviewQueueService:
             raise ReviewAccessDenied(
                 "NOT_LEASE_HOLDER", "you don't hold this item's claim"
             )
-        return record
 
     def _disposition_condition(
         self, caller: CallerContext, record: ReviewItemRecord, now_ms: int
@@ -1110,17 +1326,75 @@ class ReviewQueueService:
         supervised: bool = False,
         note: Optional[str] = None,
         reason: Optional[str] = None,
+        details: Optional[Mapping[str, Any]] = None,
     ) -> ReviewItemView:
         """Move the item to FINALIZING and send its finalize message.
 
         ``supervised`` is an Admin acting on an OPEN or CLAIMED item they need not
         hold (Remove from queue); the write is conditioned on the state read, and
-        a claimant is told their claim ended.
+        a claimant is told their claim ended. ``details`` go into the history
+        entry, with the reason and the note.
         """
-        if supervised:
+        view, _ = self._finalize_item(
+            caller,
+            object_key,
+            cycle_id,
+            disposition=disposition,
+            apply=apply,
+            access="supervised" if supervised else "holder",
+            details={
+                **dict(details or {}),
+                **({"reason": reason} if reason else {}),
+                **({"note": note} if note else {}),
+            },
+        )
+        return view
+
+    def _skippable(
+        self, caller: CallerContext, object_key: str, cycle_id: str
+    ) -> ReviewItemRecord:
+        """The item Skip All Reviews applies to: OPEN, or CLAIMED by the caller (any
+        claim for an Admin), within the caller's scope and queues."""
+        record = self._load(object_key)
+        self._check_access(caller, record)
+        self._check_cycle(record, cycle_id)
+        if record.state not in (OPEN, CLAIMED):
+            raise ReviewConflict("INVALID_STATE", f"the item is {record.state}")
+        if (
+            record.state == CLAIMED
+            and record.owner_key != caller.reviewer_key
+            and not caller.is_admin
+        ):
+            logger.warning("Rejecting skip of a review another reviewer holds")
+            raise ReviewHeldByOther()
+        return record
+
+    def _finalize_item(
+        self,
+        caller: CallerContext,
+        object_key: str,
+        cycle_id: str,
+        *,
+        disposition: str,
+        apply: Callable[[ReviewItemRecord], None],
+        access: str,
+        details: Mapping[str, Any],
+    ) -> tuple[ReviewItemView, bool]:
+        """Move the item to FINALIZING; return its view and whether the finalize
+        message was sent.
+
+        ``access`` is ``holder`` (the claimant, or an Admin on a claim: Complete,
+        Reject), ``supervised`` (an Admin on an OPEN or CLAIMED item: Remove from
+        queue) or ``skip`` (Skip All Reviews: an OPEN item, the caller's own claim,
+        or for an Admin any claim). A claimant other than the caller is told their
+        claim ended.
+        """
+        if access == "supervised":
             old = self._supervised(caller, object_key, cycle_id)
             if old.state not in (OPEN, CLAIMED):
                 raise ReviewConflict("INVALID_STATE", f"the item is {old.state}")
+        elif access == "skip":
+            old = self._skippable(caller, object_key, cycle_id)
         else:
             old = self._disposable(caller, object_key, cycle_id)
         _, now_ms, now_iso = self._now()
@@ -1148,48 +1422,124 @@ class ReviewQueueService:
                 new,
                 _HISTORY_EVENTS[disposition],
                 caller.email,
-                {
-                    **({"reason": reason} if reason else {}),
-                    **({"note": note} if note else {}),
-                },
+                details,
                 now_ms,
                 now_iso,
             )
         )
-        if supervised:
+        if access == "supervised":
             condition, values = "#st = :st", {":st": old.state}
+        elif access == "skip":
+            if old.state == OPEN:
+                condition, values = "#st = :st", {":st": OPEN}
+            else:
+                condition, values = (
+                    "#st = :st AND OwnerKey = :owner",
+                    {
+                        ":st": CLAIMED,
+                        ":owner": old.owner_key,
+                    },
+                )
         else:
             condition, values = self._disposition_condition(caller, old, now_ms)
         try:
             self._write(old, new, condition=condition, values=values, extra_txn=extra)
         except DynamoDBTransactionCanceledError:
-            if supervised:
+            if access != "holder":
                 raise ReviewConflict(
                     "INVALID_STATE", "the item changed; reload it"
                 ) from None
             self._raise_lease_failure(object_key, owner or caller.reviewer_key)
-        self._send_finalize(new)
+        sent = self._send_finalize(new)
+        if not sent and access == "skip":
+            try:
+                _, ms, iso_now = self._now()
+                self.store.put_history(
+                    new.doc_key,
+                    new.cycle_id,
+                    FINALIZE_SEND_FAILED_EVENT,
+                    "system",
+                    {k: v for k, v in details.items() if k == "jobId"},
+                    new.expires_after,
+                    now_ms=ms,
+                    now_iso=iso_now,
+                )
+            except Exception:  # noqa: BLE001 — best effort; the sweeper resends
+                logger.warning("event=review_history_put_failed", exc_info=True)
         _put_metric(
             DISPOSITION_METRIC,
             dimensions=[{"Name": "Kind", "Value": _METRIC_KINDS[disposition]}],
         )
-        if supervised and old.state == CLAIMED and old.owner_email:
+        notify_claimant = access == "supervised" or (
+            access == "skip" and old.owner_key != caller.reviewer_key
+        )
+        if notify_claimant and old.state == CLAIMED and old.owner_email:
             self.notify.claim_released(new, old.owner_email, disposition)
         logger.info("event=review_disposed disposition=%s", disposition)
-        return item_view(new, caller)
+        return item_view(new, caller), sent
 
-    def _send_finalize(self, record: ReviewItemRecord) -> None:
-        """Send the finalize message; a failure is logged and healed by the sweeper."""
+    def skip_all_reviews(
+        self,
+        caller: CallerContext,
+        object_key: str,
+        cycle_id: str,
+        *,
+        reason: str,
+        note: Optional[str] = None,
+        source: str = "ui",
+        job_id: Optional[str] = None,
+    ) -> tuple[ReviewItemView, bool]:
+        """Skip All Reviews on a queue item: finish it with its machine results.
+
+        Allowed on an OPEN item, the caller's own claim, or (Admin) any claim, in
+        the caller's scope. Recorded as the ``skipped`` disposition with the reason,
+        note, source and bulk job id. Returns the view and whether the finalize
+        message was sent (a failed send is resent by the sweeper and recorded in
+        the item's history).
+        """
+        from .statuses import SKIP_ALL_REASONS
+
+        if reason not in SKIP_ALL_REASONS:
+            raise ReviewValidationError(
+                "REASON_REQUIRED",
+                "reason must be one of: " + ", ".join(SKIP_ALL_REASONS),
+            )
+        note = (note or "").strip() or None
+        if note and len(note) > MAX_NOTE:
+            raise ReviewValidationError("BAD_ARGUMENT", "the note is too long")
+
+        def apply(r: ReviewItemRecord) -> None:
+            r.complete_note = note
+            r.skip_job_id = job_id
+
+        return self._finalize_item(
+            caller,
+            object_key,
+            cycle_id,
+            disposition="skipped",
+            apply=apply,
+            access="skip",
+            details={
+                "reason": reason,
+                **({"note": note} if note else {}),
+                "source": source,
+                **({"jobId": job_id} if job_id else {}),
+            },
+        )
+
+    def _send_finalize(self, record: ReviewItemRecord) -> bool:
+        """Send the finalize message; return whether it was sent. A failure is
+        logged and healed by the sweeper."""
         if self.finalize_sender is None:
             logger.error("event=review_finalize_send_failed reason=no_sender")
             _put_metric("ReviewFinalizeSendFailures")
-            return
+            return False
         try:
             self.finalize_sender.send(record)
         except Exception:  # noqa: BLE001 — recorded; the sweeper resends (FR-11)
             logger.error("event=review_finalize_send_failed", exc_info=True)
             _put_metric("ReviewFinalizeSendFailures")
-            return
+            return False
         try:
             _, _, now_iso = self._now()
             self.store.client.update_item(
@@ -1204,6 +1554,7 @@ class ReviewQueueService:
             )
         except Exception:  # noqa: BLE001 — best effort bookkeeping
             logger.debug("FinalizeSentAt not recorded", exc_info=True)
+        return True
 
     def complete(
         self,
@@ -1223,14 +1574,198 @@ class ReviewQueueService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the checklist doesn't match the queue's template"
             )
+        # Refused here as the write below refuses it, before anything is read
+        # or copied for a caller who cannot complete the item.
+        self._check_disposable(caller, record, cycle_id)
+        document = self._document(object_key)
+        decision = self._restart_for(record, document)
+        if decision.start == EXTRACTION:
+            # Before the write: once the item is FINALIZING the run may start,
+            # and extraction writes over the results these are copies of.
+            self._keep_base_results(record, document, decision)
 
         def apply(r: ReviewItemRecord) -> None:
             r.checklist = list(checklist) if checklist is not None else None
             r.checklist_template = template
             r.complete_note = note
+            r.restart_step = decision.start
+            r.restart_sections = list(decision.sections)
 
         return self._finalize(
-            caller, object_key, cycle_id, disposition="complete", apply=apply
+            caller,
+            object_key,
+            cycle_id,
+            disposition="complete",
+            apply=apply,
+            note=note,
+            details={
+                "restart_step": decision.start,
+                "restart_sections": list(decision.sections)[
+                    :MAX_HISTORY_RESTART_SECTIONS
+                ],
+            },
+        )
+
+    # ----------------------------------------- the run after a completed review
+
+    def _configuration(self, record: ReviewItemRecord) -> Any:
+        """What ``configuration_of`` returns for the item's profile and revision.
+
+        ``None`` when no resolver was given or it raises.
+        """
+        if self.configuration_of is None:
+            return None
+        try:
+            return self.configuration_of(record.profile, record.config_revision)
+        except Exception:  # noqa: BLE001 — the mode is then unknown, see _mode_of
+            logger.warning("event=review_configuration_unresolved", exc_info=True)
+            return None
+
+    def _mode_of(
+        self, record: ReviewItemRecord, *, resolved: Any = _UNREAD
+    ) -> Optional[str]:
+        """The processing mode the item's document runs in, or ``None``.
+
+        The mode the item recorded when a run placed it. An item placed by hand
+        (Send to review) records none, so its mode is resolved from its profile
+        at its revision. It is unknown (``None``) when there is no resolver, the
+        resolver raises, or the configuration could not be read: the resolver
+        then answers Pipeline mode as a default, which is a guess.
+
+        ``resolved`` is what ``_configuration`` returned, for a caller that has
+        already read it.
+        """
+        if record.processing_mode:
+            return record.processing_mode
+        if resolved is _UNREAD:
+            resolved = self._configuration(record)
+        if resolved is None:
+            return None
+        if getattr(resolved, "config", None) is None:
+            logger.warning("event=review_mode_unknown reason=configuration_unreadable")
+            return None
+        return resolved.mode
+
+    def _restart_for(
+        self, record: ReviewItemRecord, document: Any, *, mode: Any = _UNREAD
+    ) -> RestartDecision:
+        """Where the run after completing this review starts.
+
+        Decided from the document as it now is, against the sections it had when
+        it was placed (``run_plan.restart.decide_restart``). With no known mode
+        the run starts at applying the review's changes and extracts nothing: a
+        guessed Pipeline mode on a BDA document would start it over and lose the
+        reviewer's corrections.
+
+        An extraction start whose sections do not fit a run plan names none,
+        which means every processed section.
+
+        ``mode`` is what ``_mode_of`` returned, for a caller that has it.
+        """
+        if mode is _UNREAD:
+            mode = self._mode_of(record)
+        if mode is None:
+            return RestartDecision(start=APPLY_REVIEW_CHANGES)
+        decision = decide_restart(
+            document,
+            kind=RunKind.REVIEW_COMPLETED,
+            mode=mode,
+            baseline_layout=record.placed_layout or None,
+        )
+        if decision.start != EXTRACTION:
+            return decision
+        try:
+            encode(
+                RunPlan(
+                    kind=RunKind.REVIEW_COMPLETED,
+                    start=EXTRACTION,
+                    sections=list(decision.sections),
+                    cycle_id=record.cycle_id,
+                )
+            )
+        except ValueError:
+            # Too many sections, or a plan over its size limit (RunPlanError and
+            # pydantic's ValidationError are both ValueErrors).
+            return RestartDecision(start=EXTRACTION)
+        return decision
+
+    def _keep_base_results(
+        self, record: ReviewItemRecord, document: Any, decision: RestartDecision
+    ) -> None:
+        """Copy the result of each drafted section the run extracts again.
+
+        A section the run extracts again gets a new result under the same key.
+        Where the reviewer saved a draft for it, the result they started from is
+        copied to ``BASE_KEY_FORMAT`` first. A section with no draft, or with no
+        result, has nothing to keep. A failed copy raises, and the review is not
+        completed: the copy is the same on a second attempt.
+        """
+        from idp_common.utils import parse_s3_uri
+
+        drafted = {
+            draft.section_id
+            for draft in self.store.list_drafts(record.doc_key, record.cycle_id)
+        }
+        if not drafted:
+            return
+        named = set(decision.sections)
+        for section in getattr(document, "sections", None) or []:
+            section_id = str(section.section_id)
+            uri = getattr(section, "extraction_result_uri", None)
+            if (
+                getattr(section, "excluded", False)
+                or (named and section_id not in named)
+                or section_id not in drafted
+                or not uri
+            ):
+                continue
+            bucket, key = parse_s3_uri(uri)
+            self.s3.copy_object(
+                bucket,
+                key,
+                self.output_bucket,
+                BASE_KEY_FORMAT.format(
+                    doc=record.doc_key, cycle=record.cycle_id, section=section_id
+                ),
+            )
+
+    def completion_plan(
+        self, caller: CallerContext, object_key: str, cycle_id: str
+    ) -> ReviewCompletionPlanView:
+        """What finishing the review runs: after Complete, and after Send back.
+
+        Each is the step the run starts at, every step of the run with its state
+        and, for a completion that extracts again, the sections and why. The
+        completion is decided as ``complete`` decides it, so it is what
+        ``complete`` then stores. With no known mode both are listed with the
+        steps of Pipeline mode.
+
+        For the holder of the item, and for an Admin on an item that is open or
+        claimed. Reads only, except that the review of a document that no longer
+        exists is withdrawn, as opening it does.
+        """
+        record = self._holder_or_admin(caller, object_key, cycle_id)
+        document = self._document(object_key)
+        resolved = self._configuration(record)
+        config = getattr(resolved, "config", None)
+        enabled = step_enabled(config) if config is not None else {}
+        # The mode complete() decides with, so this is what it then stores.
+        known_mode = self._mode_of(record, resolved=resolved)
+        decision = self._restart_for(record, document, mode=known_mode)
+        mode = known_mode or PIPELINE
+        sent_back = decide_restart(document, kind=RunKind.SENT_BACK, mode=mode)
+        return ReviewCompletionPlanView(
+            complete=planned_run(
+                decision.start,
+                mode,
+                kind=RunKind.REVIEW_COMPLETED,
+                enabled=enabled,
+                sections=decision.sections,
+                causes=decision.causes,
+            ),
+            send_back=planned_run(
+                sent_back.start, mode, kind=RunKind.SENT_BACK, enabled=enabled
+            ),
         )
 
     def reject(
@@ -1547,6 +2082,106 @@ class ReviewQueueService:
             self.notify.claim_released(new, former_email, "move")
         return item_view(new, caller)
 
+    # --------------------------------------------------- queue administration
+
+    @staticmethod
+    def _definition(
+        args: Any, existing: Optional[QueueDefinition] = None
+    ) -> QueueDefinition:
+        """The definition the arguments describe.
+
+        What is left out takes the default for a new queue. An update keeps the
+        stored ``enabled`` and ``skip_reasons`` when they are left out.
+        """
+        fields: dict[str, Any] = {
+            "id": args.id,
+            "name": args.name or "",
+            "description": args.description or "",
+            "priority": 50 if args.priority is None else args.priority,
+            "checklist": args.checklist or [],
+            "time_limit_minutes": (
+                DEFAULT_TIME_LIMIT_MINUTES
+                if args.time_limit_minutes is None
+                else args.time_limit_minutes
+            ),
+            "eligible_annotators": args.eligible_annotators or [],
+        }
+        if args.reject_reasons:
+            fields["reject_reasons"] = args.reject_reasons
+        if args.skip_reasons:
+            fields["skip_reasons"] = args.skip_reasons
+        elif existing is not None:
+            fields["skip_reasons"] = list(existing.skip_reasons)
+        if args.enabled is not None:
+            fields["enabled"] = args.enabled
+        elif existing is not None:
+            fields["enabled"] = existing.enabled
+        return QueueDefinition.model_validate(fields)
+
+    def create_queue(
+        self, caller: CallerContext, args: CreateQueueArgs
+    ) -> QueueDefinition:
+        """Create a queue (Admin). Refused when the id is taken (``QUEUE_EXISTS``)."""
+        self._require_admin(caller)
+        return self.directory.queue_defs.put(self._definition(args), create=True)
+
+    def update_queue(
+        self, caller: CallerContext, args: UpdateQueueArgs
+    ) -> QueueDefinition:
+        """Replace a queue's definition (Admin).
+
+        ``args.version`` is the version the caller read; if the queue has been
+        written since, the update is refused with ``QUEUE_CHANGED`` rather than
+        undoing that write. A caller that sends no version is checked against the
+        version of the consistent read made here: its fields replace whatever that
+        read found, and it is refused only if another write lands between that
+        read and this one, which protects the fields this merges from the stored
+        definition (``enabled``, ``skip_reasons``).
+        """
+        self._require_admin(caller)
+        defs = self.directory.queue_defs
+        defs.invalidate()
+        queue_id = args.id.strip().lower()
+        # A consistent read, so the version taken for a caller that sent none is
+        # current; get() as well, which seeds the Default queue if it was never
+        # listed.
+        existing = defs.read_current(queue_id) or defs.get(queue_id)
+        definition = self._definition(args, existing)
+        expected = args.version
+        if expected is None and existing is not None:
+            expected = existing.version
+        return defs.put(definition, create=False, expected_version=expected)
+
+    def list_queues(
+        self, caller: CallerContext, args: ListQueuesArgs
+    ) -> tuple[list[QueueDefinition], Optional[str]]:
+        """One page of the queue definitions, by id, and the next page's token (Admin).
+
+        Read past this process's cache and strongly consistent: the list is what
+        an Admin edits a queue from, and the version an update is checked against
+        comes from it.
+        """
+        self._require_admin(caller)
+        after = None
+        if args.next_token:
+            position = keys.decode_cursor(
+                args.next_token, operation=OP_LIST_QUEUES, principal=caller.reviewer_key
+            )
+            after = keys.position_value(
+                position, "after", _QUEUE_ID_RE, operation=OP_LIST_QUEUES
+            )
+        page, last_id = self.directory.queue_defs.list_page(
+            clamp_limit(args.limit), after, fresh=True
+        )
+        token = None
+        if last_id is not None:
+            token = keys.encode_cursor(
+                {"after": last_id},
+                operation=OP_LIST_QUEUES,
+                principal=caller.reviewer_key,
+            )
+        return page, token
+
     def delete_queue(self, caller: CallerContext, queue_id: str) -> int:
         """Admin: delete a queue, moving its items to Default; return how many.
 
@@ -1693,11 +2328,33 @@ class ReviewQueueService:
 
     # -------------------------------------------------------------- system
 
-    def withdraw(self, doc_key: str, reason: str) -> bool:
-        """Withdraw a live item (abort, reprocess, supersede, missing document)."""
+    def withdraw(
+        self,
+        doc_key: str,
+        reason: str,
+        *,
+        actor: Optional[str] = None,
+        expected_cycle: Optional[str] = None,
+        history_event: Optional[str] = None,
+        details: Optional[Mapping[str, Any]] = None,
+    ) -> bool:
+        """Withdraw a live item (abort, reprocess, supersede, missing document).
+
+        Returns False when the document has no live item. The history entry is
+        ``withdrawn`` with the reason, unless ``history_event`` names another
+        event (a send-back); ``actor`` and ``details`` go into the entry.
+
+        With ``expected_cycle``, a live item of another cycle raises
+        ``ReviewConflict`` (``CYCLE_CHANGED``) and nothing is changed: the caller
+        acted on a review that has since been replaced.
+        """
         old = self.store.get_item(doc_key)
         if old is None or old.state not in {s.value for s in LIVE_ITEM_STATES}:
             return False
+        if expected_cycle is not None and old.cycle_id != expected_cycle:
+            raise ReviewConflict(
+                "CYCLE_CHANGED", "the document has a newer review cycle"
+            )
         _, now_ms, now_iso = self._now()
         new = old.model_copy(deep=True)
         former_key, former_email = (
@@ -1713,24 +2370,76 @@ class ReviewQueueService:
             else []
         )
         extra.extend(
-            self._history(new, "withdrawn", None, {"reason": reason}, now_ms, now_iso)
+            self._history(
+                new,
+                history_event or "withdrawn",
+                actor,
+                {"reason": reason, **dict(details or {})},
+                now_ms,
+                now_iso,
+            )
         )
         try:
             self._write(old, new, extra_txn=extra)
         except DynamoDBTransactionCanceledError:
             # Raced with another writer: try once more from a fresh read.
-            return self._withdraw_retry(doc_key, reason)
+            return self._withdraw_retry(
+                doc_key,
+                reason,
+                actor=actor,
+                expected_cycle=expected_cycle,
+                history_event=history_event,
+                details=details,
+            )
         self._clear_outputs(doc_key)
         if reason == "reprocessed" and former_email:
             self.notify.claim_released(new, former_email, "reprocessed")
         logger.info("event=review_withdrawn reason=%s", reason)
         return True
 
-    def _withdraw_retry(self, doc_key: str, reason: str) -> bool:
+    def _withdraw_retry(self, doc_key: str, reason: str, **options: Any) -> bool:
         current = self.store.get_item(doc_key)
         if current is None or current.state not in {s.value for s in LIVE_ITEM_STATES}:
             return False
-        return self.withdraw(doc_key, reason)
+        return self.withdraw(doc_key, reason, **options)
+
+    def authorize_send_back(
+        self, caller: CallerContext, object_key: str, cycle_id: str
+    ) -> ReviewItemRecord:
+        """The item a caller may send back to be processed again.
+
+        The holder of the item may, and an Admin may for an item that is open or
+        claimed. Anyone else is refused, and so is an item in another state: a
+        review that is being finalized or has ended cannot be sent back.
+
+        This only authorises. The caller then asks the reprocess service for the
+        run, which withdraws the review.
+        """
+        return self._holder_or_admin(caller, object_key, cycle_id)
+
+    def _holder_or_admin(
+        self, caller: CallerContext, object_key: str, cycle_id: str
+    ) -> ReviewItemRecord:
+        """The item, for its holder, or for an Admin while it is open or claimed.
+
+        Anyone else is refused (``NOT_LEASE_HOLDER``), and so is an item in
+        another state or of another cycle. Changes nothing.
+        """
+        record = self._load(object_key)
+        self._check_access(caller, record)
+        self._check_cycle(record, cycle_id)
+        if caller.is_admin:
+            if record.state not in (OPEN, CLAIMED):
+                raise ReviewConflict("INVALID_STATE", f"the item is {record.state}")
+            return record
+        if record.state != CLAIMED:
+            raise ReviewConflict("INVALID_STATE", f"the item is {record.state}")
+        if record.owner_key != caller.reviewer_key:
+            logger.warning("Rejecting review-queue operation: NOT_LEASE_HOLDER")
+            raise ReviewAccessDenied(
+                "NOT_LEASE_HOLDER", "you don't hold this item's claim"
+            )
+        return record
 
     def _clear_outputs(self, doc_key: str) -> None:
         if self.output_bucket:
@@ -1789,8 +2498,34 @@ def create_finalize_sender(document_service: Any = None) -> Optional[FinalizeSen
     )
 
 
-def create_review_queue_service() -> Optional[ReviewQueueService]:
-    """The service from the environment, or ``None`` when no table is configured."""
+def create_resubmitter(document_service: Any = None) -> DocumentResubmitter:
+    """A :class:`DocumentResubmitter` from the environment (``QUEUE_URL`` may be
+    unset: :meth:`DocumentResubmitter.resubmit` then raises
+    :class:`ResubmitNotConfigured`)."""
+    import boto3
+
+    if document_service is None:
+        from idp_common.docs_service import create_document_service
+
+        document_service = create_document_service(mode="dynamodb")
+    return DocumentResubmitter(
+        boto3.client("sqs"),
+        os.environ.get("QUEUE_URL", ""),
+        os.environ.get("WORKING_BUCKET"),
+        document_service,
+        input_bucket=os.environ.get("INPUT_BUCKET"),
+        output_bucket=os.environ.get("OUTPUT_BUCKET"),
+    )
+
+
+def create_review_queue_service(
+    configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
+) -> Optional[ReviewQueueService]:
+    """The service from the environment, or ``None`` when no table is configured.
+
+    ``configuration_of`` is passed to the service; only the review queues
+    resolver, which completes reviews, gives one.
+    """
     store = create_review_store()
     if store is None:
         return None
@@ -1806,4 +2541,5 @@ def create_review_queue_service() -> Optional[ReviewQueueService]:
         user_lookup=cognito_user_lookup(pool) if pool else None,
         output_bucket=os.environ.get("OUTPUT_BUCKET", ""),
         document_service=documents,
+        configuration_of=configuration_of,
     )

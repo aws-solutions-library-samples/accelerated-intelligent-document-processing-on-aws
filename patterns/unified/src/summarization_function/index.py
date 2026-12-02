@@ -13,7 +13,13 @@ import time
 from idp_common import get_config, summarization
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
-from idp_common.utils import calculate_lambda_metering, merge_metering_data
+from idp_common.dynamodb.service import record_failed_attempt
+from idp_common.utils import (
+    calculate_lambda_metering,
+    failure_metering,
+    merge_metering_data,
+)
+from idp_common.utils.transient_errors import is_transient_error, raise_if_transient
 
 # Configuration will be loaded in handler function
 
@@ -22,6 +28,24 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
 
 def handler(event, context):
+    """Summarize one document. See ``_handle``.
+
+    Transient causes are re-raised as ``TransientError``, the name
+    SummarizationStep's retrier lists beside the modeled throttling codes, so a
+    read timeout or a bare HTTP 5xx is retried the way a modeled
+    ``ThrottlingException`` already was. The summarization service raises one
+    itself when a section's model call fails transiently, rather than returning
+    a FAILED document this handler could only report as an untyped error. Hard
+    errors keep their own name and are not retried.
+    """
+    try:
+        return _handle(event, context)
+    except Exception as e:
+        raise_if_transient(e, where="summarization")
+        raise
+
+
+def _handle(event, context):
     """
     Lambda handler for document summarization using the SummarizationService.
     
@@ -70,6 +94,9 @@ def handler(event, context):
         document_service = create_document_service()
         logger.info(f"Updating document status to {document.status}")
         document_service.update_document(document)
+        # Set once the attempt's own record exists, which a failed attempt's
+        # usage is recorded on.
+        tracked_key = document.input_key
         
         # Load configuration - use document's version if specified, otherwise use active version
         config_version = getattr(document, 'config_version', None)
@@ -128,7 +155,27 @@ def handler(event, context):
         
     except Exception as e:
         logger.error(f"Error in summarization function: {str(e)}", exc_info=True)
-        
+
+        if is_transient_error(e):
+            # Step Functions retries the step, so the document is not FAILED: it
+            # keeps its SUMMARIZING status, and only a final failure is persisted.
+            # The model calls the attempt completed were billed, so their usage
+            # (attached to the error by the service) is recorded with every other
+            # failed attempt of the execution, apart from the row's Metering that
+            # the next attempt's first write replaces. The workflow tracker adds
+            # it to the execution's usage, whether it fails or later succeeds
+            # (#2122, #2155).
+            if 'tracked_key' in locals():
+                record_failed_attempt(
+                    document_service,
+                    tracked_key,
+                    event.get('execution_arn'),
+                    context,
+                    failure_metering(e),
+                    'summarization',
+                )
+            raise
+
         # Update document status to FAILED if we have a document object
         try:
             if 'document' in locals() and document:
@@ -141,3 +188,4 @@ def handler(event, context):
             logger.error(f"Failed to update document status: {str(status_error)}", exc_info=True)
             
         raise e
+

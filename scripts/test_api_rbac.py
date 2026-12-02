@@ -29,7 +29,8 @@ WHAT IT CHECKS
                                  mutation args is fine — proves auth passed)
   * IAM-only backend ops       -> 403 for every Cognito role
   * config-version scope       -> a scoped Author is denied an out-of-scope
-                                 version (in-band Unauthorized) and Admin is not
+                                 version (in-band Unauthorized) and Admin is not;
+                                 the discovery operations refuse it (403)
   * token negatives            -> tampered / wrong-issuer / no-token -> 401
 
 SAFETY
@@ -142,6 +143,12 @@ assert ANNOTATOR_ROLE in ROLES, "the Annotator row is seeded but never driven"
 # authenticated user).
 USER_B = "UserB"
 SCOPED = "ScopedAuthor"  # an Author with a restrictive allowedConfigVersions
+#: The scoped Reviewer of `run_scoped_reviewer_suite`. Its address has capitals ON
+#: PURPOSE, and its user row has no `SUB#` pointer: the scope lookup's email index
+#: matches the stored address exactly, so this is the user a lowercased lookup
+#: would read as unrestricted. A reserved-domain test address, not a real one.
+SCOPED_REVIEWER_EMAIL = "Test-Rbac-ScopedReviewer@example.invalid"
+SCOPED_REVIEWER = "ScopedReviewer"
 #: The account createUser[Admin] actually creates. It is a REAL mutation with a
 #: persistent side effect, so it is torn down with the rest — see the note in
 #: apply_dynamic_args for why a fixed address that is always removed is what
@@ -155,6 +162,28 @@ TEST_PW = "Aa1!" + secrets.token_urlsafe(24)
 # .invalid TLD (RFC 2606) can never be a real address.
 SCOPE_VERSION = "rbac-test-scope-v1"  # a version the scoped user is limited to
 OUT_OF_SCOPE_VERSION = "default"  # exists, but outside the scoped user's set
+
+#: Discovery operations the scope suite drives with the scoped Author against
+#: OUT_OF_SCOPE_VERSION. Each must refuse (403) before doing any work.
+SCOPED_DISCOVERY_CELLS = (
+    (
+        "startMultiDocDiscovery",
+        {"configVersion": OUT_OF_SCOPE_VERSION, "zipFileName": "rbac-scope-probe.zip"},
+    ),
+    (
+        "uploadMultiDocDiscoveryZip",
+        {"fileName": "rbac-scope-probe.zip", "fileSize": 1,
+         "configVersion": OUT_OF_SCOPE_VERSION},
+    ),
+    (
+        "uploadDiscoveryDocument",
+        # No bucket: the scope check runs before the bucket is read, and a bucket
+        # outside the allow-list would be refused by THAT check in either build,
+        # which would make the cell pass for the wrong reason.
+        {"fileName": "rbac-scope-probe.pdf", "contentType": "application/pdf",
+         "version": OUT_OF_SCOPE_VERSION, "skipJobCreation": True},
+    ),
+)
 
 ANY = "ANY"
 IAM = "IAM_ONLY"
@@ -242,6 +271,8 @@ OPERATION_ENTRY_KEYS = frozenset(
         "alias_of",
         "args",
         "conditional",
+        # Read by scan_api_rbac.py (S10), like testset_checked below.
+        "document_scope_checked",
         "enforced_in",
         "groups",
         "kind",
@@ -258,6 +289,9 @@ OPERATION_ENTRY_KEYS = frozenset(
         "scope_enforced_in",
         "scope_filtered",
         "skip_allowed",
+        # Read by scan_api_rbac.py (S10): a document key governed by the test-set
+        # scope rather than the profile scope.
+        "testset_checked",
     }
 )
 
@@ -637,6 +671,7 @@ def _recover_seeded_user_keys(ctx, email, *, with_pointer):
 _SEEDED_USER_ROWS = (
     ("_scoped_user_keys", SCOPED),
     ("_annotator_scope_keys", ANNOTATOR_ROLE),
+    ("_scoped_reviewer_keys", SCOPED_REVIEWER),
 )
 
 #: Every address this harness owns. Teardown has to remove a UsersTable row for
@@ -653,6 +688,9 @@ _SEEDED_USER_ROWS = (
 #: ADDRESS rather than by a `test-rbac-` prefix scan, so it can only ever reach
 #: rows for principals named here.
 _OWNED_ADDRESS_ROLES = (*MATRIX_PRINCIPALS, SCOPED, USER_B, CREATED)
+#: Addresses this harness owns that are not `test_email(role)`: the scoped
+#: Reviewer's keeps its capitals, which `test_email` would lowercase.
+_HARNESS_LITERAL_ADDRESSES = (SCOPED_REVIEWER_EMAIL,)
 
 
 def teardown_users(ctx):
@@ -661,6 +699,8 @@ def teardown_users(ctx):
     # pool least wants left behind — plus the three the suites create.
     for role in _OWNED_ADDRESS_ROLES:
         delete_cognito_user(ctx, test_email(role))
+    for address in _HARNESS_LITERAL_ADDRESSES:
+        delete_cognito_user(ctx, address)
     if not ctx.get("users_table"):
         print("Deleted test users (no UsersTable resolved, so no rows swept).")
         return
@@ -677,6 +717,8 @@ def teardown_users(ctx):
         keys += _recover_seeded_user_keys(
             ctx, test_email(role), with_pointer=True
         )
+    for address in _HARNESS_LITERAL_ADDRESSES:
+        keys += _recover_seeded_user_keys(ctx, address, with_pointer=True)
     unique = []
     for key in keys:
         if key not in unique:
@@ -1021,6 +1063,227 @@ def cleanup_seeded_agent_jobs(ctx):
             pass
 
 
+def _stack_resource(ctx, logical):
+    """Physical id of a resource in the parent stack, or "" (cached on ctx)."""
+    cache = ctx.setdefault("_stack_resources", {})
+    if logical not in cache:
+        try:
+            cache[logical] = aws(
+                "cloudformation",
+                "list-stack-resources",
+                "--stack-name",
+                ctx["stack"],
+                "--query",
+                f"StackResourceSummaries[?LogicalResourceId=='{logical}']"
+                ".PhysicalResourceId",
+                "--output",
+                "text",
+                region=ctx["region"],
+            )
+        except Exception:  # noqa: BLE001
+            cache[logical] = ""
+    return cache[logical] or ""
+
+
+def _jwt_claims(token):
+    """The payload of one of this harness's own tokens. Not verified: it is ours."""
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
+def seed_chat_session(ctx, session_id, marker, owner_token):
+    """Seed a chat session OWNED BY the Admin test user, for the chat IDOR suite.
+
+    Writes what a first message from the owner writes: the owner row
+    (ChatSessionOwnersTable, ownerSub = the owner's Cognito sub), the owner's
+    session-list row (ChatSessionsTable, keyed by email as identity.username is)
+    and one message carrying ``marker`` (ChatMessagesTable, PK = session id).
+    Returns True, or None when the stack predates the owner table (-> SKIP).
+    """
+    owners = _stack_resource(ctx, "ChatSessionOwnersTable")
+    sessions = _stack_resource(ctx, "ChatSessionsTable")
+    messages = _stack_resource(ctx, "ChatMessagesTable")
+    if not (owners and sessions and messages):
+        return None
+    claims = _jwt_claims(owner_token)
+    owner_email = claims.get("email") or test_email("Admin")
+    ctx["chat_idor_owner_email"] = owner_email
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000Z", time.gmtime())
+    expires = str(int(time.time()) + 86400)
+    items = [
+        (
+            owners,
+            {
+                "sessionId": {"S": session_id},
+                "ownerSub": {"S": claims["sub"]},
+                "ExpiresAfter": {"N": expires},
+            },
+        ),
+        (
+            sessions,
+            {
+                "userId": {"S": owner_email},
+                "sessionId": {"S": session_id},
+                "title": {"S": "rbac chat idor probe"},
+                "messageCount": {"N": "1"},
+                "ExpiresAfter": {"N": expires},
+            },
+        ),
+        (
+            messages,
+            {
+                "PK": {"S": session_id},
+                "SK": {"S": ts},
+                "role": {"S": "user"},
+                "content": {"S": marker},
+                "timestamp": {"S": ts},
+                "isProcessing": {"BOOL": False},
+                "ExpiresAfter": {"N": expires},
+            },
+        ),
+    ]
+    try:
+        for table, item in items:
+            aws(
+                "dynamodb",
+                "put-item",
+                "--table-name",
+                table,
+                "--item",
+                json.dumps(item),
+                region=ctx["region"],
+            )
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed_chat_session failed: {e})")
+        cleanup_chat_session(ctx, session_id)
+        return None
+    return True
+
+
+def cleanup_chat_session(ctx, session_id):
+    """Remove everything the chat IDOR suite seeded or caused (best-effort)."""
+    owners = _stack_resource(ctx, "ChatSessionOwnersTable")
+    sessions = _stack_resource(ctx, "ChatSessionsTable")
+    messages = _stack_resource(ctx, "ChatMessagesTable")
+
+    def _delete(table, key):
+        if not table:
+            return
+        try:
+            aws(
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                table,
+                "--key",
+                json.dumps(key),
+                region=ctx["region"],
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    _delete(owners, {"sessionId": {"S": session_id}})
+    for user in ("Admin", USER_B):
+        _delete(
+            sessions,
+            {"userId": {"S": test_email(user)}, "sessionId": {"S": session_id}},
+        )
+    if not messages:
+        return
+    try:
+        listed = aws(
+            "dynamodb",
+            "query",
+            "--table-name",
+            messages,
+            "--key-condition-expression",
+            "PK = :s",
+            "--expression-attribute-values",
+            json.dumps({":s": {"S": session_id}}),
+            "--projection-expression",
+            "PK, SK",
+            "--output",
+            "json",
+            region=ctx["region"],
+        )
+        for item in json.loads(listed or "{}").get("Items", []):
+            _delete(messages, {"PK": item["PK"], "SK": item["SK"]})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def stream_post(ctx, path, body, id_token, signer_token):
+    """POST to the chat Function URL as a signed-in browser would.
+
+    Signs with SigV4 using Identity Pool credentials obtained for
+    ``signer_token`` (so the request passes the Function URL's IAM check) and
+    sends ``id_token`` in the ``x-idp-id-token`` header, or no such header when it
+    is None. Returns ``(status, body)``, or None when the stack has no streaming
+    endpoint (GovCloud, or tenant isolation with the stream URL withheld).
+    """
+    import boto3
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+    from botocore.credentials import Credentials
+
+    if "_stream_url" not in ctx:
+        function = _stack_resource(ctx, "ChatStreamProcessorFunction")
+        url = ""
+        if function:
+            try:
+                url = aws(
+                    "lambda",
+                    "get-function-url-config",
+                    "--function-name",
+                    function,
+                    "--query",
+                    "FunctionUrl",
+                    "--output",
+                    "text",
+                    region=ctx["region"],
+                )
+            except Exception:  # noqa: BLE001
+                url = ""
+        ctx["_stream_url"] = (url or "").rstrip("/")
+    if not ctx["_stream_url"]:
+        return None
+    identity_pool = _stack_resource(ctx, "IdentityPool")
+    if not identity_pool:
+        return None
+    provider = f"cognito-idp.{ctx['region']}.amazonaws.com/{ctx['user_pool']}"
+    cognito = boto3.client("cognito-identity", region_name=ctx["region"])
+    logins = {provider: signer_token}
+    identity_id = cognito.get_id(IdentityPoolId=identity_pool, Logins=logins)[
+        "IdentityId"
+    ]
+    creds = cognito.get_credentials_for_identity(
+        IdentityId=identity_id, Logins=logins
+    )["Credentials"]
+    payload = json.dumps(body).encode()
+    headers = {"content-type": "application/json"}
+    if id_token:
+        headers["x-idp-id-token"] = id_token
+    request = AWSRequest(
+        method="POST", url=f"{ctx['_stream_url']}{path}", data=payload, headers=headers
+    )
+    SigV4Auth(
+        Credentials(creds["AccessKeyId"], creds["SecretKey"], creds["SessionToken"]),
+        "lambda",
+        ctx["region"],
+    ).add_auth(request)
+    req = urllib.request.Request(
+        request.url, data=payload, method="POST", headers=dict(request.headers)
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310 - the stack's own chat Function URL
+            return r.status, r.read(65536).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(65536).decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        return 0, f"<request error: {e}>"
+
+
 def _notifications_table_name(ctx):
     """The parent stack's ``NotificationsTableName`` output (cached on ctx).
 
@@ -1344,6 +1607,208 @@ def cleanup_review_item(ctx, seeded=None):
             delete_cognito_user(ctx, email)
         except Exception as e:  # noqa: BLE001
             print(f"  (review user cleanup error: {e})")
+
+
+#: The scoped Reviewer's items, in enqueue order: in scope (IN) or not (OUT).
+SCOPED_REVIEWER_ITEM_ORDER = ("IN", "OUT", "OUT", "IN", "OUT")
+
+
+def seed_scoped_reviewer(ctx):
+    """Seed the fixture of `run_scoped_reviewer_suite`.
+
+    A Cognito Reviewer with the mixed-case `SCOPED_REVIEWER_EMAIL`; a users row
+    storing that address with `allowedConfigVersions` of one profile and **no**
+    `cognitoSub` and no `SUB#` pointer; two profiles (one in the scope, one
+    outside it); a disabled queue definition of priority 100; and five OPEN items
+    of both profiles in it, one second apart, with tracking rows. Returns the
+    fixture, or None when the stack has no HITL table or users table. A seed that
+    fails partway removes what it wrote and re-raises.
+    """
+    table = _review_queue_table_name(ctx)
+    if not table or not ctx.get("users_table"):
+        return None
+    try:
+        return _seed_scoped_reviewer(ctx, table)
+    except Exception:
+        cleanup_scoped_reviewer(ctx)
+        raise
+
+
+def _seed_scoped_reviewer(ctx, table):
+    import tempfile
+
+    import yaml
+
+    from idp_sdk import IDPClient
+
+    keys = sec.review_queue_keys()
+    region = ctx["region"]
+    create_cognito_user(ctx, SCOPED_REVIEWER_EMAIL, "Reviewer", TEST_PW)
+    ctx["_scoped_reviewer_user"] = SCOPED_REVIEWER_EMAIL
+
+    suffix = secrets.token_hex(4)
+    in_profile, out_profile = f"rbac-scope-in-{suffix}", f"rbac-scope-out-{suffix}"
+    uid = f"rbac-test-{uuid.uuid4()}"
+    row_key = {"PK": {"S": f"USER#{uid}"}, "SK": {"S": f"USER#{uid}"}}
+    # Recorded BEFORE the write, so a put that fails halfway still leaves teardown
+    # something to delete.
+    ctx["_scoped_reviewer_keys"] = [row_key]
+    row = {
+        **row_key,
+        "userId": {"S": uid},
+        "email": {"S": SCOPED_REVIEWER_EMAIL},
+        "persona": {"S": "Reviewer"},
+        "status": {"S": "active"},
+        "allowedConfigVersions": {"L": [{"S": in_profile}]},
+    }
+    aws("dynamodb", "put-item", "--table-name", ctx["users_table"], "--item",
+        json.dumps(row), region=region)
+
+    ctx["_scoped_reviewer_profiles"] = [in_profile, out_profile]
+    client = IDPClient(stack_name=ctx["stack"], region=region)
+    for profile in (in_profile, out_profile):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            yaml.safe_dump({"hitl": {"enabled": True}}, f)
+            path = f.name
+        upload = client.config.upload(path, config_profile=profile, validate=False)
+        if not upload.success:
+            raise RuntimeError(f"profile upload failed: {upload.error}")
+
+    qid = f"rbac-scope-{suffix}"
+    ctx["_scoped_reviewer_queue"] = qid
+    expires = str(int(time.time()) + 86400)
+    qdef = {
+        **{k: {"S": v} for k, v in keys.qdef_key(qid).items()},
+        "QueueId": {"S": qid},
+        "Name": {"S": "RBAC scoped reviewer (temporary)"},
+        "Priority": {"N": "100"},
+        "EligibleAnnotators": {"L": []},
+        "Enabled": {"BOOL": False},
+        "ExpiresAfter": {"N": expires},
+    }
+    aws("dynamodb", "put-item", "--table-name", table, "--item", json.dumps(qdef),
+        region=region)
+    t0 = _monotonic()
+
+    tracking = _tracking_table_name(ctx)
+    base_ms = int(time.time() * 1000)
+    iso = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    in_keys, out_keys = [], []
+    ctx["_scoped_reviewer_items"] = []
+    for n, kind in enumerate(SCOPED_REVIEWER_ITEM_ORDER):
+        object_key = f"rbac-scope/{kind.lower()}-{n}-{secrets.token_hex(6)}.pdf"
+        profile = in_profile if kind == "IN" else out_profile
+        (in_keys if kind == "IN" else out_keys).append(object_key)
+        ms = base_ms + n * 1000
+        ctx["_scoped_reviewer_items"].append(object_key)
+        item = {
+            "PK": {"S": keys.doc_pk(object_key)},
+            "SK": {"S": keys.ITEM_SK},
+            "DocKey": {"S": object_key},
+            "CycleId": {"S": f"{ms:013d}{secrets.token_hex(4)}"},
+            "Profile": {"S": profile},
+            "Queue": {"S": qid},
+            "State": {"S": "OPEN"},
+            "Version": {"N": "1"},
+            "Priority": {"N": "100"},
+            "EnqueuedAt": {"S": iso},
+            "EnqueuedAtMs": {"N": str(ms)},
+            "Sections": {"L": [{"S": "1"}]},
+            "QueuePK": {"S": keys.queue_partition(qid)},
+            "QueueSK": {"S": keys.queue_sk(ms, object_key)},
+            "OpenPK": {"S": keys.queue_partition(qid)},
+            "ExpiresAfter": {"N": expires},
+        }
+        aws("dynamodb", "put-item", "--table-name", table, "--item",
+            json.dumps(item), region=region)
+        if tracking:
+            tracking_row = {
+                "PK": {"S": f"doc#{object_key}"},
+                "SK": {"S": "none"},
+                "ObjectKey": {"S": object_key},
+                "ObjectStatus": {"S": "HITL_IN_PROGRESS"},
+                "HITLStatus": {"S": "in_review"},
+                "ConfigVersion": {"S": profile},
+                "ExpiresAfter": {"N": expires},
+            }
+            aws("dynamodb", "put-item", "--table-name", tracking, "--item",
+                json.dumps(tracking_row), region=region)
+
+    token = get_id_token(ctx, SCOPED_REVIEWER_EMAIL, TEST_PW)
+    _wait_for_queue_definition(ctx, in_keys[0], token, t0)
+    return {
+        "token": token,
+        "email": SCOPED_REVIEWER_EMAIL,
+        "queue_id": qid,
+        "in_profile": in_profile,
+        "out_profile": out_profile,
+        "in_keys": in_keys,
+        "out_keys": out_keys,
+    }
+
+
+def scoped_reviewer_pointer_exists(ctx, sub):
+    """Whether a `SUB#<sub>` pointer exists on the users table (a GetItem)."""
+    resp = aws(
+        "dynamodb", "get-item", "--table-name", ctx["users_table"], "--key",
+        json.dumps({"PK": {"S": f"SUB#{sub}"}, "SK": {"S": f"SUB#{sub}"}}),
+        region=ctx["region"],
+    )
+    return bool((resp or {}).get("Item"))
+
+
+def cleanup_scoped_reviewer(ctx, seeded=None):
+    """Remove the scoped-reviewer fixture (best-effort, idempotent).
+
+    The items, the tracking rows, the queue definition, the profiles, the users row
+    and any `SUB#` pointer something wrote for it, and the Cognito user.
+    """
+    region = ctx["region"]
+    table = ctx.get("_review_table")
+    tracking = _tracking_table_name(ctx) if ctx.get("_scoped_reviewer_items") else ""
+    keys = sec.review_queue_keys()
+
+    def delete(table_name, key, what):
+        try:
+            aws("dynamodb", "delete-item", "--table-name", table_name, "--key",
+                json.dumps(key), region=region)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ({what} cleanup error: {e})")
+
+    for object_key in ctx.get("_scoped_reviewer_items") or []:
+        if table:
+            delete(table, {"PK": {"S": keys.doc_pk(object_key)},
+                           "SK": {"S": keys.ITEM_SK}}, "scoped reviewer item")
+        if tracking:
+            delete(tracking, {"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}},
+                   "scoped reviewer tracking row")
+    qid = ctx.get("_scoped_reviewer_queue")
+    if table and qid:
+        delete(table, {k: {"S": v} for k, v in keys.qdef_key(qid).items()},
+               "scoped reviewer queue definition")
+    profiles = ctx.get("_scoped_reviewer_profiles") or []
+    if profiles:
+        try:
+            from idp_sdk import IDPClient
+
+            client = IDPClient(stack_name=ctx["stack"], region=region)
+            for profile in profiles:
+                client.config.delete(config_profile=profile)
+        except Exception as e:  # noqa: BLE001
+            print(f"  (scoped reviewer profile cleanup error: {e})")
+    if ctx.get("users_table"):
+        row_keys = list(ctx.get("_scoped_reviewer_keys") or [])
+        row_keys += _recover_seeded_user_keys(ctx, SCOPED_REVIEWER_EMAIL, with_pointer=True)
+        sub = _cognito_sub(ctx, SCOPED_REVIEWER_EMAIL) if ctx.get("_scoped_reviewer_user") else ""
+        if sub:
+            row_keys.append({"PK": {"S": f"SUB#{sub}"}, "SK": {"S": f"SUB#{sub}"}})
+        done = []
+        for key in row_keys:
+            if key not in done:
+                done.append(key)
+                delete(ctx["users_table"], key, "scoped reviewer user row")
+    if ctx.get("_scoped_reviewer_user"):
+        delete_cognito_user(ctx, SCOPED_REVIEWER_EMAIL)
 
 
 def cleanup_inbox_message(ctx, notification_id):
@@ -1719,6 +2184,11 @@ def resolve_execution_arn(ctx, tokens):
             doc = json.loads(doc_body) or {}
         except Exception:
             continue
+        # A Test Studio run's document is refused to a Viewer or Reviewer, so its
+        # execution would make their cells read as unexpected denials. The
+        # production list holds one only until the GSI backfill moves it.
+        if doc.get("IsTestRunDocument"):
+            continue
         arn = doc.get("WorkflowExecutionArn")
         if isinstance(arn, str) and ":execution:" in arn:
             return arn
@@ -1771,6 +2241,12 @@ def _input_bucket(ctx):
     return ctx["input_bucket"]
 
 
+#: listDocuments' own maximum page size, and how many pages the search for a
+#: COMPLETED document reads before giving up.
+DOCUMENT_PAGE_LIMIT = 200
+DOCUMENT_PAGES_MAX = 10
+
+
 def resolve_document_object_key(ctx, tokens):
     """The ``ObjectKey`` of any processed document in this stack, or None.
 
@@ -1785,17 +2261,152 @@ def resolve_document_object_key(ctx, tokens):
     user's ``allowedConfigVersions``. A real profile name here would make the arm
     depend on which documents happen to be in the stack.
     """
-    st, body = call_body(ctx["api_base"], "listDocuments", {}, tokens["Admin"])
-    if st != 200:
-        return None
-    try:
-        documents = (json.loads(body) or {}).get("Documents") or []
-    except Exception:  # noqa: BLE001 - an unreadable list is "no key", not a crash
-        return None
-    for summary in documents:
-        if isinstance(summary, dict) and summary.get("ObjectKey"):
-            return str(summary["ObjectKey"])
+    # A COMPLETED document, or none at all. The Admin arm asserts the document is
+    # SERVED, and one that failed processing has no results to serve, so any
+    # other document fails an authorization check for a reason unrelated to
+    # authorization. On a shared stack the newest documents can all be failed
+    # ones (Step 15 leaves OCR-failed documents behind), so page past them
+    # rather than reading the first page only; no completed document anywhere
+    # makes the arm SKIP, which is the truth about what it could test.
+    args = {"limit": DOCUMENT_PAGE_LIMIT}
+    for _ in range(DOCUMENT_PAGES_MAX):
+        st, body = call_body(ctx["api_base"], "listDocuments", args, tokens["Admin"])
+        if st != 200:
+            return None
+        try:
+            page = json.loads(body) or {}
+        except Exception:  # noqa: BLE001 - an unreadable list is "no key", not a crash
+            return None
+        for summary in page.get("Documents") or []:
+            if (
+                isinstance(summary, dict)
+                and summary.get("ObjectKey")
+                and str(summary.get("ObjectStatus") or "").upper() == "COMPLETED"
+            ):
+                return str(summary["ObjectKey"])
+        token = page.get("nextToken")
+        if not token:
+            return None
+        args = {"limit": DOCUMENT_PAGE_LIMIT, "nextToken": token}
     return None
+
+
+#: The Configuration Profile the profile-write operations are driven against: one an
+#: Author may write (it exists, is not `default` and is not stack-managed). Created
+#: as Admin by :func:`ensure_author_profile` and removed by
+#: :func:`cleanup_author_profile`. A valid profile name, and prefixed like the
+#: harness's other fixtures so a leftover is recognisable.
+AUTHOR_PROFILE = "sectest-rbac-author-profile"
+
+#: The placeholder the expectations file writes where a value is resolved per run.
+RESOLVED_AT_RUNTIME = "__resolved-at-runtime__"
+
+#: Per operation, the argument that names the profile. The rest of each
+#: operation's arguments are the expectations file's, chosen there so that, on
+#: :data:`AUTHOR_PROFILE`, the call passes every authorization check and then does
+#: nothing lasting; that file's notes say what each does.
+AUTHOR_PROFILE_ARGS = {
+    "updateConfiguration": "versionName",
+    "restoreConfigProfileRevision": "profileName",
+    "syncBdaIdp": "versionName",
+    "uploadMultiDocDiscoveryZip": "configVersion",
+}
+
+
+def author_profile_args(field, args, profile=AUTHOR_PROFILE):
+    """``args`` with the profile argument of ``field`` set to ``profile``.
+
+    Refuses (ValueError) arguments whose profile is not the runtime placeholder,
+    so the expectations file and this substitution cannot drift apart silently.
+    """
+    key = AUTHOR_PROFILE_ARGS[field]
+    if (args or {}).get(key) != RESOLVED_AT_RUNTIME:
+        raise ValueError(
+            f"{field}: args.{key} must be {RESOLVED_AT_RUNTIME!r} in "
+            f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+        )
+    return {**args, key: profile}
+
+
+def _in_band_success(body):
+    try:
+        return (json.loads(body) or {}).get("success") is True
+    except Exception:  # noqa: BLE001 - an unreadable body is not a success
+        return False
+
+
+def cleanup_author_profile(ctx, token=None):
+    """Delete :data:`AUTHOR_PROFILE` as Admin. Never raises; returns whether it did.
+
+    Called in teardown, and before creating it (through
+    :func:`_remove_leftover_author_profile`, only when one is there) so a run that
+    crashed before teardown cannot leave the next run measuring a profile someone
+    else changed. A failure is reported on both paths: before creation the run
+    then measures a leftover it could not reset, and after the run the profile
+    stays on the stack (an expired token is the usual cause).
+    """
+    token = token or ctx.get("author_profile_token")
+    if not token or "api_base" not in ctx:
+        return False
+    st, body = call_body(
+        ctx["api_base"], "deleteConfigVersion", {"versionName": AUTHOR_PROFILE}, token
+    )
+    deleted = st == 200 and _in_band_success(body)
+    if deleted:
+        print(f"  removed the harness profile {AUTHOR_PROFILE}")
+    else:
+        print(
+            f"  WARNING: could not remove the harness profile {AUTHOR_PROFILE} "
+            f"({st} {body[:200]}); delete it as an Admin"
+        )
+    return deleted
+
+
+def _remove_leftover_author_profile(ctx, token):
+    """Delete :data:`AUTHOR_PROFILE` if an earlier run left it. Never raises.
+
+    Asked first, because deleting a profile that does not exist is refused ("not
+    found"), and that refusal must not read as a leftover that could not be
+    removed. A profile list that cannot be read is reported and treated as "none".
+    """
+    st, body = call_body(ctx["api_base"], "getConfigVersions", {}, token)
+    try:
+        versions = (json.loads(body) or {}).get("versions") or []
+    except Exception:  # noqa: BLE001 - reported below, never raised
+        versions = None
+    if st != 200 or versions is None:
+        print(f"  WARNING: could not list profiles to find a leftover ({st})")
+        return
+    if any(
+        isinstance(v, dict) and v.get("versionName") == AUTHOR_PROFILE for v in versions
+    ):
+        cleanup_author_profile(ctx, token)
+
+
+def ensure_author_profile(ctx, tokens):
+    """Create :data:`AUTHOR_PROFILE` as Admin, from the default configuration.
+
+    Returns whether it now exists. Save as Profile is Admin-only, which is why the
+    Admin token creates it; nothing about it is stack-managed.
+    """
+    token = tokens.get("Admin")
+    if not token or "api_base" not in ctx:
+        return False
+    _remove_leftover_author_profile(ctx, token)
+    st, body = call_body(
+        ctx["api_base"],
+        "updateConfiguration",
+        {
+            "versionName": AUTHOR_PROFILE,
+            "customConfig": json.dumps({"saveAsVersion": True}),
+        },
+        token,
+    )
+    if st != 200 or not _in_band_success(body):
+        print(f"  could not create {AUTHOR_PROFILE}: {st} {body[:200]}")
+        return False
+    ctx["author_profile_token"] = token
+    return True
 
 
 def apply_dynamic_args(ops, ctx, tokens):
@@ -1863,6 +2474,29 @@ def apply_dynamic_args(ops, ctx, tokens):
             ops[field]["args"] = {"s3Uri": uri}
         print(f"  {field}: using this stack's input bucket {bucket}")
 
+    # Profile writes: `default`, a stack-managed profile and a profile that does not
+    # exist yet are written by Admins only (ConfigurationManager
+    # .profile_write_refusal), so with the YAML's nonexistent `__nope__` profile an
+    # Author is refused by THAT control and the allowed-role cell reads "DENIED but
+    # allowed" — the same mismeasurement as the bucket allow-list above. Point these
+    # operations at a profile an Author may write: one this harness creates as Admin
+    # and removes in teardown. Each call then passes the authorization checks and
+    # does nothing lasting (see AUTHOR_PROFILE_ARGS), and a disallowed role still gets
+    # the dispatcher's 403. The Admin-only rule itself is asserted offline, where the
+    # profiles are known: nested/api-resolvers/src/lambda/*/test_profile_write_rules.py.
+    wanted = [f for f in AUTHOR_PROFILE_ARGS if f in ops]
+    if wanted:
+        if ensure_author_profile(ctx, tokens):
+            for field in wanted:
+                ops[field]["args"] = author_profile_args(field, ops[field]["args"])
+            print(f"  {', '.join(wanted)}: using the harness profile {AUTHOR_PROFILE}")
+        else:
+            skip.update(wanted)
+            print(
+                f"  {', '.join(wanted)}: could not create the harness profile "
+                f"{AUTHOR_PROFILE}"
+            )
+
     if "getStepFunctionExecution" in ops:
         arn = resolve_execution_arn(ctx, tokens)
         if arn:
@@ -1928,19 +2562,20 @@ def run_group_matrix(ops, ctx, tokens, results, skip_fields=frozenset()):
                 )
                 print(f"  {field:28s} SKIP (circuit breaker disabled)")
                 continue
-        if cond == "feature_platform":
+        if cond in ("feature_platform", "mcp"):
             st, et, *_ = call(ctx["api_base"], field, o["args"], tokens["Admin"])
             if _is_feature_absent_404(st, et):
+                what = "feature platform" if cond == "feature_platform" else "MCP"
                 _record(
                     results,
                     field,
                     "*",
                     "SKIP",
                     False,
-                    "feature platform disabled (404 for all)",
+                    f"{what} disabled (404 for all)",
                     outcome="SKIP",
                 )
-                print(f"  {field:28s} SKIP (feature platform disabled)")
+                print(f"  {field:28s} SKIP ({what} disabled)")
                 continue
 
         cells = [field]
@@ -2068,6 +2703,41 @@ def run_scope_suite(ctx, tokens, results):
         f"  scoped Author getConfigVersion('{OUT_OF_SCOPE_VERSION}') -> "
         f"{st}/{et or ib} ({'OK denied' if denied else 'LEAK'})"
     )
+
+    # The discovery operations name a profile too, and save into it. Each cell asks
+    # for the out-of-scope profile; before these operations were scope-checked,
+    # startMultiDocDiscovery and uploadDiscoveryDocument answered 400 ("the default
+    # profile is read-only") and uploadMultiDocDiscoveryZip 200 with an upload URL,
+    # so every cell fails on a stack without the check. The arguments
+    # are chosen so that no job starts and nothing is uploaded either way:
+    # skipJobCreation keeps uploadDiscoveryDocument to a presign, and no zip is ever
+    # PUT to the URL uploadMultiDocDiscoveryZip returns. autoDetectSections is not
+    # probed here: refusing it needs a real allow-listed bucket, and with an empty
+    # one the resolver answers 400 before the scope check in both builds. Its check
+    # is covered by discovery_upload_resolver/test_profile_scope.py.
+    for field, arguments in SCOPED_DISCOVERY_CELLS:
+        st, et, ib, rid = call(ctx["api_base"], field, arguments, tokens["scoped"])
+        why = inconclusive(st, et)
+        denied = (not why) and (
+            et == "Unauthorized" or ib == "Unauthorized" or st == 403
+        )
+        _record(
+            results,
+            field,
+            "scoped(out-of-scope)",
+            st,
+            denied,
+            f"INCONCLUSIVE: {why}" if why else f"expect denial; got {st}/{et}/{ib}",
+            et,
+            ib,
+            rid,
+            gap=_inconclusive_gap(st) if why else None,
+            outcome="ERROR" if why else None,
+        )
+        print(
+            f"  scoped Author {field}('{OUT_OF_SCOPE_VERSION}') -> "
+            f"{st}/{et or ib} ({'OK denied' if denied else 'NOT REFUSED'})"
+        )
 
     # Admin asks for the same version -> must NOT be denied
     st, et, ib, rid = call(
@@ -2684,6 +3354,35 @@ def _run_token_lifecycle(ctx, results):
 # ----------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------
+def _run_mcp_suite(ctx, tokens, results):
+    """The MCP cells (scripts/api_rbac_mcp.py), with this harness's role users."""
+    import api_rbac_mcp
+    import yaml
+
+    with EXPECTATIONS_PATH.open() as fh:
+        mcp_tools = yaml.safe_load(fh).get("mcp_tools") or {}
+    api_rbac_mcp.run_mcp_suite(
+        ctx,
+        _record,
+        results,
+        mcp_tools,
+        [*MATRIX_PRINCIPALS, SCOPED],
+        test_email,
+        TEST_PW,
+        live_object_key=resolve_document_object_key(ctx, tokens),
+        scoped_principal=SCOPED,
+    )
+    api_rbac_mcp.run_credential_cells(
+        ctx,
+        _record,
+        results,
+        tokens["Admin"],
+        call_body,
+        scope_version=SCOPE_VERSION,
+        live_object_key=resolve_document_object_key(ctx, tokens),
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description="Live RBAC/auth test for the IDP API.")
     ap.add_argument("--stack-name", required=True)
@@ -2743,6 +3442,7 @@ def main():
         run_scope_suite(ctx, tokens, results)
         run_document_bytes_scope_suite(ctx, tokens, results)
         run_token_negatives(ctx, tokens, results)
+        _run_mcp_suite(ctx, tokens, results)
 
         # --- Mandatory security-focused test cases (checklist 2.1-4) ---------
         # These run AFTER the RBAC matrix. The logout test globally signs out a
@@ -2771,6 +3471,35 @@ def main():
             seed_fn=lambda: seed_review_item(ctx),
             call_body=call_body,
             cleanup_fn=lambda seeded: cleanup_review_item(ctx, seeded),
+        )
+        # After run_group_matrix on purpose: its listUsers[Admin] call runs the
+        # Cognito sync, which would back-fill a pointer for a row seeded earlier.
+        sec.run_scoped_reviewer_suite(
+            ctx,
+            _record,
+            results,
+            tokens,
+            seed_fn=lambda: seed_scoped_reviewer(ctx),
+            call_body=call_body,
+            cleanup_fn=lambda seeded: cleanup_scoped_reviewer(ctx, seeded),
+            claims_fn=_jwt_claims,
+            pointer_fn=lambda sub: scoped_reviewer_pointer_exists(ctx, sub),
+        )
+        sec.run_chat_session_idor_suite(
+            ctx,
+            _record,
+            results,
+            tokens,
+            seed_fn=lambda sid, marker: seed_chat_session(
+                ctx, sid, marker, tokens["Admin"]
+            ),
+            call_body=call_body,
+            # Every request is signed with User B's own Identity Pool credentials,
+            # so the IAM check passes and what is measured is the endpoint's own.
+            stream_fn=lambda path, body, token: stream_post(
+                ctx, path, body, token, tokens["userB"]
+            ),
+            cleanup_fn=lambda sid: cleanup_chat_session(ctx, sid),
         )
         sec.run_deleted_resource_suite(
             ctx, call, _record, results, tokens, call_body=call_body
@@ -2836,6 +3565,7 @@ def main():
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
         cleanup_seeded_inbox_messages(ctx)
+        cleanup_author_profile(ctx)
         if args.no_teardown:
             print(f"--no-teardown: keeping test users (password: {TEST_PW})")
         else:

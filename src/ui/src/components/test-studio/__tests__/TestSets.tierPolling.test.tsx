@@ -20,7 +20,8 @@
 
 import { act, render, screen } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { IntlProvider } from 'react-intl';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { EstimateReviewEffortQuery, GetTestSetsQuery } from '../../../graphql/generated/operation-types';
@@ -163,9 +164,11 @@ const poll = async (polls: number): Promise<void> => {
 
 const mountAndPoll = async (polls: number): Promise<void> => {
   render(
-    <MemoryRouter>
-      <TestSets />
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter>
+        <TestSets />
+      </MemoryRouter>
+    </IntlProvider>,
   );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);

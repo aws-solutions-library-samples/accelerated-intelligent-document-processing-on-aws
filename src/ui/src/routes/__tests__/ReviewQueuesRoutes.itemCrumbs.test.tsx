@@ -10,9 +10,10 @@
  */
 
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const role = {
@@ -52,7 +53,6 @@ vi.mock('../../components/edit-screen/SectionEditor', () => ({ default: () => nu
 // The real screen, over its I/O adapter: it reports its test set once loaded.
 const testSetName: { value: string | null | undefined } = { value: undefined };
 vi.mock('../../components/edit-screen/test-set-item-edit-adapter', () => ({
-  NOT_ASSIGNED_MESSAGE: 'not assigned',
   useTestSetItemEdit: (testSetId: string, objectKey: string) => {
     const queue =
       testSetName.value === undefined
@@ -77,6 +77,13 @@ vi.mock('../../components/edit-screen/test-set-item-edit-adapter', () => ({
 
 import { TestSetItemPage } from '../ReviewQueuesRoutes';
 
+/** English, as the app's LocaleProvider gives the page: the model formats its messages with react-intl. */
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
 const crumbs = () =>
   createWrapper(document.body)
     .findBreadcrumbGroup()!
@@ -90,6 +97,7 @@ const renderAt = (path: string) =>
         <Route path="/review-queues/test-sets/:testSetId/items/:objectKey" element={<TestSetItemPage />} />
       </Routes>
     </MemoryRouter>,
+    { wrapper: English },
   );
 
 beforeEach(() => {

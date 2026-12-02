@@ -43,13 +43,14 @@ in that payload is its own assertion — no signed token backs it. Passing it
 through unchanged let such a caller state its own ``cognito:groups`` and have the
 group check made against its own claim.
 
-:func:`normalize_event` therefore applies the same precedence rule the chat
-streaming endpoint applies to a body-supplied ``callerSub``
-(``resolve_caller_sub`` in ``src/lambda/chat_stream_processor/sse.py``): **the
-principal the transport verified wins, and an asserted one that contradicts it is
-refused rather than silently preferred.** Where there is no verified principal to
-compare against, an asserted identity cannot be honoured at all and is refused
-with :class:`CallerIdentityRefused`.
+:func:`normalize_event` therefore applies one rule: **the principal the transport
+verified wins, and an asserted one that contradicts it is refused rather than
+silently preferred.** Where there is no verified principal to compare against, an
+asserted identity cannot be honoured at all and is refused with
+:class:`CallerIdentityRefused`. The chat streaming endpoint
+(``src/lambda/chat_stream_processor/app.py``) goes further on its transport: it
+takes the caller only from the Cognito ID token it verifies and ignores any
+identity in the request body.
 
 The one shape that still passes through is an event whose ``identity`` is
 explicitly ``None``. Across this repository that is the established marker for a
@@ -93,12 +94,8 @@ class CallerIdentityRefused(PermissionError):
     an authorization denial: the dispatcher and :func:`api_resolver` both turn a
     ``PermissionError`` into HTTP 403 with ``errorType: "Unauthorized"``.
 
-    The sibling of ``CallerIdentityConflict`` in
-    ``src/lambda/chat_stream_processor/sse.py``, which applies the same rule to
-    that transport's body-supplied ``callerSub``. The two are deliberately not one
-    class: ``sse.py`` lives inside a Lambda's ``CodeUri`` and is not importable
-    from this library, and the identifiers it reconciles (SigV4 principals) are
-    not the ones reconciled here (Cognito claim sets).
+    The chat streaming endpoint needs no equivalent: it reads the caller only
+    from the ID token it verifies, so there is no asserted identity to reconcile.
     """
 
 
@@ -236,6 +233,86 @@ def request_id_of(context: Any, event: Optional[Dict[str, Any]] = None) -> str:
     if isinstance(request_id, str) and request_id:
         return request_id
     return str(uuid.uuid4())
+
+
+def caller_safe_error_summary(exc: BaseException) -> str:
+    """A short description of an unexpected exception that names nothing internal.
+
+    For a result that reports one failure among several — a document a batch
+    operation could not process — where a request id per item would be noise. An
+    AWS SDK error is described by its error code (``AccessDeniedException``,
+    ``ConditionalCheckFailedException``), which says what kind of failure it was;
+    its message is what names the role and the resource, so it is left out. Any
+    other exception is described by its class. Log the exception where it is caught.
+
+    Read without importing botocore: a ``ClientError`` carries the code in
+    ``response["Error"]["Code"]``, and ``idp_common``'s own wrapped errors carry it
+    as ``error_code``.
+    """
+    response = getattr(exc, "response", None)
+    code = None
+    if isinstance(response, dict):
+        code = (response.get("Error") or {}).get("Code")
+    code = code or getattr(exc, "error_code", None)
+    if isinstance(code, str) and code:
+        return f"an AWS call returned {code}"
+    return f"an unexpected {type(exc).__name__}"
+
+
+def caller_safe_error_message(
+    exc: BaseException,
+    *,
+    operation: str,
+    context: Any = None,
+    event: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Log an unexpected exception in full and return the message a caller may see.
+
+    For a resolver that reports a failure **in its result** rather than by raising
+    — ``{"success": False, "error": ...}`` with HTTP 200 — so the dispatcher's
+    exception mapping, which already keeps unexpected exception text out of a 500
+    body, never sees it. The text of an AWS SDK exception names the assumed role,
+    the account and the resource it was refused on, and a traceback names source
+    paths; neither is written for the person who made the call. The full detail,
+    with the traceback, goes to the log under a request id, and the caller gets the
+    same generic message and id a 500 carries, so an operator can find the line.
+
+    Use this only in the arm that catches an *unexpected* exception. A refusal of
+    the caller's input is reported with its own message, by raising ``ValueError``
+    (400) or returning a message written for the caller, as before.
+    """
+    request_id = request_id_of(context, event)
+    logger.error(
+        "%s failed (request %s): %s: %s",
+        operation,
+        request_id,
+        type(exc).__name__,
+        exc,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return INTERNAL_ERROR_MESSAGE.format(request_id=request_id)
+
+
+def caller_error_text(
+    exc: BaseException,
+    *,
+    operation: str,
+    context: Any = None,
+    event: Optional[Dict[str, Any]] = None,
+) -> str:
+    """The text a result may carry for ``exc``, chosen by its type.
+
+    A ``ValueError`` is this codebase's refusal of the caller's input — the
+    dispatcher maps a resolver's ``ValueError`` to 400 with its message intact — so
+    its message is returned as written. Anything else is unexpected and gets
+    :func:`caller_safe_error_message`: logged in full, reported as a request id.
+    """
+    if isinstance(exc, ValueError):
+        logger.warning("%s refused: %s", operation, exc)
+        return str(exc)
+    return caller_safe_error_message(
+        exc, operation=operation, context=context, event=event
+    )
 
 
 def internal_error_payload(request_id: str) -> Dict[str, Any]:

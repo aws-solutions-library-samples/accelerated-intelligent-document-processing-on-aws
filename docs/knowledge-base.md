@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/991b4112-0fc9-4e4d-98ab-ef4e3cbae04a
 
 1. **Document Processing & Indexing**
    - Processed documents are automatically indexed in a vector database
-   - Documents are chunked into semantic segments for efficient retrieval
+   - Documents are split into fixed-size chunks of up to 8,192 tokens, with roughly 15% overlap between consecutive chunks. The main template selects fixed-size chunking and the token limit, and the overlap is the knowledge-base nested stack's default; none of these is a stack parameter, and the chunking strategy cannot be changed after the knowledge base has been created
    - Each chunk maintains reference to its source document
    - **Ingestion Schedule**: Documents are ingested into the knowledge base every 30 minutes, so newly processed documents may not be immediately available for querying
 
@@ -167,6 +167,12 @@ When the feature is enabled, the solution:
 3. This allows for a natural conversation about your documents
 4. You can start a new topic at any time by asking an unrelated question
 
+The conversation is a Bedrock Knowledge Base session. The first question starts it,
+and the stack records it as belonging to the user who asked; a later question
+continues it only for that user, and a request naming another user's session is
+refused. A session the stack has no record of, such as one started before an
+upgrade, is not continued: the question starts a new conversation.
+
 ## Best Practices
 
 1. **Be specific**: Clearly state what information you're looking for
@@ -189,15 +195,5 @@ The Knowledge Base feature maintains the security controls of the overall soluti
 - Access is restricted to authenticated users
 - Document visibility respects user permissions
 - Questions and answers are processed securely within your AWS account
+- The resolver logs the length of each question, not its text
 - No data is sent to external services beyond the configured Bedrock models
-
-## Future Enhancements
-
-### Potential Improvements & Community Contributions
-- **CloudFormation Support**: When S3 Vectors gains native CloudFormation support
-- **Migration Tools**: Utilities to migrate between vector store types
-- **Hybrid Deployment**: Support for multiple Knowledge Bases with different vector stores
-- **Document Chunking Options**: The system currently uses default chunking strategies, with additional chunking methods available for optimization based on document types and use cases
-- Performance optimization suggestions
-- Additional embedding model support
-- Enhanced monitoring and alerting

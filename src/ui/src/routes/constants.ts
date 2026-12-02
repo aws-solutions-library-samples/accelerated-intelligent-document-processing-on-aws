@@ -9,6 +9,13 @@ export const REDIRECT_URL_PARAM = 'redirect';
 export const DOCUMENTS_KB_QUERY_PATH = `${DOCUMENTS_PATH}/query`;
 export const DOCUMENTS_ANALYTICS_PATH = `${DOCUMENTS_PATH}/agents`;
 export const CONFIGURATION_PATH = `${DOCUMENTS_PATH}/config`;
+/** `?tab=` value of the configuration page's Routing tab. */
+export const CONFIGURATION_ROUTING_TAB = 'routing';
+/** Hash-link helper: href for the Routing tab of one configuration profile. */
+export const configurationRoutingHref = (profile: string): string => {
+  const params = new URLSearchParams({ version: profile, tab: CONFIGURATION_ROUTING_TAB });
+  return `#${CONFIGURATION_PATH}?${params.toString()}`;
+};
 export const PRICING_PATH = `${DOCUMENTS_PATH}/pricing`;
 export const MODEL_CONFIG_LIMITS_PATH = `${DOCUMENTS_PATH}/model-limits`;
 export const UPLOAD_DOCUMENT_PATH = `${DOCUMENTS_PATH}/upload`;
@@ -16,6 +23,7 @@ export const DISCOVERY_PATH = `${DOCUMENTS_PATH}/discovery`;
 export const DISCOVERY_JOB_PATH = `${DOCUMENTS_PATH}/discovery/job`;
 export const USER_MANAGEMENT_PATH = `${DOCUMENTS_PATH}/users`;
 export const CONFIG_PREFIX_MAPPINGS_PATH = `${DOCUMENTS_PATH}/prefix-mappings`;
+export const MCP_CONFIGURATION_PATH = `${DOCUMENTS_PATH}/mcp`;
 export const AGENT_CHAT_PATH = '/agentchat';
 export const WELCOME_PATH = '/welcome';
 /** localStorage key: set when the user dismisses the welcome landing page. */
@@ -156,6 +164,12 @@ export const reviewManagementHref = (view?: ReviewManagementView): string => `#$
 /** Home: every user's Inbox, and an Annotator's Tasks (assigned items) and Queues. */
 export const MY_WORK_PATH = '/my-work';
 export const MY_TASKS_PATH = `${MY_WORK_PATH}/tasks`;
+/** Home › Jobs: bulk Skip All Reviews runs (Admins and Reviewers). */
+export const JOBS_PATH = `${MY_WORK_PATH}/jobs`;
+/** Route path of one bulk review job; mirrors Python's `notifications.links.bulk_job_link`. */
+export const jobDetailPath = (jobId: string): string => `${JOBS_PATH}/${encodeURIComponent(jobId)}`;
+/** Hash-link helper for a bulk review job's page. */
+export const jobDetailHref = (jobId: string): string => `#${jobDetailPath(jobId)}`;
 /** The queues that list the caller as an Annotator (production and Test Studio). */
 export const MY_QUEUES_PATH = `${MY_WORK_PATH}/queues`;
 /** The former My Tasks location; redirects to MY_TASKS_PATH. */

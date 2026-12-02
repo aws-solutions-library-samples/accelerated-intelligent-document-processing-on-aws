@@ -21,7 +21,10 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
 from idp_common import bedrock, image, metrics, s3, utils
-from idp_common.assessment.degradation import skip_section_no_confidence
+from idp_common.assessment.degradation import (
+    merge_assessment_issues_into_result,
+    skip_section_no_confidence,
+)
 from idp_common.config import without_prompt_comments
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
@@ -36,6 +39,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_LIST_ITEM_DESCRIPTION,
 )
 from idp_common.config.schema_utils import deref_schema
+from idp_common.decision_model import DecisionModelRefused
 from idp_common.empty_schema import (
     EMPTY_SCHEMA_CLASS_NOT_CONFIGURED,
     EMPTY_SCHEMA_NO_ATTRIBUTES,
@@ -141,6 +145,19 @@ def _extraction_class_not_configured(extraction_data: Dict[str, Any]) -> bool:
     if not isinstance(metadata, dict):
         return False
     return metadata.get(EMPTY_SCHEMA_REASON_KEY) == EMPTY_SCHEMA_CLASS_NOT_CONFIGURED
+
+
+def _extraction_content_filtered(extraction_data: Dict[str, Any]) -> bool:
+    """True when extraction recorded that a content filter withheld its reply.
+
+    Written by ``ExtractionService._handle_content_filtered`` (#2038). The empty
+    result is then the filter's doing, not an extraction call that returned no
+    fields, and the section already carries the extraction-stage issue saying so.
+    """
+    if not isinstance(extraction_data, dict):
+        return False
+    metadata = extraction_data.get("metadata") or {}
+    return isinstance(metadata, dict) and metadata.get("content_filtered") is True
 
 
 def _safe_float_conversion(value: Any, default: float = 0.0) -> float:
@@ -368,7 +385,7 @@ class AssessmentService:
             )
             return {
                 "confidence": 0.5,
-                "confidence_reason": f"LLM returned unexpected type {type(assessment_dict)} instead of dictionary. Using default confidence.",
+                "confidence_reason": f"The confidence pass returned unexpected type {type(assessment_dict)} instead of dictionary. Using default confidence.",
                 "confidence_threshold": threshold,
             }
 
@@ -428,7 +445,7 @@ class AssessmentService:
             )
             return {
                 "confidence": 0.5,
-                "confidence_reason": f"LLM returned unexpected type {type(assessment_dict)} instead of dictionary. Using default confidence.",
+                "confidence_reason": f"The confidence pass returned unexpected type {type(assessment_dict)} instead of dictionary. Using default confidence.",
                 "confidence_threshold": default_threshold,
             }
 
@@ -699,14 +716,16 @@ class AssessmentService:
         Returns:
             List of content items with text and image content properly ordered
         """
-        # Split the prompt at the DOCUMENT_IMAGE placeholder
-        parts = prompt_template.split("{DOCUMENT_IMAGE}")
+        from idp_common.document_image_placeholder import (
+            DOCUMENT_IMAGE_PLACEHOLDER,
+            check_document_image_placeholder,
+        )
 
-        if len(parts) != 2:
-            raise ValueError(
-                f"Invalid DOCUMENT_IMAGE placeholder usage: found {len(parts) - 1} occurrences, "
-                f"but exactly 1 is required. The DOCUMENT_IMAGE placeholder must appear exactly once in the template."
-            )
+        # The rule validate_config applies to the same prompt.
+        check_document_image_placeholder(prompt_template)
+
+        # Split the prompt at the DOCUMENT_IMAGE placeholder
+        parts = prompt_template.split(DOCUMENT_IMAGE_PLACEHOLDER)
 
         # Process the parts before and after the image placeholder
         before_image = self._prepare_prompt_from_template(
@@ -820,13 +839,25 @@ class AssessmentService:
                     f"Failed to read text confidence data for page {page.page_id}: {str(e)}"
                 )
 
-        # Fallback: use raw OCR data if text confidence is not available (for backward compatibility)
+        # Fallback: regenerate it from the raw OCR response. This needs the OCR
+        # service's dependencies (pypdfium2), which the assessment function's
+        # [assessment] extra does not install, so in that function it fails at
+        # the import below and the page is reported as having no confidence.
         if page.raw_text_uri:
             try:
+                raw_ocr_data = s3.get_json_content(page.raw_text_uri)
+                if not isinstance(raw_ocr_data, dict) or "Blocks" not in raw_ocr_data:
+                    # Not a Textract-shaped response (BDA mode's raw output is
+                    # its own page JSON), so there is nothing to regenerate
+                    # from; a header-only table would read as data supplied.
+                    logger.warning(
+                        f"Raw OCR output for page {page.page_id} has no Blocks; "
+                        "no text confidence data can be generated from it"
+                    )
+                    return ""
                 from idp_common.ocr.service import OcrService
 
                 ocr_service = OcrService()
-                raw_ocr_data = s3.get_json_content(page.raw_text_uri)
                 text_confidence_data = ocr_service._generate_text_confidence_data(
                     raw_ocr_data
                 )
@@ -837,6 +868,65 @@ class AssessmentService:
                 )
 
         return ""
+
+    #: ``ProcessingIssue.code`` for a section whose confidence prompt asks for
+    #: OCR confidence ({OCR_TEXT_CONFIDENCE}) while some of its pages, though they
+    #: have OCR output, supplied none (#2258).
+    OCR_CONFIDENCE_UNAVAILABLE_CODE = "assessment_ocr_confidence_unavailable"
+
+    def _ocr_confidence_unavailable_issue(
+        self,
+        section_id: str,
+        page_ids: List[str],
+        page_count: int,
+    ) -> Optional[ProcessingIssue]:
+        """A warning when the confidence prompt was sent without OCR confidence.
+
+        The shipped confidence prompt tells the model to "account for OCR
+        confidence scores when provided". A page whose confidence block is
+        missing is therefore scored with no OCR evidence, and nothing in the
+        scores shows it: a document rebuilt for reprocessing without its
+        ``textConfidence.json`` location came back with every populated field at
+        1.0 and raised no alert. This records that on the section, where the
+        Sections panel and the Processing Report show it.
+
+        Returns ``None`` when every page supplied its confidence, or when the
+        confidence pass would not have read it anyway: the decision-model method
+        never sends it, and a prompt without ``{OCR_TEXT_CONFIDENCE}`` never asks
+        for it.
+        """
+        if not page_ids:
+            return None
+        confidence_cfg = self.config.extraction.confidence
+        if confidence_cfg.method != "llm":
+            return None
+        from idp_common.extraction.prompt_assembly import (
+            select_confidence_task_prompt,
+        )
+
+        prompt_template = select_confidence_task_prompt(self.config.extraction) or ""
+        if "{OCR_TEXT_CONFIDENCE}" not in prompt_template:
+            return None
+        return ProcessingIssue(
+            stage="assessment",
+            severity="warning",
+            code=self.OCR_CONFIDENCE_UNAVAILABLE_CODE,
+            message=(
+                f"OCR confidence data was not available for {len(page_ids)} of "
+                f"this section's {page_count} pages, so confidence for values on "
+                "them was assessed without OCR confidence scores and may be "
+                "overstated. Review these values before relying on their "
+                "confidence."
+            ),
+            root_cause=(
+                "No text confidence file could be read for pages "
+                f"{', '.join(map(str, page_ids))}, and it could not be "
+                "regenerated from the raw OCR output. Check that the OCR step's "
+                "textConfidence.json exists for these pages."
+            ),
+            section_id=section_id,
+            details={"page_ids": [str(p) for p in page_ids]},
+        )
 
     def _convert_bbox_to_geometry(
         self, bbox_coords: List[float], page_num: int
@@ -1031,6 +1121,7 @@ class AssessmentService:
         page_images: List[Any],
         ocr_text_confidence: str = "",
         model_id_override: Optional[str] = None,
+        page_texts: Optional[List[str]] = None,
     ) -> AssessmentCoreResult:
         """Run the pure assessment inference over in-memory inputs.
 
@@ -1038,9 +1129,12 @@ class AssessmentService:
         ``process_document_section`` (the standalone Assessment step) and the
         agentic in-shard assessment path. Given a class label, the extracted
         values, and the page text/images/OCR-confidence for the scope being
-        assessed, it builds the assessment prompt, invokes Bedrock, parses the
-        response, and enhances every field with its confidence threshold and
-        alerts — returning the result in memory.
+        assessed, it scores every field and enhances it with its confidence
+        threshold and alerts, returning the result in memory. With
+        ``extraction.confidence.method: llm`` it builds the assessment prompt,
+        invokes Bedrock and parses the response; with ``decision_model`` it asks
+        a decision model one yes/no question per value (``ocr_text_confidence``
+        is not used, and a ``model_id_override`` is refused).
 
         Geometry grounding is NOT applied here; the caller grounds against the
         page-data scope it owns (see ``AssessmentCoreResult``).
@@ -1055,6 +1149,9 @@ class AssessmentService:
                 configured confidence model. Used by the self-healing escalation
                 ladder to re-assess still-missing rows with a stronger model
                 (bigger output cap) WITHOUT mutating config.
+            page_texts: The OCR text of each assessed page, in the order of
+                ``page_images``. Read only by the decision model, which asks
+                about one page at a time; the LLM reads ``document_text``.
 
         Returns:
             An ``AssessmentCoreResult`` with the enhanced per-field assessment,
@@ -1067,6 +1164,25 @@ class AssessmentService:
 
         # Get confidence configuration (v0.6: extraction.confidence.*)
         confidence_cfg = self.config.extraction.confidence
+        if confidence_cfg.method == "decision_model":
+            if model_id_override:
+                # The escalation ladder's override names a Bedrock model, which this
+                # path does not call. Refused rather than ignored, so an escalation
+                # cannot look as though it ran. Not reached in practice: this path
+                # scores every value or raises, so nothing is left to escalate.
+                raise ValueError(
+                    "extraction.confidence.method is 'decision_model', which cannot "
+                    f"run the Bedrock model override {model_id_override!r}"
+                )
+            # ocr_text_confidence is not sent: the decision model reads the page
+            # image by default, and adding text to its state measured worse.
+            return self._assess_with_decision_model(
+                class_label=class_label,
+                extraction_results=extraction_results,
+                document_text=document_text,
+                page_images=page_images,
+                page_texts=page_texts,
+            )
         model_id = model_id_override or confidence_cfg.model
         temperature = confidence_cfg.temperature
         top_k = confidence_cfg.top_k
@@ -1152,6 +1268,12 @@ class AssessmentService:
             model_lambda_hook_arn=confidence_cfg.model_lambda_hook_arn,
             reasoning_effort=reasoning_effort,
         )
+        # A withheld reply (stopReason content_filtered / guardrail_intervened) is
+        # raised here, where a blocked ValidationException is raised, so it
+        # degrades the section the same way instead of being parsed.
+        from idp_common.utils.bedrock_utils import raise_if_output_withheld
+
+        raise_if_output_withheld(response_with_metering)
 
         total_duration = time.time() - request_start_time
         logger.info(f"Time taken for assessment: {total_duration:.2f} seconds")
@@ -1260,6 +1382,66 @@ class AssessmentService:
                     }
                 parsing_succeeded = False
 
+        return self._finalize_assessment(
+            assessment_data,
+            class_schema,
+            metering=metering,
+            parsing_succeeded=parsing_succeeded,
+            total_duration=total_duration,
+            truncated=truncated,
+        )
+
+    def _assess_with_decision_model(
+        self,
+        *,
+        class_label: str,
+        extraction_results: Dict[str, Any],
+        document_text: str,
+        page_images: List[Any],
+        page_texts: Optional[List[str]] = None,
+    ) -> AssessmentCoreResult:
+        """``extraction.confidence.method: decision_model``: one yes/no per value."""
+        from idp_common.assessment.decision_model_confidence import (
+            DecisionModelConfidenceScorer,
+        )
+
+        class_schema = self._get_class_schema(class_label)
+        if not class_schema:
+            raise ValueError(f"No schema found for document class: {class_label}")
+        scorer = DecisionModelConfidenceScorer(
+            self.config.extraction.confidence, region=self.region
+        )
+        assessment_data, metering, duration = scorer.score(
+            extraction_results,
+            class_schema,
+            document_text,
+            page_images,
+            page_texts=page_texts,
+        )
+        return self._finalize_assessment(
+            assessment_data,
+            class_schema,
+            metering=metering,
+            parsing_succeeded=True,
+            total_duration=duration,
+            truncated=False,
+        )
+
+    def _finalize_assessment(
+        self,
+        assessment_data: Dict[str, Any],
+        class_schema: Dict[str, Any],
+        *,
+        metering: Optional[Dict[str, Any]],
+        parsing_succeeded: bool,
+        total_duration: float,
+        truncated: bool,
+    ) -> AssessmentCoreResult:
+        """Thresholds, alerts and the result, for a parsed assessment.
+
+        Shared by the LLM confidence call and the decision-model one, so both
+        produce exactly the same ``explainability_info`` shape and alerts.
+        """
         # Convert any model-provided bbox into geometry — only in the LLM-box
         # geometry modes ('llm', 'llm_grounded'). In 'ocr_only' (default) and 'off'
         # we intentionally ignore model boxes (geometry comes solely from OCR
@@ -1379,7 +1561,7 @@ class AssessmentService:
                     )
                     enhanced_assessment_data[attr_name] = {
                         "confidence": 0.5,
-                        "confidence_reason": f"LLM returned list format for non-list attribute '{attr_name}'. Using default confidence (0.5) and threshold ({attr_threshold}).",
+                        "confidence_reason": f"The confidence pass returned list format for non-list attribute '{attr_name}'. Using default confidence (0.5) and threshold ({attr_threshold}).",
                         "confidence_threshold": attr_threshold,
                     }
             else:
@@ -1390,7 +1572,7 @@ class AssessmentService:
                 )
                 enhanced_assessment_data[attr_name] = {
                     "confidence": 0.5,
-                    "confidence_reason": f"LLM returned unexpected type {type(attr_assessment)} for attribute '{attr_name}'. Using default confidence (0.5) and threshold ({attr_threshold}).",
+                    "confidence_reason": f"The confidence pass returned unexpected type {type(attr_assessment)} for attribute '{attr_name}'. Using default confidence (0.5) and threshold ({attr_threshold}).",
                     "confidence_threshold": attr_threshold,
                 }
 
@@ -1593,6 +1775,20 @@ class AssessmentService:
                     )
                     return document
 
+                if _extraction_content_filtered(extraction_data):
+                    skip_section_no_confidence(
+                        document,
+                        section_id,
+                        "Amazon Bedrock's content filter withheld the extraction "
+                        "model's reply for this section, so extraction produced no "
+                        "fields and there were no values to assess.",
+                        remedy=(
+                            "See the extraction_failed issue from the Extraction "
+                            "step, which names the block and the remedy."
+                        ),
+                    )
+                    return document
+
                 skip_section_no_confidence(
                     document,
                     section_id,
@@ -1694,6 +1890,9 @@ class AssessmentService:
 
             # Read text confidence data for confidence information
             ocr_text_confidence = ""
+            # Pages that have OCR output but whose OCR confidence could not be
+            # read or regenerated. Reported on the section below (#2258).
+            ocr_confidence_unavailable_page_ids: List[str] = []
             for page_id in sorted_page_ids:
                 if page_id not in document.pages:
                     continue
@@ -1705,6 +1904,8 @@ class AssessmentService:
                         f"\n--- Page {page_id} Text Confidence Data ---\n"
                     )
                     ocr_text_confidence += text_confidence_data_str
+                elif page.text_confidence_uri or page.raw_text_uri:
+                    ocr_confidence_unavailable_page_ids.append(page_id)
 
             t4 = time.time()
             logger.info(f"Time taken to read raw OCR results: {t4 - t3:.2f} seconds")
@@ -1732,6 +1933,9 @@ class AssessmentService:
                 extraction_results=extraction_results,
                 document_text=document_text,
                 page_images=page_images,
+                # Per page as well as joined: the decision model reads one page
+                # at a time, and the whole section overflows its window.
+                page_texts=document_texts,
                 batch_size=confidence_cfg.list_batch_size,
                 ocr_text_confidence=ocr_text_confidence,
                 confidence_model_id=confidence_cfg.model,
@@ -1865,39 +2069,21 @@ class AssessmentService:
                         },
                     )
                 ] + processing_issues
+            ocr_confidence_issue = self._ocr_confidence_unavailable_issue(
+                section_id,
+                ocr_confidence_unavailable_page_ids,
+                len(sorted_page_ids),
+            )
+            if ocr_confidence_issue is not None:
+                processing_issues = [ocr_confidence_issue] + processing_issues
             # MERGE, do not replace. Extraction already wrote its own issues here
             # (extraction_incomplete, extraction_validation_failed, ...); this step
             # owns only the assessment-stage ones. Replacing the list dropped
             # everything extraction had reported — which mattered most for the
             # on-by-default validation issue, because `separate` (the recommended
-            # confidence mode) is exactly the mode where this step runs.
-            _inherited = [
-                pi
-                for pi in (
-                    extraction_data.get("metadata", {}).get("processing_issues") or []
-                )
-                if isinstance(pi, dict) and pi.get("stage") != "assessment"
-            ]
-            _merged = _inherited + [pi.to_dict() for pi in processing_issues]
-            if _merged:
-                extraction_data["metadata"]["processing_issues"] = _merged
-                # Append a Processing Issues block to the (extraction-generated)
-                # processing report so the human-readable report on the simple/
-                # separate path also surfaces the root cause — the extraction
-                # report was written before this assessment step ran, so it
-                # otherwise wouldn't mention assessment issues.
-                existing_report = extraction_data.get("processing_report", "")
-                icons = {"error": "✗", "warning": "⚠", "info": "ℹ"}
-                issue_lines = ["", "Processing Issues (assessment):"]
-                for pi in processing_issues:
-                    issue_lines.append(
-                        f"  {icons.get(pi.severity, '•')} [{pi.code}] {pi.message}"
-                    )
-                    if pi.root_cause:
-                        issue_lines.append(f"      Root cause: {pi.root_cause}")
-                extraction_data["processing_report"] = (
-                    existing_report + "\n" + "\n".join(issue_lines)
-                ).strip()
+            # confidence mode) is exactly the mode where this step runs. Shared
+            # with the degrade path, which writes its issue the same way.
+            merge_assessment_issues_into_result(extraction_data, processing_issues)
 
             # Write the updated result back to S3
             bucket, key = utils.parse_s3_uri(section.extraction_result_uri)
@@ -1973,6 +2159,17 @@ class AssessmentService:
             )
 
         except Exception as e:
+            if isinstance(e, DecisionModelRefused):
+                # Deterministic, so the caller degrades the section rather than
+                # retrying it. The error names the refused pages; this names the
+                # section, so the two are found together.
+                logger.warning(
+                    "The decision model refused confidence requests for section %s "
+                    "of document %s, so the section gets no confidence scores: %s",
+                    section_id,
+                    document.id,
+                    e,
+                )
             error_msg = (
                 f"Error processing assessment for section {section_id}: {str(e)}"
             )

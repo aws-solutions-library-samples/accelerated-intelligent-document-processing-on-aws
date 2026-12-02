@@ -460,6 +460,75 @@ class TestSticklerEvaluationService:
         )
         assert "0.80" not in list_attr.evaluation_method
 
+    def test_missed_field_confidence_is_recorded_for_calibration(self, service):
+        """A field the extractor returned as null keeps its confidence (#2052).
+
+        The service removes ``None`` before building the models, so Stickler's
+        ``prediction_confidences`` has no entry for the missed field; without the
+        separate record the aggregation Lambda could never count its 0.95 against
+        the scorer.
+        """
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        result = service.evaluate_section(
+            section,
+            {"invoice_number": "INV-1", "invoice_date": "2024-01-01"},
+            {"invoice_number": None, "invoice_date": "2024-01-01"},
+            {
+                "invoice_number": {"confidence": 0.95},
+                "invoice_date": {"confidence": 0.6},
+            },
+        )
+        blob = result.stickler_comparison_result
+        assert "invoice_number" not in blob["prediction_confidences"]
+        assert blob["empty_prediction_confidences"] == {"invoice_number": 0.95}
+
+    @pytest.mark.parametrize(
+        "bad", [2.0, -0.1, float("nan"), float("inf"), 100, True, "0.9"]
+    )
+    def test_unusable_confidence_does_not_fail_the_section(self, service, bad):
+        """One confidence Stickler cannot score is treated as missing (#2295).
+
+        Stickler's ``ConfidencePair`` rejects it while ``compare_with`` computes the
+        calibration metrics, after the tolerant model build, so it used to fail the
+        whole section as ``schema_configuration_error`` with every field scored 0.
+        """
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        values = {
+            "invoice_number": "INV-1",
+            "invoice_date": "2024-01-01",
+            "total_amount": 10.0,
+        }
+        result = service.evaluate_section(
+            section,
+            dict(values),
+            dict(values),
+            {
+                "invoice_number": {"confidence": bad},
+                "invoice_date": {"confidence": 0.6},
+            },
+        )
+        assert not result.metrics.get("evaluation_failed"), result.attributes[0].reason
+        assert {a.name for a in result.attributes} == set(values)
+        assert result.metrics["accuracy"] == pytest.approx(1.0)
+        blob = result.stickler_comparison_result
+        # The unusable value is missing, not clamped; the good one is still scored.
+        assert blob["prediction_confidences"] == {"invoice_date": 0.6}
+
+    @pytest.mark.parametrize("bad", [2.0, -0.1, float("nan"), 100.0])
+    def test_unusable_confidence_on_a_missed_field_is_not_recorded(self, service, bad):
+        """The #2052 record must not store a value the aggregation cannot score."""
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+        result = service.evaluate_section(
+            section,
+            {"invoice_number": "INV-1", "invoice_date": "2024-01-01"},
+            {"invoice_number": None, "invoice_date": "2024-01-01"},
+            {
+                "invoice_number": {"confidence": bad},
+                "invoice_date": {"confidence": 0.6},
+            },
+        )
+        assert result.stickler_comparison_result["empty_prediction_confidences"] == {}
+
     def test_stickler_model_not_found(self, service):
         """Test error when Stickler model not found for class."""
         with pytest.raises(ValueError, match="No schema configuration"):
@@ -2530,3 +2599,113 @@ def test_no_rows_fallback_verdict_reports_false_below_threshold(monkeypatch):
     result = svc.evaluate_section(section, {"a": "x"}, {"a": "y"})
     a = next(attr for attr in result.attributes if attr.name == "a")
     assert a.matched is False
+
+
+@pytest.mark.unit
+def test_no_rows_fallback_verdict_tolerates_rounding_below_threshold(monkeypatch):
+    """A score that floating-point rounding leaves within 1e-10 below the field's
+    threshold matches, as Stickler's own ``ThresholdHelper`` counts it, so the
+    fallback verdict agrees with the metrics Stickler reports."""
+    config = {
+        "classes": [
+            {
+                "$id": "d",
+                "x-aws-idp-document-type": "D",
+                "x-aws-idp-evaluation-model-name": "D",
+                "type": "object",
+                "properties": {
+                    "a": {
+                        "type": "string",
+                        "x-aws-idp-evaluation-method": "FUZZY",
+                        "x-aws-idp-evaluation-threshold": 0.8,
+                    }
+                },
+            }
+        ]
+    }
+    svc = EvaluationService(region="us-east-1", config=config, max_workers=1)
+    section = Section(section_id="s", classification="D", page_ids=["1"])
+
+    from stickler import StructuredModel
+
+    orig = StructuredModel.compare_with
+
+    def _no_rows_rounded_score(self, other, **kwargs):
+        r = orig(self, other, **kwargs)
+        r["field_comparisons"] = []
+        threshold = 0.8  # the field's x-aws-idp-evaluation-threshold
+        r.setdefault("field_scores", {})["a"] = threshold - 1e-12
+        return r
+
+    monkeypatch.setattr(StructuredModel, "compare_with", _no_rows_rounded_score)
+    result = svc.evaluate_section(section, {"a": "x"}, {"a": "y"})
+    a = next(attr for attr in result.attributes if attr.name == "a")
+    assert a.matched is True
+
+
+@pytest.mark.unit
+def test_usable_confidence_matches_what_stickler_accepts():
+    """``usable_confidence`` keeps exactly the values ``ConfidencePair`` accepts.
+
+    Stickler's validator is the authority (#2295): a value it would reject must never
+    reach it, and a value it accepts must not be thrown away.
+    """
+    from pydantic import ValidationError
+    from stickler.structured_object_evaluator.models.confidence.metrics import (
+        ConfidencePair,
+    )
+
+    from idp_common.evaluation.empty_values import usable_confidence
+
+    candidates = [
+        0,
+        1,
+        0.0,
+        0.5,
+        1.0,
+        1e-9,
+        1.0000001,
+        -1e-9,
+        2.0,
+        -0.1,
+        100,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        True,
+        False,
+        None,
+        "0.9",
+        [0.5],
+        {"confidence": 0.5},
+    ]
+    accepted, rejected = [], []
+    for value in candidates:
+        try:
+            ConfidencePair(is_match=True, confidence=value, similarity=1.0)
+        except ValidationError:
+            rejected.append(value)
+            assert usable_confidence(value) is None, value
+        else:
+            accepted.append(value)
+            assert usable_confidence(value) == pytest.approx(float(value)), value
+    assert accepted and rejected
+
+
+@pytest.mark.unit
+def test_unusable_confidence_warning_names_a_bounded_number_of_fields(caplog):
+    """A percentage-scale model makes every field unusable; the log line is capped."""
+    from idp_common.evaluation.empty_values import MAX_UNUSABLE_NAMED
+    from idp_common.evaluation.service import EvaluationService
+
+    service = EvaluationService(region="us-west-2", config={"classes": []})
+    count = MAX_UNUSABLE_NAMED + 5
+    values = {f"f{i}": "v" for i in range(count)}
+    confidences = {f"f{i}": {"confidence": 100} for i in range(count)}
+    with caplog.at_level("WARNING", logger="idp_common.evaluation.service"):
+        rich = service._convert_to_rich_values(values, confidences)
+    assert rich == values
+    (record,) = [r for r in caplog.records if "treated as missing" in r.message]
+    assert f"{count} confidence value(s)" in record.message
+    assert record.message.count("=100") == MAX_UNUSABLE_NAMED
+    assert record.message.endswith("(5 more)")
