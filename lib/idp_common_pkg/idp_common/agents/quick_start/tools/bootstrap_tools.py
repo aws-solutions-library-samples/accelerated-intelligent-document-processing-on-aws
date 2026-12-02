@@ -348,7 +348,9 @@ def activate_config_version_impl(version_name: str) -> str:
     from idp_common.synthesis import bootstrap as bootstrap_mod
 
     if not version_name:
-        return json.dumps({"activated": False, "error": "version_name is required"})
+        return json.dumps(
+            {"activated": False, "refused": False, "error": "version_name is required"}
+        )
     config_manager = ConfigurationManager()
     try:
         bootstrap_mod.refuse_protected_profile(
@@ -382,7 +384,7 @@ def activate_config_version_impl(version_name: str) -> str:
         return json.dumps({"config_version": version_name, "activated": True})
     except Exception as e:
         logger.error(f"Error activating config version '{version_name}': {e}")
-        return json.dumps({"activated": False, "error": str(e)})
+        return json.dumps({"activated": False, "refused": False, "error": str(e)})
 
 
 def set_processing_options_impl(
@@ -808,8 +810,10 @@ def set_processing_options(
             it as it is.
         long_tables: True when a document can hold a long list of rows (more than
             about a page of line items, transactions or log entries): extraction
-            then uses the advanced engine, which keeps every row but is slower and
-            costs more per document. False for short documents. Omit to leave it.
+            then uses the advanced engine, which processes long lists in smaller
+            groups to reduce truncation. In v0.6.16 benchmarks with table-aware
+            OCR, advanced cost less on statements with at least 100 rows. False
+            for short documents. Omit to leave it.
     """
     return set_processing_options_impl(
         version_name, documents_per_file, summaries, long_tables
