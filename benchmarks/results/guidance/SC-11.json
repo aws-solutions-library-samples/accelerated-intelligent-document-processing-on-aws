@@ -1,0 +1,2753 @@
+{
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "region": "us-east-1",
+  "source": "Test Studio runs DocSplit-Poly-Seq-20261116-172703, DocSplit-Poly-Seq-20261116-172704, DocSplit-Poly-Seq-20261116-172709, DocSplit-Poly-Seq-20261116-172710, DocSplit-Poly-Seq-20261116-172708, DocSplit-Poly-Seq-20261116-173502, DocSplit-Poly-Seq-20261116-172705, DocSplit-Poly-Seq-20261116-172707, DocSplit-Poly-Seq-20261116-172706, DocSplit-Poly-Seq-20261116-173535, DocSplit-Poly-Seq-20261116-173504, DocSplit-Poly-Seq-20261116-173830, DocSplit-Poly-Seq-20261116-174110, DocSplit-Poly-Seq-20261116-174026, DocSplit-Poly-Seq-20261116-173908, DocSplit-Poly-Seq-20261116-173854, DocSplit-Poly-Seq-20261116-173840, DocSplit-Poly-Seq-20261116-173853, DocSplit-Poly-Seq-20261116-175241, DocSplit-Poly-Seq-20261116-175116, DocSplit-Poly-Seq-20261116-175338, DocSplit-Poly-Seq-20261116-175755, DocSplit-Poly-Seq-20261116-180116, DocSplit-Poly-Seq-20261116-180225, DocSplit-Poly-Seq-20261116-175421, DocSplit-Poly-Seq-20261116-175413, DocSplit-Poly-Seq-20261116-175754, DocSplit-Poly-Seq-20261116-180735, DocSplit-Poly-Seq-20261116-180823, DocSplit-Poly-Seq-20261116-180519, DocSplit-Poly-Seq-20261116-180933, DocSplit-Poly-Seq-20261116-180912, DocSplit-Poly-Seq-20261116-181109, DocSplit-Poly-Seq-20261116-174631, DocSplit-Poly-Seq-20261116-174726, DocSplit-Poly-Seq-20261116-174833 (28 failed documents left out of the scores)",
+  "verdict": "Holistic classification is a good place to start. On 20 packets, Claude Sonnet 5.5 got 91% of sections exactly right holistically, against 76% page by page, for $201 of classification per 1,000 packets. Claude Haiku 5.5 reading text only got 88% on 98 packets for $2.58 ([SC-02](#page-images-in-the-classification-prompt)). [Splitting approaches by model](#splitting-approaches-by-model) compares the approaches on 100 packets. Test it on your own packets.",
+  "cells": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|weighted_accuracy": {
+      "mean": 0.317087,
+      "se": 0.067841
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|classification_tokens": {
+      "mean": 2726.828328,
+      "se": 3.21652
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|extraction_tokens": {
+      "mean": 7524.401368,
+      "se": 23.09271
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|scoring_tokens": {
+      "mean": 8719.537682,
+      "se": 11.888898
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|total_tokens": {
+      "mean": 18970.767377,
+      "se": 34.394018
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|median_seconds": {
+      "mean": 80.85001,
+      "se": 8.261146
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|calibration_error": {
+      "mean": 0.882326,
+      "se": 0.00045
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|errors_caught_30": {
+      "mean": 0.299688,
+      "se": 0.000312
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|errors_caught_30_random": {
+      "mean": 0.299688,
+      "se": 0.000312
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|page_accuracy": {
+      "mean": 0.829105,
+      "se": 0.00324
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|section_accuracy": {
+      "mean": 0.567873,
+      "se": 0.007484
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|grouping_score": {
+      "mean": 0.683929,
+      "se": 0.000672
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|boundary_accuracy": {
+      "mean": 0.553883,
+      "se": 0.001929
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|label_accuracy": {
+      "mean": 0.935588,
+      "se": 0.005703
+    },
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite|classification_cost_per_1000_docs": {
+      "mean": 13.247949,
+      "se": 0.032981
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|weighted_accuracy": {
+      "mean": 0.256733,
+      "se": 0.068602
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|classification_tokens": {
+      "mean": 2596.96892,
+      "se": 2.012152
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|extraction_tokens": {
+      "mean": 7086.803739,
+      "se": 10.847844
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|scoring_tokens": {
+      "mean": 8340.770318,
+      "se": 3.42988
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|total_tokens": {
+      "mean": 18024.542977,
+      "se": 11.71586
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|median_seconds": {
+      "mean": 79.156594,
+      "se": 5.998653
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|calibration_error": {
+      "mean": 0.886249,
+      "se": 0.001099
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|errors_caught_30": {
+      "mean": 0.298409,
+      "se": 0.000276
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|errors_caught_30_random": {
+      "mean": 0.298409,
+      "se": 0.000276
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|page_accuracy": {
+      "mean": 0.871013,
+      "se": 0.002914
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|section_accuracy": {
+      "mean": 0.72954,
+      "se": 0.013416
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|grouping_score": {
+      "mean": 0.827296,
+      "se": 0.005756
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|boundary_accuracy": {
+      "mean": 0.751851,
+      "se": 0.013948
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|label_accuracy": {
+      "mean": 0.942113,
+      "se": 0.013632
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite|classification_cost_per_1000_docs": {
+      "mean": 12.714002,
+      "se": 0.014236
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|weighted_accuracy": {
+      "mean": 0.233857,
+      "se": 0.05997
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|classification_tokens": {
+      "mean": 991.615213,
+      "se": 0.572409
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|extraction_tokens": {
+      "mean": 6541.950783,
+      "se": 2.741895
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|scoring_tokens": {
+      "mean": 7704.944072,
+      "se": 4.980319
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|total_tokens": {
+      "mean": 15238.510067,
+      "se": 8.288988
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|median_seconds": {
+      "mean": 93.090846,
+      "se": 3.111394
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|calibration_error": {
+      "mean": 0.883002,
+      "se": 0.004382
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|errors_caught_30": {
+      "mean": 0.298915,
+      "se": 0.000602
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|errors_caught_30_random": {
+      "mean": 0.298915,
+      "se": 0.000602
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|page_accuracy": {
+      "mean": 0.765101,
+      "se": 0.010787
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|section_accuracy": {
+      "mean": 0.603704,
+      "se": 0.003704
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|grouping_score": {
+      "mean": 0.903651,
+      "se": 0.004467
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|boundary_accuracy": {
+      "mean": 0.674603,
+      "se": 0.004028
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|label_accuracy": {
+      "mean": 0.919627,
+      "se": 0.00337
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite|classification_cost_per_1000_docs": {
+      "mean": 5.310597,
+      "se": 0.022029
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|weighted_accuracy": {
+      "mean": 0.268907,
+      "se": 0.068908
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|classification_tokens": {
+      "mean": 1560.792872,
+      "se": 14.717158
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|extraction_tokens": {
+      "mean": 6484.917422,
+      "se": 21.973403
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|scoring_tokens": {
+      "mean": 7665.306925,
+      "se": 18.938179
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|total_tokens": {
+      "mean": 15711.01722,
+      "se": 46.238174
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|median_seconds": {
+      "mean": 94.063624,
+      "se": 10.87035
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|calibration_error": {
+      "mean": 0.888614,
+      "se": 0.000127
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|errors_caught_30": {
+      "mean": 0.298289,
+      "se": 0.000182
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|errors_caught_30_random": {
+      "mean": 0.298289,
+      "se": 0.000182
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|page_accuracy": {
+      "mean": 0.725959,
+      "se": 0.027688
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|section_accuracy": {
+      "mean": 0.561267,
+      "se": 0.033665
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|grouping_score": {
+      "mean": 0.893554,
+      "se": 0.013684
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|boundary_accuracy": {
+      "mean": 0.633161,
+      "se": 0.011327
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|label_accuracy": {
+      "mean": 0.897602,
+      "se": 0.012129
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite|classification_cost_per_1000_docs": {
+      "mean": 7.900896,
+      "se": 0.136214
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.22575,
+      "se": 0.059318
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|classification_tokens": {
+      "mean": 6066.58613,
+      "se": 0.23836
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 6769.614094,
+      "se": 50.798097
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 7928.025727,
+      "se": 54.333847
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 20764.225951,
+      "se": 104.784204
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 107.533852,
+      "se": 5.46298
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.882917,
+      "se": 0.001368
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.298991,
+      "se": 0.000523
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.298991,
+      "se": 0.000523
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 0.919463,
+      "se": 0.013423
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 0.755556,
+      "se": 0.01283
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 0.898791,
+      "se": 0.003353
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 0.79093,
+      "se": 0.011767
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 0.946945,
+      "se": 0.022243
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 23.805995,
+      "se": 0.020554
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.244928,
+      "se": 0.043776
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|classification_tokens": {
+      "mean": 8771.904294,
+      "se": 24.60454
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 7168.967986,
+      "se": 32.174455
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 8343.207779,
+      "se": 70.768606
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 24284.080059,
+      "se": 118.472253
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 173.257378,
+      "se": 25.924188
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.885411,
+      "se": 0.003085
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.298884,
+      "se": 0.000417
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.298884,
+      "se": 0.000417
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 0.849654,
+      "se": 0.015953
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 0.690206,
+      "se": 0.011553
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 0.79831,
+      "se": 0.008465
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 0.691424,
+      "se": 0.009777
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 0.964488,
+      "se": 0.004569
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 14.876012,
+      "se": 0.099415
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.248542,
+      "se": 0.043101
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|classification_tokens": {
+      "mean": 9970.747361,
+      "se": 77.253492
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 6836.810814,
+      "se": 26.607423
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 7888.315427,
+      "se": 153.122428
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 24695.873602,
+      "se": 248.33471
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 123.895192,
+      "se": 9.226121
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.886673,
+      "se": 0.000771
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.29874,
+      "se": 0.000305
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.29874,
+      "se": 0.000305
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 0.902407,
+      "se": 0.010436
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 0.761823,
+      "se": 0.027986
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 0.908943,
+      "se": 0.013075
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 0.772745,
+      "se": 0.042625
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 0.963042,
+      "se": 0.007566
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 29.111096,
+      "se": 1.704905
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.248471,
+      "se": 0.049975
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|classification_tokens": {
+      "mean": 6025.106114,
+      "se": 4.026253
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 6798.005223,
+      "se": 24.862713
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 7965.574771,
+      "se": 25.651794
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 20788.686108,
+      "se": 50.246431
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 110.794521,
+      "se": 17.746404
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.883737,
+      "se": 0.003217
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.299077,
+      "se": 0.000372
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.299077,
+      "se": 0.000372
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 0.953753,
+      "se": 0.017337
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 0.91329,
+      "se": 0.013014
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 0.939544,
+      "se": 0.007387
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 0.919415,
+      "se": 0.012237
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 0.981491,
+      "se": 0.008247
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 201.214458,
+      "se": 0.354333
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.237012,
+      "se": 0.044911
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|classification_tokens": {
+      "mean": 8538.480566,
+      "se": 7.991009
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 7056.631974,
+      "se": 6.547847
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 8188.880339,
+      "se": 53.383273
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 23783.992879,
+      "se": 48.130719
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 100.274113,
+      "se": 18.299982
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.88547,
+      "se": 0.002471
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.299418,
+      "se": 0.000291
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.299418,
+      "se": 0.000291
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 0.878443,
+      "se": 0.004107
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 0.763505,
+      "se": 0.004002
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 0.852146,
+      "se": 0.003112
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 0.755977,
+      "se": 0.003209
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 0.986765,
+      "se": 0.000735
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 254.185991,
+      "se": 1.717934
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.228052,
+      "se": 0.060639
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|classification_tokens": {
+      "mean": 10946.984215,
+      "se": 7.831812
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 6930.681751,
+      "se": 5.316043
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 8127.776729,
+      "se": 22.776546
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 26005.442694,
+      "se": 35.549144
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 75.844965,
+      "se": 3.28395
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.884937,
+      "se": 0.004045
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.298946,
+      "se": 0.00053
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.298946,
+      "se": 0.00053
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 0.952761,
+      "se": 0.003653
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 0.819342,
+      "se": 0.012797
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 0.889211,
+      "se": 0.001085
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 0.810754,
+      "se": 0.010284
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 0.987037,
+      "se": 0.000463
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 349.475556,
+      "se": 0.531881
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.232313,
+      "se": 0.052861
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|classification_tokens": {
+      "mean": 9897.803691,
+      "se": 32.105705
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 6857.447987,
+      "se": 8.75
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 8028.092282,
+      "se": 13.219799
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 24783.34396,
+      "se": 54.075503
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 87.571306,
+      "se": 8.416069
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.883134,
+      "se": 0.002578
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.299087,
+      "se": 0.000551
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.299087,
+      "se": 0.000551
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 0.961409,
+      "se": 0.005034
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 0.888889,
+      "se": 0.011111
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 0.931712,
+      "se": 0.001622
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 0.899168,
+      "se": 0.004167
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 0.982778,
+      "se": 0.004722
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 326.200827,
+      "se": 0.461144
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.229647,
+      "se": 0.057988
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|classification_tokens": {
+      "mean": 10625.863355,
+      "se": 67.91839
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 6739.249792,
+      "se": 20.638981
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 7892.513656,
+      "se": 61.479623
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 25257.626803,
+      "se": 85.448687
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 139.576238,
+      "se": 9.240964
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.890696,
+      "se": 0.002675
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.298471,
+      "se": 0.000777
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.298471,
+      "se": 0.000777
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 0.817836,
+      "se": 0.02539
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 0.698864,
+      "se": 0.022595
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 0.910588,
+      "se": 0.005467
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 0.733562,
+      "se": 0.020644
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 0.907118,
+      "se": 0.023657
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 18.044963,
+      "se": 0.656482
+    }
+  },
+  "sample": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "docs": [
+        19,
+        20,
+        20
+      ],
+      "failed": [
+        1,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "docs": [
+        19,
+        20,
+        20
+      ],
+      "failed": [
+        1,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "docs": [
+        20,
+        20,
+        19
+      ],
+      "failed": [
+        0,
+        0,
+        1
+      ],
+      "runs": 3
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        20,
+        18,
+        18
+      ],
+      "failed": [
+        0,
+        2,
+        2
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        20,
+        20,
+        17
+      ],
+      "failed": [
+        0,
+        0,
+        3
+      ],
+      "runs": 3
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        20,
+        20,
+        19
+      ],
+      "failed": [
+        0,
+        0,
+        1
+      ],
+      "runs": 3
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        20,
+        20,
+        18
+      ],
+      "failed": [
+        0,
+        0,
+        2
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        20,
+        20,
+        18
+      ],
+      "failed": [
+        0,
+        0,
+        2
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        18,
+        15,
+        14
+      ],
+      "failed": [
+        2,
+        5,
+        6
+      ],
+      "runs": 3
+    }
+  },
+  "models": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Amazon Nova 2 Lite, page by page",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Amazon Nova 2 Lite finds the sections (page by page), then Amazon Nova 2 Lite classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Splitting": [
+          "us.amazon.nova-2-lite-v1:0"
+        ]
+      }
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Amazon Nova 2 Lite, holistic",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Amazon Nova 2 Lite finds the sections (holistic), then Amazon Nova 2 Lite classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Splitting": [
+          "us.amazon.nova-2-lite-v1:0"
+        ]
+      }
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, page by page",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5 finds the sections (holistic), then Claude Haiku 5.5 classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Splitting": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Sonnet 5.5, holistic",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.anthropic.claude-sonnet-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Sonnet 5.5, page by page",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.anthropic.claude-sonnet-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Sonnet 5.5 finds the sections (page by page), then Claude Sonnet 5.5 classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.anthropic.claude-sonnet-5-5"
+        ],
+        "Splitting": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Sonnet 5.5 finds the sections (holistic), then Claude Sonnet 5.5 classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.anthropic.claude-sonnet-5-5"
+        ],
+        "Splitting": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5 finds the sections (page by page), then Claude Haiku 5.5 classifies them",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "SectionClassification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Splitting": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26451.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 195.6842,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 10511.3158,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3218.5789,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 45871.7368,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 86637.7895,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 93678.6316,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 14892.6316,
+        "textract/analyze_document-Layout|pages": 14.8421
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26559.8,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 178.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 10708.9,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3235.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 42985.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 89121.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 94034.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 15011.9,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26563.05,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 175.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 10708.9,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3224.95,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 42585.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 90833.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 94620.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 14889.25,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ],
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18419.1053,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 188.3684,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17257.0526,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2453.8947,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 68077.6842,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 56228.2632,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 91485.3684,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11455.0526,
+        "textract/analyze_document-Layout|pages": 14.7368
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18572.95,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 180.85,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17525.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2422.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 62979.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 62476.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 92808.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11926.8,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 18482.6,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 184.3,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17534.85,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 2437.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 63707.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 61278.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 92986.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11686.6,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ],
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1717.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 152.6,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12309.2,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 603.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 37960.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 78236.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 89008.95,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 7202.0,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1693.7,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 176.4,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12309.2,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 578.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 43287.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 72758.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 88975.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 7027.9,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 1725.6,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 144.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12309.2,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 605.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 19144.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 96902.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 88871.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 7460.9,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ],
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4530.4,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 65.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17606.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 927.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 52911.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 61905.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 88780.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6442.2,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4758.25,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 67.2,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17902.45,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 954.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 47408.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 68325.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 89115.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6909.55,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 4280.1579,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 124.3684,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 17371.5789,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 845.9474,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 51185.2105,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 62309.2105,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 87796.8947,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6374.0,
+        "textract/analyze_document-Layout|pages": 14.6842
+      }
+    ],
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 87454.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 35312.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 177192.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11130.8,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 86292.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 34167.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 174826.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10982.95,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 96785.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 25461.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 177125.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11430.7,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ],
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 105959.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 56317.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 179425.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 20421.5,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 118467.2778,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 41834.7222,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 178712.2778,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 20695.5556,
+        "textract/analyze_document-Layout|pages": 14.9444
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 118787.1667,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 45151.6111,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 180570.4444,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 21312.8889,
+        "textract/analyze_document-Layout|pages": 14.9444
+      }
+    ],
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 76225.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 52250.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 227628.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13333.85,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 74112.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 55892.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 229598.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13912.05,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 92046.9412,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 24281.2353,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 216718.7647,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11803.0588,
+        "textract/analyze_document-Layout|pages": 14.2353
+      }
+    ],
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 44373.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 75094.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90116.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 8908.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 1821.6,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 82.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 86996.95,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 861.75,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 73060.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 48090.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90379.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9260.6,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 1738.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 165.6,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 86996.95,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 774.75,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 35721.7368,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 85487.7895,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90775.5789,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9365.6842,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 1656.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 261.4737,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 87486.9474,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 764.3684,
+        "textract/analyze_document-Layout|pages": 14.9474
+      }
+    ],
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 62659.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 62125.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 91459.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11199.3,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 33398.4,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 1646.4,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 86789.7,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 5267.8,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 88601.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 36337.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 91578.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11910.25,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 34456.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 588.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 86789.7,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 5271.8,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 71956.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 47883.4444,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 89696.1111,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10852.4444,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 33058.6667,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 1176.0,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 85092.5556,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 5187.7222,
+        "textract/analyze_document-Layout|pages": 14.5556
+      }
+    ],
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 67736.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 54859.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90932.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10343.95,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 19571.05,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 1216.2,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 138567.95,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 3611.25,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 58088.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 64507.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 91004.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10449.35,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 20332.65,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 454.6,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 138597.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 3637.5,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 79618.1667,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 43389.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90958.2778,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11056.7222,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 20024.2222,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 810.7222,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 138718.1111,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 3666.3333,
+        "textract/analyze_document-Layout|pages": 14.8889
+      }
+    ],
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 92669.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 28512.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90537.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9747.75,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 7498.75,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 60.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 137426.55,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 2012.8,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 49479.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 72001.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90666.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9974.45,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 7644.45,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 30.4,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 138290.8,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 1990.0,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ],
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 86676.6111,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 49479.0556,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 216321.3333,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 14704.5,
+        "textract/analyze_document-Layout|pages": 14.4444
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 97862.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 36661.6667,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 213433.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13927.4,
+        "textract/analyze_document-Layout|pages": 14.4
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 99436.2857,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 47080.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 239016.3571,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 16214.3571,
+        "textract/analyze_document-Layout|pages": 15.9286
+      }
+    ]
+  },
+  "cost_basis": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    }
+  },
+  "per_doc": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.55102,
+        "cost": 0.03615
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.249099,
+        "cost": 0.134329
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.302339,
+        "cost": 0.067416
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.344086,
+        "cost": 0.131138
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.08207
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.361111,
+        "cost": 0.033567
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.046708,
+        "cost": 0.126307
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.333333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.357143,
+        "cost": 0.063896
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.379813,
+        "cost": 0.120407
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.077843
+      }
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.368056,
+        "cost": 0.034644
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.098039,
+        "cost": 0.11891
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177778,
+        "cost": 0.058789
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.444433,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.386525,
+        "cost": 0.116938
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.074523
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.354167,
+        "cost": 0.032579
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.09246,
+        "cost": 0.1138
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5,
+        "weighted_accuracy": 0.466667,
+        "cost": 0.060111
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.555533,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.292351,
+        "cost": 0.158294
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.075222
+      }
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.347222,
+        "cost": 0.032512
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.081301,
+        "cost": 0.165715
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.583333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177778,
+        "cost": 0.058915
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.383562,
+        "cost": 0.160845
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.078551
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.354167,
+        "cost": 0.032044
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.1875,
+        "cost": 0.125624
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.416667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.2,
+        "cost": 0.061085
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.722233,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.344086,
+        "cost": 0.125203
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.079583
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.347222,
+        "cost": 0.035174
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.203252,
+        "cost": 0.173092
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.583333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.2,
+        "cost": 0.064915
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.353346,
+        "cost": 0.165353
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.076055
+      }
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.361111,
+        "cost": 0.096796
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.1875,
+        "cost": 0.368592
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177778,
+        "cost": 0.174
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.377078,
+        "cost": 0.346451
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.238496
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.347222,
+        "cost": 0.12191
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177083,
+        "cost": 0.44755
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177778,
+        "cost": 0.221639
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.777767,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.344086,
+        "cost": 0.421829
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.283958
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.354167,
+        "cost": 0.176845
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.081301,
+        "cost": 0.501927
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.177778,
+        "cost": 0.277641
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.388128,
+        "cost": 0.508497
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.286209
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.354167,
+        "cost": 0.165401
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.916667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.116701,
+        "cost": 0.478569
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.188889,
+        "cost": 0.282523
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.362919,
+        "cost": 0.476536
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.273964
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.361111,
+        "cost": 0.036571
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.081301,
+        "cost": 0.121373
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.2,
+        "cost": 0.066438
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.888867,
+        "weighted_accuracy": 0.366932,
+        "cost": 0.123343
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.078926
+      }
+    }
+  },
+  "unfinished": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "packet_0010.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "packet_0019.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "packet_0011.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "packet_0002.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0003.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0012.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0013.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "packet_0001.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0008.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0017.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "packet_0007.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "packet_0001.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0008.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "packet_0007.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0010.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "packet_0001.pdf": {
+        "runs": 2,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0002.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0004.pdf": {
+        "runs": 2,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0006.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0009.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0010.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0013.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0017.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0018.pdf": {
+        "runs": 1,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      },
+      "packet_0019.pdf": {
+        "runs": 2,
+        "of": 3,
+        "status": [
+          "FAILED"
+        ]
+      }
+    }
+  },
+  "pages_per_doc": {
+    "docsplit": 14.9
+  },
+  "sections_per_doc": {
+    "docsplit": 4.5
+  },
+  "long_context": {
+    "docsplit|Page by page \u00b7 Amazon Nova 2 Lite": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 59,
+      "long_documents": 0,
+      "requests": 1130,
+      "long_requests": 0,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 59,
+          "long_documents": 0,
+          "requests": 565,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 59,
+          "long_documents": 0,
+          "requests": 565,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 59,
+      "long_documents": 3,
+      "requests": 850,
+      "long_requests": 3,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 59,
+          "long_documents": 3,
+          "requests": 425,
+          "long_requests": 3,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 59,
+          "long_documents": 0,
+          "requests": 425,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00275372,
+        0.00234375,
+        0.00354397
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Holistic \u00b7 Amazon Nova 2 Lite": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 3,
+      "requests": 522,
+      "long_requests": 6,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 3,
+          "requests": 261,
+          "long_requests": 3,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 3,
+          "requests": 261,
+          "long_requests": 3,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00571122,
+        0.00570653,
+        0.00569733
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 59,
+      "long_documents": 8,
+      "requests": 464,
+      "long_requests": 11,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 59,
+          "long_documents": 8,
+          "requests": 232,
+          "long_requests": 8,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 59,
+          "long_documents": 3,
+          "requests": 232,
+          "long_requests": 3,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00607292,
+        0.0057268,
+        0.01741897
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Holistic \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 16,
+      "requests": 784,
+      "long_requests": 16,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 1,
+          "requests": 357,
+          "long_requests": 1,
+          "unsized_documents": 0
+        },
+        "Classification": {
+          "documents": 60,
+          "long_documents": 15,
+          "requests": 69,
+          "long_requests": 15,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 358,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.01631715,
+        0.01340557,
+        0.01341094
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Page by page \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 56,
+      "long_documents": 2,
+      "requests": 1727,
+      "long_requests": 2,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 56,
+          "long_documents": 2,
+          "requests": 444,
+          "long_requests": 2,
+          "unsized_documents": 0
+        },
+        "Classification": {
+          "documents": 56,
+          "long_documents": 0,
+          "requests": 839,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 56,
+          "long_documents": 0,
+          "requests": 444,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.00229635,
+        0.00224083
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 57,
+      "long_documents": 13,
+      "requests": 1062,
+      "long_requests": 13,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 57,
+          "long_documents": 0,
+          "requests": 331,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 57,
+          "long_documents": 0,
+          "requests": 332,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "SectionClassification": {
+          "documents": 57,
+          "long_documents": 0,
+          "requests": 333,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Splitting": {
+          "documents": 57,
+          "long_documents": 13,
+          "requests": 66,
+          "long_requests": 13,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.01352164,
+        0.0135135,
+        0.00951359
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Holistic \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 59,
+      "long_documents": 0,
+      "requests": 672,
+      "long_requests": 0,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 59,
+          "long_documents": 0,
+          "requests": 336,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 59,
+          "long_documents": 0,
+          "requests": 336,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Page by page \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 58,
+      "long_documents": 2,
+      "requests": 825,
+      "long_requests": 2,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 58,
+          "long_documents": 2,
+          "requests": 412,
+          "long_requests": 2,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 58,
+          "long_documents": 0,
+          "requests": 413,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0031757,
+        0.0030526,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 58,
+      "long_documents": 3,
+      "requests": 750,
+      "long_requests": 3,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 58,
+          "long_documents": 3,
+          "requests": 375,
+          "long_requests": 3,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 58,
+          "long_documents": 0,
+          "requests": 375,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00327838,
+        0.00198617,
+        0.00222994
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 0,
+      "requests": 720,
+      "long_requests": 0,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 360,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 360,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 47,
+      "long_documents": 3,
+      "requests": 1485,
+      "long_requests": 3,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 47,
+          "long_documents": 3,
+          "requests": 262,
+          "long_requests": 3,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 47,
+          "long_documents": 0,
+          "requests": 262,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "SectionClassification": {
+          "documents": 47,
+          "long_documents": 0,
+          "requests": 262,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Splitting": {
+          "documents": 47,
+          "long_documents": 0,
+          "requests": 699,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00335684,
+        0.00381121,
+        0.00214488
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  }
+}
