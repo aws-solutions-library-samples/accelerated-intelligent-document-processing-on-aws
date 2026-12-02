@@ -39,6 +39,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **Quick Start counts all discovered document types even when it omits some names.** It also distinguishes activation failures from protected-profile refusals. Long-table guidance reflects the v0.6.16 benchmarks, and document chat's default prompt only refers to the context it receives.
 - **Docs-site links to and from a folder's `index.md` page now land on the right page.** Starlight serves `docs/benchmarking/index.md` at `/benchmarking/`, but the link rewriter sent links to it to `/benchmarking/index/`, and links written on it climbed one level too many, out of the site's base path. Both 404ed on the published site. The rewriter now points a link to an index page at its folder, and counts an index page's own URL correctly. `scripts/tests/test_markdown_links.py` runs the rewriter on both cases.
 - **`AttributeMappingApplied` is published by upload ingest as well as by reprocessing, and is documented.** It counts documents whose profile an attribute mapping chose. Attribute mappings no longer keep a revision field that nothing set: they follow the profile's published revision, and a stored entry that carries one loads as before ([#1851](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1851)).
 - **The MCP server's `lookup_documents` tool no longer returns documents submitted by a Test Studio run**, whatever the caller's role ([#2355](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2355)).
