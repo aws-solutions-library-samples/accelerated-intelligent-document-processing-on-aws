@@ -24,6 +24,7 @@ account.
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -179,18 +180,24 @@ class TestFeatureStackNames:
         under-count is permanent for that hour. Re-raising lets Lambda's async
         retry replay after a back-off, which is what clears a throttle.
 
-        The sibling stack walker distinguishes the same codes for the same
-        reason, after an ``except Exception`` there silently dropped
-        nested-stack Lambdas from the discovery set.
+        ⚠️ One concrete code, not a loop over the constant. Iterating
+        ``_RETRYABLE_AWS_ERROR_CODES`` to check membership in that same constant
+        asserts nothing, and the memo makes it worse: the first iteration stores
+        the failure, so every later one is answered from the memo without the
+        client being called at all. Six of seven codes could be deleted from the
+        set and such a loop would still pass. The pair that does carry weight is
+        this test plus ``test_a_non_retryable_client_error_still_degrades``.
         """
-        for code in rollup._RETRYABLE_AWS_ERROR_CODES:
-            client = MagicMock()
-            client.get_resources.side_effect = ClientError(
-                {"Error": {"Code": code, "Message": "slow down"}}, "GetResources"
-            )
-            with patch.object(rollup, "tagging_client", client):
-                with pytest.raises(ClientError):
-                    rollup._feature_stack_names("idp-dev-qs1")
+        client = MagicMock()
+        client.get_resources.side_effect = ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}},
+            "GetResources",
+        )
+        with patch.object(rollup, "tagging_client", client):
+            with pytest.raises(ClientError):
+                rollup._feature_stack_names("idp-dev-qs1")
+
+        assert client.get_resources.call_count == 1
 
     def test_a_non_retryable_client_error_still_degrades(self, rollup: Any) -> None:
         """Non-vacuity: AccessDenied is the case the degradation is FOR.
@@ -526,9 +533,9 @@ class TestTerraformDeployment:
     ``idp:stack-name``, because CloudFormation's key is reserved — but a Feature
     Platform extension installs as its own CloudFormation stack even beside
     that deployment, so its resources carry ``aws:cloudformation:stack-name``.
-    Following the host's key for feature discovery matched nothing there, which
-    left every extension's cost unreported on the deployment type a large share
-    of customers run.
+    Following the host's key for feature discovery would match nothing there,
+    leaving every extension's cost unreported on the deployment type a large
+    share of customers run.
     """
 
     @staticmethod
@@ -675,3 +682,63 @@ class TestFeatureScanIsMemoised:
         with patch.object(rollup, "tagging_client", client):
             rollup._feature_stack_names("idp-dev-qs1")
         assert client.get_resources.call_args.kwargs["ResourcesPerPage"] == 100
+
+
+@pytest.mark.unit
+class TestScanIsSkippedWithoutTheFeaturePlatform:
+    """No feature platform, no scan.
+
+    ⚠️ The scan is a key-only tag query over every CloudFormation-created
+    Lambda in the ACCOUNT. With ``EnableFeaturePlatform=false`` there can be no
+    feature stack, so it can only return empty — and in a shared account those
+    pages are paid every hour by every deployment, each one another chance of
+    the throttle that fails the hour.
+    """
+
+    def test_a_disabled_platform_makes_no_call(self, rollup: Any) -> None:
+        client = MagicMock()
+        # ⚠️ A TERMINATING page, even though the gate means it is never read.
+        # A bare MagicMock answers every `get("PaginationToken")` truthily, so
+        # if the gate were ever removed the paginator would spin forever and
+        # this test would HANG rather than fail — and a hanging test reports
+        # nothing at all. With a real page, removing the gate makes the
+        # assertion below fail in milliseconds.
+        client.get_resources.return_value = _tag_page("idp-dev-qs1")
+        with (
+            patch.dict(os.environ, {"FEATURE_PLATFORM_ENABLED": "false"}),
+            patch.object(rollup, "tagging_client", client),
+        ):
+            assert rollup._feature_stack_names("idp-dev-qs1") == []
+        client.get_resources.assert_not_called()
+
+    def test_an_enabled_platform_still_scans(self, rollup: Any) -> None:
+        """Non-vacuity: the gate must not switch discovery off for everyone."""
+        client = MagicMock()
+        client.get_resources.return_value = _tag_page(
+            "idp-dev-qs1", "idp-dev-qs1-feature-idp-monitor"
+        )
+        with (
+            patch.dict(os.environ, {"FEATURE_PLATFORM_ENABLED": "true"}),
+            patch.object(rollup, "tagging_client", client),
+        ):
+            assert rollup._feature_stack_names("idp-dev-qs1") == [
+                "idp-dev-qs1-feature-idp-monitor"
+            ]
+        assert client.get_resources.call_count == 1
+
+    def test_an_absent_variable_means_enabled(self, rollup: Any) -> None:
+        """⚠️ A stack deployed before this variable existed must keep scanning.
+
+        Defaulting to off would silently stop pricing extensions on every
+        already-deployed stack at the moment this code shipped — the same class
+        of silent regression the whole change exists to remove.
+        """
+        client = MagicMock()
+        client.get_resources.return_value = _tag_page("idp-dev-qs1")
+        env = {k: v for k, v in os.environ.items() if k != "FEATURE_PLATFORM_ENABLED"}
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(rollup, "tagging_client", client),
+        ):
+            rollup._feature_stack_names("idp-dev-qs1")
+        assert client.get_resources.call_count == 1

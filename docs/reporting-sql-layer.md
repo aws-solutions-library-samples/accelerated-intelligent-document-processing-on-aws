@@ -399,7 +399,7 @@ because the name is the feature's to choose — see §10.3.
 string, including a label in the table above, so an unprefixed value
 would merge a feature into that component's row.
 
-⚠️ The data-plane labels below are the pipeline stages, and a
+⚠️ The data-plane labels above are the pipeline stages, and a
 feature-supplied Lambda carrying **both** `idp:plane=data` and
 `idp:feature-id` would be labelled `feature:<id>` there too — so
 "`other-control` on a data-plane row is always a bug" holds, but

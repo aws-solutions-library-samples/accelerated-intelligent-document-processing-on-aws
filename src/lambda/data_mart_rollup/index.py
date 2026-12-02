@@ -3241,8 +3241,8 @@ def _stack_tag_queries() -> List[Tuple[str, List[str]]]:
     ``_STACK_NAME_TAG`` — ``idp:stack-name`` on a Terraform deployment — while a
     Feature Platform extension is always a CloudFormation stack and so carries
     ``aws:cloudformation:stack-name``. Querying only the host's key there
-    matches no feature resource, which left every extension's cost unreported on
-    Terraform.
+    would match no feature resource, so following it here would leave every
+    extension's cost unreported on that deployment type.
 
     On a CloudFormation deployment the two keys are identical and the pairs
     collapse to one, so that path keeps making a single query.
@@ -3485,6 +3485,15 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
     could not be enumerated is worse than one that prices the core stack.
     """
     global _feature_names_memo
+    # ⚠️ With the feature platform off there is no feature stack to find, so the
+    # account-wide scan below can only ever return empty. Skipping it removes
+    # the pages — and the throttle exposure that now fails the hour — for every
+    # deployment that cannot have an extension. Absent env var means enabled,
+    # so a stack deployed before this variable existed keeps scanning rather
+    # than silently stopping.
+    if os.environ.get("FEATURE_PLATFORM_ENABLED", "true").strip().lower() == "false":
+        return []
+
     if _feature_names_memo is not None:
         kind, payload = _feature_names_memo
         if kind == "err":
