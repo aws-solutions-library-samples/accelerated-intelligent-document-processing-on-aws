@@ -356,6 +356,7 @@ Every hour, for the sealed hour N-1:
 | `version-check` | Version-check resolver | Every UI page load |
 | `multi-doc-discovery` | Multi-doc discovery orchestration | Admin batch tool |
 | `rollup-lambda` | The rollup Lambda itself | EventBridge cron |
+| `feature:<id>` | Every Lambda of one Feature Platform extension, from the `idp:feature-id` tag its template applies | Whatever that extension does |
 | `other-control` | Fallback for Lambdas that don't match a category | — |
 
 **Data-plane component labels** — round-24 UI polish. Data-plane rows
@@ -387,9 +388,24 @@ the CFN-generated Lambda ID):
 | `post-processing` | Dispatcher for the user-supplied custom post-processor |
 | `hitl-review` | HITL section-review completion callback |
 
-The mapping is heuristic (substring match on function name) in
-`_component_for_function()`. Anything unmatched lands under
-`other-control`.
+`_component_for_lambda()` resolves the label, and both rollups call it.
+A resource that declares `idp:feature-id` is attributed to
+`feature:<id>`; otherwise the label comes from a substring match on the
+function name in `_component_for_function()`, and anything unmatched
+lands under `other-control`. The declared tag outranks the name match
+because the name is the feature's to choose — see §10.3.
+
+⚠️ The `feature:` prefix is load-bearing. A feature id may be any
+string, including a label in the table above, so an unprefixed value
+would merge a feature into that component's row.
+
+⚠️ The data-plane labels below are the pipeline stages, and a
+feature-supplied Lambda carrying **both** `idp:plane=data` and
+`idp:feature-id` would be labelled `feature:<id>` there too — so
+"`other-control` on a data-plane row is always a bug" holds, but
+`feature:<id>` on one is not a pipeline stage and is not covered by
+that table. No bundled extension contributes a data-plane Lambda
+today.
 
 For a **data-plane** row, `other-control` is always a bug — the Lambda carries
 `idp:plane=data`, so a label saying "control" contradicts the table it sits in.
@@ -786,13 +802,7 @@ dependency-sensitive; tracks are independent.
   materially, deliver the swap via a custom resource that
   delete-then-recreates the function rather than an in-place
   configuration update.
-- ~~**`GetResources` tag-filter chunking.**~~ Done. `TagFilters[].Values`
-  caps at 25, and `_get_resources_by_tag` now queries the stack-name list
-  in batches of that size and unions the results. The cap stopped being a
-  future-topology concern once feature stacks joined the list: it grows by
-  one per installed feature plus one per nested stack inside each, which an
-  operator controls, and overflow raises `ValidationException` on a path with
-  no handler — failing the hour to the DLQ.
+
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description
   doesn't match the actual `PartitionKeys` and `GROUP BY` in the SQL —
@@ -829,3 +839,11 @@ up; they aren't a commitment to ship in any particular window.
   Lambda; an extension author need not register with the reporting
   pipeline. One installed with `--stack-name` is not found, because the
   stack name is the only signal the rollup's grants can reach.
+- **Price a feature's Lambdas on a Terraform deployment.** There,
+  `_STACK_NAME_TAG` is `idp:stack-name`, while an extension installs as
+  its own *CloudFormation* stack beside the Terraform deployment (see
+  [Differences from CloudFormation](./terraform.md#differences-from-cloudformation-and-current-limitations))
+  and so its Lambdas carry `aws:cloudformation:stack-name` instead. The
+  feature-stack query matches nothing, and the Lambdas are not
+  discovered, so neither the stack-name walk nor the `idp:feature-id`
+  attribution reaches them.

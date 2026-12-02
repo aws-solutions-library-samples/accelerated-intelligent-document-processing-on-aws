@@ -60,14 +60,6 @@ _STACK_NAME_TAG = (
     else "aws:cloudformation:stack-name"
 )
 
-# AWS error codes a discovery call should RE-RAISE rather than degrade on, so
-# Lambda's async retry replays the rollup after a back-off.
-#
-# ⚠️ Shared deliberately. Every discovery path that swallows one of these
-# writes a successful but incomplete hour, and the partition-exists check then
-# stops any later pass re-filling it — so the under-count is permanent for that
-# hour. Keeping one list means a path added later cannot quietly disagree with
-# the others about what is retryable; two of them already did.
 # The tag a Feature Platform resource carries to declare which feature it
 # belongs to. Already applied by the in-repo feature templates
 # (``'idp:feature-id': !Ref FeatureId``) and already trusted for authorization
@@ -78,6 +70,14 @@ _FEATURE_ID_TAG = "idp:feature-id"
 # ``GetResources`` rejects a TagFilter carrying more than this many Values.
 _MAX_TAG_FILTER_VALUES = 25
 
+# AWS error codes a discovery call should RE-RAISE rather than degrade on, so
+# Lambda's async retry replays the rollup after a back-off.
+#
+# ⚠️ Shared deliberately. Every discovery path that swallows one of these
+# writes a successful but incomplete hour, and the partition-exists check then
+# stops any later pass re-filling it — so the under-count is permanent for that
+# hour. Keeping one list means a path added later cannot quietly disagree with
+# the others about what is retryable; two of them already did.
 _RETRYABLE_AWS_ERROR_CODES = (
     "Throttling",
     "ThrottlingException",
