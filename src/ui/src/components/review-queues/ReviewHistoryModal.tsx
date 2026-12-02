@@ -538,7 +538,11 @@ export const ReviewResultsTable = ({ results }: { results: readonly ReviewResult
         { id: 'at', header: intl.formatMessage(messages.columnWhen), cell: (entry) => formatDateTime(entry.reviewedAt, locale) },
         { id: 'result', header: intl.formatMessage(messages.columnResult), cell: (entry) => reviewResultLabel(entry.reviewResult, intl) },
         { id: 'by', header: intl.formatMessage(messages.columnBy), cell: (entry) => entry.reviewedBy || '-' },
-        { id: 'queue', header: intl.formatMessage(messages.columnQueue), cell: (entry) => entry.reviewQueue || '-' },
+        {
+          id: 'queue',
+          header: intl.formatMessage(messages.columnQueue),
+          cell: (entry) => entry.reviewQueueName || entry.reviewQueue || '-',
+        },
         { id: 'reason', header: intl.formatMessage(messages.columnReviewReason), cell: (entry) => reviewReasonText(intl, entry) },
         {
           id: 'note',

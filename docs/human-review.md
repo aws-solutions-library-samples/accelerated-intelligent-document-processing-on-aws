@@ -230,7 +230,7 @@ are never held in a Production queue.
    in your Tasks. You can open any item read-only first; an item someone else holds
    stays view-only.
 3. **Review and correct.** Open the item from Tasks. It opens in the
-   [edit page](#document-editor). **Review Reason** says why it is in review: the
+   [edit page](#document-editor). **Review information** says why it is in review: the
    routing rule that placed it with its reason, the policy rules the document
    failed, and its confidence alerts, worst first. The editor opens on the fields
    with alerts. Choose an alert to move to its field, or **Next alert** to step
@@ -463,14 +463,14 @@ assigned to you and shows in Home › Tasks.*, with **Claim** in the notice, or,
 Admin on an item assigned to someone else, *Assigned to {name}. Take over to edit it
 and process its changes.* with **Take over**. **Edit** and **View** keep their labels. A button that doesn't apply is left out; a menu item
 that doesn't apply yet stays in its menu, disabled, with the reason on hover. The info
-icon opens a panel describing the screen. **Review Reason**, above the editor, says
+icon opens a panel describing the screen. **Review information**, above the editor, says
 why the item is in review. First comes the routing rule that placed the document
 (**Routed by rule: …**) with its reason for the reviewer, then **Failed policy
 rules**, the policy rules the document failed with the reason policy rule validation
 gave for each, then the item's alerts, worst first: the five lowest-confidence are
 shown, **+N more alerts** lists the rest, and hovering an alert shows the field, the
 score and the threshold. Each alert is a link that moves to its field, and **Next
-alert**, in the Review Reason header, steps through them in turn. Long texts are
+alert**, in the Review information header, steps through them in turn. Long texts are
 shortened and open in full on request; see the
 [Annotator guide](review-queues.md#annotator-guide).
 

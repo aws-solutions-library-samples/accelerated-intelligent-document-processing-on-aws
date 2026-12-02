@@ -540,97 +540,233 @@ storyboards:
       version: 0.6.15
 
   - id: dmn-routing-rules-review-results
-    title: Policy rules that fit any document, and reviews that hand documents on
-    source: 'CHANGELOG [Unreleased] Added — general policy rules, the sample notice and Policy Schema flags; review results, per-result reason lists and the review_result and review_reason routing inputs; status.json 1.2'
+    title: DMN Routing Rules
+    source: 'docs/review-routing.md and docs/policy-discovery.md; CHANGELOG [Unreleased] Added — general policy rules and the sample notice, review results and reroute, the review_result and review_reason routing inputs'
     audience: Admins who set up Policy Discovery and review routing, and the teams downstream of a review
     hook: >-
-      You can keep policy rules general, let a reviewer hand a document to another
-      team with a reason and a note, and have routing and downstream systems act on
-      what the reviewer decided.
+      You can find a bank's policy rules from a sample statement, route the
+      statements that break them to a person with a DMN decision table, and let
+      the reviewer hand a statement on to the fraud team.
     persona: Admin
-    duration_target: '3:30'
+    duration_target: '5:00'
     fixtures:
-      - A profile with HITL on and a routing table, as in the earlier DMN routing
-        demo, and its Policy Schema holding one older rule that quotes a statement's
-        amounts.
-      - samples/bank-statement-multipage.pdf (a sample, not a policy) and
-        samples/rule-validation/bank-statement-review-policy.pdf (a policy), for
-        Policy Discovery.
-      - The Default queue with one reroute reason (key fraud_team, label Reroute to
-        Fraud team, target a Fraud team queue that exists), and a second queue for
-        that team.
-      - A bank statement waiting in the Default queue, assigned to an Annotator
-        persona; the Annotator chapters are recorded signed in as that Annotator.
+      - The profile from the earlier DMN routing take, with Review Routing on and
+        policy rule validation enabled, its Policy Discovery task prompt restored
+        to the shipped default, and no policy classes or routing rules of its own
+        before the discovery job (only the two built-in routing rules).
+      - A Policy Discovery job on samples/bank-statement-multipage.pdf, run before
+        recording, so chapter 2 opens on the finished job and its saved rules (one
+        policy class; the sample fails its balance rule,
+        new_balance_calculation_is_correct). An older job on the same file is
+        listed below it; it is not opened.
+      - A Fraud team review queue, and the Default queue with one reroute reason
+        (key fraud_team, label Reroute to Fraud team, target Fraud team).
+      - Recorded as the Admin throughout; the Admin works the review item as the
+        reviewer (the stack's Admin signs in through single sign-on, so the
+        recorded tab cannot switch to another persona).
+      - Rehearsal creates the two routing rules; delete them before recording, so
+        the recorded chapters create them again.
     chapters:
-      - label: Policy rules that fit any document
+      - label: The use case
         say: >-
-          A policy rule should hold for every statement, not just the one it was
-          found in. We run Policy Discovery on the bank's review policy, and the
-          rules it saves keep the limits the policy states and none of one
+          A bank checks every statement against its review policy, and wants a
+          person to see only the statements that break a rule. We set that up with
+          policy rules, a review queue and a routing rule.
+        do:
+          - Open Configuration › the profile; show Review Routing on.
+      - label: Policy rules from a bank statement
+        say: >-
+          Policy Discovery proposes the rules for us. We gave it a sample statement
+          rather than the policy, and it says so: the rules it saved are general
+          ones that any statement can be checked against, with none of this
           statement's figures.
         do:
-          - Configuration › the profile › Policy Discovery with the policy PDF; open
-            the finished job and the saved rules in the Policy Schema tab.
-      - label: A sample is called out
+          - Configuration › Discovery; open the newest job on the sample statement
+            from Discovery Jobs (its top row; every tab lists the jobs, and the job
+            page is titled Policy Discovery Job); show the notice "This document
+            looks like a sample".
+          - View in Configuration opens the Policy Schema tab on the rules that job
+            saved; scroll the rule list.
+      - label: Reasons for each way a review ends
         say: >-
-          When we upload a statement instead of a policy, discovery says so. The
-          rules are inferred for the document type, and any rule that still looks
-          tied to one document is flagged until we reword it or mark it as
-          reviewed.
+          The review queue lists the reasons a reviewer can give for each way a
+          review ends. A reroute reason also names where the document goes: here,
+          the fraud team.
         do:
-          - Policy Discovery with the sample statement; open the job's warning;
-            open the Policy Schema tab, the flagged older rule and Mark as reviewed.
-      - label: Reasons for each result
+          - Review Studio › Review Management › the Default queue › Settings; scroll
+            to the reason lists and the reroute reason with its target; Cancel.
+      - label: A routing rule that holds a failing statement
         say: >-
-          Each review queue lists the reasons a reviewer can give for each way a
-          review ends. A reroute reason names where the document goes, here the
-          fraud team.
+          Now the routing table. The first rule reads the result of policy rule
+          validation: a statement that fails the balance rule goes to the review
+          queue, with a reason the reviewer reads.
         do:
-          - Review Studio › Review Management › the Default queue › Settings; show
-            the reason lists and the reroute reason with its target; cancel.
+          - The profile's Routing Rules tab › Add routing rule; id and label;
+            condition 1 Policy rule verdict, policy rule
+            new_balance_calculation_is_correct (type in the picker's filter), value
+            fail; condition 2 Reviewed, No (so a reviewed statement is not held
+            again); outcome the Default queue (preselected); click the reason field
+            and type the reviewer reason; Save routing rule. It joins the table
+            after the built-in routing rules.
       - label: A rule that reads the reviewer's decision
         say: >-
-          Routing rules can now read the review result and the review reason. This
-          rule holds a statement rerouted to the fraud team in that team's queue.
+          A second rule reads what the reviewer decided. A statement rerouted to the
+          fraud team goes to that team's queue. The table is standard DMN, and we
+          save it.
         do:
-          - The profile's Routing Rules tab; add a rule with review result equal to
-            rerouted and review reason equal to fraud_team, outcome the fraud team
-            queue; save.
-      - label: Hand the document to another team
+          - Add routing rule; id and label; condition 1 Review result, rerouted;
+            condition 2 Review reason, type fraud_team and press Tab (the value
+            becomes a token and moves the form down); Review queue › Fraud Team;
+            Save routing rule.
+          - Open More actions to show Import DMN and the DMN 1.5 and 1.3 exports
+            (an export only downloads a file); close the menu; Save changes.
+      - label: A statement is held, with its reason
         say: >-
-          As the reviewer, we find the statement belongs with the fraud team. We
+          A statement arrives. It fails the balance rule, so routing holds it in the
+          review queue, and the reviewer can see why.
+        do:
+          - Upload Documents › a folder prefix of its own (a new one for each
+            upload) › choose samples/bank-statement-multipage.pdf › Upload; pause
+            while it processes (about six minutes); resume on Review Management ›
+            the Default queue; open the item; show the Review information panel
+            (the routing rule, its reason, the failed policy rules).
+      - label: The reviewer reroutes it
+        say: >-
+          As the reviewer, we decide this statement belongs with the fraud team. We
           finish the review with the reroute reason and a short review note.
         do:
-          - Signed in as the Annotator, open the assigned statement › Process
-            Changes › reroute › choose the reason › type a review note › confirm.
-      - label: The next reviewer sees the earlier review
+          - On the item opened from the Default queue (an Admin has no Claim;
+            Process Changes assigns the item) › Process Changes › Reroute the
+            document › Reroute reason, Reroute to Fraud team › click the Review
+            note and type it › Complete review. Pause while the run finishes
+            (about ten minutes).
+      - label: The fraud team sees the earlier review
         say: >-
-          The statement waits in the fraud team's queue. Its next reviewer sees the
-          earlier review in the Review information panel: the result, the reason,
-          the note, who and when.
+          The statement now waits in the fraud team's queue. Its next reviewer sees
+          the earlier review: the result, the reason, the note, and who wrote it.
         do:
-          - Open the statement from the fraud team's queue; expand Earlier reviews.
+          - Review Management › the Fraud team queue › the statement; expand Earlier
+            reviews.
       - label: What downstream systems read
         say: >-
-          Downstream systems read the same review result from the document's review
-          status and its final output, so they can act on what the reviewer
-          decided.
+          Downstream systems read the same review result from the document, so the
+          fraud team's own tools can act on what the reviewer decided.
         do:
-          - Open the document's Document Details review fields; show the review
-            status file's review result fields in the output.
+          - Document List › the statement; its Document Details show Review Result,
+            Review Reason and Review Target.
     closing: >-
-      Policy rules stay general, and a reviewer's decision travels with the
-      document. The details are in the review routing and review queues
-      documentation.
+      Policy rules stay general, routing rules hold the statements that break them,
+      and a reviewer's decision travels with the document. The details are in the
+      review routing documentation.
     takeaways:
-      - Policy rules stay general, and a sample upload is called out
-      - A reviewer's decision is data, with a reason and a note
-      - Routing rules act on the review result
-      - Earlier reviews follow the document to the next reviewer
+      - Policy Discovery writes general rules, and says when it was given a sample
+      - A DMN routing table holds the statements that fail a policy rule
+      - Routing rules can act on what the reviewer decided
+      - Earlier reviews and their notes follow the document
     not_shown:
-      - Skip review and Release (named in the docs; the same dialog pattern)
+      - Skip review and Release (the same dialog pattern; covered by the Document
+        Review and Reprocessing demo and the docs)
       - The SDK, CLI and MCP views of the review result (the recorder captures the
         browser)
-    docs: docs/review-routing.md
+      - Policy Discovery on a policy document (the policy's own limits are kept;
+        see the Policy Discovery docs)
+      - The Policy Schema's flags on rules that hold one document's values (the
+        rules discovered here hold none; see Policy rules that may hold document
+        values in the web UI docs)
+    docs: docs/review-routing.md#routing-rules
+    category: Web User Interface
+    last_recorded:
+      date: '2026-12-01'
+      version: 0.6.17.dev1
+
+  - id: document-review-and-reprocessing
+    title: Document Review and Reprocessing
+    source: 'docs/human-review.md (Review Process, What a completed review runs, Document Editor) and docs/review-queues.md#review-results; CHANGELOG [Unreleased] Added — review results, review notes on every ending, Earlier reviews'
+    audience: Reviewers and Annotators who work review queues, and the Admins who look after them
+    hook: >-
+      You can see why a document is in review, send it back to be processed again,
+      correct its values against the page, and finish with a review note that the
+      next reviewer and downstream systems can read.
+    persona: Admin
+    duration_target: '4:30'
+    fixtures:
+      - The DMN Routing Rules profile, with the routing rule that holds a statement
+        failing the balance rule.
+      - The Default queue with one accepted reason (for example key values_corrected,
+        label Values corrected), so Complete asks for a reason.
+      - Recorded as the Admin, who works the item as the reviewer (the stack's Admin
+        signs in through single sign-on, so the recorded tab cannot switch persona).
+      - A copy of samples/bank-statement-multipage.pdf uploaded and processed before
+        recording, held in the Default queue and claimed by the Admin.
+    chapters:
+      - label: Why it is in review
+        say: >-
+          A statement is waiting for us. We open it from our tasks, and the Review
+          information panel says why it is here: the routing rule that held it, the
+          policy rule it failed, and its low-confidence fields.
+        do:
+          - Home › Tasks › the statement; show the Review information panel.
+      - label: Send it back for reprocessing
+        say: >-
+          The values on the first page look wrong throughout, so we send the
+          statement back to be processed again, with a review note saying why.
+        do:
+          - Process Changes › Send back › type a review note › confirm. Pause while
+            the statement is processed again and held again.
+      - label: Back in review, with the earlier review
+        say: >-
+          Processed again, the statement is held once more. When we claim it, the
+          Review information panel shows the earlier review: we sent it back, with
+          our note.
+        do:
+          - Home › Queues › the Default queue › Next item; expand Earlier reviews.
+      - label: Correct the values against the page
+        say: >-
+          We step through the flagged fields, check each one against the page
+          image, and correct the values that are wrong. Our edits are saved as a
+          draft as we go.
+        do:
+          - Next alert; click the field and type the corrected value; keep to one or
+            two fields so the edit page stays short.
+      - label: Finish with a reason and a review note
+        say: >-
+          We complete the review with a reason and a review note for the teams
+          downstream. The dialog lists what the run does next: apply our
+          corrections and check the policy rules again.
+        do:
+          - Process Changes › Complete review › choose the reason › type a review
+            note › Complete. Pause while the run finishes.
+      - label: Reprocessed with the corrections
+        say: >-
+          The run writes our corrections onto the extracted values and checks the
+          statement again, and it completes. Its review result is on the document
+          for anyone who reads it.
+        do:
+          - Open the document's Document Details; show the status, Review Result,
+            Review Reason and Review Completed By.
+      - label: The history of the review
+        say: >-
+          Everything that happened is kept. History lists each field we changed,
+          from and to, and the review activity, with each result and note.
+        do:
+          - Open the document's edit page › Reports › History; show Field Edits,
+            then Review Activity.
+    closing: >-
+      A review ends with a result, a reason and a note that travel with the
+      document, and its corrections are applied by processing it again. The
+      details are in the human review documentation.
+    takeaways:
+      - The Review information panel says why a document is in review
+      - Send back processes a document again, and its note follows it
+      - Corrections are saved as a draft and applied when the review completes
+      - Every review ends with a result, a reason and a review note
+      - History keeps each field edit and each review result
+    not_shown:
+      - Reroute (shown in the DMN Routing Rules demo)
+      - Release, Reject and an Admin's Skip review (the same dialog pattern; see the
+        human review docs)
+      - Edit Page Grouping (needs a document split in the wrong place; see
+        Regrouping pages in a review)
+    docs: docs/human-review.md#2-review-process
     category: Web User Interface
     last_recorded: null

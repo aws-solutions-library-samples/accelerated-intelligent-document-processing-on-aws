@@ -159,6 +159,9 @@ class ReviewResultView(_View):
     reviewed_by: Optional[str] = None
     reviewed_at: str
     review_queue: Optional[str] = None
+    #: The queue's name as people see it (a readable form of the id when the
+    #: queue is no longer defined). In views only, not in the status object.
+    review_queue_name: Optional[str] = None
 
 
 class ReviewItemView(_View):

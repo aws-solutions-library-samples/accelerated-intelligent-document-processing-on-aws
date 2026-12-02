@@ -319,7 +319,7 @@ review" unless you change it.
 The document's review record keeps the routing rule that placed it, the queue, the
 values the routing rule read, the [reason](#the-reason) and the
 [failed policy rules](#failed-policy-rules). Reviewers see "Routed by rule:
-*label*" with the reason in the item's **Review Reason** panel, the document page
+*label*" with the reason in the item's **Review information** panel, the document page
 shows **Review queue** (with the routing rule under the queue's name) and **Routing
 reason**, and `review/status.json` carries `routed_by` (see
 [Review status for downstream consumers](./review-queues.md#review-status-for-downstream-consumers)).
@@ -387,7 +387,7 @@ reason as written, and `fallback` for the generated one.
 
 | Where | What it holds |
 |---|---|
-| The **Review Reason** panel of the queue item | The routing rule (**Routed by rule: …**) with the reason under it. A long reason shows its beginning, with **Show more** (see the [Annotator guide](./review-queues.md#annotator-guide)) |
+| The **Review information** panel of the queue item | The routing rule (**Routed by rule: …**) with the reason under it. A long reason shows its beginning, with **Show more** (see the [Annotator guide](./review-queues.md#annotator-guide)) |
 | **Home › Tasks** and a queue's **Documents** table | The **Reason** column, shortened, with the whole text on request |
 | The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** |
 | The review history (**Reports › History › Review Activity**) | **Routing rule: …** and **Routing reason: …**, on the entry written when the document is placed |
@@ -413,7 +413,7 @@ the Policy Rule Validation Summary, and the number of failed policy rules in all
 
 | Where | What it holds |
 |---|---|
-| The **Review Reason** panel of the queue item | **Failed policy rules (n)**: the first three, each with its name, its policy and the explanation, and **Show all n failed policy rules** for the rest of those recorded. **Reports › Policy Rule Validation Summary** on the edit page has the whole report |
+| The **Review information** panel of the queue item | **Failed policy rules (n)**: the first three, each with its name, its policy and the explanation, and **Show all n failed policy rules** for the rest of those recorded. **Reports › Policy Rule Validation Summary** on the edit page has the whole report |
 | **Home › Tasks** and a queue's **Documents** table | The number of failed policy rules, after the reason |
 | `review/status.json` | `routed_by.policy_failures` and `routed_by.policy_failure_count` |
 | The document's status | `idp-cli status` prints `Failed policy rules:` with the number, and its JSON form has `policy_failures` and `policy_failure_count`; the SDK has `status.review.policy_failures` and `status.review.policy_failure_count` |

@@ -513,7 +513,7 @@ describe('finishing a review', () => {
     act(() => completion()!.findContent().findSelect()!.openDropdown());
     act(() => completion()!.findContent().findSelect()!.selectOptionByValue('fraud_team'));
     act(() => completion()!.findContent().findTextarea()!.setTextareaValue('Payee does not match'));
-    completionButton('Complete review').click();
+    completionButton('Reroute').click();
 
     await waitFor(() =>
       expect(complete).toHaveBeenCalledWith({ result: 'rerouted', reason: 'fraud_team', reviewNote: 'Payee does not match' }),

@@ -419,6 +419,8 @@ describe('rerouting a document', () => {
   it('requires a reroute reason, shows where each one goes, and sends it with the note', async () => {
     const { onComplete, onSendBack } = await opened({ reroutedReasons: REROUTED });
     chooseReroute();
+    // The primary button names the ending chosen.
+    expect(primary().getElement().textContent).toBe('Reroute');
 
     primary().click();
     expect(onComplete).not.toHaveBeenCalled();

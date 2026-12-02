@@ -1679,8 +1679,8 @@ input ReviewReasonEntryInput {
 }
 
 # How one review ended. reviewResult is accepted, rejected, rerouted, released,
-# skipped, sent_back or moved. reviewQueue is the queue the review ended in (for
-# moved, the queue the item left).
+# skipped, sent_back or moved. reviewQueue is the id of the queue the review ended
+# in (for moved, the queue the item left), reviewQueueName its name.
 type ReviewResultEntry @aws_cognito_user_pools {
   reviewResult: String!
   reviewReason: String
@@ -1690,6 +1690,9 @@ type ReviewResultEntry @aws_cognito_user_pools {
   reviewedBy: String
   reviewedAt: AWSDateTime!
   reviewQueue: String
+  # The queue's name as people see it (a readable form of its id when the queue is
+  # no longer defined).
+  reviewQueueName: String
 }
 
 type ReviewQueueDefinitionPage @aws_cognito_user_pools {

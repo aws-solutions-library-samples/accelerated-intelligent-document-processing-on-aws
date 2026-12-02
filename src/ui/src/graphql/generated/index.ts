@@ -1682,6 +1682,7 @@ export const getReviewItem = /* GraphQL */ `
         reviewedBy
         reviewedAt
         reviewQueue
+        reviewQueueName
       }
       reviewResults {
         reviewResult
@@ -1692,6 +1693,7 @@ export const getReviewItem = /* GraphQL */ `
         reviewedBy
         reviewedAt
         reviewQueue
+        reviewQueueName
       }
       claimCap
       myClaimCount

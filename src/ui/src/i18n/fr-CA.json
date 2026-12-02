@@ -10103,6 +10103,10 @@
     "message": "Terminer la révision",
     "sourceHash": "a13f0cc8ed6b3aa4"
   },
+  "reviewQueues.completionModal.confirmReroute": {
+    "message": "Réacheminer",
+    "sourceHash": "5745d279192648a1"
+  },
   "reviewQueues.completionModal.confirmSendBack": {
     "message": "Renvoyer",
     "sourceHash": "a7b87f6843ab4ba3"

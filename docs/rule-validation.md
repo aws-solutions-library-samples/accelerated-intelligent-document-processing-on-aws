@@ -184,7 +184,7 @@ reviewed with its policy rule validation results available, and its review recor
 lists the policy rules it failed, with the explanation given for each, whichever
 routing rule placed it (see
 [Failed policy rules](./review-routing.md#failed-policy-rules)). The reviewer reads
-them in the queue item's **Review Reason** panel, and opens the whole report with
+them in the queue item's **Review information** panel, and opens the whole report with
 **Reports › Policy Rule Validation Summary** on the edit page.
 
 A routing rule that reads a policy rule result has nothing to read while policy rule

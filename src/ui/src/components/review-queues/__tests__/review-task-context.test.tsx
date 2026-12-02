@@ -226,6 +226,7 @@ describe('ReviewTaskContext earlier reviews', () => {
     reviewedBy: 'first@example.com',
     reviewedAt: '2026-11-30T10:00:00Z',
     reviewQueue: 'default',
+    reviewQueueName: 'Default',
   };
   const RELEASE = {
     reviewResult: 'released',
@@ -235,7 +236,8 @@ describe('ReviewTaskContext earlier reviews', () => {
     reviewNote: null,
     reviewedBy: 'early@example.com',
     reviewedAt: '2026-11-30T09:00:00Z',
-    reviewQueue: 'default',
+    reviewQueue: 'second_look',
+    reviewQueueName: null,
   };
   const withResults = (over: Record<string, unknown>) =>
     ({
@@ -268,11 +270,12 @@ describe('ReviewTaskContext earlier reviews', () => {
         .findRows()
         [i].findAll('td')
         .map((c) => c.getElement().textContent);
-    expect(cells(0).slice(1)).toEqual(['Released', 'early@example.com', 'default', 'Out of time', '-']);
+    // The queue's name where the server sent one, else its id.
+    expect(cells(0).slice(1)).toEqual(['Released', 'early@example.com', 'second_look', 'Out of time', '-']);
     expect(cells(1).slice(1)).toEqual([
       'Rerouted',
       'first@example.com',
-      'default',
+      'Default',
       'Reroute to Fraud team → Fraud team',
       'Payee name does not match the account holder',
     ]);

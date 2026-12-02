@@ -10103,6 +10103,10 @@
     "defaultMessage": "Complete review",
     "description": "Primary button of the review completion dialog when Complete the review is chosen."
   },
+  "reviewQueues.completionModal.confirmReroute": {
+    "defaultMessage": "Reroute",
+    "description": "Primary button of the review completion dialog when Reroute the document is chosen."
+  },
   "reviewQueues.completionModal.confirmSendBack": {
     "defaultMessage": "Send back",
     "description": "Primary button of the review completion dialog when Send back for reprocessing is chosen."

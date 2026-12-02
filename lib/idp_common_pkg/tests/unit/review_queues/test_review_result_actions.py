@@ -320,6 +320,24 @@ def test_detail_returns_latest_and_earlier(service):
     assert "reviewNote" not in dumped["item"]
 
 
+def test_detail_names_each_result_queue(service):
+    """A result's queue is shown by its definition's name, or a readable id."""
+    service.store.queue_defs.put(
+        QueueDefinition(id="desk_eu", name="Fraud Desk (EU)"), create=True
+    )
+    _seed(service, "q.pdf")
+    service.move(ADMIN, "q.pdf", CYCLE, "desk_eu", review_note="first")
+    service.move(ADMIN, "q.pdf", CYCLE, "fraud")
+    dumped = service.get_item_detail(ADMIN, "q.pdf").dump()
+    assert [
+        (r["reviewQueue"], r["reviewQueueName"]) for r in dumped["reviewResults"]
+    ] == [("claims", "Claims")]
+    assert (
+        dumped["reviewResult"]["reviewQueue"],
+        dumped["reviewResult"]["reviewQueueName"],
+    ) == ("desk_eu", "Fraud Desk (EU)")
+
+
 def test_the_detail_offers_the_queue_reason_lists(service):
     _seed(service, "n.pdf")
     detail = service.get_item_detail(ANN, "n.pdf").dump()

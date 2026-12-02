@@ -2883,6 +2883,7 @@ export type ReviewReasonEntryInput = {
 export type ReviewResultEntry = {
   reviewNote?: Maybe<Scalars['String']['output']>;
   reviewQueue?: Maybe<Scalars['String']['output']>;
+  reviewQueueName?: Maybe<Scalars['String']['output']>;
   reviewReason?: Maybe<Scalars['String']['output']>;
   reviewReasonLabel?: Maybe<Scalars['String']['output']>;
   reviewResult: Scalars['String']['output'];

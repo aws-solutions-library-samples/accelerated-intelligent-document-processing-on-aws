@@ -93,6 +93,7 @@ from .queue_defs import (
     DEFAULT_TIME_LIMIT_MINUTES,
     QUEUE_ID_PATTERN,
     QueueDefinition,
+    QueuesView,
     ReasonEntry,
     display_name,
 )
@@ -286,8 +287,17 @@ def _routed_by_view(record: ReviewItemRecord) -> Optional[ReviewRoutedByView]:
     )
 
 
-def _result_view(entry: ReviewResultEntry) -> ReviewResultView:
-    return ReviewResultView(**entry.model_dump())
+def _result_view(entry: ReviewResultEntry, queues: QueuesView) -> ReviewResultView:
+    """A review result as the API shows it, with its queue's name.
+
+    ``queues`` is the queue definitions the detail read; a queue no longer defined is
+    named by a readable form of its id, as the item's own queue is.
+    """
+    name = None
+    if entry.review_queue:
+        definition = queues.queue(entry.review_queue)
+        name = definition.name if definition else display_name(entry.review_queue)
+    return ReviewResultView(**entry.model_dump(), review_queue_name=name)
 
 
 def item_view(
@@ -927,8 +937,8 @@ class ReviewQueueService:
                 ReviewReasonEntryView(**e.model_dump())
                 for e in lists.reasons_for(ReviewResult.REROUTED)
             ],
-            review_result=_result_view(latest) if latest else None,
-            review_results=[_result_view(e) for e in earlier],
+            review_result=_result_view(latest, rq) if latest else None,
+            review_results=[_result_view(e, rq) for e in earlier],
             claim_cap=rq.max_claims_per_reviewer,
             my_claim_count=my_count,
             history=history,

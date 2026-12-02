@@ -53,6 +53,7 @@ const messages = defineMessages<{
   cancel: NoMessageValues;
   confirmComplete: NoMessageValues;
   confirmSendBack: NoMessageValues;
+  confirmReroute: NoMessageValues;
 }>({
   header: {
     id: 'reviewQueues.completionModal.header',
@@ -171,6 +172,11 @@ const messages = defineMessages<{
     defaultMessage: 'Send back',
     description: 'Primary button of the review completion dialog when Send back for reprocessing is chosen.',
   },
+  confirmReroute: {
+    id: 'reviewQueues.completionModal.confirmReroute',
+    defaultMessage: 'Reroute',
+    description: 'Primary button of the review completion dialog when Reroute the document is chosen.',
+  },
 });
 
 interface ReviewCompletionModalProps {
@@ -272,7 +278,7 @@ const ReviewCompletionModal = ({
               {intl.formatMessage(messages.cancel)}
             </Button>
             <Button variant="primary" loading={working} disabled={noteTooLong} onClick={confirm}>
-              {intl.formatMessage(sendingBack ? messages.confirmSendBack : messages.confirmComplete)}
+              {intl.formatMessage(sendingBack ? messages.confirmSendBack : rerouting ? messages.confirmReroute : messages.confirmComplete)}
             </Button>
           </SpaceBetween>
         </Box>
