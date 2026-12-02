@@ -229,6 +229,13 @@ def test_the_coupling_to_ai_mr_review_is_what_the_subclass_relies_on() -> None:
         "path",
         "body",
     ]
+    assert list(inspect.signature(review.Gitlab._request_url).parameters) == [
+        "self",
+        "method",
+        "url",
+        "path",
+        "body",
+    ]
     assert hasattr(review, "_NO_REDIRECT_OPENER")
     forge = gitlab_api.UxGitlab(
         "https://gitlab.example/api/v4", "group/proj", CREDENTIAL
@@ -247,6 +254,27 @@ def test_current_user_asks_for_user_without_the_project_prefix(
 ) -> None:
     gitlab.answer("GET", "/api/v4/user", {"id": 7, "username": "ux-bot"})
     assert _forge(gitlab).current_user()["id"] == 7
+    (request,) = gitlab.requests
+    assert request["path"] == "/api/v4/user"
+    assert request["headers"]["private-token"] == CREDENTIAL
+
+
+@pytest.mark.unit
+def test_the_inherited_token_user_id_asks_for_user_through_the_subclass(
+    gitlab: _FakeGitlab,
+) -> None:
+    gitlab.answer("GET", "/api/v4/user", {"id": 7, "username": "ux-bot"})
+    forge = _forge(gitlab)
+    sent: list[str] = []
+    send = forge._send
+
+    def spy(method: str, url: str, **kwargs: Any) -> Any:
+        sent.append(url)
+        return send(method, url, **kwargs)
+
+    forge._send = spy  # type: ignore[method-assign]
+    assert forge.token_user_id() == 7
+    assert sent == [f"{forge.api_url}/user"]
     (request,) = gitlab.requests
     assert request["path"] == "/api/v4/user"
     assert request["headers"]["private-token"] == CREDENTIAL

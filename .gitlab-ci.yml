@@ -1746,8 +1746,13 @@ ai_mr_review:
 # A review counts only in a note GITLAB_REVIEW_TOKEN's own user wrote: a marker is
 # plain text, so one typed into a comment does not satisfy it. A withheld review
 # counts, because its note carries the marker: the review ran, only its text was
-# kept back. The common path is cheap: the check runs before the CLI install, and
-# the review runs only when it is missing.
+# kept back. A head with an empty diff (already merged, or no changed files
+# against the merge base) gets a short "No changes to review" note carrying the
+# marker, so it can pass too. The common path is cheap: the check runs before the
+# CLI install, and the review runs only when it is missing. A push during a review
+# makes that review one of the new head: the new pipeline's gate passes on it,
+# and the old pipeline's gate, which asks about the old head, pays for another
+# review and still fails. Only the newest pipeline decides the merge.
 #
 # The check is the target branch's copy of the reviewer, staged as ai_mr_review
 # stages it, so an MR cannot change what this job checks by editing the script.

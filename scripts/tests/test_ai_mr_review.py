@@ -14,10 +14,11 @@ working while doing something unwanted:
 3. **Idempotency is keyed on the head SHA and the prompt revision.** Without
    that, the scheduled sweep re-reviews and re-pays for every open MR on every
    tick.
-4. **It is not a gate, and cannot quietly become one.** The Makefile target is
-   outside every gate section and is not check-shaped, and the CI job is
-   ``allow_failure: true``. Those are the two places a model's opinion could
-   start blocking merges.
+4. **A model's opinion cannot block a merge.** The review job is
+   ``allow_failure: true``, and its Makefile target is outside every gate section
+   and is not check-shaped. The separate ``ai_review_gate`` job does block, but it
+   checks only that a review exists for the head commit and never reads what the
+   review says; the tests under "The merge gate" below hold that.
 
 There is deliberately no test that mocks a whole review run end to end: it would
 assert that the mocks are wired up, not that a review is any good.
@@ -25,6 +26,7 @@ assert that the mocks are wired up, not that a review is any good.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import importlib.util
 import json
@@ -3927,10 +3929,15 @@ def _gate_forge(mod, notes, *, draft: bool = False, user=None, pages=None):
         "sha": _GATE_HEAD,
     }
 
-    def fake_request(method, path, body=None, project_scoped=True):
-        if path == "/user":
-            assert not project_scoped
-            return (user if user is not None else {"id": _REVIEWER_ID}), {}
+    def fake_request_url(method, url, path, body=None):
+        assert (method, url, path) == (
+            "GET",
+            "https://gitlab.example/api/v4/user",
+            "/user",
+        )
+        return (user if user is not None else {"id": _REVIEWER_ID}), {}
+
+    def fake_request(method, path, body=None):
         if path == "/merge_requests/5":
             return merge_request, {}
         if path.startswith("/merge_requests/5/notes?"):
@@ -3941,6 +3948,7 @@ def _gate_forge(mod, notes, *, draft: bool = False, user=None, pages=None):
         raise AssertionError(f"unexpected request {method} {path}")
 
     forge._request = fake_request  # type: ignore[method-assign]
+    forge._request_url = fake_request_url  # type: ignore[method-assign]
     return forge
 
 
@@ -3954,6 +3962,93 @@ def test_the_gate_passes_on_a_review_the_token_posted(mod, capsys) -> None:
     forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
     assert mod.review_gate(forge, 5, _GATE_HEAD) == 0
     assert "advisory" in capsys.readouterr().out
+
+
+class _PostingForge:
+    """Records the notes ``review_one`` posts; knows the markers already posted."""
+
+    def __init__(self, reviewed=()):
+        self.posted: list[str] = []
+        self._reviewed = set(reviewed)
+
+    def reviewed_shas(self, iid: int) -> set:
+        return self._reviewed
+
+    def post_note(self, iid: int, body: str) -> None:
+        self.posted.append(body)
+
+
+def _empty_diff(mod, monkeypatch, merged: bool) -> None:
+    monkeypatch.setattr(mod, "fetch_head", lambda *a, **k: _GATE_HEAD)
+    monkeypatch.setattr(mod, "diff_stat", lambda *a, **k: (0, 0, 0))
+    monkeypatch.setattr(
+        mod,
+        "_run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0 if merged else 1, "", ""),
+    )
+
+
+def _review_args(**overrides):
+    values = {
+        "force": False,
+        "platform": None,
+        "remote": "origin",
+        "api_url": "https://gitlab.example/api/v4",
+        "model": "m",
+        "dry_run": False,
+    }
+    return argparse.Namespace(**{**values, **overrides})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("merged", [False, True], ids=["no-changes", "already-merged"])
+def test_an_empty_diff_posts_a_marker_the_gate_accepts(
+    mod, monkeypatch, tmp_path, merged: bool
+) -> None:
+    """Nothing to review is still a review: without a marker the MR could never pass."""
+    _empty_diff(mod, monkeypatch, merged)
+    forge = _PostingForge()
+    outcome = mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert outcome.status == "skipped" and "posted" in outcome.detail
+    (note,) = forge.posted
+    assert f"sha={_GATE_HEAD}" in note and "No changes to review" in note
+    gate = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(gate, 5, _GATE_HEAD) == 0
+
+
+@pytest.mark.unit
+def test_an_empty_diff_already_marked_posts_nothing_again(
+    mod, monkeypatch, tmp_path
+) -> None:
+    _empty_diff(mod, monkeypatch, merged=False)
+    forge = _PostingForge(reviewed={(_GATE_HEAD, mod.PROMPT_REVISION)})
+    outcome = mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert outcome.status == "unchanged" and forge.posted == []
+
+
+@pytest.mark.unit
+def test_an_empty_diff_in_a_dry_run_posts_nothing(mod, monkeypatch, tmp_path) -> None:
+    _empty_diff(mod, monkeypatch, merged=False)
+    forge = _PostingForge()
+    outcome = mod.review_one(
+        forge, _gate_request(mod), _review_args(dry_run=True), tmp_path
+    )
+    assert forge.posted == [] and "dry run" in outcome.detail
+
+
+@pytest.mark.unit
+def test_a_review_that_cannot_run_posts_no_marker(mod, monkeypatch, tmp_path) -> None:
+    """A failure is not a review: the gate stays red, and the error says why."""
+
+    def refuse(*_a, **_k):
+        raise mod.Failure("git fetch failed: no such ref")
+
+    monkeypatch.setattr(mod, "fetch_head", refuse)
+    forge = _PostingForge()
+    with pytest.raises(mod.Failure, match="git fetch failed"):
+        mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert forge.posted == []
+    assert mod.review_gate(_gate_forge(mod, []), 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
 
 
 @pytest.mark.unit

@@ -259,6 +259,12 @@ class UxGitlab(review.Gitlab):
         """The inherited calls' path, routed through :meth:`_send`."""
         return self._send(method, self._project_url(path), body=body)
 
+    def _request_url(
+        self, method: str, url: str, path: str, body: dict | None = None
+    ) -> tuple[object, dict[str, str]]:
+        """The inherited calls that are not project-scoped, routed through :meth:`_send`."""
+        return self._send(method, url, body=body)
+
     def _path_of(self, url: str) -> str:
         rest = url[len(self.api_url) :] if url.startswith(self.api_url) else url
         return rest.split("?", 1)[0]

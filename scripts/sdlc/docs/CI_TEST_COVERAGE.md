@@ -1283,16 +1283,20 @@ catches it.
 runs Claude Code (via Bedrock) over the MR diff with
 `.claude/skills/pr-review/SKILL.md` and posts the review as an MR note; it is
 `allow_failure: true`, has `needs: []` so it does not wait for `static_checks`, and
-it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES` — a
-model's opinion must not decide whether code merges, and a Bedrock throttle must
-not red-line an MR.
+it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES`, because a
+model's opinion must not decide whether code merges. Whether a review *exists* is
+what `ai_review_gate` below checks, and that gate fails closed: while the reviewer
+is down (a Bedrock outage, an expired token) the MR stays red until the gate job is
+retried and the review posts.
 
 **`ai_review_gate` is the gate beside it, and it reads only that a review exists.**
 On an MR to `develop` it fails when the pipeline's head commit has no review note
 posted by `GITLAB_REVIEW_TOKEN`'s user, and passes when it has one, whatever the
 review says: the verdict and the findings stay advisory, and the author decides
 which to act on. A withheld review counts, because its note carries the marker. A
-marker typed into a comment by anyone else does not.
+marker typed into a comment by anyone else does not. A head with nothing to review
+(already merged, or no changed files against the merge base) gets a short "No
+changes to review" note carrying the marker, so it passes too.
 - **Non-Draft MR:** it runs after `ai_mr_review`. If that review failed, it runs the
   review itself once (`--force`) and checks again.
 - **Draft MR:** it is a manual job that does not allow failure, so the pipeline is

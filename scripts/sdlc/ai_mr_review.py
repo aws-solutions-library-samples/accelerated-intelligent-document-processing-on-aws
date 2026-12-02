@@ -483,14 +483,17 @@ class Gitlab:
         self._encoded = urllib.parse.quote(str(self.project), safe="")
 
     def _request(
-        self,
-        method: str,
-        path: str,
-        body: dict | None = None,
-        project_scoped: bool = True,
+        self, method: str, path: str, body: dict | None = None
     ) -> tuple[object, dict[str, str]]:
-        scope = f"/projects/{self._encoded}" if project_scoped else ""
-        url = f"{self.api_url}{scope}{path}"
+        """A call on this project's API: ``path`` is under ``/projects/<id>``."""
+        return self._request_url(
+            method, f"{self.api_url}/projects/{self._encoded}{path}", path, body
+        )
+
+    def _request_url(
+        self, method: str, url: str, path: str, body: dict | None = None
+    ) -> tuple[object, dict[str, str]]:
+        """A call on ``url``, named ``path`` in every message it raises."""
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(url, data=data, method=method)
         request.add_header("PRIVATE-TOKEN", self.token)
@@ -618,7 +621,7 @@ class Gitlab:
 
     def token_user_id(self) -> int:
         """The id of the user this token posts as: the review's author."""
-        payload, _ = self._request("GET", "/user", project_scoped=False)
+        payload, _ = self._request_url("GET", f"{self.api_url}/user", "/user")
         user_id = payload.get("id") if isinstance(payload, dict) else None
         if not isinstance(user_id, int):
             raise Failure("GET /user did not return the token's user id")
@@ -1689,6 +1692,39 @@ def compose_note(
     )
 
 
+def _nothing_to_review(
+    forge: Forge | None,
+    merge_request: MergeRequest,
+    detail: str,
+    args: argparse.Namespace,
+    artifact_dir: Path,
+) -> Outcome:
+    """Post a marker-bearing note saying the head has nothing to review.
+
+    The merge gate asks only whether a review exists for the head commit, so a
+    head with an empty diff needs one too, or the MR could never pass the gate.
+    The note goes through :func:`compose_note` like a review, and the per-head
+    marker keeps it to one note per head.
+    """
+    forge_host = urllib.parse.urlsplit(args.api_url).hostname or ""
+    note = compose_note(
+        merge_request,
+        f"No changes to review: {detail}.",
+        (0, 0, 0),
+        False,
+        args.model,
+        forge_host,
+    )
+    artifact = artifact_dir / f"mr-{merge_request.iid}.md"
+    artifact.write_text(note)
+    if args.dry_run or forge is None:
+        return Outcome(
+            merge_request.iid, "skipped", f"{detail}; dry run, written to {artifact}"
+        )
+    forge.post_note(merge_request.iid, note)
+    return Outcome(merge_request.iid, "skipped", f"{detail}; posted a no-changes note")
+
+
 def review_one(
     forge: Forge | None,
     merge_request: MergeRequest,
@@ -1736,7 +1772,7 @@ def review_one(
             if merged.returncode == 0
             else "no changed files against the merge base"
         )
-        return Outcome(merge_request.iid, "skipped", detail)
+        return _nothing_to_review(forge, merge_request, detail, args, artifact_dir)
 
     diff, truncated = build_diff(
         merge_request.iid, merge_request.target_branch, args.max_diff_bytes
