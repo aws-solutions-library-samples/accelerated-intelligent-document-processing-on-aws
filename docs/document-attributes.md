@@ -270,7 +270,8 @@ document outside the caller's configuration scope, or with no profile recorded, 
 left out, under the same scope rules as the document list. The API also leaves out
 a document a Test Studio run submitted when the caller is a Viewer holding neither
 Admin nor Author, as the document list does (see
-[Test Studio run documents](rbac.md#test-studio-run-documents)). The API's `nextToken`
+[Test Studio run documents](rbac.md#test-studio-run-documents)). The MCP tool leaves
+out a Test Studio run's documents for every caller, whatever its role. The API's `nextToken`
 is sealed and bound to the caller, the key and the value, because its position
 names the last document read, which can be one a filter left out; the MCP tool
 returns no token and says `more_available` instead. The SDK and CLI use the

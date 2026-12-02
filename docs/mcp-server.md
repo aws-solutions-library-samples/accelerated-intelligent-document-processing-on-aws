@@ -432,6 +432,8 @@ Exactly one of `batch_id` or `document_id` must be provided; passing neither ret
 Find the documents whose [document attribute](./document-attributes.md#looking-documents-up-by-attribute)
 holds a value, for an attribute key an Admin has indexed. Admin, Author and Viewer
 callers only, and only documents in the caller's configuration scope are returned.
+A document a Test Studio run submitted is never returned, whatever the caller's role
+(see [Test Studio run documents](rbac.md#test-studio-run-documents)).
 
 **Parameters:**
 - `key` (string, required): an indexed attribute key, such as `account_id`

@@ -81,6 +81,7 @@ __all__ = [
     "ReprocessOrigin",
     "ReprocessOutcome",
     "ReprocessService",
+    "superseded_review_entry",
 ]
 
 #: The kinds of run this service queues.
@@ -926,7 +927,7 @@ class ReprocessService:
         the message is sent.
 
         A run that supersedes a finished review records it in the document's
-        review history (``_superseded_entry``). The record is part of the run:
+        review history (``superseded_review_entry``). The record is part of the run:
         when it cannot be read or written the document is not queued, and it is
         read before anything is changed so that such a failure changes nothing.
         """
@@ -968,7 +969,18 @@ class ReprocessService:
             else {}
         )
         entries = (
-            [_superseded_entry(record, existing, origin, start)] if finished else []
+            [
+                superseded_review_entry(
+                    record,
+                    existing,
+                    actor=origin.actor,
+                    requested_via=origin.requested_via,
+                    run_kind=origin.kind,
+                    start=start,
+                )
+            ]
+            if finished
+            else []
         )
         withdrawn = self._withdraw_review(object_key, origin, start)
 
@@ -1260,8 +1272,14 @@ class ReprocessService:
             logger.warning("Could not publish the metric %s: %s", name, error)
 
 
-def _superseded_entry(
-    record: Dict[str, Any], document: Any, origin: ReprocessOrigin, start: str
+def superseded_review_entry(
+    record: Dict[str, Any],
+    document: Any,
+    *,
+    actor: str,
+    requested_via: str,
+    run_kind: RunKind,
+    start: str,
 ) -> Dict[str, Any]:
     """The review-history entry of a run that supersedes a finished review.
 
@@ -1274,14 +1292,20 @@ def _superseded_entry(
     (``user``; ``requestedVia`` says how the request arrived), when, the step the
     run starts at, and the review it supersedes: its status, who finished it and,
     for a queue review, the cycle and the queue.
+
+    ``actor``, ``requested_via`` and ``run_kind`` are the request's
+    ``ReprocessOrigin`` fields. ``processChanges`` (the legacy save-and-reprocess
+    resolver) records an Admin's saved edits to a finished review with this same
+    entry, ``run_kind`` being ``RunKind.SAVED_EDITS``, so there is one builder of
+    the entry's shape.
     """
     status = record.get("HITLStatus") or getattr(document, "hitl_status", None)
     entry: Dict[str, Any] = {
         "action": SUPERSEDED_BY_REPROCESS,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "user": origin.actor or None,
-        "requestedVia": origin.requested_via or None,
-        "runKind": origin.kind.value,
+        "user": actor or None,
+        "requestedVia": requested_via or None,
+        "runKind": run_kind.value,
         "startStep": start,
         "supersededStatus": status,
         "supersededReviewBy": (

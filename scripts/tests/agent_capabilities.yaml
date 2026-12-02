@@ -1059,8 +1059,9 @@ entries:
       Return the documents whose indexed document attribute holds a value, with each
       one's status, profile, times and attributes, to an MCP caller (#1851). For a
       caller scoped to configuration profiles, documents outside the scope, and
-      documents with no profile recorded, are left out of the answer. No resume
-      token is returned, because a resume position names the last document read,
+      documents with no profile recorded, are left out of the answer. A document a
+      Test Studio run submitted is left out for every caller, whatever its role
+      (hide_test_run_documents). No resume token is returned, because a resume position names the last document read,
       which can be one outside the scope.
     roles: [AgentCoreMCPHandlerFunction]
     reads: [tracking_and_logs]
@@ -1077,6 +1078,7 @@ entries:
       - *mcp_signature_test
       - *mcp_unverified_test
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_lookup_documents_leaves_out_documents_outside_scope
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_lookup_documents_leaves_out_test_studio_run_documents
 
   mcp-write-tools:
     surfaces: [mcp:process, mcp:reprocess]

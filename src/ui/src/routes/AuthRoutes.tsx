@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 
 import { Button, useAuthenticator } from '@aws-amplify/ui-react';
 import { Spinner } from '@cloudscape-design/components';

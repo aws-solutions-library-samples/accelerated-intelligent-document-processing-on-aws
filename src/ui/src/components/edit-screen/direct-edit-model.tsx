@@ -17,7 +17,7 @@
 // open review. A document processed in BDA mode keeps its page grouping. The server
 // enforces all of these.
 import React, { useCallback } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router';
 import { createIntl, defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import { Link } from '@cloudscape-design/components';
 

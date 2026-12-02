@@ -18,7 +18,7 @@ import React from 'react';
 import { act, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router';
 import { barButtonLabels, chooseMenuItem, menuItems, menuNames } from './edit-bar';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
