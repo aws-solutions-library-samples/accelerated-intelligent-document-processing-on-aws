@@ -1426,6 +1426,7 @@ govcloud_deploy:
   timeout: 75m
   rules: *govcloud_rules_manual
   script:
+    - apt-get install -y zip
     # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
     # on the matching Python runtime to resolve Lambda dependencies.
     - python3.12 -m ensurepip --upgrade
