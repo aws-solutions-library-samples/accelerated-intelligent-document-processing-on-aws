@@ -458,6 +458,9 @@
       "Admin",
       "Author"
     ],
+    "listDocumentReviewResults": [
+      "Admin"
+    ],
     "listDocumentVersions": [
       "Admin",
       "Annotator",

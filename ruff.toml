@@ -164,7 +164,6 @@ exclude = [
     "src/lambda/multi_doc_discovery/save_handler.py",
     "src/lambda/ocr_benchmark_deployer/index.py",
     "src/lambda/ocr_benchmark_deployer/test_local.py",
-    "src/lambda/post_processing_decompressor/index.py",
     "src/lambda/save_reporting_data/index.py",
     "src/lambda/start_codebuild/index.py",
     "src/lambda/test_file_copier/index.py",

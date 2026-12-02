@@ -139,6 +139,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     # CLI, by direct invoke) and by Admins.
     "getReviewResult": _ADMIN,
     "getReviewQuestionnaire": _ADMIN,
+    "listDocumentReviewResults": _ADMIN,
 }
 
 #: The operations a direct Lambda invoke (no identity) may run. The SDK and the
@@ -153,6 +154,7 @@ _DIRECT_INVOKE_FIELDS = frozenset(
         # questionnaire is here: a result is accepted only from a signed-in user.
         "getReviewResult",
         "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     }
 )
 
@@ -294,6 +296,11 @@ def _get_result(c, args):
     a = ItemCycleArgs.model_validate(args)
     result = _SERVICE.get_result(c, a.object_key, a.cycle_id)
     return None if result is None else json.dumps(result, separators=(",", ":"))
+
+
+def _document_results(c, args):
+    a = ItemKeyArgs.model_validate(args)
+    return json.dumps(_SERVICE.document_results(c, a.object_key), separators=(",", ":"))
 
 
 def _get_questionnaire(c, args):
@@ -559,6 +566,7 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "testRoutingTable": _test_routing,
     "getReviewResult": _get_result,
     "getReviewQuestionnaire": _get_questionnaire,
+    "listDocumentReviewResults": _document_results,
 }
 
 

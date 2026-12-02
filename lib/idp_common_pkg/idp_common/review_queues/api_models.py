@@ -267,6 +267,10 @@ class ReviewItemDetail(_View):
     answers_updated_by: Optional[str] = None
     #: The item's submitted result (AWSJSON), once it has one.
     result: Optional[str] = None
+    #: The results of earlier items of the document's current processing, oldest
+    #: first, each with the notes left on that item (AWSJSON list of
+    #: ``{result, notes}``), or ``None`` when there are none.
+    earlier_results: Optional[str] = None
 
 
 class ReviewAnswersDraftView(_View):

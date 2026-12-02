@@ -857,6 +857,21 @@ it, whatever drafts exist. Admins read a result with `getReviewResult`,
 and the item's own detail carries it once it exists. Answers are user input: they
 are rendered as plain text, never put in a model prompt, and never logged.
 
+**Delivery downstream.** `Document.review_results` lists references to the
+results of the document's current processing (`{queue, cycle_id}`, oldest first,
+at most 50), and the tracking row keeps them as `ReviewResults`. The finalize
+message of an item with a result appends its reference (once: a re-sent message
+adds nothing), and the reference rides in the run's document and in its compressed
+wrapper, so the run never carries answers, whatever they hold. A reprocess, a Send
+back included, clears the list. The pipeline-hooks dispatcher (which reads the
+review table directly, with the same key layout) and the post-processing
+decompressor read each result from its row every time they build an event, and
+pass `reviewResults`, or `reviewResultsUri` in the working bucket when the list is
+over 64 KB. A hook cannot change the references a run carries. The status object
+gets the same list (1.2), and an item's detail shows the earlier results of its
+document with the notes left on them (`earlier_results`). Admins and integrators
+list a document's results with `listDocumentReviewResults`.
+
 **Upgrade and rollback.** The release before questionnaires reads the new
 attributes without error (a `QueueDefinition` reads only the keys it names, and
 `ReviewItemRecord` ignores unknown ones), and never touches `QNR#`, `ANSWERS#` or
@@ -1051,12 +1066,18 @@ This is the interface for consumers that act on a reviewed document.
 - **Key:** `s3://<OutputBucket>/<documentKey>/review/status.json`. Only documents
   routed to a review queue have one.
 - **Schema:** [`status_object.schema.json`](status_object.schema.json)
-  (`schema_version` `"1.1"`). The file ships with the package:
+  (`schema_version` `"1.1"`, or `"1.2"` for a document with questionnaire
+  results in its current processing). The file ships with the package:
   `importlib.resources.files("idp_common.review_queues") / "status_object.schema.json"`.
   Version 1.1 adds to 1.0 and removes nothing: the reason kinds
   `missing_required` and `extraction_failed`, and the optional `routed_by`
   (`$defs.routedBy`, with
-  `$defs.policyFailure` for the entries of its `policy_failures`).
+  `$defs.policyFailure` for the entries of its `policy_failures`). Version 1.2
+  adds `results` (`$defs.reviewResult`): the results of the document's current
+  processing, oldest first, in the shape described under
+  [Questionnaires](#questionnaires). A document with none is written as 1.1,
+  exactly as before, with no `results` key; the object's `review-schema-version`
+  metadata names the version written.
 - **Values:** `status` is `in_review`, then `complete` or `rejected`. `sequence`
   increases by one with every write; `cycle_id` names the review cycle;
   `machine_output` points at the phase-1 run manifest, and `final_output` at the

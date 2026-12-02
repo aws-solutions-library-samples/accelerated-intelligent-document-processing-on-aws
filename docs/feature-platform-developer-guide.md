@@ -595,6 +595,29 @@ fields say which run the hook is in. In particular:
   beginning in BDA mode), with `runKind` `sent_back` and `reviewed` `false`, and
   fires the hooks of every step that run does.
 
+⚠️ **Two hooks run in both runs, and must be idempotent.** `postRuleValidation`
+runs before a document is held and again after its review, and `postExtraction`
+runs again for each section the run after a regroup extracts again. A hook at
+either point that writes somewhere must produce the same outcome when it runs a
+second time for the same document: key what it writes by document and section,
+and overwrite rather than append.
+
+**Review results in the event.** When a queue with a questionnaire has been
+answered in the document's current processing, every hook in the run after that
+review, and the [post-processing Lambda](post-processing-lambda-hook.md), receive
+the results themselves, oldest first: `reviewResults`, a list of results, or
+`reviewResultsUri`, an S3 URI in the working bucket holding that list when it is
+larger than 64 KB. Each result carries the `queue`, the `cycle_id`, the
+questionnaire `id` and `version` it answers, the `outcome` (`complete` or
+`rejected`), who submitted it and how (`submitted_by`), the `answers` by the keys
+the Admin chose, and the `labels` of choice answers. The run itself carries only
+references; the dispatcher reads each result from the review queue table every
+time it builds an event, so a retried hook gets the same results. A document with
+no result gets the event it always got. A hook cannot change which results a run
+carries. **Answers are user input:** treat them as data, render them as plain
+text, and never put them in a model prompt. See
+[Queue questionnaires](review-queues.md#questionnaires).
+
 Because each of these points holds a *single* hook, only one feature can own it:
 registering over another feature's hook is refused rather than silently
 disabling it.

@@ -284,10 +284,6 @@
       "F401": 2,
       "I001": 1
     },
-    "src/lambda/post_processing_decompressor/index.py": {
-      "F541": 1,
-      "I001": 1
-    },
     "src/lambda/save_reporting_data/index.py": {
       "F401": 3,
       "I001": 1
@@ -471,8 +467,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 69,
-    "lintFindings": 168,
+    "lintDebtFiles": 68,
+    "lintFindings": 166,
     "formatDebtFiles": 147
   }
 }

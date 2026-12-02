@@ -1858,6 +1858,14 @@ operations:
     note: >-
       Reads an item's submitted questionnaire result (answers are user input). Admin
       only on the REST route; integrators read results by direct invoke (SDK, CLI).
+  listDocumentReviewResults:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__" }
+    note: >-
+      Reads the review results of a document's current processing (answers are user
+      input). Admin only on the REST route; integrators read it by direct invoke.
   getReviewQuestionnaire:
     groups: [Admin]
     kind: read

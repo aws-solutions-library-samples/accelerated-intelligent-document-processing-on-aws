@@ -106,6 +106,7 @@ from .results import (
     DEFAULT_CHANNEL,
     build_result,
     document_part,
+    resolve_results,
     result_json,
 )
 from .statuses import (
@@ -980,6 +981,7 @@ class ReviewQueueService:
         # Read whatever the item records: a release that predates results may
         # have rewritten the item without its ResultOutcome while the row stays.
         result = self.store.get_result(object_key, record.cycle_id)
+        earlier = self._earlier_results(document, record)
         return ReviewItemDetail(
             item=item_view(
                 record, caller, queue_name=definition.name if definition else None
@@ -1007,7 +1009,59 @@ class ReviewQueueService:
             answers_updated_at=answers["updated_at"] if answers else None,
             answers_updated_by=answers["updated_by"] if answers else None,
             result=_json(result) if result else None,
+            earlier_results=_json(earlier) if earlier else None,
         )
+
+    def _earlier_results(
+        self, document: Any, record: ReviewItemRecord
+    ) -> list[dict[str, Any]]:
+        """What earlier items of the document's current processing recorded.
+
+        Each earlier result, oldest first, with the notes people left in that
+        item's history (on a skip, a completion, a rejection or a send-back),
+        so an approval queue shows what the data-check queue answered. The item's
+        own cycle is left out: its history is shown with it already.
+        """
+        refs = [
+            ref
+            for ref in (getattr(document, "review_results", None) or [])
+            if ref.get("cycle_id") != record.cycle_id
+        ]
+        earlier = []
+        for result in resolve_results(refs, self.store.get_result, record.doc_key):
+            notes = [
+                {
+                    "at": h.at,
+                    "event": h.event,
+                    "actor": h.actor,
+                    "note": str(h.details.get("note")),
+                }
+                for h in self.store.list_history(record.doc_key, result["cycle_id"])
+                if h.details.get("note")
+            ]
+            earlier.append({"result": result, "notes": notes})
+        return earlier
+
+    def document_results(
+        self, caller: CallerContext, object_key: str
+    ) -> list[dict[str, Any]]:
+        """The review results of a document's current processing, oldest first.
+
+        Admin only (and a direct invoke). Read from the document's references; a
+        result saved moments ago whose run has not yet recorded its reference is
+        included from the item itself.
+        """
+        self._require_admin(caller)
+        document = self.document_loader(object_key) if self.document_loader else None
+        refs = list(getattr(document, "review_results", None) or [])
+        record = self.store.get_item(object_key)
+        if (
+            record is not None
+            and record.result_outcome
+            and not any(r.get("cycle_id") == record.cycle_id for r in refs)
+        ):
+            refs.append({"queue": record.queue, "cycle_id": record.cycle_id})
+        return resolve_results(refs, self.store.get_result, object_key)
 
     def _claimability(
         self, caller: CallerContext, record: ReviewItemRecord, my_count: int, cap: int

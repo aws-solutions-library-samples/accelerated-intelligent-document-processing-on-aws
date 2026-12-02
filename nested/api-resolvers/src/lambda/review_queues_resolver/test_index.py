@@ -65,6 +65,7 @@ _ADMIN_FIELDS = dict.fromkeys(
         "testRoutingTable",
         "getReviewResult",
         "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     ]
 )
 

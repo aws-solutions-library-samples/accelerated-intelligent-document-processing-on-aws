@@ -17,6 +17,7 @@ SPDX-License-Identifier: MIT-0
 - [Admin guide: Review Management](#admin-guide-review-management)
 - [Reviewing from the document page](#reviewing-from-the-document-page)
 - [Turning review queues on](#turning-review-queues-on)
+- [Questionnaires](#questionnaires)
 - [Review status for downstream consumers](#review-status-for-downstream-consumers)
 - [Limits and behaviour to know](#limits-and-behaviour-to-know)
 
@@ -685,10 +686,116 @@ in review stay there and can be finished. **Review Management** warns Admins of
 both (see [Admin guide: Review Management](#admin-guide-review-management)). Headless deployments have no review queue
 resources and always use the legacy HITL flow.
 
+## Questionnaires
+
+A production queue can have a **questionnaire**: questions the person working an
+item answers, such as "Approve this name change?" or "Does this passport's photo
+page look genuine?". Their answers and the item's outcome become the item's
+**result**, which the steps after the review read. No answer has a built-in
+meaning: approve, decline and reject are choices you write into the
+questionnaire, and your downstream code acts on them.
+
+**Defining one (Admins).** In the queue's **Settings**, or through
+`updateReviewQueue`, the SDK and the CLI with the same checks. A question has a
+label, a **key** (the name your code reads the answer by, generated from the label
+and fixed once the questionnaire is saved), a type, help text, whether it is
+required, and an optional **Show when** condition on one earlier yes/no or choice
+question (*is*, *is not*, *is one of*). A hidden question is not required and its
+answer is `null`.
+
+| Type | The person sees | Answer value |
+|---|---|---|
+| Yes / No | Two buttons | `true` or `false` |
+| Choice | A list, one answer | The choice's key, such as `"name_mismatch"` |
+| Multiple choice | Checkboxes | A list of choice keys, in the questionnaire's order |
+| Text | One line, or several | A string, up to the question's length (2,000 characters at most) |
+| Number | A number box, with an optional minimum and maximum | A number |
+| Date | A date picker | `"YYYY-MM-DD"` |
+
+A queue has up to 20 questions and a question up to 20 choices. Question and
+choice keys are lowercase letters, digits and `_`, start with a letter, and are at
+most 40 characters.
+
+**Versions.** Every saved change makes a new version, and earlier versions are
+kept, so every result stays readable. An item answers the version that was
+current when it was queued: a change applies to items queued after it. A queue
+that had checklist items gets them as optional yes/no questions `check_1`,
+`check_2`, … the first time its questionnaire is saved; until then its checklist
+works as it always did.
+
+**What the item shows.** Two queue settings: **Extracted data** is **Edit**
+(today's behaviour, and the default), **View only** or **Hidden**, and **Document
+pages** is **Shown** (the default) or **Not shown**, for questions that don't need
+the document. In View only and Hidden, the service refuses corrections and
+regrouping, not just the screen. Hidden and Not shown change what the item
+displays; they are not access control, and a person's role still decides what
+they can open elsewhere in the console.
+
+**Answering.** Answers save automatically as drafts and are kept when an item is
+skipped, reassigned or released, as corrections are. **Submit** with a required
+question unanswered is refused, by the screen and by the service, and the refusal
+names the questions. Only the person the item is assigned to answers it (an Admin
+takes the item over first), and only as a signed-in user: a result is never
+accepted from a service identity, such as an MCP service credential or an IAM
+role, so the SDK and the CLI read results but do not submit them. **Reject** works
+as it always has and records the answers given so far (outcome `rejected`)
+without requiring the required ones. **Send back** discards the answers with the
+corrections, and an Admin's **Remove** records no result. An item shows,
+read-only, the results of the document's earlier items in its current processing
+and the notes left on them.
+
+**The result.** Saved once with the item, never on the document:
+
+```json
+{
+  "queue": "customer-changes",
+  "cycle_id": "1762944128000a3f9c2e1",
+  "content": [{"type": "document", "key": "claims/acme-0042.pdf",
+               "version": "3HL4kqtJlcpXroDT",
+               "sections": [{"id": "1", "data_version": "Lz8vQ2mNcY7aPq0R"}]}],
+  "questionnaire": {"id": "customer-changes", "version": 3},
+  "outcome": "complete",
+  "submitted_by": {"user": "reviewer@example.com", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-11-12T10:42:08.000Z",
+  "answers": {"approve_change": false, "decline_reason": "name_mismatch",
+              "customer_note": "The surname on the certificate is Rivera-Chan", "evidence_ref": null},
+  "labels": {"decline_reason": "Name doesn't match the account"}
+}
+```
+
+`content` records the S3 versions of the document and of each section's extracted
+data the item showed, so a submitted item can be reopened as the person saw it for
+as long as the stack's data retention (`DataRetentionInDays`) keeps those
+versions. `submitted_by.via` is the channel the submitting client declared
+(`web_ui` or `api`) and is self-reported; the user and `kind` are verified. A
+result is at most 16 KB as compact JSON.
+
+**Using results downstream.** A document can collect several results in one
+processing: after a review, routing runs again and can place it in another queue.
+The document's record keeps references to them (never the answers), oldest first,
+and a reprocess or a **Send back** starts a new list. Every
+[pipeline hook](feature-platform-developer-guide.md#optional-pipeline-hooks) in
+the run after a review and the
+[post-processing Lambda](post-processing-lambda-hook.md#review-results) receive
+the results themselves, and `review/status.json` carries them as version 1.2 (see
+below). Nothing after the review point runs on a held document until the item is
+submitted. Routing rules do not read answers.
+
+**Answers are user input.** They are shown as plain text everywhere, never as HTML
+or Markdown, are not put in any model prompt, and are not logged. Treat them as
+data in your hooks.
+
+**Where questionnaires are not available.** Headless stacks have no review queues,
+so they have no questionnaires. Documents reviewed outside a queue (the Default
+queue off, and Test Studio documents) are asked no questions. GovCloud stacks with
+queues work the same.
+
 ## Review status for downstream consumers
 
 Each routed document has one status object,
-`s3://<OutputBucket>/<documentKey>/review/status.json` (schema version `1.1`).
+`s3://<OutputBucket>/<documentKey>/review/status.json` (schema version `1.1`, or
+`1.2` when the document has questionnaire results in its current processing: 1.2
+adds `results`, the same list hooks receive, oldest first, and removes nothing).
 Its `status` is `in_review` at first, then `complete` or `rejected`, and its
 `routed_by` names the routing rule that placed the document (`table_id`,
 `rule_id`, `rule_label`, `placed_queue`, `fallback_reason`) and says what its

@@ -32,7 +32,7 @@ QUEUE_FIELDS = (
     "deleteReviewQueue",
 )
 #: What integrators read by direct invoke (issue #1980).
-READ_FIELDS = ("getReviewResult", "getReviewQuestionnaire")
+READ_FIELDS = ("getReviewResult", "getReviewQuestionnaire", "listDocumentReviewResults")
 DIRECT_FIELDS = QUEUE_FIELDS + READ_FIELDS
 
 

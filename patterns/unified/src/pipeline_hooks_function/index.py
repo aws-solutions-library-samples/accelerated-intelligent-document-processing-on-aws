@@ -117,6 +117,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 from hook_errors import HookFatalError
 from hook_point_reachability import unreachable_hook_points
+from review_results import event_fields as review_result_fields
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -127,6 +128,9 @@ _TRACKING_TABLE = os.environ.get("TRACKING_TABLE", "")
 # compressed-wrapper shape the step Lambdas use. Hooks that write the document
 # themselves and return a compressed reference need nothing here.
 _WORKING_BUCKET = os.environ.get("WORKING_BUCKET", "")
+# The review table, read for the results a run after a questionnaire review
+# carries references to (review_results.py). Empty on a stack with no queues.
+_HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
 
 # The key a hook sets to hand a modified document to the next workflow step.
 # Deliberately NOT "document": no existing hook returns `updatedDocument`, so a
@@ -916,6 +920,16 @@ def _resolve_updated_document(
     # need not, and an absent one fails the execution with States.Runtime rather
     # than degrading. Back-fill from the inbound document instead of rejecting —
     # the hook's intent is the content change, not the wrapper metadata.
+    # The review result references are the run's, not the hook's: a hook cannot
+    # add, drop or reorder them, exactly as it cannot change config_version
+    # above. Held to the inbound document's value (absent stays absent).
+    if isinstance(previous, dict):
+        refs = previous.get("review_results")
+        if resolved.get("review_results") != refs:
+            if refs:
+                resolved["review_results"] = refs
+            else:
+                resolved.pop("review_results", None)
     if isinstance(previous, dict):
         for field in _CONTROL_FIELDS + _REQUIRED_WRAPPER_FIELDS:
             if field in previous and field not in resolved:
@@ -1070,6 +1084,16 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     current_document: Any = inbound_document
     updated_by: List[str] = []
     run_fields = _run_fields(event.get("executionInput"))
+    # The results of the document's current processing, read from the review
+    # table now (never carried in the run), and only for a document that names
+    # some: every other hook event is unchanged.
+    review_fields = review_result_fields(
+        inbound_document,
+        table_factory=lambda: _dynamodb.Table(_HITL_TABLE),
+        s3=_s3,
+        working_bucket=_WORKING_BUCKET,
+        table_name=_HITL_TABLE,
+    )
     for h in hooks:
         # Provide args both as the raw list and a flattened {key: value} map for
         # hook convenience. Values are strings; the hook parses as needed.
@@ -1088,6 +1112,7 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
             "args": args_list,
             "argsMap": args_map,
             **run_fields,
+            **review_fields,
         }
         r = _invoke_hook(h, payload)
         if h.get("onErrorInvalid") is not None:

@@ -2345,6 +2345,9 @@ type ReviewItemDetail @aws_cognito_user_pools {
   answersUpdatedBy: String
   # The item's submitted result, once it has one.
   result: AWSJSON
+  # The results of earlier items of the document's current processing, oldest
+  # first, each with the notes left on that item: a list of {result, notes}.
+  earlierResults: AWSJSON
 }
 
 type ReviewAnswersDraft @aws_cognito_user_pools {
@@ -3470,6 +3473,11 @@ type Query @aws_cognito_user_pools @aws_iam {
     )
   # An item's submitted result, by document and cycle; null when it has none.
   getReviewResult(objectKey: String!, cycleId: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # The review results of a document's current processing, oldest first (a list).
+  listDocumentReviewResults(objectKey: String!): AWSJSON
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

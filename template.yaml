@@ -10241,6 +10241,9 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CUSTOM_POST_PROCESSOR_ARN: !Ref PostProcessingLambdaHookFunctionArn
           WORKING_BUCKET: !Ref WorkingBucket
+          # The review results the run references, read for the post-processor's
+          # event (#1980). Removed with the table on a headless stack.
+          HITL_TABLE_NAME: !Ref HITLTable
       Policies:
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucket
@@ -10249,6 +10252,11 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !Ref PostProcessingLambdaHookFunctionArn
+            # Read one review result per reference; never writes the table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
             - Effect: Allow
               Action:
                 - kms:Encrypt

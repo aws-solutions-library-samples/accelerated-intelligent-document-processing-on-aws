@@ -196,6 +196,39 @@ Your Lambda function receives an EventBridge event from AWS Step Functions with 
 
 **Note**: The `input` and `output` fields are JSON-encoded strings that need to be parsed. The decompression lambda automatically handles this and provides your custom lambda with fully decompressed document data.
 
+### Review results
+
+When a review queue with a questionnaire was answered in the document's current
+processing, the event also has a top-level `reviewResults`: the results, oldest
+first, one per answered queue item. When together they are larger than 64 KB the
+event has `reviewResultsUri` instead, the S3 URI of the same list in the working
+bucket. A document with no result has neither key.
+
+```json
+"reviewResults": [
+  {
+    "queue": "customer-changes",
+    "cycle_id": "1762944128000a3f9c2e1",
+    "content": [{"type": "document", "key": "claims/acme-0042.pdf",
+                 "version": "3HL4kqtJlcpXroDT",
+                 "sections": [{"id": "1", "data_version": "Lz8vQ2mNcY7aPq0R"}]}],
+    "questionnaire": {"id": "customer-changes", "version": 3},
+    "outcome": "complete",
+    "submitted_by": {"user": "reviewer@example.com", "kind": "person", "via": "web_ui"},
+    "submitted_at": "2026-11-12T10:42:08.000Z",
+    "answers": {"approve_change": false, "decline_reason": "name_mismatch"},
+    "labels": {"decline_reason": "Name doesn't match the account"}
+  }
+]
+```
+
+Read answers by the keys the Admin gave the questions, and check
+`questionnaire.version` so a change to the questionnaire cannot silently change
+what your code receives. `submitted_by.via` is the channel the submitting client
+declared (`web_ui` or `api`) and is not verified; the user and `kind` are.
+Answers are user input: treat them as data and never put them in a model prompt.
+See [Queue questionnaires](review-queues.md#questionnaires).
+
 ## Lambda Function Implementation
 
 ### Basic Example

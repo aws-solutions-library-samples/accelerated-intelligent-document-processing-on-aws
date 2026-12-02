@@ -937,3 +937,105 @@ class TestTheFinalizeRunAppliesNoCorrectionInAViewOnlyQueue:
             now=datetime.now(timezone.utc),
         )
         assert len(calls) == applied
+
+
+@pytest.mark.unit
+class TestNothingRunsWhileItWaits:
+    """The run after the review point starts only when the item is submitted
+    (or otherwise disposed of): claiming, saving answers or corrections, skipping
+    and reassigning start nothing. The state machine half is pinned in
+    patterns/unified/tests/test_review_hold_runs_nothing.py."""
+
+    def test_only_a_disposition_starts_the_next_run(self, service):
+        sender = MagicMock()
+        service.finalize_sender = sender
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {"approve_change": True}, None)
+        service.save_draft(ANNOTATOR, "a.pdf", CYCLE, "1", {"x": 1}, None)
+        service.release(ANNOTATOR, "a.pdf", CYCLE, "Out of time")
+        service.claim(ANNOTATOR, "a.pdf", CYCLE)
+        assert sender.send.call_count == 0
+        with pytest.raises(ReviewValidationError):
+            service.complete(ANNOTATOR, "a.pdf", CYCLE, answers={})
+        assert sender.send.call_count == 0
+        service.complete(ANNOTATOR, "a.pdf", CYCLE)
+        assert sender.send.call_count == 1
+
+
+def _with_refs(service, refs):
+    base = service.document_loader
+
+    def load(key):
+        document = base(key)
+        document.review_results = list(refs)
+        return document
+
+    service.document_loader = load
+
+
+@pytest.mark.unit
+class TestEarlierResults:
+    def test_an_item_shows_what_an_earlier_queue_answered_and_its_notes(self, service):
+        earlier_cycle = "1" * 21
+        _create(
+            service, "check", questionnaire={"questions": APPROVAL["questions"][:1]}
+        )
+        _create(service, questionnaire=APPROVAL)
+        # The data-check item, answered and completed with a note.
+        record = ReviewItemRecord(
+            doc_key="a.pdf",
+            cycle_id=earlier_cycle,
+            profile="default",
+            queue="check",
+            state="OPEN",
+            enqueued_at="2026-12-01T00:00:00.000Z",
+            enqueued_at_ms=1,
+            sections=["1"],
+            version=1,
+            **presentation(service.directory.queue_defs.read_current("check")),
+        )
+        service.store.client.put_item(item_to_dynamo(record))
+        service.claim(ANNOTATOR, "a.pdf", earlier_cycle)
+        service.complete(
+            ANNOTATOR,
+            "a.pdf",
+            earlier_cycle,
+            note="Checked against the register",
+            answers={"approve_change": True},
+        )
+        # Routing places it again, in the approval queue.
+        _queue_item(service, "a.pdf")
+        _with_refs(service, [{"queue": "check", "cycle_id": earlier_cycle}])
+        earlier = json.loads(
+            service.get_item_detail(ANNOTATOR, "a.pdf").earlier_results
+        )
+        assert [e["result"]["queue"] for e in earlier] == ["check"]
+        assert earlier[0]["result"]["answers"] == {"approve_change": True}
+        assert [n["note"] for n in earlier[0]["notes"]] == [
+            "Checked against the register"
+        ]
+
+    def test_an_item_with_no_earlier_result_shows_none(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _queue_item(service, "a.pdf")
+        assert service.get_item_detail(ANNOTATOR, "a.pdf").earlier_results is None
+
+
+@pytest.mark.unit
+class TestADocumentsResults:
+    def test_listed_oldest_first_including_one_its_run_has_not_recorded(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.complete(ANNOTATOR, "a.pdf", CYCLE, answers={"approve_change": True})
+        # The finalize run has not started, so the document records no reference.
+        listed = service.document_results(ADMIN, "a.pdf")
+        assert [r["cycle_id"] for r in listed] == [CYCLE]
+        _with_refs(service, [{"queue": "cc", "cycle_id": CYCLE}])
+        assert [r["cycle_id"] for r in service.document_results(ADMIN, "a.pdf")] == [
+            CYCLE
+        ]
+
+    def test_admin_only(self, service):
+        with pytest.raises(ReviewAccessDenied):
+            service.document_results(ANNOTATOR, "a.pdf")

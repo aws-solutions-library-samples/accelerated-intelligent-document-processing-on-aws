@@ -425,6 +425,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "testRoutingTable": "getMyReviewQueues",
     "getReviewResult": "getMyReviewQueues",
     "getReviewQuestionnaire": "getMyReviewQueues",
+    "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
 }

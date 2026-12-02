@@ -57,6 +57,10 @@ MAX_CONTENT_SECTIONS = 200
 #: at 16 KB, the labels by the questionnaire (64 KB) and the content by
 #: ``MAX_CONTENT_SECTIONS``, so this is never reached by anything a limit admits.
 MAX_RESULT_BYTES = 300 * 1024
+#: The most result references a document keeps for one processing. Placements in
+#: a row are bounded at 10 (``routing.max_consecutive_placements``); Send to review
+#: can add more, and past this bound the oldest are dropped.
+MAX_RESULT_REFS = 50
 
 
 def _version(s3: Any, bucket: Optional[str], key: Optional[str]) -> Optional[str]:
@@ -164,3 +168,54 @@ def result_json(result: Mapping[str, Any]) -> str:
             "RESULT_TOO_LARGE", "the result is too large to save"
         )
     return text
+
+
+# ------------------------------------------------------------- references
+
+
+def result_ref(queue: str, cycle_id: str) -> dict[str, str]:
+    """A document's reference to one result: the item's queue and cycle."""
+    return {"queue": str(queue), "cycle_id": str(cycle_id)}
+
+
+def with_ref(refs: Sequence[Mapping[str, Any]], queue: str, cycle_id: str) -> list:
+    """``refs`` with this result's reference appended, once, oldest first.
+
+    A reference already present (the same cycle) is not added again, so a
+    re-sent finalize message leaves the list as it was.
+    """
+    out = [result_ref(r["queue"], r["cycle_id"]) for r in refs]
+    if not any(r["cycle_id"] == cycle_id for r in out):
+        out.append(result_ref(queue, cycle_id))
+    if len(out) > MAX_RESULT_REFS:
+        logger.warning("event=review_result_refs_trimmed count=%d", len(out))
+        out = out[-MAX_RESULT_REFS:]
+    return out
+
+
+def resolve_results(
+    refs: Sequence[Mapping[str, Any]], get_result: Any, doc_key: str
+) -> list[dict[str, Any]]:
+    """The results ``refs`` name, oldest first, read each time they are asked for.
+
+    ``get_result(doc_key, cycle_id)`` is ``ReviewStore.get_result``. A reference
+    whose result cannot be found is skipped with a warning, never invented.
+    """
+    results = []
+    for ref in refs:
+        cycle_id = str(ref.get("cycle_id") or "")
+        result = get_result(doc_key, cycle_id) if cycle_id else None
+        if result is None:
+            logger.warning("event=review_result_missing")
+            continue
+        results.append(result)
+    return results
+
+
+def document_results(document: Any, store: Any) -> list[dict[str, Any]]:
+    """The results ``document`` references, read from ``store``; ``[]`` for none."""
+    refs = getattr(document, "review_results", None) or []
+    doc_key = getattr(document, "input_key", None)
+    if not refs or not doc_key:
+        return []
+    return resolve_results(refs, store.get_result, doc_key)

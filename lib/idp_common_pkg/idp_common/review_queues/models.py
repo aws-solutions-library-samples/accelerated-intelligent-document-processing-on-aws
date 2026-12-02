@@ -440,7 +440,9 @@ class StatusObject(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["1.1"] = "1.1"
+    #: ``1.1`` for a document with no review result in its current processing,
+    #: exactly as before; ``1.2`` adds ``results``.
+    schema_version: Literal["1.1", "1.2"] = "1.1"
     document_key: str
     status: ReviewStatus
     sequence: int
@@ -460,6 +462,22 @@ class StatusObject(BaseModel):
     reject_note: Optional[str] = None
     routed_by: Optional[StatusRoutedBy] = None
     timestamps: StatusTimestamps
+    #: 1.2: the review results of the document's current processing, oldest
+    #: first, in the shape ``results.build_result`` gives them. Left out of a 1.1
+    #: object entirely (``StatusObject.dump``).
+    results: Optional[list[dict[str, Any]]] = None
+
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """As pydantic dumps it, except that a 1.1 object has no ``results`` key
+        at all, whoever dumps it: 1.1 is written exactly as it was before 1.2."""
+        data = super().model_dump(**kwargs)
+        if self.results is None:
+            data.pop("results", None)
+        return data
+
+    def dump(self) -> dict[str, Any]:
+        """The object as written."""
+        return self.model_dump(mode="json")
 
 
 class TrackerReviewContext(BaseModel):

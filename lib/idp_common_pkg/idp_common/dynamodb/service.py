@@ -57,6 +57,22 @@ REVIEW_RECORD_ATTRIBUTES = (
 #: transiently and were retried, which ``Metering`` cannot keep (#2155). See
 #: ``DocumentDynamoDBService.record_failed_attempt_usage``.
 FAILED_ATTEMPT_METERING_ATTRIBUTE = "FailedAttemptMetering"
+#: The tracking row's references to the review results of the document's current
+#: processing: a list of ``{Queue, CycleId}``, oldest first (issue #1980).
+REVIEW_RESULTS_ATTRIBUTE = "ReviewResults"
+
+
+def review_results_from_item(item: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The review result references a tracking row holds, oldest first."""
+    refs = []
+    for entry in item.get(REVIEW_RESULTS_ATTRIBUTE) or []:
+        if isinstance(entry, dict) and entry.get("Queue") and entry.get("CycleId"):
+            refs.append(
+                {"queue": str(entry["Queue"]), "cycle_id": str(entry["CycleId"])}
+            )
+    return refs
+
+
 _FAILED_ATTEMPT_KEY_SEPARATOR = "|"
 
 
@@ -1095,6 +1111,16 @@ class DocumentDynamoDBService:
             set_expressions.append("#MalwareScanTime = :MalwareScanTime")
             expression_names["#MalwareScanTime"] = "MalwareScanTime"
             expression_values[":MalwareScanTime"] = document.malware_scan_time
+        # The review results of the current processing (#1980). Written only when
+        # there are any, so every other document's update is unchanged; a
+        # reprocess, which starts a new list, removes the attribute explicitly.
+        if document.review_results:
+            set_expressions.append("#ReviewResults = :ReviewResults")
+            expression_names["#ReviewResults"] = REVIEW_RESULTS_ATTRIBUTE
+            expression_values[":ReviewResults"] = [
+                {"Queue": r["queue"], "CycleId": r["cycle_id"]}
+                for r in document.review_results
+            ]
         if document.malware_scan_version_id:
             set_expressions.append("#MalwareScanVersionId = :MalwareScanVersionId")
             expression_names["#MalwareScanVersionId"] = "MalwareScanVersionId"
@@ -1426,6 +1452,7 @@ class DocumentDynamoDBService:
         doc.malware_scan_reasons = list(item.get("MalwareScanReasons") or [])
         doc.malware_scan_time = item.get("MalwareScanTime")
         doc.malware_scan_version_id = item.get("MalwareScanVersionId")
+        doc.review_results = review_results_from_item(item)
         doc.malware_aborted_before_verdict = bool(
             item.get("MalwareAbortedBeforeVerdict", False)
         )

@@ -465,9 +465,9 @@ def test_required_arg_count_is_stable(spec):
     attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
     attributeValue) 165-166; listConfigAttributeMappings takes none; and the
     questionnaire ops saveReviewAnswers (objectKey, cycleId, answers),
-    getReviewResult (objectKey, cycleId) and getReviewQuestionnaire (queueId,
-    version) 167-169)."""
+    getReviewResult (objectKey, cycleId), getReviewQuestionnaire (queueId,
+    version) and listDocumentReviewResults (objectKey) 167-170)."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 169
+    assert len(required) == 170

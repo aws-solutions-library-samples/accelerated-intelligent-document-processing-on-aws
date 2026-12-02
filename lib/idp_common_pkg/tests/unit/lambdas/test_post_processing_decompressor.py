@@ -222,3 +222,73 @@ def test_missing_output_raises(mod):
     """A malformed event should surface (DLQ) rather than silently no-op."""
     with pytest.raises(ValueError, match="Missing output data"):
         mod.handler({"detail": {"status": "SUCCEEDED"}}, None)
+
+
+# ---------------------------------------------------------------------------
+# Review results (#1980)
+# ---------------------------------------------------------------------------
+
+_CYCLE = "1762944128000a3f9c2e1"
+_RESULT = {"queue": "customer-changes", "cycle_id": _CYCLE, "answers": {"ok": True}}
+
+
+def _with_results(mod, monkeypatch, results):
+    calls = []
+
+    def _resolve(refs, get_result, doc_key):
+        calls.append((refs, doc_key))
+        return results
+
+    monkeypatch.setenv("HITL_TABLE_NAME", "HITLTable")
+    monkeypatch.setattr("idp_common.review_queues.results.resolve_results", _resolve)
+    return calls
+
+
+def test_the_post_processor_receives_the_review_results(mod, monkeypatch):
+    calls = _with_results(mod, monkeypatch, [_RESULT])
+    doc = {
+        "id": "doc.pdf",
+        "input_key": "doc.pdf",
+        "status": "COMPLETED",
+        "review_results": [{"queue": "customer-changes", "cycle_id": _CYCLE}],
+    }
+    mod.handler(_event(doc, include_input=False), None)
+    assert _invoked_payload(mod)["reviewResults"] == [_RESULT]
+    assert calls[0][1] == "doc.pdf"
+
+
+def test_a_compressed_document_resolves_from_its_wrapper(mod, monkeypatch):
+    calls = _with_results(mod, monkeypatch, [_RESULT])
+    inflated = MagicMock()
+    inflated.num_pages = 3
+    inflated.sections = ["1"]
+    inflated.to_dict.return_value = {"id": "doc.pdf", "status": "COMPLETED"}
+    monkeypatch.setattr(mod.Document, "load_document", lambda *a, **k: inflated)
+    ref = _compressed_ref(
+        review_results=[{"queue": "customer-changes", "cycle_id": _CYCLE}]
+    )
+    mod.handler(_event(ref), None)
+    assert _invoked_payload(mod)["reviewResults"] == [_RESULT]
+    assert calls[0][1] == "doc.pdf"
+
+
+def test_a_document_with_no_results_gets_the_event_it_always_got(mod, monkeypatch):
+    calls = _with_results(mod, monkeypatch, [_RESULT])
+    doc = {"id": "doc.pdf", "status": "COMPLETED", "sections": []}
+    mod.handler(_event(doc, include_input=False), None)
+    payload = _invoked_payload(mod)
+    assert "reviewResults" not in payload and "reviewResultsUri" not in payload
+    assert calls == []
+
+
+def test_referenced_results_with_no_table_fail_the_invocation(mod, monkeypatch):
+    monkeypatch.delenv("HITL_TABLE_NAME", raising=False)
+    doc = {
+        "id": "doc.pdf",
+        "input_key": "doc.pdf",
+        "status": "COMPLETED",
+        "review_results": [{"queue": "q", "cycle_id": _CYCLE}],
+    }
+    with pytest.raises(RuntimeError, match="cannot be read"):
+        mod.handler(_event(doc, include_input=False), None)
+    mod.lambda_client.invoke.assert_not_called()
