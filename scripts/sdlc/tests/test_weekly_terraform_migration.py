@@ -347,7 +347,23 @@ def test_role_creation_still_requires_the_runs_boundary():
     }
 
 
-def _run_migration_with_fakes(monkeypatch, tmp_path, returncode=0, logs=None):
+REAL_KEPT_REASON: list = []
+REAL_ROLE_LOOKUP: list = []
+
+
+@pytest.fixture(autouse=True)
+def _teardown_ordering_stays_offline(monkeypatch):
+    """Both helpers read AWS; tests of their answers use the real ones captured
+    here, every other test sees "nothing keeps the pre-stack" and "role exists"."""
+    REAL_KEPT_REASON.append(cbd._migration_iam_kept_reason)
+    REAL_ROLE_LOOKUP.append(cbd._deploy_role_is_gone)
+    monkeypatch.setattr(cbd, "_migration_iam_kept_reason", lambda name: None)
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+
+
+def _run_migration_with_fakes(
+    monkeypatch, tmp_path, returncode=0, logs=None, cleaned=None, kept=None
+):
     """run_terraform_migration against fakes; returns what it called. ``logs``
     ({name: text}) are written into the driver's log directory by the fake
     driver; Bedrock is faked and records its prompt."""
@@ -367,7 +383,13 @@ def _run_migration_with_fakes(monkeypatch, tmp_path, returncode=0, logs=None):
         lambda name, **k: ("arn:role", f"arn:aws:iam::1:policy/{name}-B"),
     )
     monkeypatch.setattr(cbd, "_wait_until_assumable", lambda arn: True)
-    monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda name: [])
+    monkeypatch.setattr(
+        cbd,
+        "cleanup_iam_resources",
+        lambda name: (cleaned.append(name) if cleaned is not None else None) or [],
+    )
+    if kept is not None:
+        monkeypatch.setattr(cbd, "_migration_iam_kept_reason", lambda n: kept["reason"])
     monkeypatch.setattr(cbd, "build_timeout_minutes", lambda *a: None)
 
     events = []
@@ -1034,3 +1056,100 @@ def test_the_deploy_role_can_hand_an_idp_logging_role_back_to_api_gateway():
 
     assert passes("arn:aws:iam::123456789012:role/idp-stack-ApiGatewayCloudWatchRole")
     assert not passes("arn:aws:iam::123456789012:role/some-other-logging-role")
+
+
+# ---------------------------------------------------------------------------
+# The run's -iam pre-stack outlives any state its role is needed to destroy
+# ---------------------------------------------------------------------------
+
+
+class _Mirror(_S3Listing):
+    """A mirror holding ``keys``, whose context says whether the run created
+    anything."""
+
+    def __init__(self, keys, created=True, unreadable=False):
+        super().__init__([{"Key": MPREFIX + k, "LastModified": None} for k in keys])
+        self.created = created
+        self.unreadable = unreadable
+
+    def get_object(self, Bucket, Key):  # noqa: N803
+        if self.unreadable:
+            raise RuntimeError("denied")
+        body = json.dumps({"created": self.created}).encode()
+
+        class _B:
+            def read(self):
+                return body
+
+        return {"Body": _B()}
+
+
+def test_a_standing_mirror_keeps_the_iam_prestack():
+    reason = REAL_KEPT_REASON[-1]
+    standing = _Mirror(["run.json", "context.json", "old.tfstate"])
+    assert "was kept" in reason(DEAD, bucket="b", client=standing)
+    # A run that created nothing has no state to destroy.
+    nothing = _Mirror(["run.json", "context.json"], created=False)
+    assert reason(DEAD, bucket="b", client=nothing) is None
+    # A cleared mirror is the driver's "nothing left".
+    assert reason(DEAD, bucket="b", client=_Mirror([])) is None
+
+
+def test_a_mirror_that_cannot_be_read_keeps_the_iam_prestack():
+    reason = REAL_KEPT_REASON[-1]
+    broken = _Mirror(["run.json", "context.json"], unreadable=True)
+    # Unreadable context counts as "created", and a listing that fails counts as
+    # standing: the role cannot be rebuilt once deleted.
+    assert "was kept" in reason(DEAD, bucket="b", client=broken)
+
+    class _NoListing:
+        def get_paginator(self, api):
+            raise RuntimeError("throttled")
+
+    assert "could not confirm" in reason(DEAD, bucket="b", client=_NoListing())
+
+
+def test_the_migration_build_does_not_delete_iam_while_the_state_stands(
+    monkeypatch, tmp_path
+):
+    cleaned = []
+    kept = {"reason": "the mirror still stands"}
+    seen = _run_migration_with_fakes(
+        monkeypatch, tmp_path, returncode=1, cleaned=cleaned, kept=kept
+    )
+    assert cleaned == []
+    assert "IAM cleanup skipped: the mirror still stands" in seen["result"][1]
+    kept["reason"] = None
+    _run_migration_with_fakes(
+        monkeypatch, tmp_path, returncode=1, cleaned=cleaned, kept=kept
+    )
+    assert cleaned == ["idp-1111-235959"]
+
+
+def test_the_reaper_uses_the_callers_credentials_when_the_role_is_gone(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda name: [])
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: True)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv("AWS_PROFILE", "build")
+
+    def fake_run(cmd, env, timeout, check):
+        seen["env"] = env
+
+        class _P:
+            returncode = 0
+
+        return _P()
+
+    monkeypatch.setattr(cbd.subprocess, "run", fake_run)
+    outcome = cbd._reap_terraform_migration(
+        DEAD, "ci-bucket", [MPREFIX + cbd.TERRAFORM_RUN_RECORD], s3=_S3Listing([])
+    )
+    assert outcome == {"findings": [], "timed_out": False}
+    # No profile that assumes the missing role, and the caller's keys kept.
+    assert seen["env"].get("AWS_PROFILE") == "build"
+    assert "AWS_CONFIG_FILE" not in seen["env"] or (
+        seen["env"]["AWS_PROFILE"] != cbd.TERRAFORM_MIGRATION_PROFILE
+    )
+    assert seen["env"]["AWS_ACCESS_KEY_ID"] == "AKIAIOSFODNN7EXAMPLE"
