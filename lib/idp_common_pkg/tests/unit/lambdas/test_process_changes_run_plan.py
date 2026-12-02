@@ -725,3 +725,20 @@ class TestThePlanRead:
         ):
             with pytest.raises(RuntimeError, match="throttled"):
                 _read(env, **_ADMIN)
+
+
+class TestSavedEditsStartANewProcessing:
+    def test_the_review_results_of_the_last_processing_are_cleared(self, env):
+        """Saved edits supersede the finished review, so the run carries none of
+        its results and the tracking row keeps none (#1980)."""
+        _seed_processed(
+            env,
+            ReviewResults=[{"Queue": "check", "CycleId": "1" * 21}],
+        )
+
+        _admin(env, _reclassify("1", 1))
+
+        document, _, _ = _message(env)
+        assert document.review_results == []
+        rows = env.tracking.scan()["Items"]
+        assert all("ReviewResults" not in row for row in rows)

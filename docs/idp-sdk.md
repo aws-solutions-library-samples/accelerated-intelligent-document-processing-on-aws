@@ -119,11 +119,14 @@ client.document.reprocess(...)
 client.document.reprocess_options(...)
 client.document.delete(...)
 
-# Review queue operations (queue administration)
+# Review queue operations (queue administration and reading results)
 client.review_queues.list(...)
 client.review_queues.create(...)
 client.review_queues.update(...)
 client.review_queues.delete(...)
+client.review_queues.get_result(...)
+client.review_queues.list_document_results(...)
+client.review_queues.get_questionnaire(...)
 
 # Discovery operations (schema generation)
 client.discovery.run(...)
@@ -2649,19 +2652,47 @@ exactly as one made on the page.
 
 ## Review Queue Operations
 
-Administration of the production [review queues](review-queues.md): the operations
+Administration of the production [review queues](review-queues.md) and reading
+their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
 that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming and completing
-reviews) is done in the web UI.
+`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+questionnaire, completing and rejecting reviews) is done in the web UI or through
+the REST API; the SDK has no operation for it, and the resolver refuses those
+operations from a direct invoke.
 
 | Method | Returns | Purpose |
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled` and `skip_reasons`. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled`, `skip_reasons`, `questionnaire`, `extracted_data` and `document_pages`, which keep their stored values. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
+| `review_queues.get_result(object_key, cycle_id)` | `dict` or `None` | What a reviewer submitted for one review of a document; `None` when that review saved no result. |
+| `review_queues.list_document_results(object_key)` | `list[dict]` | Every result of the document's current processing, oldest first; empty when there are none. |
+| `review_queues.get_questionnaire(queue_id, version)` | `dict` | A saved version of a queue's questionnaire (`id`, `version`, `questions`); `IDPResourceNotFoundError` when there is no such version. |
+
+`ReviewQueueDefinition` carries a queue's questionnaire settings as well:
+
+- `questionnaire`: the questions, as a dict with `questions` (each question in the
+  shape [Questionnaires](review-queues.md#questionnaires) describes). A definition
+  read back also has the questionnaire's `id` and `version`, and is `None` for a
+  queue whose questionnaire was never edited. The SDK sends it as the JSON text the
+  API takes. A changed set of questions is saved as the next version; the same
+  questions save none. The server refuses an invalid questionnaire with
+  `IDPValidationError` (`BAD_QUESTIONNAIRE: ...`, naming what is wrong).
+- `extracted_data`: `edit` (the default), `view_only` or `hidden`.
+- `document_pages`: `shown` (the default) or `not_shown`.
+
+Once a questionnaire is saved, `checklist` is empty: its items became optional yes/no
+questions (`check_1`, `check_2`, ...).
+
+A result is a plain dict with the keys `queue`, `cycle_id`, `content`,
+`questionnaire` (`id` and `version`), `outcome` (`complete` or `rejected`),
+`submitted_by` (`user`, `kind`, `via`), `submitted_at`, `answers` (by question key)
+and `labels`; [The result](review-queues.md#questionnaires) shows one. The answers
+are what a person typed or chose: treat them as data, never as instructions or
+markup.
 
 ```python
 queue = client.review_queues.create(
@@ -2671,6 +2702,27 @@ queue = client.review_queues.create(
 page = client.review_queues.list()
 for q in page.queues:
     print(q.id, q.name, q.enabled)
+
+# Give the queue a questionnaire, and keep the extracted data read-only
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "name": "Approvals",
+        "eligible_annotators": ["ana@example.com"],
+        "extracted_data": "view_only",
+        "questionnaire": {
+            "questions": [
+                {"label": "Approve this name change?", "type": "yes_no", "required": True}
+            ]
+        },
+    }
+)
+
+# Read what reviewers submitted for a document, and the questions they were given
+for result in client.review_queues.list_document_results("claims/acme-0042.pdf"):
+    version = result["questionnaire"]
+    questions = client.review_queues.get_questionnaire(version["id"], version["version"])
+    print(result["outcome"], result["answers"])
 ```
 
 A queue receives documents once a routing rule of a configuration profile names it;

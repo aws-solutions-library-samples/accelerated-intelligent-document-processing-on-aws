@@ -9,6 +9,8 @@ only — reading a configuration revision body or a run manifest is a legitimate
 for the UI to do.
 """
 
+from unittest import mock
+
 import pytest
 
 from idp_common import s3_targets
@@ -275,3 +277,83 @@ class TestAnOperationWritesOnlyItsOwnBuckets:
     def test_an_unwired_destination_admits_nothing(self):
         with pytest.raises(PermissionError):
             s3_targets.assert_destination_bucket("", ("TEST_SET_BUCKET",), WIRED)
+
+
+class TestRefusalsAreLogged:
+    """Each refusal raises ``PermissionError`` and, given a logger, says why."""
+
+    def test_an_empty_allow_list_refuses_and_logs_an_error(self):
+        logger = mock.Mock()
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            s3_targets.assert_bucket_allowed("any-bucket", set(), logger=logger)
+        logger.error.assert_called_once()
+
+    def test_a_bucket_outside_the_allow_list_refuses_and_logs_a_warning(self):
+        logger = mock.Mock()
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            s3_targets.assert_bucket_allowed("other", {"ours"}, logger=logger)
+        logger.warning.assert_called_once()
+
+    def test_a_write_that_names_a_prefix_is_refused(self):
+        logger = mock.Mock()
+        key = "uploads/${filename}"
+        assert s3_targets.effective_key(key) == ("prefix", "uploads/")
+        with pytest.raises(PermissionError, match="single object"):
+            s3_targets.assert_key_writable(key, logger=logger)
+        logger.warning.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "config_revisions/profile-a/7.json",
+            "doc.pdf/runs/run-1/manifest.json",
+            "set-1/versions/2/baseline/doc.pdf/result.json",
+        ],
+    )
+    def test_a_write_once_key_refusal_is_logged(self, key):
+        logger = mock.Mock()
+        with pytest.raises(PermissionError):
+            s3_targets.assert_key_writable(key, logger=logger)
+        logger.warning.assert_called_once()
+
+    def test_a_bucket_this_operation_does_not_write_is_refused_and_logged(self):
+        logger = mock.Mock()
+        env = {"INPUT_BUCKET": "in", "OUTPUT_BUCKET": "out"}
+        with pytest.raises(PermissionError):
+            s3_targets.assert_destination_bucket(
+                "out", ["INPUT_BUCKET"], env, logger=logger
+            )
+        logger.warning.assert_called_once()
+
+
+class TestContentTypeHelpers:
+    @pytest.mark.parametrize(
+        "declared,expected",
+        [
+            ("application/pdf", "application/pdf"),
+            ("text/plain; charset=UTF-8", "text/plain; charset=utf-8"),
+            ("text/plain; boundary=x", "text/plain"),
+            ("application/json; charset=utf-8", "application/json"),
+            ("application/xml", s3_targets.GENERIC_BINARY_TYPE),
+            ("image/svg+xml", s3_targets.GENERIC_BINARY_TYPE),
+            ("text/html; charset=utf-8", s3_targets.GENERIC_BINARY_TYPE),
+            ("not a type", s3_targets.GENERIC_BINARY_TYPE),
+            (None, s3_targets.GENERIC_BINARY_TYPE),
+        ],
+    )
+    def test_safe_content_type(self, declared, expected):
+        assert s3_targets.safe_content_type(declared) == expected
+
+    @pytest.mark.parametrize(
+        "declared,disposition",
+        [
+            ("application/pdf", "inline"),
+            ("image/png", "inline"),
+            ("application/xml", "attachment"),
+            ("text/html", "attachment"),
+            (None, "attachment"),
+        ],
+    )
+    def test_response_content_disposition(self, declared, disposition):
+        assert s3_targets.response_content_disposition(declared) == disposition
+        assert s3_targets.is_inline_safe(declared) is (disposition == "inline")

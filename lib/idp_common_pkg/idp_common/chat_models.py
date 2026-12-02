@@ -56,22 +56,24 @@ def offered_chat_models(schema: Optional[Mapping[str, Any]]) -> List[str]:
     return [entry for entry in enum if isinstance(entry, str)]
 
 
-def load_offered_chat_models(table_name: Optional[str] = None) -> List[str]:
+def load_offered_chat_models(
+    table_name: Optional[str] = None, region: Optional[str] = None
+) -> List[str]:
     """The stack's offered chat models, read from the Schema configuration record.
 
     A read failure propagates, so the request is refused rather than served on a
     list that could not be read.
     """
-    key = table_name or ""
+    key = f"{region or ''}|{table_name or ''}"
     cached = _offered_cache.get(key)
     if cached and time.monotonic() - cached[0] < OFFERED_CACHE_TTL_SECONDS:
         return list(cached[1])
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.config.constants import CONFIG_TYPE_SCHEMA
 
-    record = ConfigurationManager(table_name=table_name).get_configuration(
-        CONFIG_TYPE_SCHEMA
-    )
+    record = ConfigurationManager(
+        table_name=table_name, region=region
+    ).get_configuration(CONFIG_TYPE_SCHEMA)
     schema = record.model_dump(mode="python") if record is not None else {}
     offered = offered_chat_models(schema)
     _offered_cache[key] = (time.monotonic(), offered)
@@ -121,6 +123,7 @@ def check_requested_chat_model_for_document(
     *,
     tracking_table: Any,
     config_table_name: Optional[str] = None,
+    region: Optional[str] = None,
 ) -> str:
     """:func:`check_requested_chat_model` for a turn on the document ``object_key``.
 
@@ -150,6 +153,6 @@ def check_requested_chat_model_for_document(
 
     return check_requested_chat_model(
         requested,
-        offered=lambda: load_offered_chat_models(config_table_name),
+        offered=lambda: load_offered_chat_models(config_table_name, region=region),
         configured=configured,
     )

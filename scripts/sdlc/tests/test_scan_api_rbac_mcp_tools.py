@@ -349,4 +349,5 @@ def test_the_live_policy_table_is_readable():
         "process",
         "reprocess",
         "lookup_documents",
+        "review_results",
     }

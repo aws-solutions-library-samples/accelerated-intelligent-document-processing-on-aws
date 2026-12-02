@@ -93,8 +93,11 @@ logger = logging.getLogger(__name__)
 # attributes, whose values are never logged (an account or claim number can be
 # personal data). `value` is the `lookup_documents` tool's attribute value, for
 # the same reason. Both are key substrings, so `attributes` also covers a result's
-# `attributes` objects.
-_LOG_DENY_KEYS = ("attributes", "value")
+# `attributes` objects. `answers` and `labels` are what a reviewer submitted, in
+# the `review_results` tool's results (a choice's label says which was chosen);
+# answers are never logged (#1980). `submitted_by` names the reviewer, which the
+# review queue code keeps out of its logs too.
+_LOG_DENY_KEYS = ("attributes", "value", "answers", "labels", "submitted_by")
 
 # Version marker for deployment verification
 CODE_VERSION = "2024-01-SDK-INTEGRATION-v2"

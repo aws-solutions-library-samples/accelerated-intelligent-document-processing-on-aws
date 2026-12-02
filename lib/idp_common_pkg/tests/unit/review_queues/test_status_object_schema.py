@@ -292,15 +292,17 @@ class TestAStatusObjectValidates:
 
 class TestTheSchemaAndTheModelsAgree:
     def test_the_version(self, schema):
+        # 1.1 for a document with no review result; 1.2 adds results (#1980).
         assert schema["properties"]["schema_version"] == {
-            "const": status_object.SCHEMA_VERSION
+            "enum": [status_object.SCHEMA_VERSION, status_object.RESULTS_SCHEMA_VERSION]
         }
         assert status_object.SCHEMA_VERSION == "1.1"
+        assert status_object.RESULTS_SCHEMA_VERSION == "1.2"
         assert StatusObject.model_fields["schema_version"].default == (
             status_object.SCHEMA_VERSION
         )
         assert schema["$id"].endswith(
-            f"review-status-{status_object.SCHEMA_VERSION}.json"
+            f"review-status-{status_object.RESULTS_SCHEMA_VERSION}.json"
         )
 
     def test_the_reason_kinds(self, schema):

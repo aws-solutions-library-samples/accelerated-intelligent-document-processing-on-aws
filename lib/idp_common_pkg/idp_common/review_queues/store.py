@@ -12,6 +12,7 @@ the same table (see :mod:`.keys`).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -685,6 +686,126 @@ class ReviewStore:
         self.client.delete_item(
             {"PK": keys.doc_pk(doc_key), "SK": keys.draft_sk(cycle_id, section_id)}
         )
+
+    # ------------------------------------------------ questionnaire answers
+
+    def get_answers(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
+        """The answers saved as a draft for the cycle's item, or ``None``.
+
+        A dict with ``answers`` (the answers, by key), ``revision``,
+        ``questionnaire_version``, ``updated_by``, ``updated_at`` and
+        ``logged_for_claim_ms``.
+        """
+        raw = self.client.get_item(
+            keys.answers_key(doc_key, cycle_id), consistent_read=True
+        )
+        if not raw:
+            return None
+        return {
+            "answers": json.loads(raw.get("AnswersJson") or "{}"),
+            "revision": int(raw.get("Revision") or 0),
+            "questionnaire_version": int(raw.get("QuestionnaireVersion") or 0),
+            "updated_by": raw.get("UpdatedBy"),
+            "updated_at": raw.get("UpdatedAt"),
+            "logged_for_claim_ms": (
+                int(raw["LoggedForClaimMs"])
+                if raw.get("LoggedForClaimMs") is not None
+                else None
+            ),
+        }
+
+    def answers_txn_item(
+        self,
+        doc_key: str,
+        cycle_id: str,
+        *,
+        answers_json: str,
+        revision: int,
+        expected_revision: Optional[int],
+        questionnaire_version: int,
+        updated_by: str,
+        updated_at: str,
+        logged_for_claim_ms: Optional[int],
+        expires_after: Optional[int],
+    ) -> dict[str, Any]:
+        """A transact ``Put`` of the answers draft, conditional on its revision."""
+        item: dict[str, Any] = {
+            **keys.answers_key(doc_key, cycle_id),
+            "AnswersJson": answers_json,
+            "Revision": revision,
+            "QuestionnaireVersion": questionnaire_version,
+            "UpdatedBy": updated_by,
+            "UpdatedAt": updated_at,
+        }
+        if logged_for_claim_ms is not None:
+            item["LoggedForClaimMs"] = logged_for_claim_ms
+        if expires_after:
+            item["ExpiresAfter"] = expires_after
+        if expected_revision is None:
+            return {
+                "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
+            }
+        return {
+            "Put": {
+                "Item": item,
+                "ConditionExpression": "Revision = :r",
+                "ExpressionAttributeValues": {":r": expected_revision},
+            }
+        }
+
+    def answers_check_txn_item(
+        self, doc_key: str, cycle_id: str, revision: Optional[int]
+    ) -> dict[str, Any]:
+        """A transact check that the answers draft is still at ``revision``
+        (``None``: that there is none)."""
+        check: dict[str, Any] = {"Key": keys.answers_key(doc_key, cycle_id)}
+        if revision is None:
+            check["ConditionExpression"] = "attribute_not_exists(PK)"
+        else:
+            check["ConditionExpression"] = "Revision = :r"
+            check["ExpressionAttributeValues"] = {":r": revision}
+        return {"ConditionCheck": check}
+
+    def delete_answers(self, doc_key: str, cycle_id: str) -> None:
+        self.client.delete_item(keys.answers_key(doc_key, cycle_id))
+
+    # --------------------------------------------------------------- results
+
+    def result_txn_item(
+        self,
+        doc_key: str,
+        cycle_id: str,
+        *,
+        result_json: str,
+        queue: str,
+        outcome: str,
+        submitted_at: str,
+        expires_after: Optional[int],
+    ) -> dict[str, Any]:
+        """A transact ``Put`` of the item's result. Written once: a result that
+        exists is never replaced."""
+        item: dict[str, Any] = {
+            **keys.result_key(doc_key, cycle_id),
+            "ResultJson": result_json,
+            "Queue": queue,
+            "CycleId": cycle_id,
+            "Outcome": outcome,
+            "SubmittedAt": submitted_at,
+        }
+        if expires_after:
+            item["ExpiresAfter"] = expires_after
+        return {
+            "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
+        }
+
+    def get_result(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
+        """The result of a cycle's item, in its published shape, or ``None``."""
+        raw = self.client.get_item(
+            keys.result_key(doc_key, cycle_id), consistent_read=True
+        )
+        if not raw or not raw.get("ResultJson"):
+            return None
+        return json.loads(raw["ResultJson"])
 
     # ---------------------------------------------------------------- history
 

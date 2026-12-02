@@ -360,10 +360,16 @@
       "Annotator",
       "Reviewer"
     ],
+    "getReviewQuestionnaire": [
+      "Admin"
+    ],
     "getReviewQueueReferences": [
       "Admin"
     ],
     "getReviewQueuesOverview": [
+      "Admin"
+    ],
+    "getReviewResult": [
       "Admin"
     ],
     "getSampleDocumentUrl": [
@@ -451,6 +457,9 @@
     "listDiscoveryJobs": [
       "Admin",
       "Author"
+    ],
+    "listDocumentReviewResults": [
+      "Admin"
     ],
     "listDocumentVersions": [
       "Admin",
@@ -654,6 +663,11 @@
     ],
     "rotateMcpCredential": [
       "Admin"
+    ],
+    "saveReviewAnswers": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
     ],
     "saveReviewDraft": [
       "Admin",

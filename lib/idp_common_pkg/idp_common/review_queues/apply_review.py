@@ -300,7 +300,10 @@ def apply_review_changes(
         )
     item = found[0]
     doc_key = document.input_key
-    drafts = store.list_drafts(doc_key, item.cycle_id)
+    # A queue whose extracted data is View only or Hidden applies no correction.
+    drafts = (
+        store.list_drafts(doc_key, item.cycle_id) if item.corrections_allowed else []
+    )
     sections = _processed(document)
     extracted = _extracted(item, sections)
     copied = apply_corrections(
