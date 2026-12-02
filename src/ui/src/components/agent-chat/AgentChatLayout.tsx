@@ -435,7 +435,7 @@ const AgentChatLayout = ({
       const classNames = contextClassNames(result.classNames);
       const names = classNames.length ? classNames.join(', ') : 'document type(s)';
       const discoveryKind = result.totalDocuments === 1 ? 'Single-document' : 'Multi-document';
-      const typeCount = result.clustersFound || classNames.length;
+      const typeCount = result.clustersFound || result.classNames.length;
       const summaryFor = (activeness: 'already' | 'not') =>
         `I uploaded ${result.totalDocuments} document(s). ${discoveryKind} discovery inferred ` +
         `${typeCount} document type(s): ${names}, saved as a new configuration profile. Please summarize what was ` +
