@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -79,6 +80,18 @@ def _post(mod, path, body, *, groups="[Admin]"):
             "authorizer": {"jwt": {"claims": {"cognito:groups": groups}}},
         },
         "body": json.dumps(body),
+    }
+    return mod.lambda_handler(event, None)
+
+
+def _get(mod, path, *, groups="[Admin]"):
+    claims = {} if groups is None else {"cognito:groups": groups}
+    event = {
+        "rawPath": path,
+        "requestContext": {
+            "http": {"method": "GET"},
+            "authorizer": {"jwt": {"claims": claims}},
+        },
     }
     return mod.lambda_handler(event, None)
 
@@ -301,7 +314,7 @@ class TestReapDeadJobs:
             }
         )
 
-        resp = mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        resp = _get(mod, "/jobs")
 
         assert resp["statusCode"] == 200
         stored = table.get_item(Key={"jobId": "j1"})["Item"]
@@ -316,7 +329,7 @@ class TestReapDeadJobs:
             Item={"jobId": "j1", "status": "IN_PROGRESS", "heartbeatAt": _iso(2)}
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -326,7 +339,7 @@ class TestReapDeadJobs:
         table = _make_tracking_table(mod)
         table.put_item(Item={"jobId": "j1", "status": "IN_PROGRESS"})
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -341,7 +354,7 @@ class TestReapDeadJobs:
             }
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "COMPLETED"
 
@@ -352,7 +365,7 @@ class TestReapDeadJobs:
             Item={"jobId": "j1", "status": "IN_PROGRESS", "heartbeatAt": "not-a-date"}
         )
 
-        mod.lambda_handler({"rawPath": "/jobs", "httpMethod": "GET"}, None)
+        _get(mod, "/jobs")
 
         assert table.get_item(Key={"jobId": "j1"})["Item"]["status"] == "IN_PROGRESS"
 
@@ -477,3 +490,101 @@ def test_a_configured_suggest_model_is_used_as_given(monkeypatch):
         monkeypatch, AWS_REGION="eu-west-1", SUGGEST_MODEL_ID=f"us.{_HAIKU}"
     )
     assert mod._SUGGEST_MODEL_ID == f"us.{_HAIKU}"
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_HOST_TEST_STUDIO = _REPO_ROOT / "lib/idp_common_pkg/idp_common/testrun_documents.py"
+
+
+class _Untouched:
+    """Stands in for a dependency a refused request must never reach."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        raise AssertionError("a refused request reached a handler")
+
+
+class TestRouteGroups:
+    """Each route admits the groups of the screens that call it, and refuses the rest
+    before reading the body or touching a table or the model."""
+
+    WRITE_ROUTES = [
+        ("POST", "/generate", "_handle_generate"),
+        ("POST", "/generate-from-config", "_handle_generate_from_config"),
+        ("POST", "/estimate-cost", "_handle_estimate_cost"),
+        ("POST", "/suggest-scenario", "_handle_suggest_scenario"),
+    ]
+    READ_ROUTES = [
+        ("GET", "/jobs", "_handle_list_active_jobs"),
+        ("GET", "/jobs/j1", "_handle_get_job"),
+    ]
+
+    @staticmethod
+    def _call(mod, method, path, groups):
+        if method == "POST":
+            return _post(mod, path, {}, groups=groups)
+        return _get(mod, path, groups=groups)
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES + READ_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Viewer]", "[Reviewer]", "[]", None])
+    def test_a_group_no_screen_offers_this_to_is_refused(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, handler, untouched)
+        monkeypatch.setattr(mod, "_reap_dead_jobs", untouched)
+        resp = TestRouteGroups._call(mod, method, path, groups)
+        assert resp["statusCode"] == 403
+        assert untouched.calls == 0
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES)
+    def test_an_annotator_cannot_reach_the_generate_form(
+        self, mod, monkeypatch, method, path, handler
+    ):
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, handler, untouched)
+        resp = TestRouteGroups._call(mod, method, path, "[Annotator]")
+        assert resp["statusCode"] == 403
+        assert untouched.calls == 0
+
+    @pytest.mark.parametrize("method,path,handler", WRITE_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Admin]", "[Author]"])
+    def test_a_writer_reaches_the_generate_form(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        monkeypatch.setattr(mod, handler, lambda *_: mod._resp(200, {"ok": True}))
+        assert TestRouteGroups._call(mod, method, path, groups)["statusCode"] == 200
+
+    @pytest.mark.parametrize("method,path,handler", READ_ROUTES)
+    @pytest.mark.parametrize("groups", ["[Admin]", "[Author]", "[Annotator]"])
+    def test_test_studio_groups_read_generation_jobs(
+        self, mod, monkeypatch, method, path, handler, groups
+    ):
+        monkeypatch.setattr(mod, handler, lambda *_: mod._resp(200, {"ok": True}))
+        assert TestRouteGroups._call(mod, method, path, groups)["statusCode"] == 200
+
+    @pytest.mark.parametrize(
+        "groups,status", [("[Annotator]", 200), ("[Viewer]", 403), (None, 403)]
+    )
+    def test_the_feature_details_follow_the_test_studio_groups(
+        self, mod, groups, status
+    ):
+        assert _get(mod, "/config", groups=groups)["statusCode"] == status
+
+    @mock_aws
+    def test_a_refused_job_poll_reaps_nothing(self, mod, monkeypatch):
+        _make_tracking_table(mod)
+        untouched = _Untouched()
+        monkeypatch.setattr(mod, "_reap_dead_jobs", untouched)
+        assert _get(mod, "/jobs", groups="[Viewer]")["statusCode"] == 403
+        assert untouched.calls == 0
+
+    def test_the_test_studio_groups_match_the_hosts(self, mod):
+        source = _HOST_TEST_STUDIO.read_text(encoding="utf-8")
+        found = re.search(r"^TEST_STUDIO_GROUPS = \(([^)]*)\)", source, re.M)
+        assert found, f"{_HOST_TEST_STUDIO} no longer defines TEST_STUDIO_GROUPS"
+        host = sorted(re.findall(r'"([^"]+)"', found.group(1)))
+        assert sorted(mod._TEST_STUDIO_GROUPS) == host
