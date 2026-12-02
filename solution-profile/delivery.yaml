@@ -9,12 +9,22 @@
 day_one:
   - id: deploy-nearest-preset
     title: Deploy the stack with the configuration preset nearest the customer's documents
+    kind: deploy
+    acceptance:
+      - The stack reaches CREATE_COMPLETE in the chosen Region with the chosen configuration preset
+      - The admin user signs in to the web UI with the temporary password from the invitation email
+      - The alerts-subscription email is confirmed, so the stack's alarms reach a person
     evidence:
       - config_library/README.md
       - docs/deployment.md
       - docs/configuration.md
   - id: run-samples
     title: Process the preset's sample documents and read the results, processing issues and cost in the web UI
+    kind: validate
+    acceptance:
+      - Every sample document of the preset reaches COMPLETED, and none fails or is left in progress
+      - Each completed document shows extracted values, confidence and an estimated cost in the web UI
+      - The processed results can be downloaded with idp-cli download-results
     evidence:
       - samples/lending_package.pdf
       - docs/idp-cli.md#process--run-inference
@@ -22,6 +32,11 @@ day_one:
       - docs/cost-calculator.md#built-in-web-ui-cost-estimation
   - id: discovery-on-samples
     title: Run the customer's own sample documents through Discovery or Quick Start to draft classes and schemas
+    kind: configure
+    acceptance:
+      - A draft class with a JSON Schema exists for each document type in the customer's samples
+      - The drafted configuration is saved as a configuration version and passes idp-cli config-validate
+      - At least one customer sample processed with the drafted configuration returns values for its required fields
     evidence:
       - docs/discovery.md
       - docs/quick-start.md
@@ -44,6 +59,11 @@ typical_work:
       - Documents of the class with known-correct values, or time to confirm draft labels in Test Studio
       - Agreement on which fields matter most, for field weighting
     refs: [capability:evaluation, capability:test-studio, question:ground-truth, question:accuracy-target, extension:ground-truth-data]
+    kind: validate
+    acceptance:
+      - Field-level accuracy is reported per class against at least 20 labelled documents of the hardest class
+      - The baseline is stored as a Test Studio test run whose id is recorded for later comparison
+      - The fields that matter most and their weights are agreed with the customer and set in the configuration
     evidence:
       - docs/evaluation.md
       - docs/test-studio.md
@@ -56,6 +76,11 @@ typical_work:
     prerequisites:
       - An accuracy baseline to compare each change against
     refs: [extension:json-schema-classes, extension:prompt-customisation, capability:few-shot-examples, capability:configuration-versions, capability:bedrock-model-choice]
+    kind: configure
+    acceptance:
+      - Each change is a new configuration version, run against the same test set as the baseline
+      - idp-cli test-compare shows the tuned version against the baseline, per field
+      - The agreed accuracy target is met on the weighted fields, or the remaining gap is written down with its cause
     evidence:
       - docs/idp-configuration-best-practices.md
       - docs/json-schema-migration.md
@@ -70,6 +95,11 @@ typical_work:
       - A team that can build, test and operate an AWS Lambda function
       - The hook point chosen for the processing mode in use, since post-OCR, post-classification and post-extraction exist in pipeline mode only
     refs: [extension:lambda-hook-model, extension:pipeline-hook-post-extraction, extension:pipeline-hook-postprocessing, extension:pipeline-hook-preprocessing, extension:custom-prompt-lambda, limitation:lambda-hook-payload-limit, limitation:lambda-hook-timeout, limitation:step-hooks-not-in-bda]
+    kind: extend
+    acceptance:
+      - The hook Lambda is registered at the chosen hook point and runs on every document of the targeted classes
+      - Its unit tests pass, including the payload-size and timeout limits of the hook contract
+      - A document processed end to end shows the hook's change in its result, and a hook failure surfaces in the document's status
     evidence:
       - docs/feature-platform.md#pipeline-hooks
       - docs/lambda-hook-inference.md
@@ -83,6 +113,11 @@ typical_work:
       - Named reviewers or annotators, and identity-provider groups if sign-in is federated
       - A labelled sample to check how many known-wrong values fall below a candidate threshold
     refs: [capability:hitl-review-queues, capability:assessment-confidence, question:review-needs, question:reviewer-roles]
+    kind: configure
+    acceptance:
+      - Review routing is on and a confidence threshold is set for every field that needs one
+      - On a labelled sample, the known-wrong values fall below their thresholds and are routed to review
+      - Each named reviewer signs in with the reviewer role and can complete a review in the web UI
     evidence:
       - docs/human-review.md#turning-review-routing-on-and-off
       - docs/review-queues.md#turning-review-queues-on
@@ -97,6 +132,11 @@ typical_work:
       - The target system's interface and an owner on the customer side
       - The output JSON shape agreed for each class
     refs: [extension:downstream-integration, extension:eventbridge-post-processing, extension:pipeline-hook-postprocessing, capability:reporting-database, capability:idp-sdk, question:downstream-systems]
+    kind: integrate
+    acceptance:
+      - Every completed document's agreed output reaches the target system, and a failed delivery is retried or reported
+      - The output JSON for each class matches the agreed shape, checked by a test against a processed sample
+      - The customer-side owner confirms receipt from a batch of at least 10 documents
     evidence:
       - docs/post-processing-lambda-hook.md
       - docs/post-processing-lambda-hook.md#two-post-processing-mechanisms--which-one-do-i-want
@@ -113,6 +153,11 @@ typical_work:
       - A representative source file and the expected per-minute schedule
       - Bedrock quotas requested for the models the configuration calls
     refs: [capability:load-testing, capability:capacity-planning, extension:bedrock-quotas, prerequisite:service-quotas, question:peak-volume]
+    kind: validate
+    acceptance:
+      - idp-cli load-test runs the expected peak-hour schedule to completion
+      - No document fails or dead-letters during the run, and the queue backlog returns to zero after it
+      - Capacity Planning shows the Bedrock quotas granted cover the peak, with the safety buffer
     evidence:
       - docs/idp-cli.md#load-test
       - lib/idp_cli_pkg/examples/load-test-schedule.csv
@@ -127,6 +172,11 @@ typical_work:
       - The customer's data classification, residency and retention obligations
       - The chosen network, identity and tenancy options
     refs: [question:pii, question:network-isolation, question:identity-federation, question:multi-tenant]
+    kind: validate
+    acceptance:
+      - Each threat-model mitigation that applies is marked met, not applicable, or accepted by a named customer owner
+      - The network, identity, encryption and retention choices are recorded against the customer's data classification
+      - Findings that block go-live have an owner and a date
     evidence:
       - docs/threat-model.md
       - docs/well-architected.md

@@ -1,0 +1,91 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# Configuration as code for one GenAI IDP Accelerator deployment.
+#
+# Offline (no AWS call, no credentials):  make setup, make check, make init
+# Live (each prints its command and runs it only with CONFIRM=1):
+#   make deploy, make update-config, make process-samples, make evaluate, make delete
+
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+
+# A checkout of the accelerator at the release you deploy. The default is right
+# while this directory sits inside one (solution-profile/skills/idp-build/starter);
+# set it once you copy the starter out: make check IDP_REPO=~/src/idp
+IDP_REPO ?= $(abspath $(CURDIR)/../../../..)
+PYTHON ?= python3.12
+VENV := .venv
+VPY := $(VENV)/bin/python
+
+CONFIG ?= config/config.yaml
+STACK ?=
+REGION ?= us-east-1
+ADMIN_EMAIL ?=
+TEMPLATE_URL ?=
+CONFIG_PROFILE ?= default
+SAMPLES ?= samples
+TEST_SET ?=
+CONTEXT ?= starter evaluation
+PRESET ?=
+
+# Offline runs see no AWS credentials, so a check that reached AWS would fail
+# rather than pass on whatever account the shell happens to hold.
+OFFLINE := env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE -u AWS_ACCESS_KEY_ID \
+	-u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+	AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+	AWS_EC2_METADATA_DISABLED=true IDP_PROJECT_ROOT=$(IDP_REPO)
+
+.PHONY: help setup check init deploy update-config process-samples evaluate delete
+
+help: ## List the targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /	/'
+
+$(VPY):
+	@test -d "$(IDP_REPO)/lib/idp_common_pkg" || { echo "IDP_REPO=$(IDP_REPO) is not an accelerator checkout; set IDP_REPO"; exit 2; }
+	$(PYTHON) -m venv $(VENV)
+	@# First-party packages come from the checkout, in one pip call, never by bare
+	@# name: those names on public PyPI belong to unrelated parties.
+	$(VPY) -m pip install --quiet -e "$(IDP_REPO)/lib/idp_common_pkg[image]" -e "$(IDP_REPO)/lib/idp_sdk" "pytest>=8"
+
+setup: $(VPY) ## Create .venv with idp_common and idp_sdk from IDP_REPO, plus pytest
+
+check: $(VPY) ## Offline: validate the configuration and run the tests
+	$(OFFLINE) $(VPY) scripts/validate_config.py $(CONFIG)
+	$(OFFLINE) $(VPY) -m pytest -q tests
+
+init: ## Offline: replace config/config.yaml with a preset (PRESET=<name>)
+	@test -n "$(PRESET)" || { echo "usage: make init PRESET=<name>; presets: $$(ls $(IDP_REPO)/config_library/unified)"; exit 2; }
+	cp "$(IDP_REPO)/config_library/unified/$(PRESET)/config.yaml" $(CONFIG)
+	@echo "Copied $(PRESET). Set hitl.confidence_threshold in $(CONFIG), then run make check."
+
+# $(call live,<command>): print the command; run it only with CONFIRM=1.
+define live
+	@echo "$(1)"
+	@if [ "$(CONFIRM)" != "1" ]; then echo "Not run: this calls AWS. Re-run with CONFIRM=1 once a person has approved it."; exit 2; fi
+	$(1)
+endef
+
+need = @test -n "$($(1))" || { echo "set $(1)=..."; exit 2; }
+
+deploy: ## Live: create or update the stack with this configuration
+	$(call need,STACK)
+	$(call need,ADMIN_EMAIL)
+	$(call live,idp-cli deploy --stack-name $(STACK) --region $(REGION) --admin-email $(ADMIN_EMAIL) --custom-config $(CONFIG) $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) --wait)
+
+update-config: ## Live: upload the configuration to a profile of a deployed stack
+	$(call need,STACK)
+	$(call live,idp-cli config-upload --stack-name $(STACK) --region $(REGION) --config-file $(CONFIG) --config-profile $(CONFIG_PROFILE))
+
+process-samples: ## Live: process the documents in SAMPLES and wait for them
+	$(call need,STACK)
+	$(call live,idp-cli process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --config-profile $(CONFIG_PROFILE) --monitor)
+
+evaluate: ## Live: run a Test Studio test set (TEST_SET=<id>) and wait; read it with idp-cli test-result
+	$(call need,STACK)
+	$(call need,TEST_SET)
+	$(call live,idp-cli process --stack-name $(STACK) --region $(REGION) --test-set $(TEST_SET) --config-profile $(CONFIG_PROFILE) --context "$(CONTEXT)" --monitor)
+
+delete: ## Live: delete the stack (buckets are retained unless you add idp-cli delete flags)
+	$(call need,STACK)
+	$(call live,idp-cli delete --stack-name $(STACK) --region $(REGION) --wait)

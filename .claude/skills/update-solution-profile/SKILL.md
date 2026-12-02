@@ -53,6 +53,9 @@ changes something the profile states, and edit the item that states it:
 | a limit, a measured size, or a refusal | `limitations.yaml` (numbers and their conditions, `impact`, `mitigations`) |
 | a hook, a configuration route, the extension framework | `extension-points.yaml` (`constraints`, `modes`, `effort`, `upgrade_risk`) |
 | a new Region, partition or deployment option | `deployment.yaml` |
+| an AWS service added to or removed from a template, or moved behind a parameter | `deployment.yaml` `aws_services` (`required`, `needed_by`, `alternative`) |
+| how accuracy, latency, cost or review rate is measured | `evaluation.yaml` (`how`, `measured_by`) |
+| a change to the CLI commands or config validation the build uses | `skills/idp-build/` (run `make check` in its `starter/`) |
 | a new question a delivery must now ask | `discovery-questions.yaml` |
 | the Capacity Planning page or the cost calculator | `sizing.yaml` |
 

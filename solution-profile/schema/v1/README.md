@@ -29,6 +29,7 @@ solution-profile/
   sizing.yaml               the inputs that size a deployment (optional)
   deployment.yaml           how it is deployed, where and what it needs (required)
   delivery.yaml             how a delivery usually starts: day 1, the first week, typical work (optional)
+  evaluation.yaml           the metrics a delivery measures, and how the solution measures each (optional)
   changes.yaml              what each release changed, and what it requires users to act on (required)
   skills/<name>/SKILL.md    optional Agent Skills that use the profile
 ```
@@ -60,6 +61,8 @@ support:
   statement: >-
     A sample from the AWS Solutions Library. The customer deploys, owns and operates it.
 docs_url: https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/
+maturity: stable                     # optional: experimental | preview | stable
+data_classes: [pii, financial]       # optional: the kinds of customer data it processes by design
 files:
   capabilities: capabilities.yaml
   extension_points: extension-points.yaml
@@ -68,9 +71,12 @@ files:
   sizing: sizing.yaml
   deployment: deployment.yaml
   delivery: delivery.yaml
+  evaluation: evaluation.yaml
   changes: changes.yaml
 skills: [skills/idp-solution-fit]
 ```
+
+`maturity` is the solution's own maturity as a whole, separate from each item's `status`. `data_classes` lists the kinds of customer data the solution processes by design, so a consumer can match it to a data-handling policy before the solution is deployed: `pii`, `phi`, `financial`, `payment-card`, `government-id`, `credentials`, `public` and `other`. Both are optional.
 
 ## Common item fields
 
@@ -200,7 +206,17 @@ prerequisites:
     title: Bedrock model access in the deployment Region
     description: ...
     evidence: [docs/deployment.md]
+aws_services:                        # optional
+  - id: glue
+    service: AWS Glue
+    service_prefix: glue             # the IAM action prefix
+    required: feature                # always | feature
+    needed_by: [capability:reporting-database]   # capability: or deployment: refs; required for feature
+    alternative: Set the stack parameter that turns reporting off.
+    evidence: [template.yaml]
 ```
+
+`aws_services` lists every AWS service a deployment uses, so a consumer can compare it with an account's allowed and blocked services before deploying. `always` means every deployment uses it. `feature` means only some deployments do, and `needed_by` says which capabilities or deployment options need it. `alternative` says what to do if an account blocks the service.
 
 ## `delivery.yaml`
 
@@ -210,6 +226,9 @@ What a typical delivery does first, for a consumer that builds a project plan. D
 day_one:
   - id: deploy-nearest-preset
     title: Deploy the stack with the configuration preset nearest the customer's documents
+    kind: deploy                     # optional: deploy | configure | extend | integrate | validate
+    acceptance:                      # optional: checkable criteria, each testable by a person or a script
+      - The stack reaches CREATE_COMPLETE
     evidence: [config_library/README.md]
 walking_skeleton:
   description: One document class from upload to result in the customer's own account.
@@ -219,10 +238,34 @@ typical_work:
     title: Measure accuracy against ground truth for the hardest document class
     category: configuration          # the gap taxonomy above
     effort: M
+    kind: validate
+    acceptance:
+      - Field-level accuracy is reported per class against at least 20 labelled documents
     depends_on: [deploy-nearest-preset]
     prerequisites: [Ground-truth labels for at least 20 documents of the class]
     evidence: [docs/evaluation.md]
 ```
+
+`kind` and `acceptance` are optional on `day_one` and `typical_work` items. `kind` says what sort of work an item is, for a consumer that turns items into units of work. Each `acceptance` entry is one criterion that a person or a script can check.
+
+## `evaluation.yaml`
+
+The metrics a delivery measures, and how the solution measures each. Optional. Each metric has the common item fields plus:
+
+```yaml
+metrics:
+  - id: field-accuracy
+    title: Field-level extraction accuracy
+    description: ...
+    evidence: [docs/evaluation.md]
+    metric_type: accuracy            # accuracy | latency | throughput | cost | quality | reliability
+    unit: "%"
+    measured_by: [capability:evaluation]   # capability: or extension: refs
+    how: The command or UI path that measures it.
+    typical_target: A planning value, labelled as one (optional).
+```
+
+A metric can be referenced as `metric:<id>`.
 
 ## `changes.yaml`
 
@@ -251,7 +294,7 @@ releases:
 A conforming validator checks:
 
 1. Every file against `solution-profile.schema.json`.
-2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite` and `delivery`.
+2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite`, `delivery` and `metric`, and `aws_services` ids are unique within `deployment.yaml`.
 3. Every repository path in `evidence` existing at the commit being built.
 4. `version` equal to the solution's own version file.
 5. At release (a tag build): `reviewed_for_version == version`, and `changes.yaml` holding an entry for `version`.

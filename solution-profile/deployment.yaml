@@ -293,3 +293,298 @@ prerequisites:
       - deployment:vpc-secured
       - deployment:private-network
       - deployment:terraform
+
+# Every AWS service a deployment of the main stack uses: template.yaml and the
+# five stacks it nests (patterns/unified, nested/api-resolvers,
+# nested/multi-doc-discovery, nested/bedrockkb and
+# feature-platform/main-stack-extensions), read from both the resource types they
+# declare and the IAM actions they grant. `always` means a default deployment uses
+# it and no stack parameter removes it; `feature` means a stack parameter or a
+# configuration choice decides. Extensions installed later from the feature
+# catalog are separate stacks with their own services and are not listed here.
+# Amazon Inspector is not listed: the Docker build role is granted two
+# inspector2 read actions, but nothing calls them, and blocking the service
+# affects neither deployment nor processing.
+aws_services:
+  - id: cloudformation
+    service: AWS CloudFormation
+    service_prefix: cloudformation
+    required: always
+    alternative: None. The stack, its nested stacks and its custom resources are deployed with it.
+    evidence: [template.yaml, docs/aws-services-and-roles.md]
+  - id: iam
+    service: AWS Identity and Access Management
+    service_prefix: iam
+    required: always
+    alternative: >-
+      None. The stack creates its own roles and policies. Where role creation is
+      restricted, deploy with the scoped service role in iam-roles/cloudformation-management
+      and an optional permissions boundary (PermissionsBoundaryArn).
+    evidence: [template.yaml, iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml]
+  - id: sts
+    service: AWS Security Token Service
+    service_prefix: sts
+    required: always
+    alternative: None. Role assumption and the Cognito identity pool's web-identity credentials depend on it.
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: s3
+    service: Amazon S3
+    service_prefix: s3
+    required: always
+    alternative: None. Input, output, working, configuration, reporting, web UI and logging buckets are core.
+    evidence: [template.yaml, docs/aws-services-and-roles.md]
+  - id: s3-vectors
+    service: Amazon S3 Vectors
+    service_prefix: s3vectors
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: >-
+      Set KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, or DocumentKnowledgeBase=DISABLED.
+      The knowledge base is on by default and S3 Vectors is its default vector store.
+    evidence: [nested/bedrockkb/template.yaml, template.yaml]
+  - id: dynamodb
+    service: Amazon DynamoDB
+    service_prefix: dynamodb
+    required: always
+    alternative: None. Tracking, configuration, concurrency, review and chat tables are core.
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: lambda
+    service: AWS Lambda
+    service_prefix: lambda
+    required: always
+    alternative: None. All compute is Lambda, including container-image functions and a Function URL for chat streaming.
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: step-functions
+    service: AWS Step Functions
+    service_prefix: states
+    required: always
+    alternative: None. The document processing workflow is a state machine.
+    evidence: [patterns/unified/template.yaml, template.yaml]
+  - id: sqs
+    service: Amazon SQS
+    service_prefix: sqs
+    required: always
+    alternative: None. The document queue and its dead-letter queue are core.
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: sns
+    service: Amazon SNS
+    service_prefix: sns
+    required: always
+    alternative: None. The alerts topic is always created.
+    evidence: [template.yaml]
+  - id: eventbridge
+    service: Amazon EventBridge
+    service_prefix: events
+    required: always
+    alternative: None. Document intake is driven by S3 events routed through EventBridge, and the reporting rollups run on schedule rules.
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: eventbridge-scheduler
+    service: Amazon EventBridge Scheduler
+    service_prefix: scheduler
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Set DocumentKnowledgeBase=DISABLED. Only the knowledge base's periodic ingestion uses it.
+    evidence: [nested/bedrockkb/template.yaml]
+  - id: kms
+    service: AWS Key Management Service
+    service_prefix: kms
+    required: always
+    alternative: >-
+      None. Where key creation is restricted, give an existing key in
+      CustomerManagedKmsKeyArn when the stack is created.
+    evidence: [template.yaml, docs/customer-managed-kms-key.md]
+  - id: secrets-manager
+    service: AWS Secrets Manager
+    service_prefix: secretsmanager
+    required: always
+    alternative: None. One secret is always created; MCP and OIDC secrets are added when those options are on.
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: ssm
+    service: AWS Systems Manager (Parameter Store)
+    service_prefix: ssm
+    required: always
+    alternative: None. Stack settings and feature-platform parameters are stored in it.
+    evidence: [template.yaml, feature-platform/main-stack-extensions/template.yaml]
+  - id: cloudwatch
+    service: Amazon CloudWatch
+    service_prefix: cloudwatch
+    required: always
+    alternative: None. Alarms, dashboards and custom metrics are unconditional.
+    evidence: [template.yaml, patterns/unified/template.yaml, docs/monitoring.md]
+  - id: cloudwatch-logs
+    service: Amazon CloudWatch Logs
+    service_prefix: logs
+    required: always
+    alternative: None. Every function writes to its own log group.
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: xray
+    service: AWS X-Ray
+    service_prefix: xray
+    required: feature
+    needed_by: [capability:error-analyzer]
+    alternative: Set EnableXRayTracing=false (it defaults to true); the error analyzer then works without traces.
+    evidence: [template.yaml, docs/monitoring.md#x-ray-tracing]
+  - id: codebuild
+    service: AWS CodeBuild
+    service_prefix: codebuild
+    required: always
+    alternative: None. It builds the web UI and every container-image Lambda during the stack deployment.
+    evidence: [template.yaml, patterns/unified/template.yaml, nested/multi-doc-discovery/template.yaml]
+  - id: ecr
+    service: Amazon Elastic Container Registry
+    service_prefix: ecr
+    required: always
+    alternative: None. The container-image Lambdas run from stack-created repositories.
+    evidence: [patterns/unified/template.yaml, nested/multi-doc-discovery/template.yaml]
+  - id: api-gateway
+    service: Amazon API Gateway
+    service_prefix: apigateway
+    required: always
+    alternative: >-
+      None. The web UI reaches the backend through a REST API in every mode.
+      ApiGatewayVisibility=PRIVATE keeps it inside a VPC.
+    evidence: [nested/api-resolvers/template.yaml, docs/aws-services-and-roles.md]
+  - id: api-gateway-invoke
+    service: Amazon API Gateway (execute-api)
+    service_prefix: execute-api
+    required: always
+    alternative: None. Callers invoke the REST API through execute-api.
+    evidence: [nested/api-resolvers/template.yaml]
+  - id: cloudfront
+    service: Amazon CloudFront
+    service_prefix: cloudfront
+    required: feature
+    needed_by: [capability:web-ui]
+    alternative: Set WebUIHosting=APIGateway to serve the web UI through API Gateway instead (CloudFront is the default).
+    evidence: [template.yaml, docs/apigateway-hosting.md]
+  - id: wafv2
+    service: AWS WAF
+    service_prefix: wafv2
+    required: feature
+    needed_by: [capability:web-ui]
+    alternative: >-
+      Leave WAFAllowedIPv4Ranges at its default 0.0.0.0/0, which creates no web ACL.
+      WAF is used only for an IP allowlist on the REST API.
+    evidence: [nested/api-resolvers/template.yaml]
+  - id: cognito-user-pools
+    service: Amazon Cognito (user pools)
+    service_prefix: cognito-idp
+    required: always
+    alternative: None. All web UI and API sign-in goes through the user pool; an external SAML or OIDC provider federates into it.
+    evidence: [template.yaml, docs/rbac.md]
+  - id: cognito-identity-pools
+    service: Amazon Cognito (identity pools)
+    service_prefix: cognito-identity
+    required: always
+    alternative: None. The identity pool's role signs the chat streaming calls.
+    evidence: [template.yaml]
+  - id: bedrock
+    service: Amazon Bedrock
+    service_prefix: bedrock
+    required: always
+    alternative: None. Classification, extraction, assessment and summarization call Bedrock models, and guardrails use it too.
+    evidence: [patterns/unified/template.yaml, docs/aws-services-and-roles.md]
+  - id: bedrock-data-automation
+    service: Amazon Bedrock Data Automation
+    service_prefix: bedrock
+    required: always
+    alternative: >-
+      None at deploy time: in the aws partition the stack creates a BDA project during
+      deployment, and an access-denied error fails the deployment, although processing
+      uses BDA only when the configuration selects it (use_bda or the bda OCR backend).
+      Allow the bedrock data-automation actions before deploying.
+    evidence: [patterns/unified/template.yaml, src/lambda/bda_ocr_project/index.py]
+  - id: bedrock-knowledge-bases
+    service: Amazon Bedrock Knowledge Bases
+    service_prefix: bedrock
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Set DocumentKnowledgeBase=DISABLED (the knowledge base is on by default).
+    evidence: [nested/bedrockkb/template.yaml, template.yaml]
+  - id: bedrock-mantle
+    service: Amazon Bedrock (OpenAI-compatible Responses endpoint)
+    service_prefix: bedrock-mantle
+    required: feature
+    needed_by: [capability:bedrock-model-choice]
+    alternative: Choose no OpenAI GPT model in the configuration. The grant is always present but called only for those models.
+    evidence: [patterns/unified/template.yaml, lib/idp_common_pkg/idp_common/bedrock/openai_responses.py]
+  - id: bedrock-agentcore
+    service: Amazon Bedrock AgentCore
+    service_prefix: bedrock-agentcore
+    required: feature
+    needed_by: [capability:agent-companion-chat, capability:mcp-server]
+    alternative: >-
+      Keep EnableMCP=false (the default) to create no AgentCore gateway. The analytics
+      agent's code interpreter is granted unconditionally; if it is blocked, only that
+      agent's code execution fails.
+    evidence: [template.yaml]
+  - id: textract
+    service: Amazon Textract
+    service_prefix: textract
+    required: always
+    alternative: Set ocr.backend to bedrock or bda in the configuration; Textract is the default OCR backend and no stack parameter removes its grant.
+    evidence: [patterns/unified/template.yaml, lib/idp_common_pkg/idp_common/config/system_defaults/base-ocr.yaml]
+  - id: opensearch-serverless
+    service: Amazon OpenSearch Serverless
+    service_prefix: aoss
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Keep KnowledgeBaseVectorStore=S3_VECTORS (the default), which creates no collection.
+    evidence: [nested/bedrockkb/template.yaml]
+  - id: glue
+    service: AWS Glue
+    service_prefix: glue
+    required: always
+    alternative: None. The reporting database, its tables and crawler are created by every deployment; no parameter turns them off.
+    evidence: [template.yaml, docs/reporting-database.md]
+  - id: athena
+    service: Amazon Athena
+    service_prefix: athena
+    required: always
+    alternative: >-
+      None by parameter. The stack declares no Athena resource but grants it to the
+      analytics agent, the reporting rollups and Test Studio results; blocking it breaks
+      those, not document processing.
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: guardduty
+    service: Amazon GuardDuty (Malware Protection for S3)
+    service_prefix: guardduty
+    required: feature
+    needed_by: [capability:malware-scanning]
+    alternative: Keep MalwareScanning=DISABLED (the default).
+    evidence: [template.yaml, docs/malware-scanning.md]
+  - id: ec2
+    service: Amazon EC2 (Amazon VPC)
+    service_prefix: ec2
+    required: feature
+    needed_by: [deployment:vpc-secured, deployment:private-network]
+    alternative: Leave DeployInVPC, ApiGatewayVisibility and DeployBastionHost at their defaults, which create no EC2 resources.
+    evidence: [template.yaml]
+  - id: sagemaker-mlflow
+    service: Amazon SageMaker (managed MLflow)
+    service_prefix: sagemaker-mlflow
+    required: feature
+    needed_by: [capability:test-studio]
+    alternative: Keep EnableMLflow=false (the default). It only logs test runs to a tracking server the customer already owns.
+    evidence: [patterns/unified/template.yaml, docs/mlflow-integration.md]
+  - id: aws-marketplace
+    service: AWS Marketplace
+    service_prefix: aws-marketplace
+    required: always
+    alternative: >-
+      Subscribe to the third-party Bedrock models in advance, which first use would
+      otherwise do, and set EnableFeaturePlatform=false to drop the extension
+      entitlement checks.
+    evidence: [patterns/unified/template.yaml, feature-platform/main-stack-extensions/template.yaml]
+  - id: service-quotas
+    service: Service Quotas
+    service_prefix: servicequotas
+    required: always
+    alternative: None by parameter; blocking it breaks only Capacity Planning's quota view.
+    evidence: [template.yaml, docs/capacity-planning.md]
+  - id: resource-groups-tagging
+    service: AWS Resource Groups Tagging API
+    service_prefix: tag
+    required: always
+    alternative: None by parameter; blocking it affects only the reporting rollup's cost attribution.
+    evidence: [template.yaml, docs/aws-services-and-roles.md]

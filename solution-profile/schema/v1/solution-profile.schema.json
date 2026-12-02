@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://solution-profile.example/schema/v1/solution-profile.schema.json",
   "title": "Solution Profile v1",
-  "description": "The root validates solution-profile.yaml. Validate each other file with the $defs entry named after it: capabilitiesFile, extensionPointsFile, limitationsFile, discoveryQuestionsFile, sizingFile, deploymentFile, deliveryFile, changesFile. See README.md for meaning; this file holds the rules.",
+  "description": "The root validates solution-profile.yaml. Validate each other file with the $defs entry named after it: capabilitiesFile, extensionPointsFile, limitationsFile, discoveryQuestionsFile, sizingFile, deploymentFile, deliveryFile, evaluationFile, changesFile. See README.md for meaning; this file holds the rules.",
   "$ref": "#/$defs/manifest",
   "$defs": {
     "id": {
@@ -12,7 +12,7 @@
     "ref": {
       "description": "<kind>:<id>, for example limitation:simple-extraction-row-limit",
       "type": "string",
-      "pattern": "^(capability|extension|limitation|question|deployment|prerequisite|delivery):[a-z0-9][a-z0-9-]{1,63}$"
+      "pattern": "^(capability|extension|limitation|question|deployment|prerequisite|delivery|metric):[a-z0-9][a-z0-9-]{1,63}$"
     },
     "version": {
       "type": "string",
@@ -52,6 +52,26 @@
     "refList": {
       "type": "array",
       "items": { "$ref": "#/$defs/ref" }
+    },
+    "neededByList": {
+      "description": "capability: or deployment: references.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(capability|deployment):[a-z0-9][a-z0-9-]{1,63}$" }
+    },
+    "measuredByList": {
+      "description": "capability: or extension: references.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(capability|extension):[a-z0-9][a-z0-9-]{1,63}$" }
+    },
+    "workKind": {
+      "description": "What a delivery item is: deploy, configure, extend, integrate or validate.",
+      "enum": ["deploy", "configure", "extend", "integrate", "validate"]
+    },
+    "acceptance": {
+      "description": "Checkable acceptance criteria, each testable by a person or a script.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 500 }
     },
     "itemBase": {
       "type": "object",
@@ -110,6 +130,13 @@
           }
         },
         "docs_url": { "type": "string", "pattern": "^https://\\S+$" },
+        "maturity": { "enum": ["experimental", "preview", "stable"] },
+        "data_classes": {
+          "description": "The kinds of customer data the solution processes by design.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["pii", "phi", "financial", "payment-card", "government-id", "credentials", "public", "other"] }
+        },
         "files": {
           "type": "object",
           "additionalProperties": false,
@@ -122,6 +149,7 @@
             "sizing": { "type": "string" },
             "deployment": { "type": "string" },
             "delivery": { "type": "string" },
+            "evaluation": { "type": "string" },
             "changes": { "type": "string" }
           }
         },
@@ -324,6 +352,26 @@
               "applies_to": { "$ref": "#/$defs/refList" }
             }
           }
+        },
+        "aws_services": {
+          "description": "Every AWS service a deployment uses, for comparison with an account's allowed and blocked services.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "service", "service_prefix", "required", "evidence"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "service": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "service_prefix": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+              "required": { "enum": ["always", "feature"] },
+              "needed_by": { "$ref": "#/$defs/neededByList" },
+              "alternative": { "type": "string", "minLength": 1, "maxLength": 1000 },
+              "evidence": { "$ref": "#/$defs/evidence" }
+            },
+            "if": { "properties": { "required": { "const": "feature" } } },
+            "then": { "required": ["needed_by"], "properties": { "needed_by": { "minItems": 1 } } }
+          }
         }
       }
     },
@@ -341,6 +389,8 @@
             "properties": {
               "id": { "$ref": "#/$defs/id" },
               "title": { "type": "string", "minLength": 1 },
+              "kind": { "$ref": "#/$defs/workKind" },
+              "acceptance": { "$ref": "#/$defs/acceptance" },
               "evidence": { "$ref": "#/$defs/evidence" }
             }
           }
@@ -366,10 +416,36 @@
               "category": { "$ref": "#/$defs/category" },
               "other_kind": { "$ref": "#/$defs/otherKind" },
               "effort": { "$ref": "#/$defs/effort" },
+              "kind": { "$ref": "#/$defs/workKind" },
+              "acceptance": { "$ref": "#/$defs/acceptance" },
               "depends_on": { "type": "array", "items": { "$ref": "#/$defs/id" } },
               "prerequisites": { "$ref": "#/$defs/stringList" },
               "refs": { "$ref": "#/$defs/refList" },
               "evidence": { "$ref": "#/$defs/evidence" }
+            }
+          }
+        }
+      }
+    },
+
+    "evaluationFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metrics"],
+      "properties": {
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/itemBase" }],
+            "unevaluatedProperties": false,
+            "required": ["metric_type", "unit", "measured_by", "how"],
+            "properties": {
+              "metric_type": { "enum": ["accuracy", "latency", "throughput", "cost", "quality", "reliability"] },
+              "unit": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "measured_by": { "allOf": [{ "$ref": "#/$defs/measuredByList" }], "minItems": 1 },
+              "how": { "type": "string", "minLength": 1, "maxLength": 2000 },
+              "typical_target": { "type": "string", "minLength": 1, "maxLength": 500 }
             }
           }
         }

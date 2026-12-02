@@ -73,16 +73,18 @@ The validator needs PyYAML and jsonschema.
 
 | File | What it holds |
 |---|---|
-| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence and the support model |
+| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence, the support model, its maturity and the kinds of customer data it processes (`data_classes`) |
 | `capabilities.yaml` | What the accelerator does, with the processing mode (`pipeline` or `bda`) and status (`ga`, `preview`, `experimental`) of each capability |
 | `extension-points.yaml` | Each documented way to change its behaviour, with a gap category, effort, upgrade risk, constraints and modes |
 | `limitations.yaml` | Where it stops, with numbers and their conditions, how much each limit matters, the questions that detect it and what mitigates it |
 | `discovery-questions.yaml` | The questions that decide fit and configuration, and what each answer implies |
 | `sizing.yaml` | The inputs that size a deployment, and the accelerator's own estimators (the Capacity Planning page and the cost calculator) |
-| `deployment.yaml` | The deployment options, where each deploys, and the prerequisites |
-| `delivery.yaml` | Day one, a walking skeleton and typical work items, with effort |
+| `deployment.yaml` | The deployment options, where each deploys, the prerequisites, and `aws_services`: every AWS service a deployment uses, whether it is always used or only for a feature, and what to do if an account blocks it |
+| `delivery.yaml` | Day one, a walking skeleton and typical work items, with effort, a `kind` and checkable acceptance criteria |
+| `evaluation.yaml` | The metrics a delivery measures (accuracy, latency, throughput, cost, review rate) and how the accelerator measures each |
 | `changes.yaml` | What each recent release changed, and what an upgrade requires someone to act on |
 | `skills/idp-solution-fit/SKILL.md` | An Agent Skill that tells an assistant how to read the profile, ask the questions and classify each gap |
+| `skills/idp-build/SKILL.md` | An Agent Skill for the build: a configuration repository from a preset, offline validation, and the live steps that need a person's approval. Its `starter/` is a minimal configuration repository whose `make check` runs offline |
 
 Every item has `evidence`: a repository path at the release commit, or a URL. Items
 are cited as `<kind>:<id>`, for example `limitation:simple-extraction-row-limit`, and

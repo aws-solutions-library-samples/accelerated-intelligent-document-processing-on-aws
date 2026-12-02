@@ -66,6 +66,18 @@ support:
     upgrades, security review and the AWS charges it incurs. Questions and fixes go
     through the public GitHub repository; there is no service-level agreement.
 docs_url: https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/
+# The solution as a whole is generally available; experimental and preview parts
+# carry their own `status` in capabilities.yaml and deployment.yaml.
+maturity: stable
+# The kinds of customer data the accelerator processes by design: the content of
+# the documents it reads. Its shipped presets show each one: personal data and
+# earnings on W-2s (config_library/unified/fake-w2), account numbers and
+# transactions on bank statements (config_library/unified/bank-statement-sample),
+# patient records (config_library/unified/healthcare-multisection-package) and
+# passport applications (config_library/unified/ds11-passport-application).
+# docs/threat-model.md treats document content as sensitive customer data, and
+# feature-platform/pii-anonymizer redacts PII before processing.
+data_classes: [pii, financial, phi, government-id]
 files:
   capabilities: capabilities.yaml
   extension_points: extension-points.yaml
@@ -74,5 +86,6 @@ files:
   sizing: sizing.yaml
   deployment: deployment.yaml
   delivery: delivery.yaml
+  evaluation: evaluation.yaml
   changes: changes.yaml
-skills: [skills/idp-solution-fit]
+skills: [skills/idp-solution-fit, skills/idp-build]

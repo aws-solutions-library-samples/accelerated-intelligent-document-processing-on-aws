@@ -1,0 +1,149 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# The metrics a delivery measures, and how the accelerator measures each
+# (Solution Profile contract v1, evaluationFile). Every `typical_target` is a
+# planning value to agree with the customer, not a measurement or a commitment:
+# the real figure depends on the documents, the configuration and the models.
+metrics:
+  - id: field-accuracy
+    title: Field-level extraction accuracy, with confidence calibration
+    description: >-
+      How many extracted values match ground truth, per field, per class and overall,
+      weighted by business criticality where field weights are configured. The same
+      report shows each value's assessment confidence beside its match result, so a
+      delivery can check that low confidence picks out the wrong values before it
+      relies on a threshold.
+    evidence:
+      - docs/evaluation.md
+      - docs/evaluation.md#field-weighting-for-business-criticality
+      - docs/evaluation.md#assessment-confidence-integration
+      - docs/benchmarking/studies/confidence-calibration.md
+      - docs/reporting-database.md#attribute-evaluations
+    metric_type: accuracy
+    unit: "%"
+    measured_by: [capability:evaluation, capability:test-studio, capability:assessment-confidence, extension:ground-truth-data]
+    how: >-
+      Mark checked results as the baseline (Use As Evaluation Baseline in the web UI, or
+      idp-cli use-as-baseline), or load labelled documents as a Test Studio test set.
+      Run the test set from Test Studio, then read the results with
+      `idp-cli test-result --stack-name <stack> --test-run-id <id> --wait`. Each document's
+      evaluation report is also in the web UI, and the attribute_evaluations table of the
+      reporting database can be queried with Athena. Compare two configurations with
+      `idp-cli test-compare`.
+    typical_target: >-
+      Planning value: agree a per-field target with the customer for the fields that
+      matter most; 90-95% on those fields is a common starting point for printed forms.
+
+  - id: classification-accuracy
+    title: Classification and packet-splitting accuracy
+    description: >-
+      Whether each page and each section of a packet got the right class, and whether
+      section boundaries and page order were found correctly: page-level accuracy and
+      split accuracy with and without page order.
+    evidence:
+      - docs/evaluation.md#document-split-classification-metrics
+      - docs/test-studio.md#docsplit-poly-seq
+      - docs/reporting-database.md#section-evaluations
+    metric_type: accuracy
+    unit: "%"
+    measured_by: [capability:evaluation, capability:test-studio, capability:classification]
+    how: >-
+      Run a test set with ground-truth classes and sections in Test Studio (the
+      DocSplit-Poly-Seq set exercises packets) and read page_level_accuracy and the two
+      split accuracies from the evaluation report, `idp-cli test-result`, or the
+      section_evaluations table in Athena.
+    typical_target: >-
+      Planning value: page-level accuracy of 95% or more for visually distinct classes;
+      agree a lower figure for classes that look alike.
+
+  - id: latency-per-document
+    title: Processing time per document and per page
+    description: >-
+      Time from upload to a completed result, overall and per step (OCR,
+      classification, extraction, assessment), from the stack's CloudWatch dashboard and
+      the tracking table's timestamps.
+    evidence:
+      - docs/monitoring.md#latency-metrics
+      - docs/monitoring.md#processing-time-analysis
+      - docs/monitoring.md#slowexecutionsalarm--check-the-threshold-against-your-documents
+    metric_type: latency
+    unit: seconds per document (and seconds per page)
+    measured_by: [capability:web-ui, capability:idp-cli]
+    how: >-
+      Process a representative batch with `idp-cli process --stack-name <stack> --dir
+      <samples> --monitor`, then read end-to-end and per-step durations on the stack's
+      CloudWatch dashboard, or run the Processing Time Analysis Log Insights query.
+      Divide by page count for seconds per page.
+    typical_target: >-
+      Planning value: agree it per class; for pipeline mode it grows with page count and
+      with the number of fields extracted.
+
+  - id: throughput
+    title: Sustained throughput at peak load
+    description: >-
+      Documents and pages completed per hour at the customer's expected peak, without
+      throttling, a growing queue or dead-lettered messages.
+    evidence:
+      - docs/monitoring.md#throughput-metrics
+      - docs/idp-cli.md#load-test
+      - docs/capacity-planning.md
+    metric_type: throughput
+    unit: documents per hour (and pages per minute)
+    measured_by: [capability:load-testing, capability:capacity-planning, extension:bedrock-quotas]
+    how: >-
+      Check the quotas the peak needs with Capacity Planning in the web UI, then rehearse
+      it with `idp-cli load-test --stack-name <stack> --source-file <file> --schedule
+      <minute,count csv>` and read the throughput, queue backlog and error widgets on the
+      CloudWatch dashboard.
+    typical_target: >-
+      Planning value: the customer's peak-hour volume plus headroom, limited in practice
+      by the Bedrock quotas granted in the account.
+
+  - id: cost-per-page
+    title: Cost per page and per document
+    description: >-
+      The AWS cost of processing, from metered usage of Textract, Bedrock (including
+      prompt-cache reads and writes), BDA and Lambda, priced with the editable pricing
+      table. The fixed monthly floor of an idle stack is separate and is described in the
+      cost guide.
+    evidence:
+      - docs/cost-calculator.md#built-in-web-ui-cost-estimation
+      - docs/cost-calculator.md#documentestimatedcost--a-cloudwatch-metric-you-can-alarm-on
+      - docs/cost-calculator.md#the-split-that-matters-for-setting-a-budget
+      - docs/reporting-database.md#metering-table
+    metric_type: cost
+    unit: USD per page (and USD per document)
+    measured_by: [capability:cost-reporting, capability:reporting-database, capability:web-ui]
+    how: >-
+      Open a processed document in the web UI to see its estimated cost, or a Test Studio
+      run for a test set's total. For many documents, query the metering table with
+      Athena and divide by page count, or alarm on the DocumentEstimatedCost metric.
+    typical_target: >-
+      Planning value: agree a budget per page with the customer; it is dominated by the
+      models chosen for each step and by the number of pages that need extraction.
+
+  - id: human-review-rate
+    title: Share of documents routed to human review
+    description: >-
+      How many documents or sections go to a review queue because a field's confidence
+      fell below its threshold or a rule failed, and how many reviewers change. It is the
+      operating cost that accuracy and threshold tuning trade against.
+    evidence:
+      - docs/human-review.md#confidence-threshold-configuration
+      - docs/human-review.md#threshold-optimization
+      - docs/review-queues.md
+      - docs/reporting-database.md#document-reviews-table
+      - docs/monitoring.md#review-routing
+    metric_type: quality
+    unit: "% of documents"
+    measured_by: [capability:hitl-review-queues, capability:assessment-confidence, capability:reporting-database]
+    how: >-
+      With review routing on, process a representative batch and count review rows in
+      the document_reviews table with Athena (or the review queues in the web UI) against
+      documents processed. Raise or lower the per-field thresholds and compare on the
+      same batch.
+    typical_target: >-
+      Planning value: agree an affordable review rate with the customer's operations
+      team, then set thresholds so that known-wrong values in a labelled sample fall below
+      them.
