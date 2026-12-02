@@ -182,4 +182,50 @@ describe('answering', () => {
     rerender();
     expect(result.current.answers).toEqual({ approve_change: false, decline_reason: 'name_mismatch' });
   });
+
+  it('ends a flush stale when the save already in flight finds newer answers, and saves none of them as this person', async () => {
+    let refuseFirst: (e: unknown) => void = () => undefined;
+    saveAnswers.mockImplementationOnce(
+      () =>
+        new Promise((_r, refuse) => {
+          refuseFirst = refuse;
+        }),
+    );
+    reload.mockResolvedValue(detailWith({ approve_change: false }, 9));
+    const { result } = mount(detailWith({}, 0));
+    act(() => result.current.setAnswer('approve_change', true));
+    // The autosave starts and is still in flight when Submit flushes.
+    await waitFor(() => expect(saveAnswers).toHaveBeenCalledTimes(1));
+    let outcome = '';
+    await act(async () => {
+      const flushed = result.current.flush();
+      refuseFirst({ errors: [{ message: 'STALE_ANSWERS: newer answers were saved; reload them' }] });
+      outcome = await flushed;
+    });
+    expect(outcome).toBe('stale');
+    expect(saveAnswers).toHaveBeenCalledTimes(1);
+    expect(result.current.current()).toEqual({ approve_change: false });
+  });
+
+  it('ignores a save that finishes for the cycle before', async () => {
+    let finishFirst: (v: unknown) => void = () => undefined;
+    saveAnswers.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          finishFirst = r;
+        }),
+    );
+    let detail = detailWith({ approve_change: true }, 3);
+    const { result, rerender } = renderHook(() => useReviewAnswers({ detail, ensureAssigned, reload, autosaveMs: 1 }));
+    act(() => result.current.setAnswer('approve_change', false));
+    await waitFor(() => expect(saveAnswers).toHaveBeenCalledTimes(1));
+    detail = { ...detailWith({}, 0), item: { objectKey: 'in/w2.pdf', cycleId: 'c2', state: 'CLAIMED', isMine: true } } as never;
+    rerender();
+    await act(async () => {
+      finishFirst({ revision: 4, updatedAt: 'now', answers: JSON.stringify({ approve_change: false }) });
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(result.current.answers).toEqual({});
+    expect(result.current.saveState).toBe('idle');
+  });
 });

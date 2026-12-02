@@ -145,6 +145,17 @@ describe('a number box', () => {
     expect(onAnswer).toHaveBeenLastCalledWith('amount', null);
     expect(fieldNamed('Amount')!.findError()!.getElement().textContent).toBe('Enter a number.');
   });
+
+  it('clears that error when a reload replaces the answer with a number', () => {
+    const { rerender } = render(<QuestionnairePanel questionnaire={QUESTIONNAIRE} answers={{ amount: 12 }} onAnswer={vi.fn()} />, {
+      wrapper: English,
+    });
+    fieldNamed('Amount')!.findControl()!.findInput()!.setInputValue('-');
+    expect(fieldNamed('Amount')!.findError()).not.toBeNull();
+    rerender(<QuestionnairePanel questionnaire={QUESTIONNAIRE} answers={{ amount: 40 }} onAnswer={vi.fn()} />);
+    expect(fieldNamed('Amount')!.findControl()!.findInput()!.getInputValue()).toBe('40');
+    expect(fieldNamed('Amount')!.findError()).toBeNull();
+  });
 });
 
 describe('while an action runs', () => {

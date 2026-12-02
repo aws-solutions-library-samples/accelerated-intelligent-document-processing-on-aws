@@ -231,7 +231,11 @@ const NumberAnswer = ({
 }) => {
   const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
   useEffect(() => {
-    if (typeof value === 'number' && Number(text) !== value) setText(String(value));
+    if (typeof value === 'number' && Number(text) !== value) {
+      // Replaced from outside (a reload): the number shown is the answer, so no error is left.
+      setText(String(value));
+      onTextInvalid(false);
+    }
     if (value == null && text.trim() && Number.isFinite(Number(text))) setText('');
   }, [value]);
   return (

@@ -62,6 +62,11 @@ export interface ReviewAnswers {
   /** Wait for any answers not yet saved to be saved, and say how that ended. */
   flush: () => Promise<FlushOutcome>;
   /**
+   * Cancel a pending autosave without ending anything: before an action that must not race
+   * a save (Send back). What was typed stays unsaved, and the next flush or edit saves it.
+   */
+  hold: () => void;
+  /**
    * The review ended (completed, rejected, skipped or sent back): nothing more is saved,
    * whatever is pending, since the item is no longer held.
    */
@@ -99,6 +104,9 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   const epoch = useRef(0);
   // The review ended here: no further save.
   const ended = useRef(false);
+  // How many saves have found newer answers: a flush during which this grows ends stale,
+  // whichever of the saves it waited for found them.
+  const staleCount = useRef(0);
   const cycle = `${detail?.item.objectKey ?? ''}#${detail?.item.cycleId ?? ''}`;
 
   const adopt = useCallback((next: Answers, revision: number) => {
@@ -135,6 +143,9 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   const save = useCallback(async (): Promise<FlushOutcome> => {
     const item = itemRef.current;
     if (!item || !questionnaire || ended.current) return 'saved';
+    // Queued behind a save that reloaded newer answers, with nothing typed since: saving
+    // now would save someone else's answers as this person's.
+    if (editSeq.current === savedSeq.current) return 'saved';
     const seq = editSeq.current;
     const started = epoch.current;
     const current = () => started === epoch.current && !ended.current;
@@ -160,6 +171,7 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
       if (reviewErrorCode(err) === 'STALE_ANSWERS') {
         const fresh = await reload();
         if (!current()) return 'stale';
+        staleCount.current += 1;
         setStale(true);
         if (!fresh) {
           // The newer answers could not be read: keep what is on screen, and say it is not saved.
@@ -195,9 +207,11 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
       timer.current = null;
     }
     if (ended.current) return 'saved';
-    if (editSeq.current !== savedSeq.current) return queueSave();
-    if (inFlight.current) return inFlight.current;
-    return 'saved';
+    const before = staleCount.current;
+    let outcome: FlushOutcome = 'saved';
+    if (editSeq.current !== savedSeq.current) outcome = await queueSave();
+    else if (inFlight.current) outcome = await inFlight.current;
+    return staleCount.current !== before ? 'stale' : outcome;
   }, [queueSave]);
 
   const setAnswer = useCallback(
@@ -242,6 +256,10 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   }, [questionnaire]);
 
   const clearStale = useCallback(() => setStale(false), []);
+  const hold = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
   const settled = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -263,6 +281,7 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     setRefused,
     check,
     flush,
+    hold,
     settled,
     current,
   };

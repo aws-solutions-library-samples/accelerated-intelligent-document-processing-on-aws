@@ -172,5 +172,12 @@ describe('reading what the API sends', () => {
       { key: 'due', reason: 'not a date (YYYY-MM-DD)' },
       { key: 'amount', reason: 'required' },
     ]);
+    // A final period or line break, and a name the service could not match to a question.
+    expect(
+      refusedAnswers('ANSWERS_INVALID: the answers are not valid: Old-Key (not a question of this questionnaire), amount (required).\n'),
+    ).toEqual([
+      { key: 'Old-Key', reason: 'not a question of this questionnaire' },
+      { key: 'amount', reason: 'required' },
+    ]);
   });
 });

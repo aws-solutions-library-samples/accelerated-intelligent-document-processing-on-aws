@@ -818,6 +818,9 @@ export const useProductionItemEditModel = (
         // It also decides where the run starts: nothing but the note is sent.
         run: async (note) => {
           // A send-back discards the answers with the corrections.
+          // No autosave may fire while it runs (it could assign an unassigned item); if it
+          // fails, the answers are still there to be saved.
+          answers.hold();
           await sendBackItem(item, note);
           answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.sentBack, { name }), workItemId };

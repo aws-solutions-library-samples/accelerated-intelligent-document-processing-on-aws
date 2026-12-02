@@ -512,4 +512,19 @@ describe('the end of a review', () => {
       ),
     );
   });
+
+  it('Send back while an autosave is pending: nothing typed is saved, even while it runs', async () => {
+    // Longer than the autosave delay, so a pending save would fire while it runs.
+    sendBackItem.mockImplementation(() => new Promise((r) => setTimeout(r, 2600)));
+    const { unmount } = renderScreen();
+    answerYes();
+    fireEvent.click(barButton('Submit')!.getElement());
+    await waitFor(() => expect(completion()).toBeDefined());
+    act(() => completion()!.findContent().findRadioGroup()!.findInputByValue('send-back')!.click());
+    act(() => dialogButton('Send back').click());
+    await waitFor(() => expect(sendBackItem).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(exit).toHaveBeenCalled(), { timeout: 4000 });
+    unmount();
+    expect(saveAnswers).not.toHaveBeenCalled();
+  }, 10000);
 });

@@ -332,9 +332,11 @@ export const unansweredRequired = (questionnaire: Questionnaire, answers: Answer
 export const refusedAnswers = (message: string): { key: string; reason: string }[] => {
   const at = message.indexOf('the answers are not valid:');
   if (at < 0) return [];
-  const list = message.slice(at + 'the answers are not valid:'.length);
-  // A reason may hold parentheses ("not a date (YYYY-MM-DD)"): it runs to the ")" before the next "key (" or the end.
-  return [...list.matchAll(/([a-z][a-z0-9_]{0,39}) \((.*?)\)(?=, [a-z][a-z0-9_]{0,39} \(|\s*$)/g)].map((m) => ({
+  const list = message.slice(at + 'the answers are not valid:'.length).trim();
+  // A reason may hold parentheses ("not a date (YYYY-MM-DD)"): it runs to the ")" before the
+  // next "name (" or the end (a final period or line break allowed). A name is whatever
+  // the service put there, a key it does not know included, so it is not held to the key rule.
+  return [...list.matchAll(/(?:^|, )([^,()]+?) \((.*?)\)(?=, [^,()]+? \(|[\s.]*$)/g)].map((m) => ({
     key: m[1],
     reason: m[2],
   }));
