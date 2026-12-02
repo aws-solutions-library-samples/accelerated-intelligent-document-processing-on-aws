@@ -13,6 +13,19 @@ import { describeApiError, isAuthorizationError } from './utils/graphql-error';
 const client = generateClient();
 const logger = new ConsoleLogger('useConfiguration');
 
+/**
+ * Receives what a save reported. `error` holds a failure's reason too, but only
+ * for the component that owns this hook instance, and the next flash message
+ * replaces the app's; a caller that renders its own message (the copy-profile
+ * dialog, through saveAsNewVersion) needs it here.
+ */
+interface SaveReport {
+  /** The reason the save failed. */
+  onError?: (message: string) => void;
+  /** What the saved configuration will not do, although the save was accepted. */
+  onWarnings?: (warnings: string[]) => void;
+}
+
 /** Return type for the useConfiguration hook */
 interface UseConfigurationReturn {
   schema: Record<string, unknown> | null;
@@ -23,7 +36,12 @@ interface UseConfigurationReturn {
   refreshing: boolean;
   error: string | null;
   fetchConfiguration: (fetchVersionName: string, silent?: boolean) => Promise<void>;
-  updateConfiguration: (targetVersionName: string, newCustomConfig: unknown, description?: string | null) => Promise<boolean>;
+  updateConfiguration: (
+    targetVersionName: string,
+    newCustomConfig: unknown,
+    description?: string | null,
+    report?: SaveReport,
+  ) => Promise<boolean>;
   resetToDefault: (path: string) => { path: string; defaultValue: unknown } | false;
   isCustomized: (path: string) => boolean;
 }
@@ -386,6 +404,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
     targetVersionName: string,
     newCustomConfig: unknown,
     description: string | null = null,
+    report: SaveReport = {},
   ): Promise<boolean> => {
     setError(null);
     try {
@@ -419,6 +438,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
 
       if (response?.success && response.warnings?.length) {
         appContext?.setSuccessMessage(`Configuration saved. Note: ${response.warnings.join(' ')}`);
+        report.onWarnings?.(response.warnings);
       }
 
       if (!response?.success) {
@@ -437,7 +457,9 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       // A refusal (for example, a non-Admin changing review queue settings) is a
       // flash message; the editor stays so the user can undo the change.
       if (isAuthorizationError(err) && appContext) {
-        appContext.setErrorMessage(describeApiError(err, 'save the configuration'));
+        const message = describeApiError(err, 'save the configuration');
+        appContext.setErrorMessage(message);
+        report.onError?.(message);
         return false;
       }
       let errorMsg: string;
@@ -452,6 +474,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
         errorMsg = String(err);
       }
       setError(`Failed to update configuration for version ${targetVersionName}: ${errorMsg}`);
+      report.onError?.(errorMsg);
       return false;
     }
   };
