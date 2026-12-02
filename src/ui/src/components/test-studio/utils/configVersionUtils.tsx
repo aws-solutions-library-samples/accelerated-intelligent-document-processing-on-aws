@@ -10,6 +10,8 @@ export interface ConfigVersion {
   created?: string;
   isActive?: boolean;
   managed?: boolean;
+  /** Only an Admin may write this profile (`default` or stack-managed), as the server decides it. */
+  adminOnlyWrite?: boolean | null;
   [key: string]: unknown;
 }
 

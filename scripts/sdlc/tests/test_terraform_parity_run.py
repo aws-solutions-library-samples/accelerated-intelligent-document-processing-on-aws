@@ -403,8 +403,8 @@ def test_a_twin_that_did_not_deploy_is_torn_down_without_waiting_for_release(cbd
     assert calls.torn_down == [TWIN]
 
 
-def test_the_twin_survives_the_suites_fail_fast_abort(cbd):
-    """The suite's fail-fast kill sweep must not reach the twin's deploy or
+def test_the_twin_survives_the_suites_abort(cbd):
+    """The suite's deadline kill sweep must not reach the twin's deploy or
     teardown: like a probe, it is an independent stack."""
     seen = []
 

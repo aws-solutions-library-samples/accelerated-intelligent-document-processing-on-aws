@@ -6780,6 +6780,13 @@ Resources:
             - !Ref ReportingBucket
             - !Ref ReportingBucketName
           STACK_NAME: !Ref AWS::StackName
+          # Feature-stack discovery is a key-only tag query over every
+          # CloudFormation-created Lambda in the ACCOUNT, run once per rollup.
+          # With the feature platform off there can be no feature stack, so the
+          # answer is always empty — and in a shared account those pages are
+          # paid for every hour by every deployment, each page another chance of
+          # the throttle that now fails the hour. Skip the scan entirely.
+          FEATURE_PLATFORM_ENABLED: !If [IsFeaturePlatformEnabled, "true", "false"]
           # Rollup reads Bedrock per-token pricing from here — the same
           # source of truth as data-plane cost math — instead of a
           # hardcoded map that would drift as new models ship.
@@ -10928,10 +10935,67 @@ Resources:
       AlarmActions:
         - !Ref AlertsTopic
 
+  # Attribute mappings (#1851) are read only for a document with attributes, and
+  # fail open the same way: the document is routed as if no attribute mapping
+  # existed. Its own metric, because the prefix-mapping window and this one are
+  # different reads with different blast radii.
+  AttributeMappingLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its configuration attribute mappings at ingest. Resolution FAILS OPEN by design: a document with attributes is routed as if no attribute mapping existed, so it may run under the profile its upload named, a prefix mapping's, or the active one instead of the one an attribute mapping assigns. The queue sender logs 'Could not read the configuration attribute mappings'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeMappingLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every lookup succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
+  # Attribute lookup (#1851) fails open at both intake paths: a document whose
+  # indexed keys could not be read, or whose lookup items could not be written, is
+  # still processed and is missing from attribute lookups until a reprocess or a
+  # backfill re-syncs it. Nothing on the document says so, so each read is alarmed
+  # on the first occurrence, as AttributeMappingLookupFailedAlarm is.
+  AttributeIndexSettingsLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its indexed attribute keys while ingesting or reprocessing a document. The read FAILS OPEN by design: the document is processed with no attribute lookup items, so lookupDocumentsByAttribute, idp-cli attributes lookup and the MCP lookup_documents tool do not find it until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. The queue sender and the reprocess resolver log 'Could not read the indexed attribute keys'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeIndexSettingsLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every read succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
+  AttributeLookupSyncFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not write a document's attribute lookup items while ingesting or reprocessing it. The document row is written and the document is processed, but it is missing from attribute lookups (lookupDocumentsByAttribute, idp-cli attributes lookup, the MCP lookup_documents tool) until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. Both paths log 'Could not sync the attribute lookup items of' with the document key. Usual cause is throttling or a KMS or table-policy change denying writes on the TrackingTable. See docs/monitoring.md."
+      MetricName: AttributeLookupSyncFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every write succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
   PrefixMappingUnresolvableAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. Fix or delete the mapping at Configuration > Prefix Mappings. Emitters log 'Stale prefix mapping for'; see docs/monitoring.md."
+      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. The mapping may be a prefix mapping or an attribute mapping; the logged reason names which, and both are on the Prefix Mappings page. Fix or delete the mapping there. Emitters log 'Stale prefix mapping for' in both cases; see docs/monitoring.md."
       MetricName: PrefixMappingUnresolvable
       Namespace: !Ref AWS::StackName
       Statistic: Sum
@@ -12238,10 +12302,45 @@ Resources:
                         "label": "Mapping set unreadable — fell open",
                         "color": "#d13212"
                       }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute mappings unreadable — fell open",
+                        "color": "#8c564b"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingApplied",
+                      {
+                        "stat": "Sum",
+                        "label": "An attribute mapping chose the profile"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeIndexSettingsLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Indexed attribute keys unreadable — not indexed",
+                        "color": "#9467bd"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeLookupSyncFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute lookup items not written",
+                        "color": "#e377c2"
+                      }
                     ]
                   ],
                   "region": "${AWS::Region}",
-                  "title": "Configuration Prefix Mappings ('unreadable' and 'stale' are faults: documents ran under something other than what was configured and nothing else says so. 'Refused' is the feature working unless it is sustained)",
+                  "title": "Configuration Prefix and Attribute Mappings, and Attribute Lookup (faults: 'unreadable' and 'stale' mean documents ran under something other than what was configured, 'not indexed' and 'not written' that documents are missing from attribute lookups, and nothing else says so. 'Refused' is the feature working unless it is sustained)",
                   "view": "timeSeries",
                   "period": 300,
                   "stat": "Sum"

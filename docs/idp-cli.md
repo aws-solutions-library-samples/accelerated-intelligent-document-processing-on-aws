@@ -3719,6 +3719,17 @@ directory, not the file.
 The command prints the path it wrote to, and prints a note when a class id had to
 be rewritten to produce it.
 
+**Permissions when saving to a profile.** With `--config-profile` the discovered
+class is saved under the profile's discovery save lease, an item in the stack's
+configuration table that makes concurrent discovery jobs into one profile save one
+at a time. Besides reading and writing the profile, your credentials need
+`dynamodb:PutItem` and `dynamodb:DeleteItem` on that table. Without `DeleteItem`
+the save still succeeds, but the lease is left to expire on its own after five
+minutes, and other discovery saves into that profile wait for it in the meantime
+and may fail after a minute. The same applies to `discover-multidoc`, which saves
+each discovered class the same way. See [discovery.run()](./idp-sdk.md#discoveryrun)
+in the SDK reference.
+
 ---
 
 ### `discover-multidoc`

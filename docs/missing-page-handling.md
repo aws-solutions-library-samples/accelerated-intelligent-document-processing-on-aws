@@ -42,6 +42,8 @@ classes:
         x-aws-idp-document-page-content-regex: "(?i)international (transfers|wires)"
 ```
 
+The regex is matched on the page text as it reads with `ocr.mark_handwriting` off: the `(HANDWRITING)` markers and the handwriting legend are removed first, so write the pattern for the page as printed. See [Marking handwriting in the page text](configuration.md#marking-handwriting-in-the-page-text).
+
 ### 2. Annotate properties with their source page-types
 
 Use `x-aws-idp-source-page-types` on each property to declare which page sub-types contain its source data. Properties without this annotation are never treated as MISSING:

@@ -275,6 +275,11 @@ number of (service, unit) rows a doc touched.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
+  An installed Feature Platform extension appears as `feature:` followed by its
+  extension id. The set is open-ended — one value per installed extension — so
+  for "what is each extension costing?" filter on the prefix
+  (`WHERE component LIKE 'feature:%'`) and group by `component`, rather than
+  naming extensions you would have to know in advance.
 - **Partitioned by**: `date`, `hour`.
 
 ### 6. `data_plane_lambda_hourly`

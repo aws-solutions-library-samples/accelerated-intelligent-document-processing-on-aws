@@ -351,6 +351,31 @@ export type ConfigAssignmentPreviewResponse = {
   success: Scalars['Boolean']['output'];
 };
 
+export type ConfigAttributeMapping = {
+  attributeKey: Scalars['String']['output'];
+  attributeValue: Scalars['AWSJSON']['output'];
+  configProfile: Scalars['String']['output'];
+  createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  createdBy?: Maybe<Scalars['String']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  enabled?: Maybe<Scalars['Boolean']['output']>;
+  updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  updatedBy?: Maybe<Scalars['String']['output']>;
+};
+
+export type ConfigAttributeMappingMutationResponse = {
+  error?: Maybe<ConfigurationError>;
+  mapping?: Maybe<ConfigAttributeMapping>;
+  message?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
+export type ConfigAttributeMappingsResponse = {
+  error?: Maybe<ConfigurationError>;
+  mappings?: Maybe<Array<Maybe<ConfigAttributeMapping>>>;
+  success: Scalars['Boolean']['output'];
+};
+
 export type ConfigBootstrapJob = {
   configVersion?: Maybe<Scalars['String']['output']>;
   errorMessage?: Maybe<Scalars['String']['output']>;
@@ -476,6 +501,7 @@ export type ConfigurationResponse = {
 };
 
 export type ConfigurationVersion = {
+  adminOnlyWrite?: Maybe<Scalars['Boolean']['output']>;
   bdaLastSyncedAt?: Maybe<Scalars['String']['output']>;
   bdaProjectArn?: Maybe<Scalars['String']['output']>;
   bdaSyncStatus?: Maybe<Scalars['String']['output']>;
@@ -610,6 +636,7 @@ export type Document = DynamoDbBase & {
   HITLStatus?: Maybe<Scalars['String']['output']>;
   HITLTriggered?: Maybe<Scalars['Boolean']['output']>;
   InitialEventTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  IsTestRunDocument?: Maybe<Scalars['Boolean']['output']>;
   Metering?: Maybe<Scalars['AWSJSON']['output']>;
   MissingRequiredFieldCount?: Maybe<Scalars['Int']['output']>;
   ObjectKey?: Maybe<Scalars['ID']['output']>;
@@ -1078,6 +1105,7 @@ export type Mutation = {
   deleteAgentJob?: Maybe<Scalars['Boolean']['output']>;
   deleteBulkReviewJob?: Maybe<Scalars['Boolean']['output']>;
   deleteChatSession?: Maybe<Scalars['Boolean']['output']>;
+  deleteConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   deleteConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   deleteConfigProfileRevision?: Maybe<ConfigProfileRevisionMutationResponse>;
   deleteConfigVersion?: Maybe<UpdateConfigurationResponse>;
@@ -1104,6 +1132,7 @@ export type Mutation = {
   processChanges: ProcessChangesResponse;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
+  putConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   putConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   putTenant?: Maybe<TenantMutationResponse>;
   reassignReviewItem?: Maybe<ReviewItem>;
@@ -1394,6 +1423,12 @@ export type MutationDeleteChatSessionArgs = {
 };
 
 
+export type MutationDeleteConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+};
+
+
 export type MutationDeleteConfigPrefixMappingArgs = {
   prefix: Scalars['String']['input'];
 };
@@ -1527,6 +1562,15 @@ export type MutationPublishCircuitBreakerStatusArgs = {
 
 export type MutationPublishTestSetVersionArgs = {
   input: PublishTestSetVersionInput;
+};
+
+
+export type MutationPutConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+  configProfile: Scalars['String']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -2184,6 +2228,7 @@ export type Query = {
    */
   listCatalogFeatures?: Maybe<Array<CatalogFeature>>;
   listChatSessions?: Maybe<ChatSessionConnection>;
+  listConfigAttributeMappings?: Maybe<ConfigAttributeMappingsResponse>;
   listConfigPrefixMappingHistory?: Maybe<ConfigPrefixMappingHistoryResponse>;
   listConfigPrefixMappings?: Maybe<ConfigPrefixMappingsResponse>;
   listConfigProfileRevisions?: Maybe<ConfigProfileRevisionsResponse>;
@@ -2566,6 +2611,7 @@ export type QueryQueryKnowledgeBaseArgs = {
 
 
 export type QueryResolveConfigPrefixMappingArgs = {
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
   objectKey: Scalars['String']['input'];
@@ -3741,6 +3787,14 @@ export type DeleteChatSessionMutationVariables = Exact<{
 
 export type DeleteChatSessionMutation = { deleteChatSession?: boolean | null };
 
+export type DeleteConfigAttributeMappingMutationVariables = Exact<{
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+}>;
+
+
+export type DeleteConfigAttributeMappingMutation = { deleteConfigAttributeMapping?: { success: boolean, message?: string | null, error?: { type?: string | null, message?: string | null } | null } | null };
+
 export type DeleteConfigPrefixMappingMutationVariables = Exact<{
   prefix: Scalars['String']['input'];
 }>;
@@ -3917,6 +3971,17 @@ export type PublishTestSetVersionMutationVariables = Exact<{
 
 
 export type PublishTestSetVersionMutation = { publishTestSetVersion?: { testSetId: string, version: number, label?: string | null, notes?: string | null, fileCount?: number | null, activeReference?: number | null, createdAt?: string | null, createdBy?: string | null } | null };
+
+export type PutConfigAttributeMappingMutationVariables = Exact<{
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+  configProfile: Scalars['String']['input'];
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  description?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type PutConfigAttributeMappingMutation = { putConfigAttributeMapping?: { success: boolean, message?: string | null, mapping?: { attributeKey: string, attributeValue: string, configProfile: string, enabled?: boolean | null, description?: string | null } | null, error?: { type?: string | null, message?: string | null } | null } | null };
 
 export type PutConfigPrefixMappingMutationVariables = Exact<{
   prefix: Scalars['String']['input'];
@@ -4485,7 +4550,7 @@ export type GetConfigVersionQuery = { getConfigVersion?: { success: boolean, Sch
 export type GetConfigVersionsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetConfigVersionsQuery = { getConfigVersions?: { success: boolean, versions?: Array<{ versionName: string, isActive?: boolean | null, createdAt?: string | null, updatedAt?: string | null, description?: string | null, managed?: boolean | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, bdaLastSyncedAt?: string | null, latestRevision?: number | null, publishedRevision?: number | null } | null> | null, error?: { type?: string | null, message?: string | null } | null } | null };
+export type GetConfigVersionsQuery = { getConfigVersions?: { success: boolean, versions?: Array<{ versionName: string, isActive?: boolean | null, createdAt?: string | null, updatedAt?: string | null, description?: string | null, managed?: boolean | null, adminOnlyWrite?: boolean | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, bdaLastSyncedAt?: string | null, latestRevision?: number | null, publishedRevision?: number | null } | null> | null, error?: { type?: string | null, message?: string | null } | null } | null };
 
 export type GetConfigurationLibraryFileQueryVariables = Exact<{
   pattern: Scalars['String']['input'];
@@ -4501,7 +4566,7 @@ export type GetDocumentQueryVariables = Exact<{
 }>;
 
 
-export type GetDocumentQuery = { getDocument?: { ObjectKey?: string | null, ObjectStatus?: string | null, InitialEventTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, CompletionTime?: string | null, WorkflowExecutionArn?: string | null, WorkflowStatus?: string | null, PageCount?: number | null, Metering?: string | null, EvaluationReportUri?: string | null, EvaluationStatus?: string | null, SummaryReportUri?: string | null, RuleValidationResultUri?: string | null, ExpiresAfter?: number | null, HITLStatus?: string | null, HITLTriggered?: boolean | null, HITLReviewURL?: string | null, HITLSectionsPending?: Array<string | null> | null, HITLSectionsCompleted?: Array<string | null> | null, HITLSectionsSkipped?: Array<string | null> | null, HITLReviewOwner?: string | null, HITLReviewOwnerEmail?: string | null, HITLReviewedBy?: string | null, HITLReviewedByEmail?: string | null, HITLReviewHistory?: string | null, ReviewQueue?: string | null, ReviewQueueName?: string | null, ReviewRoutedBy?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, HITLCompleted?: boolean | null, ProcessingIssueCount?: number | null, MissingRequiredFieldCount?: number | null, TraceId?: string | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, TextUri?: string | null, TextConfidenceUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null } | null };
+export type GetDocumentQuery = { getDocument?: { ObjectKey?: string | null, ObjectStatus?: string | null, InitialEventTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, CompletionTime?: string | null, WorkflowExecutionArn?: string | null, WorkflowStatus?: string | null, PageCount?: number | null, Metering?: string | null, EvaluationReportUri?: string | null, EvaluationStatus?: string | null, SummaryReportUri?: string | null, RuleValidationResultUri?: string | null, ExpiresAfter?: number | null, HITLStatus?: string | null, HITLTriggered?: boolean | null, HITLReviewURL?: string | null, HITLSectionsPending?: Array<string | null> | null, HITLSectionsCompleted?: Array<string | null> | null, HITLSectionsSkipped?: Array<string | null> | null, HITLReviewOwner?: string | null, HITLReviewOwnerEmail?: string | null, HITLReviewedBy?: string | null, HITLReviewedByEmail?: string | null, HITLReviewHistory?: string | null, ReviewQueue?: string | null, ReviewQueueName?: string | null, ReviewRoutedBy?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, HITLCompleted?: boolean | null, ProcessingIssueCount?: number | null, MissingRequiredFieldCount?: number | null, TraceId?: string | null, IsTestRunDocument?: boolean | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, TextUri?: string | null, TextConfidenceUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null } | null };
 
 export type GetDocumentCountQueryVariables = Exact<{
   startDateTime?: InputMaybe<Scalars['AWSDateTime']['input']>;
@@ -4747,6 +4812,11 @@ export type ListChatSessionsQueryVariables = Exact<{
 
 export type ListChatSessionsQuery = { listChatSessions?: { nextToken?: string | null, items?: Array<{ sessionId: string, title: string, createdAt: string, updatedAt: string, messageCount: number, lastMessage?: string | null } | null> | null } | null };
 
+export type ListConfigAttributeMappingsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ListConfigAttributeMappingsQuery = { listConfigAttributeMappings?: { success: boolean, mappings?: Array<{ attributeKey: string, attributeValue: string, configProfile: string, enabled?: boolean | null, description?: string | null, createdAt?: string | null, createdBy?: string | null, updatedAt?: string | null, updatedBy?: string | null } | null> | null, error?: { type?: string | null, message?: string | null } | null } | null };
+
 export type ListConfigPrefixMappingHistoryQueryVariables = Exact<{
   prefix?: InputMaybe<Scalars['String']['input']>;
   limit?: InputMaybe<Scalars['Int']['input']>;
@@ -4843,6 +4913,11 @@ export type ListInboxMessagesQueryVariables = Exact<{
 
 export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null }> } | null };
 
+export type ListIndexedAttributeKeysQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ListIndexedAttributeKeysQuery = { listIndexedAttributeKeys?: { keys?: Array<string | null> | null } | null };
+
 export type ListMcpCredentialsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -4900,6 +4975,16 @@ export type ListUsersQueryVariables = Exact<{ [key: string]: never; }>;
 
 export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null } | null> | null } | null };
 
+export type LookupDocumentsByAttributeQueryVariables = Exact<{
+  key: Scalars['String']['input'];
+  value: Scalars['AWSJSON']['input'];
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type LookupDocumentsByAttributeQuery = { lookupDocumentsByAttribute?: { nextToken?: string | null, documents?: Array<{ ObjectKey: string } | null> | null } | null };
+
 export type QueryKnowledgeBaseQueryVariables = Exact<{
   input: Scalars['String']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
@@ -4912,6 +4997,7 @@ export type ResolveConfigPrefixMappingQueryVariables = Exact<{
   objectKey: Scalars['String']['input'];
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
 }>;
 
 

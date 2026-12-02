@@ -29,7 +29,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
 
 import boto3
 from botocore.exceptions import ClientError
@@ -78,6 +78,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_PAGE_CONTENT_REGEX,
 )
 from idp_common.config.schema_utils import deref_schema
+from idp_common.document_attributes import prompt_block as attribute_prompt_block
 from idp_common.document_image_placeholder import (
     check_document_image_placeholder,
     section_prompt_can_be_sent,
@@ -90,6 +91,7 @@ from idp_common.utils import (
     extract_structured_data_from_text,
 )
 from idp_common.utils.few_shot_example_builder import build_few_shot_examples_content
+from idp_common.utils.ocr_markup import without_handwriting_markup
 from idp_common.utils.transient_errors import is_transient_error, reraise_if_transient
 
 logger = logging.getLogger(__name__)
@@ -1386,6 +1388,7 @@ class ClassificationService:
                                 after_texts=context["after_texts"],
                                 before_images=context["before_images"],
                                 after_images=context["after_images"],
+                                document_attributes=document.attributes,
                             )
                         else:
                             future = executor.submit(
@@ -1394,6 +1397,7 @@ class ClassificationService:
                                 text_uri=page.parsed_text_uri,
                                 image_uri=page.image_uri,
                                 raw_text_uri=page.raw_text_uri,
+                                document_attributes=document.attributes,
                             )
                         futures[future] = page_id
 
@@ -1626,6 +1630,10 @@ class ClassificationService:
 
         if not text_content:
             return None
+
+        # Match the page text as it reads with ocr.mark_handwriting off: without
+        # the handwriting markers and legend that setting adds.
+        text_content = without_handwriting_markup(text_content)
 
         for doc_type in self.document_types:
             if (
@@ -2061,6 +2069,30 @@ class ClassificationService:
     # parameter with NO default. A default would let a new call site reinstate
     # the whole vocabulary by omission: no type error, no failing test, and the
     # only symptom a larger bill.
+
+    def _with_attribute_block(
+        self,
+        content: List[Dict[str, Any]],
+        attributes: Optional[Mapping[str, Any]],
+        stage: str,
+    ) -> List[Dict[str, Any]]:
+        """``content`` with the opted-in document attributes appended (#1851).
+
+        ``classification.prompt_attributes`` lists the keys; nothing is added for
+        an empty list (the default), a document carrying none of them, or the
+        splitting call, which sends no class information and so no attribute
+        that names one. Appended LAST, after every ``<<CACHEPOINT>>`` marker in
+        the prompt, so the cached prefix shared across documents is unchanged.
+        A validation retry extends this content, so it keeps the block. The text
+        is ``document_attributes.prompt_block``'s and is never logged.
+        """
+        keys = getattr(self.config.classification, "prompt_attributes", None) or []
+        if not keys or self._stage_withholds_class_vocabulary(stage):
+            return content
+        block = attribute_prompt_block(attributes, keys)
+        if not block:
+            return content
+        return [*content, {"text": block}]
 
     def _stage_withholds_class_vocabulary(self, stage: str) -> bool:
         """Whether ``stage`` must send no class vocabulary and no examples.
@@ -2793,9 +2825,13 @@ class ClassificationService:
         after_texts: Optional[List[str]] = None,
         before_images: Optional[List[bytes]] = None,
         after_images: Optional[List[bytes]] = None,
+        document_attributes: Optional[Mapping[str, Any]] = None,
     ) -> PageClassification:
         """
         Classify a single page using Bedrock LLMs.
+
+        ``document_attributes`` is the document's caller-supplied attributes
+        (#1851); only the keys ``classification.prompt_attributes`` lists are sent.
 
         Args:
             page_id: ID of the page
@@ -2951,6 +2987,9 @@ class ClassificationService:
                 image_content,
                 stage=config["stage"],
             )
+        content = self._with_attribute_block(
+            content, document_attributes, config["stage"]
+        )
 
         logger.info(f"Classifying page {page_id} with Bedrock")
 
@@ -3327,6 +3366,7 @@ class ClassificationService:
         text_uri: Optional[str] = None,
         image_uri: Optional[str] = None,
         raw_text_uri: Optional[str] = None,
+        document_attributes: Optional[Mapping[str, Any]] = None,
     ) -> PageClassification:
         """
         Classify a single page based on its text and/or image content.
@@ -3347,6 +3387,7 @@ class ClassificationService:
                 text_uri=text_uri,
                 image_uri=image_uri,
                 raw_text_uri=raw_text_uri,
+                document_attributes=document_attributes,
             )
         else:  # sagemaker
             return self.classify_page_sagemaker(
@@ -6762,6 +6803,9 @@ class ClassificationService:
             # the same one that chose the prompt and the model.
             stage=config["stage"],
         )
+        content = self._with_attribute_block(
+            content, document.attributes, config["stage"]
+        )
 
         logger.info(
             "Invoking Bedrock for packet window %s (pages %s-%s, %d image(s))",
@@ -7576,8 +7620,15 @@ class ClassificationService:
                 if send_images
                 else []
             )
-            content = self._build_packet_content(
-                config["task_prompt"], paged_text, page_images, stage=config["stage"]
+            content = self._with_attribute_block(
+                self._build_packet_content(
+                    config["task_prompt"],
+                    paged_text,
+                    page_images,
+                    stage=config["stage"],
+                ),
+                document.attributes,
+                config["stage"],
             )
             return self._invoke_with_class_validation(
                 content=content,

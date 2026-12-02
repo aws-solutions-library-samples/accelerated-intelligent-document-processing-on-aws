@@ -59,6 +59,22 @@ def _load_module():
     # instantly. Tests that specifically want to verify discovery behavior
     # override this cache directly.
     module._document_sections_tables_cache = []
+    # The same hazard, on the module's other hand-rolled paginators.
+    # ``_get_resources_by_tag`` and ``_feature_stack_names`` both loop until
+    # ``response.get("PaginationToken")`` is falsy, which never happens for a
+    # MagicMock response — so a test that reaches either one without stubbing
+    # it spins a sleepless ``while True``, exactly as above.
+    #
+    # Every test that reaches the tag queries today stubs the function it
+    # calls, so this default is for the ones that do not: one empty page with
+    # no continuation token. It is set on the client rather than on either
+    # function so that it covers whichever of them a future test reaches,
+    # including one added later. A test wanting real pages overrides
+    # ``get_resources`` directly, as the pagination tests do.
+    module.tagging_client.get_resources.return_value = {
+        "ResourceTagMappingList": [],
+        "PaginationToken": "",
+    }
     return module
 
 
@@ -786,6 +802,40 @@ class TestMeteringDailyRollup:
         assert not any(
             "INSERT INTO" in s and '"metering_daily"' in s for s in captured_sql
         )
+
+
+@pytest.mark.unit
+class TestTagPaginatorsTerminateUnderTheFixture:
+    """The fixture must not let a hand-rolled paginator spin forever.
+
+    ⚠️ The module pages the tag API with ``while True`` until
+    ``response.get("PaginationToken")`` is falsy. A MagicMock returns a truthy
+    MagicMock for that, so the loop is endless and sleepless: it burns CPU and
+    memory rather than failing, and a whole-file run simply never finishes. It
+    is the same trap the ``_document_sections_tables_cache`` prepopulation in
+    the loader exists to avoid, on a different client.
+
+    This asserts the loader's PRECONDITION rather than the looping behaviour,
+    deliberately. A test that called the paginator to prove it terminates would
+    hang instead of failing if the default were removed, and a hanging test
+    reports nothing at all — so the precondition is asserted instead of the
+    loop.
+    """
+
+    def test_the_tagging_client_answers_with_a_real_terminating_page(self, rollup):
+        response = rollup.tagging_client.get_resources()
+        assert isinstance(response, dict), (
+            "the tagging client returns a MagicMock, so any unstubbed "
+            "hand-rolled paginator in the module will loop forever"
+        )
+        assert not response.get("PaginationToken"), (
+            "the continuation token is truthy, so the paginator's `while True` "
+            "never breaks"
+        )
+
+    def test_feature_stack_discovery_terminates_without_a_stub(self, rollup):
+        """Safe to call only because the assertions above hold."""
+        assert rollup._feature_stack_names("idp-test-stack") == []
 
 
 @pytest.mark.unit

@@ -39,6 +39,7 @@ from aws_xray_sdk.core import patch_all, xray_recorder
 from botocore.exceptions import ClientError
 
 from idp_common.attribute_lookup import IndexedKeysStore
+from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     SOURCE_REJECTED,
@@ -459,6 +460,15 @@ def _indexed_attribute_keys():
         return []
 
 
+def _lookup_sync_failed():
+    """Count a document whose attribute lookup items could not be written (#1851).
+
+    The document still processes; it is missing from attribute lookups until a
+    reprocess or a backfill re-syncs it, and this metric is what says so.
+    """
+    _emit("AttributeLookupSyncFailed")
+
+
 def _emit(metric_name, dimensions=None):
     """Fire-and-forget telemetry. Never let an emit affect document ingest.
 
@@ -584,6 +594,24 @@ def resolve_configuration(document, object_key):
         _emit("PrefixMappingLookupFailed")
         _record_lookup_failure(document, _error_kind(e))
 
+    # Attribute mappings (#1851) are read only for a document that has attributes,
+    # so one without them costs exactly the reads it always did. Failing open, for
+    # the reason the prefix mappings do: the document is then routed as if no
+    # attribute mapping existed. It publishes its own metric,
+    # `AttributeMappingLookupFailed`, alarmed by AttributeMappingLookupFailedAlarm.
+    attribute_mappings = []
+    if document.attributes:
+        try:
+            attribute_mappings = AttributeMappingStore(table).list()
+        except Exception as e:  # noqa: BLE001 - see above
+            logger.error(
+                "Could not read the configuration attribute mappings for %s (%s); "
+                "routing it as if there were none",
+                object_key,
+                type(e).__name__,
+            )
+            _emit("AttributeMappingLookupFailed")
+
     manager = _config_manager(config_table_name)
 
     def profile_exists(profile):
@@ -622,6 +650,8 @@ def resolve_configuration(document, object_key):
         active_profile=manager.resolve_active_version,
         published_revision=manager.resolve_published_revision,
         profile_exists=profile_exists,
+        attributes=document.attributes,
+        attribute_mappings=attribute_mappings,
     )
 
     if document.submission_source and not is_internal_producer(
@@ -644,6 +674,8 @@ def resolve_configuration(document, object_key):
         # metric, so the alarm that names a stale mapping keeps firing for it and
         # `PrefixMappingRejected` keeps meaning a conflict refusal.
         _emit("PrefixMappingUnresolvable")
+        # The marker string stays the same for an attribute mapping, because the
+        # alarm sends an operator looking for it; the reason names which kind.
         logger.warning("Stale prefix mapping for %s: %s", object_key, assignment.reason)
     if assignment.rejected:
         if not assignment.unresolvable:
@@ -652,6 +684,14 @@ def resolve_configuration(document, object_key):
         return assignment
     if assignment.mapping_prefix:
         _emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
+    if assignment.mapping_attribute:
+        # An attribute mapping's claim (#1851) decided the document's profile: no
+        # prefix mapping matched, or the one that did defers to the producer. A
+        # claim a prefix mapping overrode or agreed with is not counted, unlike
+        # `PrefixMappingApplied`, which counts every matched key. The reprocess
+        # path publishes it under the same condition. Dimensionless: the value is
+        # caller-supplied data.
+        _emit("AttributeMappingApplied")
     if assignment.conflict:
         _emit("PrefixMappingConflict", {"Winner": assignment.source})
         logger.warning(
@@ -782,7 +822,13 @@ def _send_to_queue(document, object_key, event_type=EVENT_DOCUMENT_QUEUED):
     return message_id
 
 
-def _purge_stale_outputs(output_bucket, object_key):
+#: The output subprefixes a re-upload under an existing key removes before the new
+#: document runs: what the previous document left that the new run would read or
+#: serve as its own. See ``_purge_stale_outputs``.
+REUPLOAD_PURGE_SUBPREFIXES = ("pages/", "summary/")
+
+
+def _purge_stale_outputs(output_bucket, object_key, input_bucket=None):
     """Remove output left behind by a previous upload of this same key.
 
     Without this, a re-upload that reuses an existing filename (e.g. replacing
@@ -791,12 +837,25 @@ def _purge_stale_outputs(output_bucket, object_key):
     document's OCR results, so classification/extraction would consume text
     from the OLD document and the UI would show stale extraction. Issue #719.
 
-    Scoped to `<key>/pages/` — that's the only subprefix
-    ``discover_existing_ocr_pages`` reads, so purging just pages/ fully
-    closes #719 while making it impossible for an upload of ``foo`` to
-    destroy a nested document at ``foo/bar.pdf/*`` (the reprocess resolver
-    keeps the broad ``<key>/*`` purge because its "start over" intent is
-    deliberate and the caller is an authenticated admin action).
+    Scoped to the subprefixes in ``REUPLOAD_PURGE_SUBPREFIXES`` rather than the
+    whole of ``<key>/`` (the reprocess resolver keeps the broad purge because its
+    "start over" intent is deliberate and the caller is an authenticated admin
+    action):
+
+    * ``pages/`` is the only subprefix ``discover_existing_ocr_pages`` reads, so
+      purging it closes #719.
+    * ``summary/`` holds ``summary.json``, ``summary.md`` and ``fulltext.txt``.
+      Summarization writes all three again when it runs, but a run that does not
+      summarize (summarization disabled in the new configuration, or failing)
+      would leave the previous document's files in place, and the chat
+      processor reads ``fulltext.txt`` as its cached copy of the document's text.
+      Nothing reads ``summary/`` other than through the tracking row's
+      ``SummaryReportUri``, which the new row does not carry, or through that
+      cache, which the chat processor rebuilds when it is missing.
+
+    The input bucket is passed so that a document stored beneath this one (an
+    upload at ``foo/summary/x.pdf`` or ``foo/pages/x.pdf`` beside one at
+    ``foo``) keeps its outputs, which also sit under ``foo/``.
 
     No-op on a fresh key. Preserves `<key>/runs/` (version-history manifests).
 
@@ -818,12 +877,17 @@ def _purge_stale_outputs(output_bucket, object_key):
     """
     try:
         deleted = delete_current_output_objects(
-            s3, output_bucket, object_key, subprefixes=("pages/",)
+            s3,
+            output_bucket,
+            object_key,
+            subprefixes=REUPLOAD_PURGE_SUBPREFIXES,
+            input_bucket=input_bucket or None,
         )
         if deleted:
             logger.info(
                 f"Purged {deleted} stale output objects for re-uploaded key "
-                f"s3://{output_bucket}/{object_key}/pages/"
+                f"s3://{output_bucket}/{object_key}/ "
+                f"({', '.join(REUPLOAD_PURGE_SUBPREFIXES)})"
             )
     except Exception as e:
         # Non-fatal: OCR will still run but may recover stale partial data,
@@ -947,6 +1011,7 @@ def handle_object_created(event):
             document,
             expires_after=_expiry_timestamp(),
             indexed_attribute_keys=_indexed_attribute_keys(),
+            on_lookup_sync_failure=_lookup_sync_failed,
         )
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
@@ -962,7 +1027,9 @@ def handle_object_created(event):
             ),
         }
 
-    _purge_stale_outputs(output_bucket, object_key)
+    _purge_stale_outputs(
+        output_bucket, object_key, (detail.get("bucket") or {}).get("name")
+    )
 
     # Held at the gate, or queued immediately when scanning is off. The two
     # branches differ only here and in whether SQS is called below, which is what
@@ -991,6 +1058,7 @@ def handle_object_created(event):
         document,
         expires_after=_expiry_timestamp(),
         indexed_attribute_keys=_indexed_attribute_keys(),
+        on_lookup_sync_failure=_lookup_sync_failed,
     )
     logger.info(f"Document created with key: {created_key}")
 

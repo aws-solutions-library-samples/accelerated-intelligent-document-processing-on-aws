@@ -14,7 +14,7 @@ enforces access); it finds pages that show a role a refusal.
 **What it derives** (``ui_page_operations.py``, reading ``src/ui/src`` as text):
 
 * *Pages, and the roles that reach each.* Rendering is followed from ``App.tsx``; every
-  ``react-router-dom`` ``<Routes>`` reached is expanded route by route, through nested
+  ``react-router`` ``<Routes>`` reached is expanded route by route, through nested
   routes and route containers, into leaf pages with their paths. A role reaches a page
   when every guard on the way admits it: a ``RequireRole`` element, a component that
   wraps its children in one, or a branch of a condition on a ``useUserRole()`` flag
@@ -56,7 +56,7 @@ argument nulled for some roles, a condition on data, and a flag read any other w
 * a document built at run time, or a request sent other than through a GraphQL
   document or a quoted Function URL path;
 * a page a feature's bundle routes at run time;
-* a route declared other than as a ``react-router-dom`` ``<Route>`` with an
+* a route declared other than as a ``react-router`` ``<Route>`` with an
   ``element``;
 * a user in several groups, whom the API admits by the union and this reads group by
   group;
@@ -968,17 +968,6 @@ OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
         "refused to a Reviewer.",
         2316,
     ),
-    ("/test-studio/*", "Viewer"): (
-        "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but its test "
-        "set and test run lists are Admin and Author operations.",
-        2317,
-    ),
-    ("/test-studio/sets/:testSetId", "Viewer"): (
-        "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but a test "
-        "set's page reads its versions and documents with Admin and Author "
-        "operations.",
-        2317,
-    ),
 }
 
 #: The case that motivated this gate, measured through the dialog that sends it. It
@@ -1233,7 +1222,7 @@ FIXTURE = {
         export default Routes;
     """,
     "routes/AuthRoutes.tsx": """
-        import { Route, Routes } from 'react-router-dom';
+        import { Route, Routes } from 'react-router';
 
         import QueuePage from '../components/QueuePage';
         import RequireRole from './RequireRole';

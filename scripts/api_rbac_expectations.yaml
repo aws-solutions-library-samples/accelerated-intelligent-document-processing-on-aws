@@ -210,29 +210,35 @@ operations:
       caller receives is the deployment's whole tally. ANY_GROUP, matching the list
       it is the header for.
   listDocumentsDateHour:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. It returns raw TrackingTable index rows for one date and hour,
-      each carrying ObjectKey, with no filter of any kind applied — so it is a
-      source of document keys rather than a volume-and-timing summary, and it is
-      the pairing with listDocuments (ANY_GROUP) that decides it. The web UI does
-      not call this operation: the timeline pages through listDocuments and
+      It returns raw TrackingTable index rows for one date and hour, each
+      carrying ObjectKey, with no filter of any kind applied — so it is a source
+      of document keys rather than a volume-and-timing summary. The rows include
+      the documents Test Studio runs submit, and they carry neither the document's
+      profile nor its Test Studio markers, so they cannot be filtered without a
+      second read per row. The groups are therefore the ones that have Test
+      Studio (idp_common.testrun_documents.TEST_STUDIO_GROUPS): a Viewer or a
+      Reviewer, who is not shown test-run documents in listDocuments, is refused
+      here rather than handed their keys. The web UI does not call this
+      operation: the timeline pages through listDocuments and
       listDocumentsByDateRange, so the floor costs the UI nothing.
   listDocumentsDateShard:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. Same unfiltered TrackingTable index rows carrying ObjectKey as
-      listDocumentsDateHour, for a four-hour shard instead of an hour. This is the
+      Same unfiltered TrackingTable index rows carrying ObjectKey as
+      listDocumentsDateHour, for a four-hour shard instead of an hour, and the
+      same groups for the same reason. This is the
       operation the #1033 chain was measured against: on a live stack a
       self-registered caller in no group got 200 and a document's object key and
       queued time from it, so a caller needs no prior knowledge of the deployment
@@ -440,9 +446,12 @@ operations:
       review work, and the lookup would otherwise be a second, unfiltered route to
       the list. Each hit is filtered by the caller's allowedConfigVersions after
       the index read (idp_common.attribute_lookup.lookup_documents, failing closed
-      for a document with no profile), and the nextToken is sealed and bound to
-      the caller and the key and value, because its position is the last item
-      read, which can be a document the scope left out. The dynamic test's key is
+      for a document with no profile), and, for a caller holding neither Admin
+      nor Author (a Viewer, who has no Test Studio), each hit a Test Studio run
+      submitted is left out the same way (idp_common.testrun_documents). The
+      nextToken is sealed and bound to the caller and the key and value, because
+      its position is the last item read, which can be a document either filter
+      left out. The dynamic test's key is
       not indexed, so an allowed caller gets the benign "not indexed" refusal.
   listIndexedAttributeKeys:
     groups: ANY_GROUP
@@ -677,6 +686,24 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { prefix: "__nope__/" }
+  # Config attribute mappings (#1851): Admin-only on the same grounds as prefix
+  # mappings, since a mapping assigns the document-visibility partition, and the
+  # list is unfiltered for the same reason.
+  listConfigAttributeMappings:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+  putConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"", configProfile: "__nope__" }
+  deleteConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"" }
   # Tenant declarations. Admin-only on the same grounds as mapping CRUD: a
   # declaration decides which prefixes and profiles a scoped user can be confined
   # to, and saving one re-judges every existing mapping against it.

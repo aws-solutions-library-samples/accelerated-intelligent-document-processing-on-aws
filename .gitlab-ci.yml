@@ -80,12 +80,13 @@ stages:
   # carry `needs: []`.
   - ux_review
   # Runs on a scheduled pipeline whatever happened upstream, so that a nightly
-  # which never reached the deploy stage is still reported. See
-  # nightly_notification.
+  # whose deploy left no result, or whose other jobs failed beside a reported
+  # deploy, is still reported. See nightly_notification.
   - notify
   # The nightly first-time-user stories (ai_ux_test_stories_nightly, then
-  # ai_ux_test_stories_digest). Last, so nightly_notification neither waits for
-  # them nor downloads what they write. Not gates.
+  # ai_ux_test_stories_digest) and the cross-feature edge sweep (edge_sweep).
+  # Last, so nightly_notification neither waits for them nor downloads what they
+  # write. Not gates.
   - ux_nightly
 
 # ---------------------------------------------------------------------------
@@ -609,10 +610,20 @@ deployment_validation:
     KUBERNETES_MEMORY_LIMIT: "64Gi"
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
   stage: deployment_validation
+  # `needs: []`, here and on integration_tests: neither waits for fast_checks.
+  # Without it GitLab orders jobs by stage, so ANY red fast_checks job (lint, a
+  # unit test, or an advisory published that day with no code change) skipped
+  # the deploy and the scheduled run reported nothing about the stack at all.
+  # Those checks are independent of whether the stack deploys, and each one's
+  # verdict is still reported: the pipeline is red, and nightly_notification
+  # posts their causes beside the deploy's own result.
+  needs: []
   interruptible: true
-  # Pre-deploy IAM sanity check, on the same trigger as the deploy it validates:
-  # the nightly schedule, or a manual click. There is no point validating a role
-  # for a deploy that is not about to happen.
+  # IAM sanity check, on the same trigger as the deploy it validates: the
+  # nightly schedule, or a manual click. There is no point validating a role for
+  # a deploy that is not about to happen. It starts alongside the deploy rather
+  # than gating it (see the `needs` note above): a red check here is reported,
+  # and the deploy's own failure is the more specific evidence.
   #
   # ⚠️ This job going nightly does NOT take the check off merge requests. The same
   # script runs as the last step of `static_checks` above, where it costs seconds and
@@ -649,6 +660,14 @@ deployment_validation:
 
 integration_tests:
   stage: integration_tests
+  # Not after fast_checks, or deployment_validation: see the note on
+  # deployment_validation. A failed IAM check is reported, and the deploy still
+  # runs, because its own failure is the more specific evidence. GitLab has no
+  # per-rule `needs`, so this applies to the manual button too: on an MR or a
+  # develop push it can be pressed before fast_checks has passed. That is
+  # deliberate, as the deploy is evidence of its own; check the MR's other jobs
+  # before reading a green deploy as a green MR.
+  needs: []
   # Must exceed the pipeline monitor's longest max_wait — 260 min on the weekly
   # Terraform-migration run (MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS), 195 min on
   # the weekly variant-probe run, 135 min otherwise, in
@@ -1320,8 +1339,10 @@ srt_security_review:
   # managed venv, no pip cache) can take 10-15 min; setup.py retries once, then
   # the scan itself runs 5-15 min. 50m leaves headroom for the worst case.
   # It's not "fast", but it needs no AWS and runs in PARALLEL with static_checks
-  # (needs: []), so it adds no wall-clock to the fast gate while still gating the
-  # expensive deploy.
+  # (needs: []), so it adds no wall-clock to the fast gate. It gates the
+  # pipeline, not the deploy: the scheduled deploy runs alongside it into the
+  # CI account (see the `needs` note on deployment_validation), and a finding
+  # here turns the run red and is posted beside the deploy's result.
   timeout: 50m
 
   # Use runner with more memory for SRT security scanning
@@ -1607,7 +1628,7 @@ ai_mr_review:
     REVIEW_HARNESS_DIR: "/tmp/review-harness"
     REVIEW_HARNESS: "scripts/sdlc/ai_mr_review.py scripts/ux_runner/__init__.py scripts/ux_runner/redact.py scripts/hooks/check_commit_text.py"
 
-  before_script:
+  before_script: &claude_cli_setup
     - apt-get update -y
     - apt-get install curl git -y
     # Node 26, the major .node_setup pins (the floor check below stays at 22, the
@@ -1693,6 +1714,95 @@ ai_mr_review:
     paths:
       - ai-reviews/
     expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py). For each edge
+# of scripts/tests/feature_edges.yaml that the commits merged to develop since the
+# last sweep touched, one Claude Code review following
+# .claude/skills/edge-sweep/SKILL.md; on the UTC weekday IDP_EDGE_SWEEP_FULL_WEEKDAY
+# names, every edge. The report is the job's artifact, edge-sweep/report.md.
+#
+# NOT A GATE, like ai_mr_review above: `allow_failure: true`, absent from
+# test_ci_gate_parity.py's SHARED_GATES, and it files no issue and posts no
+# comment. GitLab-only, because the review role's credential is here; a GitHub
+# copy would add a second schedule spending on the same tree.
+#
+# INERT UNTIL ENABLED. Every rule that admits it also requires IDP_EDGE_SWEEP=true,
+# set as a project variable at All scope or on the nightly schedule. It runs on the
+# scheduled develop pipeline (not the weekly variant-probe, region, Terraform or
+# load-probe schedules, which run the same tree) and on Run pipeline for develop.
+# IDP_EDGE_SWEEP_SCOPE=all on Run pipeline reviews every edge; an empty
+# IDP_EDGE_SWEEP_FULL_WEEKDAY turns the weekly full sweep off.
+#
+# The checkout's own copy of the sweep runs, as `python3 -I`, because no rule
+# admits a merge-request pipeline: on a scheduled or Run pipeline for develop the
+# checkout is develop, the branch the reviewer's harness is staged from. It reads
+# the map with the map gate's own module (scripts/tests/test_feature_edges.py),
+# which is why PyYAML and pytest are installed, at the versions uv.lock records.
+#
+# Credentials are ai_mr_review's: the same Bedrock-only role, assumed from the
+# job's own session with AI_REVIEW_GITLAB_ROLE_ARN and confirmed with STS before
+# any review runs, and the same pinned CLI and model. GITLAB_REVIEW_TOKEN is used
+# only to GET the earlier scheduled sweeps' edge-sweep/state.json, which says where
+# the last sweep stopped; it is stripped from the model's environment. The cost
+# bounds are the script's (--max-edges, --max-usd, --timeout and a deadline that
+# fires before this job's timeout), and a day that touches no edge runs no model.
+edge_sweep:
+  stage: ux_nightly
+  interruptible: false
+  timeout: 3h
+  allow_failure: true
+  tags:
+    - arch:amd64
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - when: never
+  variables:
+    CLAUDE_CODE_VERSION: "2.1.281"
+    ANTHROPIC_MODEL: "us.anthropic.claude-opus-5"
+    AWS_REGION: "us-east-1"
+    KUBERNETES_CPU_REQUEST: "8"
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "20Gi"
+    GIT_DEPTH: 0
+    REVIEW_ROLE_NAME: "idp-sdlc-GitLabReview"
+    IDP_EDGE_SWEEP_SCOPE: "changed"
+    IDP_EDGE_SWEEP_FULL_WEEKDAY: "sun"
+  before_script:
+    - *claude_cli_setup
+    - python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2' 'pytest==9.0.3'
+  script:
+    - >-
+      python3 -I scripts/sdlc/edge_sweep.py
+      --require-aws-role "$REVIEW_ROLE_NAME"
+      --assume-role-from AI_REVIEW_GITLAB_ROLE_ARN
+      --since-last-sweep
+      --scope "$IDP_EDGE_SWEEP_SCOPE"
+      --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
+      --artifact-dir edge-sweep
+  artifacts:
+    when: always
+    paths:
+      - edge-sweep/
+    expire_in: 30 days
 
 # ---------------------------------------------------------------------------
 # Advisory UX test of a merge request's web UI, with a narrated video added to
@@ -2139,11 +2249,6 @@ nightly_notification:
         echo "ℹ️ SLACK_WEBHOOK_URL not set — nothing to post"
         exit 0
       fi
-      if [ -f slack_posted.txt ]; then
-        echo "✅ integration_tests already posted this run's result — staying quiet"
-        exit 0
-      fi
-      echo "⚠️ No Slack post was made by integration_tests — posting the fallback"
       python3 - "$CI_PIPELINE_URL" "$CI_COMMIT_SHA" "$SLACK_WEBHOOK_URL" <<'PY'
       import json
       import os
@@ -2154,16 +2259,21 @@ nightly_notification:
       import urllib.parse
       import urllib.request
 
-      # Two distinct situations reach this job, and they need different words.
+      # Three distinct situations reach this job, and they need different words.
       #
+      #   * slack_posted.txt present — integration_tests posted its own result.
+      #     The deploy no longer waits for fast_checks, so another job can be
+      #     red on a run whose deploy passed; its post says nothing about that.
+      #     Those failures are posted here, with their causes, and when there are
+      #     none the job stays quiet rather than double-posting.
       #   * deployment_summary.txt present — integration_tests RAN and produced a
       #     summary, but its own post did not succeed (bad webhook, HTTP error,
       #     or the job was cancelled/timed out before finishing after_script).
       #     The summary is the valuable part, so send it.
-      #   * absent — the pipeline never reached the deploy stage. Nothing was
-      #     deployed and nothing was tested, and saying so plainly is the whole
-      #     job. WHICH job failed, and why, is read from the GitLab API rather
-      #     than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
+      #   * absent — the deploy produced no result: it failed before writing
+      #     one, or was cancelled or skipped. Saying there is no test result
+      #     plainly is the whole job. WHICH job failed, and why, is read from
+      #     the GitLab API rather than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
       #     already reaches this job, and the decisive lines of each failed job's
       #     log are what make the post actionable from Slack. Without the token,
       #     or when the API cannot be read, it falls back to the pipeline link.
@@ -2292,7 +2402,12 @@ nightly_notification:
               return response.read().decode("utf-8", errors="replace")
 
 
-      def read_causes():
+      def read_causes(exclude=()):
+          """(names, causes) of the failed blocking jobs, less `exclude`.
+
+          names is a list (empty when nothing failed) when the API was read, and
+          None when it could not be, with causes then saying why.
+          """
           token = os.environ.get("GITLAB_REVIEW_TOKEN")
           if not token:
               return None, "GITLAB_REVIEW_TOKEN is not set"
@@ -2309,7 +2424,9 @@ nightly_notification:
                       token,
                   )
               )
-              failed = blocking_failures(jobs)
+              failed = [
+                  job for job in blocking_failures(jobs) if job.get("name") not in exclude
+              ]
               names = [str(job.get("name", "?")) for job in failed]
               if len(jobs) >= 100:
                   names.append("first page only")
@@ -2338,7 +2455,7 @@ nightly_notification:
               detail = detail[:MAX_LINE]
               return None, f"{type(exc).__name__}: {detail}"
           if not sections:
-              return None, "the API listed no failed blocking job"
+              return [], "the API listed no failed blocking job"
           return names, "\n\n".join(sections)
 
 
@@ -2362,39 +2479,87 @@ nightly_notification:
                   "left standing. Check the job log and the retained-stack markers.\n\n"
                   + causes,
               )
+          no_result = (
+              "The deploy job left no deployment summary, so there is NO "
+              "integration test result for this run: it was cancelled or skipped, "
+              "or failed before it could write one. Open the integration_tests job "
+              "to see which."
+          )
           if names:
               return (
-                  "❌ FAILED BEFORE THE DEPLOY" + status_suffix(names),
-                  "This scheduled run did not reach the deploy stage, so NOTHING was "
-                  "deployed and no integration test ran. GitLab skipped the rest "
-                  "of the pipeline because of:\n\n" + causes,
+                  "❌ NO DEPLOY RESULT" + status_suffix(names),
+                  no_result + " These jobs also failed:\n\n" + causes,
               )
+          if names == []:
+              return "❌ NO DEPLOY RESULT", no_result + " No other job failed."
           return (
-              "❌ FAILED BEFORE THE DEPLOY",
-              "This scheduled run did not reach the deploy stage, so NOTHING was "
-              "deployed and no integration test ran. An earlier stage failed "
-              "and GitLab skipped the rest of the pipeline.\n\n"
-              "The failed job could not be read from the GitLab API "
-              f"({causes}). Open the pipeline to see which job failed — a "
-              "failure here is usually a check that is independent of the "
-              "deploy, including a dated expiry alarm or a newly published "
-              "advisory that can fire with no code change at all.",
+              "❌ NO DEPLOY RESULT",
+              no_result + "\n\nWhether any other job failed could not be read from "
+              f"the GitLab API ({causes}). Open the pipeline to see.",
+          )
+
+
+      def other_failures_message(names, causes):
+          """The status and body for jobs that failed beside a reported deploy."""
+          return (
+              "❌ OTHER CHECKS FAILED" + status_suffix(names),
+              "The deploy and its integration tests ran, and their result is "
+              "posted separately. These jobs also failed on this run, and the "
+              "pipeline is red because of them; a failure here can be a newly "
+              "published advisory or a dated expiry alarm with no code change "
+              "at all:\n\n" + causes,
           )
 
 
       def main():
           pipeline_url, sha, webhook = sys.argv[1:4]
           summary_path = pathlib.Path("deployment_summary.txt")
-          if summary_path.is_file():
+          if pathlib.Path("slack_posted.txt").is_file():
+              # The deploy's own result is in the channel already; report only
+              # what it cannot see.
+              names, causes = read_causes(exclude=("integration_tests",))
+              if names is None:
+                  # The deploy's post may read as the run's verdict, and the
+                  # pipeline can be red for another reason. Say it could not
+                  # tell rather than leaving that reading unchallenged.
+                  print(f"⚠️ Could not read the failed jobs ({causes})")
+                  status = "⚠️ OTHER CHECKS NOT READ"
+                  body = (
+                      "The deploy's result is posted separately. Whether any other "
+                      "job in this pipeline failed could not be read from the GitLab "
+                      f"API ({causes}); open the pipeline to see."
+                  )
+              elif not names:
+                  print("✅ integration_tests posted this run's result and no other job failed")
+                  return
+              else:
+                  status, body = other_failures_message(names, causes)
+          elif summary_path.is_file():
+              names, causes = read_causes(exclude=("integration_tests",))
               status = "⚠️ RESULT NOT DELIVERED"
+              # Other failures first, so the body cap trims the summary, not them.
+              if names:
+                  also = "These jobs also failed on this run:\n\n" + causes + "\n\n"
+              elif names is None:
+                  # As beside a posted deploy: the summary must not stand as the
+                  # run's verdict when the other jobs could not be read.
+                  also = (
+                      "Whether any other job failed could not be read from the "
+                      f"GitLab API ({causes}); open the pipeline to see.\n\n"
+                  )
+              else:
+                  also = ""
+              if names:
+                  status += status_suffix(names)
               body = (
                   "The deploy ran but its own Slack post did not succeed, so this is "
                   "a replacement carrying the summary it would have sent.\n\n"
+                  + also
                   + summary_path.read_text(errors="replace").strip()
               )
           else:
               names, causes = read_causes()
-              if not names:
+              if names is None:
                   # ⚠️ Visible in the job log: if this line appears on every nightly,
                   # the token cannot read job logs and the post is back to a link.
                   print(f"⚠️ Could not read the failed jobs ({causes}); posting the link")

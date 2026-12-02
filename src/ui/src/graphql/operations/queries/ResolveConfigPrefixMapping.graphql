@@ -2,11 +2,13 @@ query ResolveConfigPrefixMapping(
   $objectKey: String!
   $metadataProfile: String
   $metadataRevision: Int
+  $attributes: AWSJSON
 ) {
   resolveConfigPrefixMapping(
     objectKey: $objectKey
     metadataProfile: $metadataProfile
     metadataRevision: $metadataRevision
+    attributes: $attributes
   ) {
     success
     assignment {

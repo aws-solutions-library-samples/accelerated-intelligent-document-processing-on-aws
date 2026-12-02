@@ -233,8 +233,8 @@ any library: neither a mock nor `moto` refuses it.
 
 `Document.attributes` holds caller-supplied key-value attributes (an account id, a
 claim number) that a caller attached at upload. It is separate from
-`Document.metadata`, which carries internal processing data, and nothing in the
-pipeline reads it. The user-facing description, with the input routes and limits,
+`Document.metadata`, which carries internal processing data. The pipeline reads it
+only where a profile opts in to sending listed keys to a prompt (below). The user-facing description, with the input routes and limits,
 is [docs/document-attributes.md](../../docs/document-attributes.md).
 
 `idp_common.document_attributes` is the one implementation of the rules; the SDK,
@@ -267,6 +267,17 @@ API's resolver (`uploadDocument`), the MCP `process` tool and the document delet
 - `sidecar_key_for(document_key)` is the one key a document's sidecar may have.
   Intake reads only that key, and `delete_single_document` purges only that key
   with the document, never the object an `idp-attributes-uri` value names.
+- `prompt_block(attributes, keys)` renders the opted-in keys for a model prompt
+  (`classification.prompt_attributes`, `extraction.prompt_attributes`, both `[]` by
+  default) inside `<document-attributes>` tags with every value XML-escaped, or
+  returns `None` when no listed key is present, so a call without one is unchanged.
+  `ExtractionService._with_attribute_block` appends it as the last content item in
+  `_build_prompt_content` (which every extraction path, shards included, goes
+  through), `_get_default_prompt_content` and after a custom prompt Lambda's content;
+  `ClassificationService._with_attribute_block` does the same for the page, packet
+  and section-classification calls and skips the splitting stage.
+  `redact_prompt_text(text)` replaces every block for a log line; the Bedrock
+  client's request log applies it.
 - `loggable_metadata(metadata)` replaces attribute values with `<redacted>`.
   `from_s3_event` logs metadata only through it, because a value can be personal
   data.
@@ -293,11 +304,13 @@ tracking table in the document's own partition, `PK = doc#<key>`,
 - `delete_document_lookups(table, object_key)` is called by
   `delete_single_document`, whatever the index holds now.
 - `lookup_documents(table, key, value, *, indexed_keys, allowed_config_versions,
-  limit, exclusive_start_key)` is the shared answer behind the API operation, the
-  SDK and the MCP tool. It refuses a key that is not indexed
+  hide_test_run_documents, limit, exclusive_start_key)` is the shared answer behind
+  the API operation, the SDK and the MCP tool. It refuses a key that is not indexed
   (`AttributeNotIndexed`), re-reads each hit's document item, keeps it only when its
   stored attributes still hold the value and the caller's scope allows its profile,
-  and returns the raw `last_key`. A scoped caller's token must be sealed
+  leaves out a Test Studio run's document when `hide_test_run_documents` is set
+  (`idp_common.testrun_documents`; the API sets it for a caller without Test
+  Studio), and returns the raw `last_key`. A scoped caller's token must be sealed
   (`idp_common.page_tokens`); `encode_unsealed_token` is for the SDK only.
 - `IndexedKeysStore(configuration_table)` holds the stack-wide indexed keys in one
   item, `AttributeIndex#__settings`, which does not begin with `Config` and so is

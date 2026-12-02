@@ -146,9 +146,23 @@ def test_the_marker_is_published_as_an_artifact(config):
 
 
 def test_the_fallback_stays_quiet_when_the_post_already_happened(script):
-    assert f"-f {POSTED_MARKER}" in script, (
+    assert f'pathlib.Path("{POSTED_MARKER}").is_file()' in script, (
         "the fallback does not check the marker, so every successful nightly gets "
         "two Slack messages."
+    )
+
+
+@pytest.mark.parametrize("deploy_job", ["deployment_validation", "integration_tests"])
+def test_the_deploy_does_not_wait_for_the_fast_checks(config, deploy_job):
+    """A red fast_checks job used to skip the deploy, so the run said nothing.
+
+    On 2026-12-01 a CRITICAL advisory published that day failed dep_audit on the
+    nightly Terraform run, and GitLab's stage ordering skipped the deploy: a
+    night of integration coverage lost to a check independent of it.
+    """
+    assert config[deploy_job].get("needs") == [], (
+        f"{deploy_job} must declare `needs: []`. Without it GitLab runs it only "
+        "after every fast_checks job succeeds, so any red check skips the deploy."
     )
 
 
@@ -164,12 +178,13 @@ def test_it_posts_without_curl(script):
 def test_it_distinguishes_a_skipped_deploy_from_an_undelivered_result(script):
     """Two situations reach this job and they are not the same message."""
     assert "deployment_summary.txt" in script
-    assert "FAILED BEFORE THE DEPLOY" in script
+    assert "NO DEPLOY RESULT" in script
     assert "RESULT NOT DELIVERED" in script
+    assert "OTHER CHECKS FAILED" in script
 
 
 def test_the_skipped_deploy_message_does_not_claim_a_test_result(script):
-    assert "NOTHING was" in script and "no integration test ran" in script, (
+    assert "there is NO " in script and "integration test result" in script, (
         "the message for a pipeline that never deployed must say so explicitly — "
         "the failure mode being fixed is a reader assuming silence means fine."
     )
@@ -347,14 +362,14 @@ def test_a_failed_deploy_job_is_not_described_as_never_deploying(notifier):
     assert "NOTHING was" not in body
     assert "stack may have been" in body
     status, body = notifier["no_summary_message"](["dep_audit"], "cause")
-    assert status == "❌ FAILED BEFORE THE DEPLOY (dep_audit)"
-    assert "NOTHING was" in body and body.endswith("cause")
+    assert status == "❌ NO DEPLOY RESULT (dep_audit)"
+    assert "NO integration test result" in body and body.endswith("cause")
 
 
 def test_the_status_stays_short_when_a_whole_stage_is_red(notifier):
     names = [f"job_{n}" for n in range(7)]
     status, _ = notifier["no_summary_message"](names, "cause")
-    assert status == "❌ FAILED BEFORE THE DEPLOY (job_0, job_1, job_2 +4)"
+    assert status == "❌ NO DEPLOY RESULT (job_0, job_1, job_2 +4)"
 
 
 @pytest.mark.parametrize("payload", ['{"message": "403 Forbidden"}', "42", "[1, 2]"])
@@ -447,3 +462,193 @@ def test_a_lint_failure_quotes_why_not_only_which_target(notifier):
     cause = notifier["failure_cause"](trace)
     assert "Would reformat: scripts/sdlc/tests/test_x.py" in cause
     assert cause[-1] == "make: *** [Makefile:209: lint-cicd] Error 1"
+
+
+# ---------------------------------------------------------------------------
+# main(): which of the three situations it is, read from the artifacts, and
+# that a failure beside a reported deploy still reaches the channel.
+# ---------------------------------------------------------------------------
+
+
+def _run_main(notifier, monkeypatch, tmp_path, *, posted, summary, failed):
+    """Run main() in tmp_path; return the decoded Slack payload, or None."""
+    monkeypatch.chdir(tmp_path)
+    if posted:
+        (tmp_path / POSTED_MARKER).write_text("")
+    if summary is not None:
+        (tmp_path / "deployment_summary.txt").write_text(summary)
+    calls = []
+
+    def fake_read_causes(exclude=()):
+        calls.append(exclude)
+        names = [n for n in failed if n not in exclude] if failed is not None else None
+        if names is None:
+            return None, "GITLAB_REVIEW_TOKEN is not set"
+        return names, "\n".join(f"• {n} failed: cause of {n}" for n in names)
+
+    posts = []
+
+    class _Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(request, timeout):
+        posts.append(__import__("json").loads(request.data))
+        return _Response()
+
+    monkeypatch.setitem(notifier, "read_causes", fake_read_causes)
+    monkeypatch.setattr(notifier["urllib"].request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        notifier["sys"], "argv", ["x", "https://p", "abcdef123456", "https://hook"]
+    )
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "schedule")
+    for var in (
+        "IDP_RUN_PROBES",
+        "IDP_TEST_REGION",
+        "IDP_IAC",
+        "IDP_RUN_TERRAFORM_MIGRATION",
+        "IDP_RUN_TERRAFORM_UPGRADE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    notifier["main"]()
+    return posts[0] if posts else None, calls
+
+
+def test_a_failure_beside_a_posted_deploy_is_still_posted(
+    notifier, monkeypatch, tmp_path
+):
+    payload, calls = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=True,
+        summary="all passed",
+        failed=["dep_audit", "integration_tests"],
+    )
+    assert calls == [("integration_tests",)]
+    assert payload["status"].endswith("❌ OTHER CHECKS FAILED (dep_audit)")
+    assert "cause of dep_audit" in payload["summary"]
+    assert "integration_tests" not in payload["summary"]
+
+
+def test_a_posted_deploy_with_nothing_else_red_stays_quiet(
+    notifier, monkeypatch, tmp_path
+):
+    payload, _ = _run_main(
+        notifier, monkeypatch, tmp_path, posted=True, summary="all passed", failed=[]
+    )
+    assert payload is None
+
+
+def test_an_unreadable_api_beside_a_posted_deploy_says_so(
+    notifier, monkeypatch, tmp_path
+):
+    """The deploy's post must not stand as the run's verdict unchallenged."""
+    payload, _ = _run_main(
+        notifier, monkeypatch, tmp_path, posted=True, summary="ok", failed=None
+    )
+    assert payload["status"].endswith("⚠️ OTHER CHECKS NOT READ")
+    assert "GITLAB_REVIEW_TOKEN is not set" in payload["summary"]
+
+
+def test_no_summary_and_nothing_else_failed_does_not_claim_an_unread_api(notifier):
+    status, body = notifier["no_summary_message"](
+        [], "the API listed no failed blocking job"
+    )
+    assert status == "❌ NO DEPLOY RESULT"
+    assert "could not be read" not in body
+    assert body.endswith("No other job failed.")
+
+
+def test_read_causes_leaves_out_the_excluded_job(notifier, monkeypatch):
+    """The real filter, through the real API reader, not a stand-in."""
+    monkeypatch.setenv("GITLAB_REVIEW_TOKEN", "t")
+    monkeypatch.setenv("CI_PROJECT_ID", "1")
+    monkeypatch.setenv("CI_PIPELINE_ID", "2")
+    jobs = [
+        {
+            "id": 1,
+            "name": "integration_tests",
+            "stage": "integration_tests",
+            "status": "failed",
+            "allow_failure": False,
+            "web_url": "https://j/1",
+        },
+        {
+            "id": 2,
+            "name": "dep_audit",
+            "stage": "fast_checks",
+            "status": "failed",
+            "allow_failure": False,
+            "web_url": "https://j/2",
+        },
+    ]
+
+    def fake_get(path, token):
+        if path.endswith("/trace"):
+            return _trace("something broke")
+        return __import__("json").dumps(jobs)
+
+    monkeypatch.setitem(notifier, "api_get", fake_get)
+    names, causes = notifier["read_causes"](exclude=("integration_tests",))
+    assert names == ["dep_audit"]
+    assert "• dep_audit (fast_checks) failed" in causes
+    assert "integration_tests" not in causes
+    # Nothing left once the only failure is excluded: read, and empty.
+    jobs.pop()
+    assert notifier["read_causes"](exclude=("integration_tests",)) == (
+        [],
+        "the API listed no failed blocking job",
+    )
+
+
+def test_an_undelivered_result_carries_the_other_failures_ahead_of_it(
+    notifier, monkeypatch, tmp_path
+):
+    payload, _ = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary="S" * 5000,
+        failed=["unit_tests"],
+    )
+    assert "RESULT NOT DELIVERED (unit_tests)" in payload["status"]
+    # The summary is what the body cap trims, never the other failure.
+    assert "cause of unit_tests" in payload["summary"]
+    assert payload["summary"].index("cause of unit_tests") < payload["summary"].index(
+        "SSS"
+    )
+
+
+def test_no_summary_reports_no_deploy_result(notifier, monkeypatch, tmp_path):
+    payload, calls = _run_main(
+        notifier,
+        monkeypatch,
+        tmp_path,
+        posted=False,
+        summary=None,
+        failed=["dep_audit"],
+    )
+    assert calls == [()]
+    assert (
+        payload["status"]
+        == "☁️ NIGHTLY CLOUDFORMATION RUN · ❌ NO DEPLOY RESULT (dep_audit)"
+    )
+    assert "NO integration test result" in payload["summary"]
+
+
+def test_an_undelivered_result_says_when_the_other_jobs_were_not_read(
+    notifier, monkeypatch, tmp_path
+):
+    payload, _ = _run_main(
+        notifier, monkeypatch, tmp_path, posted=False, summary="all passed", failed=None
+    )
+    assert "RESULT NOT DELIVERED" in payload["status"]
+    assert "could not be read" in payload["summary"]
+    assert payload["summary"].endswith("all passed")

@@ -3,11 +3,12 @@
 
 """Batch run tool for processing documents"""
 
-import logging
 import base64
-import boto3
+import logging
 import os
 from typing import Any, Dict, Optional
+
+import boto3
 
 from idp_common import mcp_access
 
@@ -67,7 +68,7 @@ class BatchRunTool(IDPTool):
         never values. The SDK carries it from there, choosing inline metadata or the
         sidecar exactly as it does for any other caller.
         """
-        logger.info(f"=== Batch Run Tool ===")
+        logger.info("=== Batch Run Tool ===")
         logger.info(f"Version: {TOOL_VERSION}")
         logger.info(f"Parameters: location={location}, content={'<base64>' if content else None}, name={name}, prefix={prefix}")
 
@@ -237,7 +238,10 @@ class BatchRunTool(IDPTool):
             # the SDK copies the document to in the Input bucket.
             if caller is not None and caller.scope is not None:
                 refusal = self._refuse_destination(
-                    f"{batch_id}/{os.path.basename(name)}", profile, caller
+                    f"{batch_id}/{os.path.basename(name)}",
+                    profile,
+                    caller,
+                    attributes,
                 )
                 if refusal:
                     return refusal
@@ -294,7 +298,11 @@ class BatchRunTool(IDPTool):
             }
 
     def _refuse_destination(
-        self, object_key: str, profile: Optional[str], caller: Any
+        self,
+        object_key: str,
+        profile: Optional[str],
+        caller: Any,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Why an upload to ``object_key`` is refused for ``caller``, or ``None``.
 
@@ -305,6 +313,7 @@ class BatchRunTool(IDPTool):
         for availability of the UI's primary action, and an MCP caller with a scope
         can retry.
         """
+        from idp_common.config.attribute_mappings import AttributeMappingStore
         from idp_common.config.configuration_manager import ConfigurationManager
         from idp_common.config.prefix_mappings import (
             PrefixMappingStore,
@@ -341,6 +350,12 @@ class BatchRunTool(IDPTool):
             published_revision=manager.resolve_published_revision,
             profile_exists=profile_exists,
             allowed_profiles=list(caller.scope),
+            # A profile an attribute mapping would claim (#1851) is scope-checked
+            # like a named one; read only when the caller sent attributes.
+            attributes=attributes,
+            attribute_mappings=(
+                AttributeMappingStore(table).list() if attributes else []
+            ),
         )
         refused = {
             'success': False,

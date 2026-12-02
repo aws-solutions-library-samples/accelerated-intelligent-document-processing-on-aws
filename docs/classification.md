@@ -1111,8 +1111,12 @@ class, or a document-name regex match, under `sectionSplitting: disabled` or `pa
 The numbers come from the text the OCR step already wrote for each page, so no model
 is called; the only added cost is one read of each page's text. Only the first three
 and the last three non-empty lines of a page are looked at, which is where running
-headers and footers land, so a number in the body of a page is not read. Two kinds
-of marking are recognised:
+headers and footers land, so a number in the body of a page is not read. Notes the
+OCR step appends after the page text (the signature-detection summary and the
+`ocr.mark_handwriting` legend, each starting with its own `--- OCR … ---` header) are not
+printed on the page and are not counted as its last lines. The `(HANDWRITING)`
+marker that setting puts after handwritten words is ignored too, so a page number
+Textract read as handwriting is still read. Two kinds of marking are recognised:
 
 - **Explicit**: `Page 3 of 7` or `Pg. 3/7` anywhere on one of those lines; `Page 3`,
   `p. 3`, `3 of 7` or `- 3 -` as a line of its own; and `Page 3` at the end of a
@@ -2931,6 +2935,7 @@ classes:
 - First matching pattern wins and classifies the page instantly
 - Pages with no matches use standard LLM classification
 - A matched page is recorded with a `continue` boundary, so under `sectionSplitting: llm_determined` it joins the preceding section whenever that section has the same class: consecutive pages of one class form a single section, whether each was matched by the regex or classified by the model
+- The pattern is matched against the page text the OCR step wrote, with the `(HANDWRITING)` markers and the handwriting legend that `ocr.mark_handwriting` adds removed, so it matches the same whether that setting is on or off. The signature-detection note the `SIGNATURES` feature appends is not removed, so a pattern can still match it. The same applies to the `x-aws-idp-document-page-content-regex` of a [policy class](rule-validation.md#policy-classes) in rule validation and of a page type under `x-aws-idp-page-types` in [missing-page handling](missing-page-handling.md)
 
 ### Regex Pattern Best Practices
 

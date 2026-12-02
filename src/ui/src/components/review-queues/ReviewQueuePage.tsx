@@ -9,7 +9,7 @@
 // edit screen without changing its assignment (read-only unless it is yours). An Admin
 // also sees the routing rules, in every configuration profile, that send documents here.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import {

@@ -94,6 +94,7 @@ const eventMessages = defineMessages<{
   moved: NoMessageValues;
   withdrawn: NoMessageValues;
   superseded: NoMessageValues;
+  supersededByReprocess: NoMessageValues;
 }>({
   claimed: {
     id: 'reviewQueues.reviewHistory.event.claimed',
@@ -187,6 +188,12 @@ const eventMessages = defineMessages<{
     defaultMessage: 'Superseded',
     description: "Event in a review item's history: a newer review of the same document replaced this one.",
   },
+  supersededByReprocess: {
+    id: 'reviewQueues.reviewHistory.event.supersededByReprocess',
+    defaultMessage: 'Finished review superseded by reprocessing',
+    description:
+      "Event in a document's review history: someone reprocessed the document after its review had finished (completed, skipped or rejected), so the new run replaces that review's result. The By column names who asked for the reprocess.",
+  },
 });
 
 /** Each event code the backend records, and its label. */
@@ -211,6 +218,8 @@ const eventMessageByCode: Readonly<Record<string, TypedMessageDescriptor<NoMessa
   moved: eventMessages.moved,
   withdrawn: eventMessages.withdrawn,
   superseded: eventMessages.superseded,
+  // Written to the document's HITLReviewHistory by a reprocess (idp_common.run_plan.reprocess).
+  superseded_by_reprocess: eventMessages.supersededByReprocess,
 };
 
 /**
