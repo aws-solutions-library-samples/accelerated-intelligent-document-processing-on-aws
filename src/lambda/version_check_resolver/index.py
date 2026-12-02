@@ -150,11 +150,22 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         code = exc.response.get("Error", {}).get("Code", "Unknown")
         message = exc.response.get("Error", {}).get("Message", str(exc))
         logger.error("Failed to read version pointer: %s (%s)", message, code)
-        # Don't cache failures — we want the next page load to retry.
-        return _build_response(check_enabled=True, error_message=f"{code}: {message}")
+        # Don't cache failures — we want the next page load to retry. The code
+        # only: every signed-in user reads this, and the message of an AWS refusal
+        # names this function's role.
+        return _build_response(
+            check_enabled=True,
+            error_message=f"The release information could not be read ({code})",
+        )
     except Exception as exc:  # noqa: BLE001 - surface but don't crash the UI
         logger.error("Unexpected error reading version pointer: %s", exc, exc_info=True)
-        return _build_response(check_enabled=True, error_message=str(exc))
+        return _build_response(
+            check_enabled=True,
+            error_message=(
+                "The release information could not be read "
+                f"(an unexpected {type(exc).__name__})"
+            ),
+        )
 
     latest_version = (pointer or {}).get("version")
     if not pointer or not isinstance(latest_version, str) or not latest_version:

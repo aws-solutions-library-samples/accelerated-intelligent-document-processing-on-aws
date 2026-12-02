@@ -72,6 +72,26 @@ interface DynamoDbBase {
   ExpiresAfter: AWSTimestamp
 }
 
+# One page of an attribute lookup (#1851). A page can hold fewer documents than
+# asked for, even none, while nextToken says there are more.
+type AttributeLookupDocument @aws_cognito_user_pools @aws_iam {
+  ObjectKey: ID!
+  ObjectStatus: String
+  ConfigVersion: String
+  InitialEventTime: AWSDateTime
+  CompletionTime: AWSDateTime
+  DocumentAttributes: AWSJSON
+}
+
+type AttributeLookupConnection @aws_cognito_user_pools @aws_iam {
+  documents: [AttributeLookupDocument]
+  nextToken: String
+}
+
+type IndexedAttributeKeys @aws_cognito_user_pools @aws_iam {
+  keys: [String]
+}
+
 type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   PK: ID!
   SK: ID!
@@ -131,8 +151,8 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # Revision of that profile the document was processed under.
   ConfigRevision: Int
   # WHERE that profile came from: "metadata" (the upload said so),
-  # "prefix-mapping", "active-profile", "document-pin", "explicit-request",
-  # "internal-producer" or "rejected". There are several sources and the profile
+  # "prefix-mapping", "attribute-mapping", "active-profile", "document-pin",
+  # "explicit-request", "internal-producer" or "rejected". There are several sources and the profile
   # name alone does not say which one applied, which makes a surprising profile
   # unexplainable without correlating logs across two Lambdas.
   ConfigSource: String
@@ -154,6 +174,15 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # as a counter on the doc item; intentionally NOT part of the TypeDateIndex
   # GSI projection so document versioning required no GSI schema change.
   VersionCount: Int
+  # Caller-supplied document attributes, a JSON object of key to value, as
+  # accepted at intake (see docs/document-attributes.md). Written when the
+  # document is created and absent when none were supplied. Render as text.
+  DocumentAttributes: AWSJSON
+  # Whether a Test Studio run submitted the document (its TestSetId or
+  # SubmissionSource, or a key under a run's folder). Computed by getDocument, not
+  # stored; the document page hides Use As Evaluation Baseline for such a document,
+  # which copyToBaseline refuses.
+  IsTestRunDocument: Boolean
 }
 
 # An immutable record of one successful processing run of a document. Output
@@ -378,6 +407,11 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   updatedAt: AWSDateTime
   description: String
   managed: Boolean
+  # True when only an Admin may write this profile: `default` and stack-managed
+  # profiles. The rule the write routes enforce
+  # (ConfigurationManager.profile_write_refusal), reported so profile pickers can
+  # offer an Author only the profiles they may write.
+  adminOnlyWrite: Boolean
   bdaProjectArn: String
   bdaSyncStatus: String
   bdaLastSyncedAt: String
@@ -429,6 +463,39 @@ type ConfigProfileRevisionMutationResponse @aws_cognito_user_pools @aws_iam {
   message: String
   # The new revision number, when the operation created one (restore).
   revision: Int
+  error: ConfigurationError
+}
+
+# A config attribute mapping (#1851): a document whose caller-supplied attribute
+# `attributeKey` holds `attributeValue` claims `configProfile`, the way upload
+# metadata naming a profile would. The claim is weighed by the same rules as that
+# metadata: a matching prefix mapping adjudicates it through its
+# metadataPrecedence, and the resolved profile is scope-checked. Admin-only, like
+# prefix mappings. It follows the profile's published revision.
+type ConfigAttributeMapping @aws_cognito_user_pools @aws_iam {
+  attributeKey: String!
+  # The value as JSON (a string, number or boolean): values are typed, so "1" and
+  # 1 are different mappings.
+  attributeValue: AWSJSON!
+  configProfile: String!
+  enabled: Boolean
+  description: String
+  createdAt: AWSDateTime
+  createdBy: String
+  updatedAt: AWSDateTime
+  updatedBy: String
+}
+
+type ConfigAttributeMappingsResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  mappings: [ConfigAttributeMapping]
+  error: ConfigurationError
+}
+
+type ConfigAttributeMappingMutationResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  message: String
+  mapping: ConfigAttributeMapping
   error: ConfigurationError
 }
 
@@ -566,9 +633,9 @@ type ConfigAssignmentPreview @aws_cognito_user_pools @aws_iam {
   outOfScope: Boolean
   configProfile: String
   configRevision: Int
-  # Where it came from: "metadata", "prefix-mapping", "active-profile" or
-  # "rejected". Four values, not the seven a DOCUMENT can carry: the dry run has no
-  # object, so it passes no `submission-source` and can never answer
+  # Where it came from: "metadata", "prefix-mapping", "attribute-mapping",
+  # "active-profile" or "rejected". Not every value a DOCUMENT can carry: the dry
+  # run has no object, so it passes no `submission-source` and can never answer
   # "internal-producer", and "document-pin"/"explicit-request" belong to reprocess.
   # Listing a value this field cannot return invites a UI branch for a case that
   # cannot occur.
@@ -2591,6 +2658,21 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   deleteConfigPrefixMapping(prefix: String!): ConfigPrefixMappingMutationResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only on the same grounds as prefix
+  # mappings: a mapping assigns the document-visibility partition.
+  putConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+    configProfile: String!
+    enabled: Boolean
+    description: String
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  deleteConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # Tenant declarations. Admin-only: a declaration decides which prefixes and
   # profiles a scoped user may be confined to, and is checked against every
   # existing prefix mapping when it is saved.
@@ -2617,6 +2699,8 @@ type Mutation {
     # Optional revision of `version` to pin the upload to. Omit for the profile's
     # current configuration.
     revision: Int
+    # Optional document attributes, a JSON object (docs/document-attributes.md).
+    attributes: AWSJSON
   ): PresignedUrlResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   # Server-side copy of a bundled sample document (by id, from the
@@ -3169,13 +3253,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # and no filtering — a source of document keys, so an assigned group is required.
   # Neither is called by the web UI; the timeline pages through listDocuments.
   listDocumentsDateHour(date: AWSDate, hour: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsDateShard(date: AWSDate, shard: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsByDateRange(
     startDateTime: AWSDateTime!
     endDateTime: AWSDateTime!
@@ -3234,6 +3314,24 @@ type Query @aws_cognito_user_pools @aws_iam {
   getProcessChangesPlan(objectKey: String!): PlannedRun!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
 
+  # Document-attribute lookup (#1851). lookupDocumentsByAttribute returns the
+  # documents whose indexed attribute `key` holds `value` (an AWSJSON scalar, so
+  # 1, "1" and true stay distinct), filtered to the caller's configuration scope
+  # in the resolver. Admin, Author and Viewer: the groups whose document list is
+  # the scope-filtered listing. listIndexedAttributeKeys names the keys the stack
+  # indexes; any assigned group may read it.
+  lookupDocumentsByAttribute(
+    key: String!
+    value: AWSJSON!
+    limit: Int
+    nextToken: String
+  ): AttributeLookupConnection
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listIndexedAttributeKeys: IndexedAttributeKeys
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
+
   # Document version history (processing runs). All three require an assigned
   # group: listDocumentVersions shapes every run through the same helper as
   # getDocumentVersion, so it returns the same section and page URIs, the same
@@ -3284,6 +3382,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # hidden from you.
   listConfigPrefixMappings: ConfigPrefixMappingsResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only, like the prefix mappings list.
+  listConfigAttributeMappings: ConfigAttributeMappingsResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # The mappings' append-only change log, newest first. Admin-only like the list:
   # every entry carries a whole mapping before and after, including for mappings
   # since deleted. `prefix` narrows it to one mapping; `limit` is at most 100.
@@ -3311,6 +3412,9 @@ type Query @aws_cognito_user_pools @aws_iam {
     objectKey: String!
     metadataProfile: String
     metadataRevision: Int
+    # The attributes the upload will carry (#1851), so the preview applies the
+    # attribute mappings ingest will apply.
+    attributes: AWSJSON
   ): ConfigAssignmentPreviewResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 

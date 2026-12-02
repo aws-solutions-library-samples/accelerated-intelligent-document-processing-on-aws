@@ -43,6 +43,7 @@ from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.constants import CONFIG_TYPE_CONFIG
 from idp_common.config.models import IDPConfig
 from idp_common.discovery import rules_discovery as rd
+from idp_common.discovery import save_lease
 from idp_common.discovery.rules_discovery import (
     RulesDiscovery,
     normalize_policy_group,
@@ -379,7 +380,7 @@ class TestConcurrentSavesIntoOneProfile:
         _run(aws, monkeypatch, "document/a.pdf", _chapter({"r": "?"}), "G")
         table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
         item = table.get_item(
-            Key={"Configuration": f"PolicyDiscoverySaveLease#{PROFILE}"}
+            Key={"Configuration": f"DiscoverySaveLease#{PROFILE}"}
         ).get("Item")
         assert item is None
 
@@ -389,20 +390,20 @@ class TestConcurrentSavesIntoOneProfile:
         table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
         table.put_item(
             Item={
-                "Configuration": f"PolicyDiscoverySaveLease#{PROFILE}",
+                "Configuration": f"DiscoverySaveLease#{PROFILE}",
                 "LeaseToken": "someone-else",
                 "LeaseExpiresAt": int(time.time()) + 600,
             }
         )
-        monkeypatch.setattr(rd, "POLICY_SAVE_LEASE_WAIT_SECONDS", 0.5)
-        with pytest.raises(Exception, match="held by another Policy Discovery save"):
+        monkeypatch.setattr(save_lease, "DISCOVERY_SAVE_LEASE_WAIT_SECONDS", 0.5)
+        with pytest.raises(Exception, match="held by another discovery save"):
             _run(aws, monkeypatch, "document/a.pdf", _chapter({"r": "?"}), "G")
         assert _policy_classes() == []
         # Not released by a save that never held it.
         assert (
-            table.get_item(
-                Key={"Configuration": f"PolicyDiscoverySaveLease#{PROFILE}"}
-            )["Item"]["LeaseToken"]
+            table.get_item(Key={"Configuration": f"DiscoverySaveLease#{PROFILE}"})[
+                "Item"
+            ]["LeaseToken"]
             == "someone-else"
         )
 
@@ -410,7 +411,7 @@ class TestConcurrentSavesIntoOneProfile:
         table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
         table.put_item(
             Item={
-                "Configuration": f"PolicyDiscoverySaveLease#{PROFILE}",
+                "Configuration": f"DiscoverySaveLease#{PROFILE}",
                 "LeaseToken": "crashed",
                 "LeaseExpiresAt": int(time.time()) - 1,
             }
@@ -420,10 +421,10 @@ class TestConcurrentSavesIntoOneProfile:
 
     def test_a_save_whose_lease_was_taken_over_leaves_the_new_holders_lease(self, aws):
         table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
-        key = {"Configuration": f"PolicyDiscoverySaveLease#{PROFILE}"}
-        d = RulesDiscovery(input_bucket=DOCS, input_prefix="k", config=IDPConfig())
-        d.config_manager = ConfigurationManager()
-        with d._policy_save_lease(PROFILE):
+        key = {"Configuration": f"DiscoverySaveLease#{PROFILE}"}
+        with save_lease.discovery_save_lease(
+            ConfigurationManager().table, PROFILE, "Policy Discovery"
+        ):
             # This holder outlived its lease and another save took it over.
             table.put_item(
                 Item={**key, "LeaseToken": "new-holder", "LeaseExpiresAt": 2**40}

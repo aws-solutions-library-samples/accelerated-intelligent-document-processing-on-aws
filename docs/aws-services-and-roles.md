@@ -76,7 +76,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 |---------|-------|------------|---------|
 | **AWS Glue** | Data Catalog (database + tables) and crawler for evaluation/reporting metrics, including the `metering_hourly`, `metering_daily`, `metering_docs_hourly`, `metering_docs_daily`, `control_plane_hourly`, and `data_plane_lambda_hourly` rollup tables added by the Reporting SQL Layer | ✓ | ✓ |
 | **Amazon Athena** | Queries evaluation/metering/rollup tables for analytics; scheduled `DataMartRollupFunction` writes `INSERT INTO` the rollup tables hourly + daily | ✓ | ✓ |
-| **AWS Resource Groups Tagging API** | The `DataMartRollupFunction` uses `tag:GetResources` to discover Lambdas in this stack's tree (root + nested) for control-plane cost attribution | | ✓ |
+| **AWS Resource Groups Tagging API** | The `DataMartRollupFunction` uses `tag:GetResources` both to discover Lambdas in this stack's tree (root, nested, and default-named feature stacks, the last discovered under `aws:cloudformation:stack-name` on either deployment type) and to read the `idp:feature-id` tag those Lambdas carry, for control-plane cost attribution | | ✓ |
 | **Amazon OpenSearch Serverless** | Optional vector store for the Bedrock Knowledge Base (the default vector store is S3 Vectors; `KnowledgeBaseVectorStore: OPENSEARCH_SERVERLESS` selects this instead) | ✓ | ✓ |
 
 ## IAM Role Requirements
@@ -311,9 +311,9 @@ The solution creates various IAM roles to run different components of the system
   * `kms:Decrypt`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key, and `kms:Encrypt` on it only with the encryption context `purpose = idp-page-token` (sealing `listFinetuningJobs` page tokens)
 
 * **Upload Resolver Role** (API resolver Lambda for `uploadDocument`, `listSampleDocuments` and `uploadSampleDocument`):
-  * SAM `S3WritePolicy` on the Input, Configuration, Output, Evaluation Baseline and Test Set buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples)
+  * SAM `S3WritePolicy` on the Input, Output and Evaluation Baseline buckets (the write targets an upload's presigned POST may name), and `S3ReadPolicy` on the Configuration bucket (the bundled samples). No write on the Configuration or Test Set bucket
   * SAM `DynamoDBReadPolicy` on the Configuration table (the config prefix mappings)
-  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused
+  * `dynamodb:GetItem` on the Tracking table: a document's `HITLStatus`, so a section-result upload for a document in a review queue is refused, and the document that owns an Output- or Evaluation-Baseline-bucket upload
   * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's configuration scope)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
@@ -341,7 +341,7 @@ The solution creates various IAM roles to run different components of the system
 
 * **Delete Document Resolver Role** (API resolver Lambda for deleting documents from the web UI):
   * SAM `S3CrudPolicy` on the Input and Output buckets
-  * `s3:ListBucketVersions` on the Input and Output buckets and `s3:DeleteObjectVersion` on their objects: both buckets are versioned, and a delete removes every version and delete marker of the document's keys. `S3CrudPolicy` grants only the unversioned forms
+  * `s3:ListBucketVersions` on the Input and Output buckets and `s3:DeleteObjectVersion` on their objects: both buckets are versioned, and a delete removes every version and delete marker of the document's keys. `S3CrudPolicy` grants only the unversioned forms. Its `s3:ListBucket` on the Input bucket also covers the listing that finds documents stored beneath a deleted key, as the Reprocess resolver's `S3ReadPolicy` does for a reprocess
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
 
 * **Inbox producers**. A Lambda that posts Inbox messages through `idp_common.notifications` needs the grants listed in the [notifications module README](../lib/idp_common_pkg/idp_common/notifications/README.md#producer-iam):
@@ -356,6 +356,9 @@ The solution creates various IAM roles to run different components of the system
 * **PII Anonymizer Feature API Role**: `ssm:GetParameter` on the single parameter `/<StackName>/tenant-isolation-mode`, which carries the stack's `TenantIsolationMode`.
 
 * **API Dispatcher, Document Versions, Delete Document, Abort Workflow, Copy-to-Baseline and Test Results resolver roles**, scope additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to resolve the caller's configuration scope before acting on one document or test run.
+* **Document Versions and Copy-to-Baseline resolver roles**: `s3:ListBucket` on the Input bucket (list only, no object access), to find the documents stored beneath a document's key, whose outputs share its output prefix and which a version delete or a baseline copy must leave alone.
+* **Document Versions Resolver Role**, attribute-lookup additions (`lookupDocumentsByAttribute`, `listIndexedAttributeKeys`; see [Document Attributes](./document-attributes.md#looking-documents-up-by-attribute)): `dynamodb:GetItem` on the Configuration table, conditioned on `dynamodb:LeadingKeys` so it reads only the one item holding the indexed attribute keys; the lookup index itself is reached through the role's existing SAM `DynamoDBCrudPolicy` on the Tracking table, and its page tokens are sealed under the customer-managed key it already holds.
+* **AgentCore MCP Handler Role**, the `lookup_documents` tool: `dynamodb:Query` on the Tracking table's `AttributeLookupIndex` only, and `dynamodb:BatchGetItem` on the Tracking table, to read the matching document items.
 
 * **User Management Role** (API resolver Lambda for `createUser`, `updateUser`, `deleteUser`, `listUsers`, `setUserTenant` and `selectActiveTenant`, with which a user chooses their active tenant when [`TenantSelection`](./multi-tenancy.md#letting-a-user-choose-among-their-tenants) is `UserSelect`):
   * `dynamodb` CRUD on the UsersTable

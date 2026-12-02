@@ -62,6 +62,12 @@ Because the output bucket is versioned, fetching an object by its pinned
 object or a reprocess deletes it**. The reserved `runs/` prefix is preserved
 across reprocessing so version history survives.
 
+Document keys can nest: `loan-12345` and `loan-12345/package.pdf` can both be
+documents, and the second one's outputs sit under the first one's output prefix.
+Each document's manifest, reprocess, version delete and full delete covers only
+its own outputs. Objects that belong to a document stored beneath its key are
+left alone; which keys those are is read from the input bucket.
+
 ```
 s3://<output-bucket>/loan-12345/package.pdf/
 ├── sections/1/result.json          ← current run's output (overwritten each run)

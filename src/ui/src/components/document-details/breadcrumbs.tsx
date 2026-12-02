@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { BreadcrumbGroup } from '@cloudscape-design/components';

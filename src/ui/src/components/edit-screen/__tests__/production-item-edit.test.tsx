@@ -23,13 +23,17 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewItem, ReviewItemDetail } from '../../../graphql/generated/operation-types';
 
 // ---------------------------------------------------------------- the server
-const server: { detail: ReviewItemDetail | null; ruleValidationResultUri: string | null } = { detail: null, ruleValidationResultUri: null };
+const server: {
+  detail: ReviewItemDetail | null;
+  ruleValidationResultUri: string | null;
+  documentReviewHistory?: Record<string, unknown>[];
+} = { detail: null, ruleValidationResultUri: null };
 const saveSection = vi.fn();
 const complete = vi.fn();
 const claimItem = vi.fn();
@@ -89,6 +93,7 @@ vi.mock('../production-item-edit-adapter', () => ({
       summaryReportUri: 's3://out/in/w2.pdf/summary/summary.md',
       ruleValidationResultUri: server.ruleValidationResultUri,
       evaluationStatus: null,
+      documentReviewHistory: server.documentReviewHistory ?? [],
       reloadToken: 0,
       loadSection: vi.fn(),
       saveSection: (...a: unknown[]) => saveSection(...a),
@@ -802,6 +807,31 @@ describe('the actions', () => {
     expect(tabs.findTabLinks().map((t) => t.getElement().textContent)).toEqual(['Field Edits', 'Review Activity']);
     tabs.findTabLinkByIndex(2)!.click();
     expect(modal.findContent().getElement().textContent).toContain('Claimed');
+  });
+
+  it.each([
+    ['before the cycle', '2026-10-19T09:00:00+00:00', ['Claimed', 'Finished review superseded by reprocessing']],
+    ['after the cycle', '2026-10-21T09:00:00+00:00', ['Finished review superseded by reprocessing', 'Claimed']],
+  ])("list the document's own review records in History in time order with the cycle's: one %s", (_when, at, newestFirst) => {
+    server.detail = {
+      ...mine(),
+      history: [{ at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, details: null }],
+    } as ReviewItemDetail;
+    server.documentReviewHistory = [
+      { action: 'superseded_by_reprocess', timestamp: at, user: 'author@example.com', startStep: 'beginning' },
+    ];
+    try {
+      renderScreen();
+      chooseMenuItem('Reports', 'History');
+      createWrapper(document.body).findTabs()!.findTabLinkByIndex(2)!.click();
+      const content = createWrapper(document.body).findModal()!.findContent().getElement().textContent ?? '';
+      expect(content).toContain('author@example.com');
+      // The table lists the newest first.
+      expect(content.indexOf(newestFirst[0])).toBeGreaterThan(-1);
+      expect(content.indexOf(newestFirst[0])).toBeLessThan(content.indexOf(newestFirst[1]));
+    } finally {
+      server.documentReviewHistory = undefined;
+    }
   });
 
   it("offer Edit | View first in the bar, showing the source in the editor's place", async () => {

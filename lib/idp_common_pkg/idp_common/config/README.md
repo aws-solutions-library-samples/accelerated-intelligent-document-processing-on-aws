@@ -670,13 +670,60 @@ holds `config_library/` and `samples/` under the same rule, so sparing
 still expire.
 
 `restore_revision()` is forward-only: it saves the chosen revision as a *new*
-revision rather than rewinding the counter, so history is never rewritten.
+revision rather than rewinding the counter, so history is never rewritten. It
+returns the number of the revision it cut, or the published one when the restored
+configuration is what the profile already runs.
+
+`delete_revision()` refuses the published revision and any revision a
+configuration prefix mapping pins (`ValueError`, naming the prefixes), and reads
+the mapping list fail-closed: a mapping left pinning a deleted revision would fail
+every document arriving under its prefix.
+
+### Profile writes are conditional on what was read
+
+Every profile save is a read-modify-write of the whole head item, so every head
+write is conditional (`_head_put_condition`) on the attributes it copies from the
+head it replaces: `UpdatedAt`, `IsActive`, the revision counters and the BDA link.
+A put whose copy has gone stale fails and is retried with the newer values, so a
+concurrent revision cut's `LatestRevision` increment is never rolled back (which
+would hand the same revision number out twice), and an activation or a BDA link
+made meanwhile is kept.
+
+On top of that, `save_configuration(..., expected_head=token)` refuses the write
+with `ConfigurationConflictError` when the profile changed after the caller's
+`read_profile_token(profile)`. Read the token *before* the configuration the write
+is computed from. `handle_update_custom_configuration()` and `restore_revision()`
+do this themselves and, on a conflict, run again against the newer configuration,
+so the change is re-applied to it and the `write_guard` judges the configuration
+actually replaced; after a bounded number of attempts the error propagates. The
+discovery merges (`ClassesDiscovery._merge_and_save_class`,
+`RulesDiscovery._save_rules_to_config`) and the discovery Replace clear do the
+same. The two discovery merges also hold the profile's discovery save lease
+(`idp_common.discovery.save_lease`), so concurrent discovery jobs save one at a
+time; the conditional write remains for the writers that do not take the lease.
+On a conflict they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
+exponential backoff, capped per wait) and give up after `DISCOVERY_SAVE_ATTEMPTS`,
+failing the job with the conflict. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
+callers. A writer that passes no token keeps last-writer-wins on the body, though
+not on the copied attributes.
+
+`profile_write_refusal(profile)` answers why a caller who is not an Admin may not
+write a profile (`default`, a stack-managed profile, or one with no head, since
+writing it would create it), or `None`. The UI API resolvers call it on every route
+that writes a profile; the manager itself does not, because IAM callers (the CLI,
+the SDK, the stack's custom resource) are not role-checked. The rule itself is
+`admin_only_write_reason(profile, exists=..., managed=...)`, and
+`list_config_versions()` reports it for each listed profile as `adminOnlyWrite`,
+which the web UI's Discovery profile pickers read to offer a non-Admin only the
+profiles they may write.
 
 ### Whether a profile is stack-managed
 
 `IDPConfig.managed` is stored as the profile head's `Managed` attribute, not in the
-compressed body, and the profile listing (`list_config_versions()`) reads only the
-attribute. `get_raw_configuration()` drops every head attribute, so a caller that
+compressed body. The profile listing (`list_config_versions()`) reads the attribute
+and parses it as the validated read does; for a head without the attribute it reads
+the head in full, so its `managed` agrees with `profile_write_refusal()`.
+`get_raw_configuration()` drops every head attribute, so a caller that
 reads a profile raw and saves it back passes a body with no `managed` at all. The
 rules that keep that from changing the flag:
 
@@ -1267,6 +1314,41 @@ from the document's own pin (`SOURCE_DOCUMENT_PIN`), and never carries one onto 
 mapping-supplied profile. That is the same hazard `resolve_config_assignment` guards
 internally when it clears the metadata's revision on a profile change, and passing one
 through at the call site would reintroduce it there.
+
+## Config attribute mappings — `attribute_mappings.py`
+
+A caller-supplied document attribute (`idp_common.document_attributes`) and value to a
+Configuration Profile (#1851). User-facing guide:
+[docs/configuration-profiles.md](../../../../docs/configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute).
+
+**Weighed as upload metadata, never above it.** `resolve_config_assignment(...,
+attributes=, attribute_mappings=)` takes the document's attributes and the mapping
+list. When `metadata_profile` names nothing, the matching enabled mappings
+(`find_matches`, typed and list-aware through `attribute_lookup.document_matches`)
+become the claim in the metadata slot, and every later rule (prefix-mapping
+precedence, scope) applies to it unchanged. Matches naming different
+`(profile, revision)` pairs refuse the document (`rejected`, `conflict`); a match naming
+a missing profile refuses it (`unresolvable`). Internal producers are exempt. A claim
+that wins records `source = "attribute-mapping"` and `mapping_attribute = <key>`. With
+no attributes or no mappings the result is identical to a call without them, and the
+existing prefix-mapping suite passes unchanged.
+
+**The scope block covers the claim.** As the requested `metadata_profile` is checked
+even where a mapping overrides it, so is every profile a matching attribute mapping
+would claim. `scripts/tests/test_prefix_mapping_call_sites.py` requires every call
+site to pass `attributes` and `attribute_mappings`, so the upload resolver, the dry
+run, the MCP `process` tool and the reprocess service all scope-check the claim; the
+ingest path and the upload resolver read the mappings only for a document that has
+attributes.
+
+**Storage.** `AttributeMappingStore` is `PrefixMappingStore` with a different entry
+type, through the class attributes `INDEX_KEY`, `ENTRIES_ATTRIBUTE`, `HISTORY_HEAD`,
+`HISTORY_PREFIX`, `MAX_ENTRIES` and the `_normalize`/`_sort`/`_identity` hooks: one item,
+`ConfigAttrMap#__index`, its own change log under `ConfigAttrMapHistory#`, the same
+optimistic concurrency and transactional history, at most 200 entries. An entry's
+identity is `attribute_lookup.lookup_key(key, value)`, so values are typed and
+NFC-normalised. An attribute mapping does not pin a revision. The profile-delete guard
+in the configuration resolver refuses while an attribute mapping names the profile.
 
 ## Tenant declarations — `tenants.py`
 

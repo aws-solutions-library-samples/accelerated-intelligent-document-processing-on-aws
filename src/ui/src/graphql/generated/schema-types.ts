@@ -126,6 +126,20 @@ export type ApplyFeatureConfigPresetInput = {
   version: Scalars['String']['input'];
 };
 
+export type AttributeLookupConnection = {
+  documents?: Maybe<Array<Maybe<AttributeLookupDocument>>>;
+  nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type AttributeLookupDocument = {
+  CompletionTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  ConfigVersion?: Maybe<Scalars['String']['output']>;
+  DocumentAttributes?: Maybe<Scalars['AWSJSON']['output']>;
+  InitialEventTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  ObjectKey: Scalars['ID']['output'];
+  ObjectStatus?: Maybe<Scalars['String']['output']>;
+};
+
 export type AvailableModelsResult = {
   baseModels: Array<BaseModelInfo>;
   customModels: Array<CustomModelInfo>;
@@ -337,6 +351,31 @@ export type ConfigAssignmentPreviewResponse = {
   success: Scalars['Boolean']['output'];
 };
 
+export type ConfigAttributeMapping = {
+  attributeKey: Scalars['String']['output'];
+  attributeValue: Scalars['AWSJSON']['output'];
+  configProfile: Scalars['String']['output'];
+  createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  createdBy?: Maybe<Scalars['String']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  enabled?: Maybe<Scalars['Boolean']['output']>;
+  updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  updatedBy?: Maybe<Scalars['String']['output']>;
+};
+
+export type ConfigAttributeMappingMutationResponse = {
+  error?: Maybe<ConfigurationError>;
+  mapping?: Maybe<ConfigAttributeMapping>;
+  message?: Maybe<Scalars['String']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
+export type ConfigAttributeMappingsResponse = {
+  error?: Maybe<ConfigurationError>;
+  mappings?: Maybe<Array<Maybe<ConfigAttributeMapping>>>;
+  success: Scalars['Boolean']['output'];
+};
+
 export type ConfigBootstrapJob = {
   configVersion?: Maybe<Scalars['String']['output']>;
   errorMessage?: Maybe<Scalars['String']['output']>;
@@ -463,6 +502,7 @@ export type ConfigurationResponse = {
 };
 
 export type ConfigurationVersion = {
+  adminOnlyWrite?: Maybe<Scalars['Boolean']['output']>;
   bdaLastSyncedAt?: Maybe<Scalars['String']['output']>;
   bdaProjectArn?: Maybe<Scalars['String']['output']>;
   bdaSyncStatus?: Maybe<Scalars['String']['output']>;
@@ -582,6 +622,7 @@ export type Document = DynamoDbBase & {
   ConfigRevision?: Maybe<Scalars['Int']['output']>;
   ConfigSource?: Maybe<Scalars['String']['output']>;
   ConfigVersion?: Maybe<Scalars['String']['output']>;
+  DocumentAttributes?: Maybe<Scalars['AWSJSON']['output']>;
   EvaluationReportUri?: Maybe<Scalars['String']['output']>;
   EvaluationStatus?: Maybe<Scalars['String']['output']>;
   ExpiresAfter?: Maybe<Scalars['AWSTimestamp']['output']>;
@@ -598,6 +639,7 @@ export type Document = DynamoDbBase & {
   HITLStatus?: Maybe<Scalars['String']['output']>;
   HITLTriggered?: Maybe<Scalars['Boolean']['output']>;
   InitialEventTime?: Maybe<Scalars['AWSDateTime']['output']>;
+  IsTestRunDocument?: Maybe<Scalars['Boolean']['output']>;
   Metering?: Maybe<Scalars['AWSJSON']['output']>;
   MissingRequiredFieldCount?: Maybe<Scalars['Int']['output']>;
   ObjectKey?: Maybe<Scalars['ID']['output']>;
@@ -890,6 +932,10 @@ export type InboxPreferences = {
   updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
 };
 
+export type IndexedAttributeKeys = {
+  keys?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+};
+
 /**
  * A feature installed in this IDP stack via AWS Marketplace (or the simulator).
  *
@@ -1066,6 +1112,7 @@ export type Mutation = {
   deleteAgentJob?: Maybe<Scalars['Boolean']['output']>;
   deleteBulkReviewJob?: Maybe<Scalars['Boolean']['output']>;
   deleteChatSession?: Maybe<Scalars['Boolean']['output']>;
+  deleteConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   deleteConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   deleteConfigProfileRevision?: Maybe<ConfigProfileRevisionMutationResponse>;
   deleteConfigVersion?: Maybe<UpdateConfigurationResponse>;
@@ -1092,6 +1139,7 @@ export type Mutation = {
   processChanges: ProcessChangesResponse;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
+  putConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   putConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   putTenant?: Maybe<TenantMutationResponse>;
   reassignReviewItem?: Maybe<ReviewItem>;
@@ -1384,6 +1432,12 @@ export type MutationDeleteChatSessionArgs = {
 };
 
 
+export type MutationDeleteConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+};
+
+
 export type MutationDeleteConfigPrefixMappingArgs = {
   prefix: Scalars['String']['input'];
 };
@@ -1518,6 +1572,15 @@ export type MutationPublishCircuitBreakerStatusArgs = {
 
 export type MutationPublishTestSetVersionArgs = {
   input: PublishTestSetVersionInput;
+};
+
+
+export type MutationPutConfigAttributeMappingArgs = {
+  attributeKey: Scalars['String']['input'];
+  attributeValue: Scalars['AWSJSON']['input'];
+  configProfile: Scalars['String']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -1969,6 +2032,7 @@ export type MutationUploadDiscoveryDocumentArgs = {
 
 
 export type MutationUploadDocumentArgs = {
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
   bucket?: InputMaybe<Scalars['String']['input']>;
   contentType?: InputMaybe<Scalars['String']['input']>;
   fileName: Scalars['String']['input'];
@@ -2176,6 +2240,7 @@ export type Query = {
    */
   listCatalogFeatures?: Maybe<Array<CatalogFeature>>;
   listChatSessions?: Maybe<ChatSessionConnection>;
+  listConfigAttributeMappings?: Maybe<ConfigAttributeMappingsResponse>;
   listConfigPrefixMappingHistory?: Maybe<ConfigPrefixMappingHistoryResponse>;
   listConfigPrefixMappings?: Maybe<ConfigPrefixMappingsResponse>;
   listConfigProfileRevisions?: Maybe<ConfigProfileRevisionsResponse>;
@@ -2188,6 +2253,7 @@ export type Query = {
   listDocumentsDateShard?: Maybe<DocumentList>;
   listFinetuningJobs?: Maybe<FinetuningJobConnection>;
   listInboxMessages?: Maybe<InboxMessagePage>;
+  listIndexedAttributeKeys?: Maybe<IndexedAttributeKeys>;
   /**
    * List all features currently installed in this IDP stack.
    * Returns null when EnableFeaturePlatform=false (no resolver attached).
@@ -2204,6 +2270,7 @@ export type Query = {
   listTenants?: Maybe<TenantsResponse>;
   listTestSetQueues?: Maybe<Array<TestSetQueueSummary>>;
   listUsers?: Maybe<UserList>;
+  lookupDocumentsByAttribute?: Maybe<AttributeLookupConnection>;
   queryKnowledgeBase?: Maybe<Scalars['String']['output']>;
   resolveConfigPrefixMapping?: Maybe<ConfigAssignmentPreviewResponse>;
   submitAgentQuery?: Maybe<AgentJob>;
@@ -2541,6 +2608,14 @@ export type QueryListReviewQueuesArgs = {
 };
 
 
+export type QueryLookupDocumentsByAttributeArgs = {
+  key: Scalars['String']['input'];
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+  value: Scalars['AWSJSON']['input'];
+};
+
+
 export type QueryQueryKnowledgeBaseArgs = {
   input: Scalars['String']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
@@ -2548,6 +2623,7 @@ export type QueryQueryKnowledgeBaseArgs = {
 
 
 export type QueryResolveConfigPrefixMappingArgs = {
+  attributes?: InputMaybe<Scalars['AWSJSON']['input']>;
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
   objectKey: Scalars['String']['input'];

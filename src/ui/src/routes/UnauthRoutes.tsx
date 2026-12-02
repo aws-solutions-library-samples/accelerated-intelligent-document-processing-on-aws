@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 
 import { Authenticator } from '@aws-amplify/ui-react';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';

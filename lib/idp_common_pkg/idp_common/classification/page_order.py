@@ -20,7 +20,11 @@ where they put them, on evidence that did not hold for the whole document.
 
 **Where a number is looked for.** Only in the first and last
 :data:`ZONE_LINES` non-empty lines of a page's text, which is where running headers
-and footers land in the text an OCR engine produces. A number in the body of the
+and footers land in the text an OCR engine produces. The text is first cut at the
+first note the OCR step appended after it (the signature summary or the
+handwriting legend, each recognised by its exact header line), and the
+``(HANDWRITING)`` marker is removed from each line before it is matched, so neither
+takes the place of a real header or footer line. A number in the body of the
 page (a quantity, a reference to "page 4 of the instructions", a table cell) is not
 in that zone on a page of ordinary length and is never read. A short page whose
 whole text fits in the zone is read whole, which is the one place a body number can
@@ -65,6 +69,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from idp_common.config.models import PAGE_ORDER_VALUES
+from idp_common.utils.ocr_markup import without_handwriting_markers, without_ocr_notes
 
 #: The two values of ``classification.document_shape.pageOrder``, declared beside
 #: the setting in ``idp_common.config.models``.
@@ -142,8 +147,26 @@ class PageOrderPlan:
     problem_page_ids: List[str] = field(default_factory=list)
 
 
+# The notes the OCR step appends after a page's text (the signature-detection
+# summary and the ocr.mark_handwriting legend) are not printed on the page, so
+# they must not take up the footer zone: the text is cut at the first one. A page
+# number Textract typed as handwriting ("Page 2 (HANDWRITING)") is still the page
+# number, so the marker is removed before a line is matched. Both come from
+# idp_common.utils.ocr_markup, where the OCR step's note headers are defined; a
+# test fails on a note header in idp_common.ocr that is not listed there.
+#
+# Only the OCR step's exact note headers start a note. A looser pattern would
+# also match text a page prints itself (a "--- OCR Report ---" line, say), and
+# cutting the text there drops the real footer and can move a body line such as
+# "p. 4" into the footer zone, where it would be read as the page number. A page
+# that prints one of these exact headers after a blank line has the same exposure.
+
+
 def _zone_lines(text: str) -> List[str]:
-    lines = [line.strip(_DECORATION) for line in text.splitlines()]
+    lines = [
+        line.strip(_DECORATION)
+        for line in without_handwriting_markers(without_ocr_notes(text)).splitlines()
+    ]
     lines = [line for line in lines if line]
     if len(lines) <= 2 * ZONE_LINES:
         return lines

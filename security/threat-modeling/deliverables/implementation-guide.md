@@ -47,7 +47,7 @@ and mapped to the specific threats they address.
 | Role | Group Name | Allowed Operations |
 |------|-----------|-------------------|
 | **Admin** | `{StackName}-Admin` | All operations including user management, KB management, BDA project config |
-| **Author** | `{StackName}-Author` | Config CRUD, document upload, processing, agent access, test studio |
+| **Author** | `{StackName}-Author` | Edit existing configuration profiles other than `default` and stack-managed ones, document upload, processing, agent access, test studio |
 | **Reviewer** | `{StackName}-Reviewer` | Legacy document review (`claimReview`, `completeSectionReview`), view results |
 | **Annotator** | `{StackName}-Annotator` | Test-set annotation within `allowedTestSets`, and production **review-queue** items in the queues that list them as eligible (v0.6.13) |
 | **Viewer** | `{StackName}-Viewer` | Read-only access to results and dashboards |
@@ -128,14 +128,16 @@ and mapped to the specific threats they address.
 | **Response headers** | CSP (see caveat), X-Frame-Options, X-Content-Type-Options, HSTS, Referrer-Policy |
 | **S3 bucket policy** | Only CloudFront OAC can read UI bucket |
 
-> **CSP caveat (UI.T01/UI.T07).** The shipped CSP retains `'unsafe-inline'` and
-> `'unsafe-eval'` in `script-src` (pending Monaco editor work), so it does **not**
-> block injected inline script — treat React escaping as the control of record for
-> XSS. The blanket `https:` script source is gone as of v0.6.x; `script-src` is now
-> `'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/`, the last entry
-> being the CDN `@monaco-editor/react` loads Monaco from at runtime. The same
-> policy is emitted in `WebUIHosting=APIGateway` mode (§3.2a), where it is a static
-> header on the two SPA methods rather than a CloudFront policy.
+> **CSP caveat (UI.T01/UI.T07).** `script-src` is
+> `'self' https://cdn.jsdelivr.net/npm/`, with neither `'unsafe-inline'` nor
+> `'unsafe-eval'`, so inline script and string evaluation do not run. The last
+> entry is the CDN `@monaco-editor/react` loads Monaco from at runtime, and it
+> admits any package jsDelivr serves from npm. Same-origin script, including
+> installed feature bundles, is admitted by `'self'`, and `style-src` keeps
+> `'unsafe-inline'` for Monaco's runtime styles, so the CSP is defence in depth and
+> React escaping remains the control of record for XSS. The same policy is emitted
+> in `WebUIHosting=APIGateway` mode (§3.2a), where it is a static header on the two
+> SPA methods rather than a CloudFront policy.
 
 ### 3.2a API Gateway Web UI Hosting (`WebUIHosting=APIGateway`)
 
@@ -159,7 +161,7 @@ and mapped to the specific threats they address.
 | **Minting authorization** | `uploadDocument` requires the Admin/Author group (server-side) |
 | **Read allow-list** | `getFilePresignedUrl`/`getFileContents` restrict the target to this stack's buckets (`_validate_bucket`), and fail closed if the allow-list is unset |
 | **Read key scope** | `getFileContents`, `getFilePresignedUrl` and `getFilePresignedUrls` match the requested **key** against the caller's scope for the two per-user-partitioned buckets — `allowedConfigVersions` against the profile in a `config_revisions/<profile>/` key, `allowedTestSets` against the test set in a `<test_set_id>/` key — in the one function all three fields call before any S3 call (`_validate_key_scope`, reached from `_parse_and_validate_one`) |
-| **Read document scope** | On the Input and Output buckets the same choke point resolves the **document** owning the key from the tracking table and matches its `ConfigVersion` against the caller's `allowedConfigVersions` (`document_scope`). Fail-closed on an unidentifiable key and on an unstamped document; on the batch field one refusal fails the whole request, so it is not a per-key authorization oracle |
+| **Read document scope** | On the Input, Output and Evaluation Baseline buckets the same choke point resolves the **document** owning the key from the tracking table and matches its `ConfigVersion` against the caller's `allowedConfigVersions` (`document_scope`). Fail-closed on an unidentifiable key and on an unstamped document; on the batch field one refusal fails the whole request, so it is not a per-key authorization oracle |
 | **No browser read path** | The Identity Pool's `authenticated` role grants no S3 and no KMS, so there is no bucket the browser can read with the signed-in user's own credentials and every document byte goes through the three operations above (`scripts/tests/test_browser_s3_grants.py`) |
 
 > **Read-scoping residual (UI.T06).** The per-document check runs on the

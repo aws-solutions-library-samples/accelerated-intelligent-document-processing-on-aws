@@ -2184,6 +2184,11 @@ def resolve_execution_arn(ctx, tokens):
             doc = json.loads(doc_body) or {}
         except Exception:
             continue
+        # A Test Studio run's document is refused to a Viewer or Reviewer, so its
+        # execution would make their cells read as unexpected denials. The
+        # production list holds one only until the GSI backfill moves it.
+        if doc.get("IsTestRunDocument"):
+            continue
         arn = doc.get("WorkflowExecutionArn")
         if isinstance(arn, str) and ":execution:" in arn:
             return arn
@@ -2286,6 +2291,124 @@ def resolve_document_object_key(ctx, tokens):
     return None
 
 
+#: The Configuration Profile the profile-write operations are driven against: one an
+#: Author may write (it exists, is not `default` and is not stack-managed). Created
+#: as Admin by :func:`ensure_author_profile` and removed by
+#: :func:`cleanup_author_profile`. A valid profile name, and prefixed like the
+#: harness's other fixtures so a leftover is recognisable.
+AUTHOR_PROFILE = "sectest-rbac-author-profile"
+
+#: The placeholder the expectations file writes where a value is resolved per run.
+RESOLVED_AT_RUNTIME = "__resolved-at-runtime__"
+
+#: Per operation, the argument that names the profile. The rest of each
+#: operation's arguments are the expectations file's, chosen there so that, on
+#: :data:`AUTHOR_PROFILE`, the call passes every authorization check and then does
+#: nothing lasting; that file's notes say what each does.
+AUTHOR_PROFILE_ARGS = {
+    "updateConfiguration": "versionName",
+    "restoreConfigProfileRevision": "profileName",
+    "syncBdaIdp": "versionName",
+    "uploadMultiDocDiscoveryZip": "configVersion",
+}
+
+
+def author_profile_args(field, args, profile=AUTHOR_PROFILE):
+    """``args`` with the profile argument of ``field`` set to ``profile``.
+
+    Refuses (ValueError) arguments whose profile is not the runtime placeholder,
+    so the expectations file and this substitution cannot drift apart silently.
+    """
+    key = AUTHOR_PROFILE_ARGS[field]
+    if (args or {}).get(key) != RESOLVED_AT_RUNTIME:
+        raise ValueError(
+            f"{field}: args.{key} must be {RESOLVED_AT_RUNTIME!r} in "
+            f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+        )
+    return {**args, key: profile}
+
+
+def _in_band_success(body):
+    try:
+        return (json.loads(body) or {}).get("success") is True
+    except Exception:  # noqa: BLE001 - an unreadable body is not a success
+        return False
+
+
+def cleanup_author_profile(ctx, token=None):
+    """Delete :data:`AUTHOR_PROFILE` as Admin. Never raises; returns whether it did.
+
+    Called in teardown, and before creating it (through
+    :func:`_remove_leftover_author_profile`, only when one is there) so a run that
+    crashed before teardown cannot leave the next run measuring a profile someone
+    else changed. A failure is reported on both paths: before creation the run
+    then measures a leftover it could not reset, and after the run the profile
+    stays on the stack (an expired token is the usual cause).
+    """
+    token = token or ctx.get("author_profile_token")
+    if not token or "api_base" not in ctx:
+        return False
+    st, body = call_body(
+        ctx["api_base"], "deleteConfigVersion", {"versionName": AUTHOR_PROFILE}, token
+    )
+    deleted = st == 200 and _in_band_success(body)
+    if deleted:
+        print(f"  removed the harness profile {AUTHOR_PROFILE}")
+    else:
+        print(
+            f"  WARNING: could not remove the harness profile {AUTHOR_PROFILE} "
+            f"({st} {body[:200]}); delete it as an Admin"
+        )
+    return deleted
+
+
+def _remove_leftover_author_profile(ctx, token):
+    """Delete :data:`AUTHOR_PROFILE` if an earlier run left it. Never raises.
+
+    Asked first, because deleting a profile that does not exist is refused ("not
+    found"), and that refusal must not read as a leftover that could not be
+    removed. A profile list that cannot be read is reported and treated as "none".
+    """
+    st, body = call_body(ctx["api_base"], "getConfigVersions", {}, token)
+    try:
+        versions = (json.loads(body) or {}).get("versions") or []
+    except Exception:  # noqa: BLE001 - reported below, never raised
+        versions = None
+    if st != 200 or versions is None:
+        print(f"  WARNING: could not list profiles to find a leftover ({st})")
+        return
+    if any(
+        isinstance(v, dict) and v.get("versionName") == AUTHOR_PROFILE for v in versions
+    ):
+        cleanup_author_profile(ctx, token)
+
+
+def ensure_author_profile(ctx, tokens):
+    """Create :data:`AUTHOR_PROFILE` as Admin, from the default configuration.
+
+    Returns whether it now exists. Save as Profile is Admin-only, which is why the
+    Admin token creates it; nothing about it is stack-managed.
+    """
+    token = tokens.get("Admin")
+    if not token or "api_base" not in ctx:
+        return False
+    _remove_leftover_author_profile(ctx, token)
+    st, body = call_body(
+        ctx["api_base"],
+        "updateConfiguration",
+        {
+            "versionName": AUTHOR_PROFILE,
+            "customConfig": json.dumps({"saveAsVersion": True}),
+        },
+        token,
+    )
+    if st != 200 or not _in_band_success(body):
+        print(f"  could not create {AUTHOR_PROFILE}: {st} {body[:200]}")
+        return False
+    ctx["author_profile_token"] = token
+    return True
+
+
 def apply_dynamic_args(ops, ctx, tokens):
     """Replace placeholder args that a real object reference is needed for.
 
@@ -2350,6 +2473,29 @@ def apply_dynamic_args(ops, ctx, tokens):
         else:
             ops[field]["args"] = {"s3Uri": uri}
         print(f"  {field}: using this stack's input bucket {bucket}")
+
+    # Profile writes: `default`, a stack-managed profile and a profile that does not
+    # exist yet are written by Admins only (ConfigurationManager
+    # .profile_write_refusal), so with the YAML's nonexistent `__nope__` profile an
+    # Author is refused by THAT control and the allowed-role cell reads "DENIED but
+    # allowed" — the same mismeasurement as the bucket allow-list above. Point these
+    # operations at a profile an Author may write: one this harness creates as Admin
+    # and removes in teardown. Each call then passes the authorization checks and
+    # does nothing lasting (see AUTHOR_PROFILE_ARGS), and a disallowed role still gets
+    # the dispatcher's 403. The Admin-only rule itself is asserted offline, where the
+    # profiles are known: nested/api-resolvers/src/lambda/*/test_profile_write_rules.py.
+    wanted = [f for f in AUTHOR_PROFILE_ARGS if f in ops]
+    if wanted:
+        if ensure_author_profile(ctx, tokens):
+            for field in wanted:
+                ops[field]["args"] = author_profile_args(field, ops[field]["args"])
+            print(f"  {', '.join(wanted)}: using the harness profile {AUTHOR_PROFILE}")
+        else:
+            skip.update(wanted)
+            print(
+                f"  {', '.join(wanted)}: could not create the harness profile "
+                f"{AUTHOR_PROFILE}"
+            )
 
     if "getStepFunctionExecution" in ops:
         arn = resolve_execution_arn(ctx, tokens)
@@ -3419,6 +3565,7 @@ def main():
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
         cleanup_seeded_inbox_messages(ctx)
+        cleanup_author_profile(ctx)
         if args.no_teardown:
             print(f"--no-teardown: keeping test users (password: {TEST_PW})")
         else:

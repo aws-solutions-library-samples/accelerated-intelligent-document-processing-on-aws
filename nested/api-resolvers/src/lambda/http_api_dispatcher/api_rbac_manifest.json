@@ -143,6 +143,9 @@
       "Reviewer",
       "Viewer"
     ],
+    "deleteConfigAttributeMapping": [
+      "Admin"
+    ],
     "deleteConfigPrefixMapping": [
       "Admin"
     ],
@@ -426,6 +429,9 @@
     ],
     "listCatalogFeatures": "ANY",
     "listChatSessions": "ANY",
+    "listConfigAttributeMappings": [
+      "Admin"
+    ],
     "listConfigPrefixMappingHistory": [
       "Admin"
     ],
@@ -470,19 +476,22 @@
     "listDocumentsDateHour": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listDocumentsDateShard": [
+      "Admin",
+      "Annotator",
+      "Author"
+    ],
+    "listFinetuningJobs": "ANY",
+    "listInboxMessages": [
       "Admin",
       "Annotator",
       "Author",
       "Reviewer",
       "Viewer"
     ],
-    "listFinetuningJobs": "ANY",
-    "listInboxMessages": [
+    "listIndexedAttributeKeys": [
       "Admin",
       "Annotator",
       "Author",
@@ -526,6 +535,11 @@
     "listUsers": [
       "Admin"
     ],
+    "lookupDocumentsByAttribute": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "markAllInboxMessagesRead": [
       "Admin",
       "Annotator",
@@ -561,6 +575,9 @@
     "publishTestSetVersion": [
       "Admin",
       "Author"
+    ],
+    "putConfigAttributeMapping": [
+      "Admin"
     ],
     "putConfigPrefixMapping": [
       "Admin"

@@ -132,6 +132,7 @@ type ConfigSourceValue =
   | 'document-pin'
   | 'explicit-request'
   | 'internal-producer'
+  | 'attribute-mapping'
   | 'rejected';
 
 /**
@@ -140,6 +141,12 @@ type ConfigSourceValue =
  * as it is.
  */
 const configSourceMessages = defineMessages<Record<ConfigSourceValue, NoMessageValues>>({
+  'attribute-mapping': {
+    id: 'documents.configSource.attributeMapping',
+    defaultMessage: 'Assigned by attribute mapping',
+    description:
+      'Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it.',
+  },
   'prefix-mapping': {
     id: 'documents.configSource.prefixMapping',
     defaultMessage: 'Assigned by prefix mapping',

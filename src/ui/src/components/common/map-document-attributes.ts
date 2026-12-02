@@ -124,6 +124,8 @@ interface DocumentApiItem {
    * for a document uploaded without any. Untrusted input: rendered as text only.
    */
   DocumentAttributes?: Record<string, unknown> | string | null;
+  /** getDocument only: a Test Studio run submitted the document (computed by the API, not stored). */
+  IsTestRunDocument?: boolean | null;
 }
 
 // Helper function to determine Review Status without nested ternaries
@@ -288,6 +290,7 @@ const mapDocumentsAttributes = (documents: DocumentApiItem[]): Record<string, un
       configAssignmentError,
       documentProcessingIssues: (item.ProcessingIssues ?? []).filter(Boolean),
       callerAttributes: parseCallerAttributes(item.DocumentAttributes),
+      isTestRunDocument: item.IsTestRunDocument === true,
     };
 
     return mapping;

@@ -257,8 +257,13 @@ That is what makes a throttled OCR retry cheap — and it is also why uploading 
 **different** document under an **existing** filename used to produce the
 previous document's extraction ([#719](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/719)).
 Two paths now purge before processing: the queue sender removes `<key>/pages/`
-on every upload event, and the **Reprocess** action removes everything under
-`<key>/` except `<key>/runs/` (matching its "start over" intent).
+and `<key>/summary/` on every upload event, and the **Reprocess** action removes
+everything under `<key>/` except `<key>/runs/` (matching its "start over" intent).
+`summary/` holds the previous document's summary and the full text that Chat with
+Document caches there; summarization writes both again when it runs, so removing
+them only matters for a run that does not summarize. Neither path removes the
+outputs of another document stored beneath the key (an upload at
+`<key>/summary/x.pdf`, for example).
 
 This failure is quiet in the same way the concurrency leak is: if the purge only
 partly succeeds, the document processes, reports success, and silently carries
@@ -318,9 +323,17 @@ it is instrumented: five metrics in the stack's own namespace (`<StackName>`). T
 | `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
-| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused | none |
+| `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
 All five publish only on the event, so no data means it has not happened.
+
+[Attribute mappings](document-attributes.md) have one metric of their own,
+`AttributeMappingLookupFailed`, published by the queue sender when it cannot read the
+attribute mappings for a document that has attributes. It fails open the same way:
+the document is routed as if no attribute mapping existed. It is alarmed on the first
+occurrence by `AttributeMappingLookupFailedAlarm` and graphed beside the prefix-mapping
+metrics on the dashboard. A document with no attributes never reads the attribute
+mappings, so it cannot publish it.
 
 ⚠️ **Two of these do not mean quite what their names suggest, and both differences
 matter when you build a graph on them.** `PrefixMappingApplied` is published whenever a

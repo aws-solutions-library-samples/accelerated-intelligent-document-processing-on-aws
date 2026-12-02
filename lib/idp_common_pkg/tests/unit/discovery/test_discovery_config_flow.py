@@ -173,6 +173,7 @@ discovery:
                     input_bucket=self.test_bucket,
                     input_prefix=self.test_prefix,
                     region=self.test_region,
+                    version="discovered-profile",
                 )
 
         # Execute discovery without ground truth
@@ -286,6 +287,7 @@ discovery:
                     input_bucket=self.test_bucket,
                     input_prefix=self.test_prefix,
                     region=self.test_region,
+                    version="discovered-profile",
                 )
 
         # Execute discovery with ground truth

@@ -25,8 +25,8 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: g
 vi.mock('../../../api/auth-session', () => ({
   fetchSharedAuthSession: () => Promise.resolve({ tokens: { idToken: { payload: { 'cognito:username': 'admin' } } } }),
 }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
   useNavigate: () => navigateMock,
 }));
 vi.mock('../../../contexts/settings', () => ({ default: () => ({ settings: {} }) }));

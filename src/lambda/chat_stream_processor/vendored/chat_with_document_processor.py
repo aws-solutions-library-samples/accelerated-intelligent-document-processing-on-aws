@@ -14,7 +14,13 @@ budget:
   3. Loads the ``chat`` section from the document's config version via
      ``idp_common.config.get_config``.
   4. Fetches the full document text from S3 (cached per-document under
-     ``<objectKey>/summary/fulltext.txt``).
+     ``<objectKey>/summary/fulltext.txt``). An empty cached object, one
+     written before the document's current run, or one missing pages counts as
+     missing. A turn
+     writes the cache only for a ``COMPLETED`` document whose every page's text
+     it read, with a conditional put that cannot overwrite a copy written in the
+     meantime, and a turn with no readable page text says so instead of
+     querying the model.
   5. Invokes Bedrock via the Converse Stream API and publishes incremental
      token deltas (``assistant_stream``) to the AppSync subscription with
      light throttling (~200 ms / 200-char batches) so the UI can render the
@@ -58,6 +64,11 @@ from idp_common.config_scope import (
     unscoped_is_denied,
 )
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
+from idp_common.testrun_documents import (
+    RunRecordLookup,
+    is_test_run_document,
+    may_read_test_run_documents,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -187,8 +198,7 @@ def _emit(
     """
     if _active_sink is None:
         logger.warning(
-            "No emission sink installed; dropping chat event "
-            "(method=%s status=%s)",
+            "No emission sink installed; dropping chat event (method=%s status=%s)",
             method,
             status,
         )
@@ -226,16 +236,6 @@ def _default_model_for_region() -> str:
     it is the model the deploy-time swap would have written for this Region.
     """
     return regional_default(CHAT_MODEL_ID, os.environ.get("AWS_REGION"))
-
-
-def _s3_object_exists(bucket: str, key: str) -> bool:
-    try:
-        _s3.head_object(Bucket=bucket, Key=key)
-        return True
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "404":
-            return False
-        raise
 
 
 def _get_document_record(object_key: str) -> dict:
@@ -522,10 +522,31 @@ def _caller_groups(identity: dict) -> list[str]:
     return [str(g) for g in groups]
 
 
-def _get_full_text(bucket: str, object_key: str, document: dict) -> str:
+#: Opens each page's text in the cached full text. The summarization step writes
+#: the same marker (``SummarizationService._get_all_text``), so the count of
+#: markers in a cached copy is the number of pages it holds, whichever wrote it.
+_PAGE_MARKER = "<page-number>"
+
+
+def _pages_with_text(document: dict) -> int:
+    """The number of the document's pages that name a text object."""
+    return sum(1 for page in document.get("Pages") or [] if page.get("TextUri"))
+
+
+def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, bool]:
+    """Assemble the document's text from its per-page text objects.
+
+    Returns ``(text, complete)``. ``complete`` is true only when at least one page
+    has a ``TextUri`` and every such page's object was read, which is one of the
+    conditions for caching the text (see ``_load_full_text``). A page with no
+    ``TextUri`` contributes nothing, as it does in the summarization step's copy;
+    caching also requires ``COMPLETED``, where such a page has no text rather
+    than text still to come.
+    """
     pages = document.get("Pages") or []
     sorted_pages = sorted(pages, key=lambda p: p.get("Id", 0))
     parts: list[str] = []
+    complete = _pages_with_text(document) > 0
     for page in sorted_pages:
         text_uri = page.get("TextUri")
         if not text_uri:
@@ -534,13 +555,250 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> str:
         try:
             resp = _s3.get_object(Bucket=bucket, Key=text_key)
             parts.append(
-                f"<page-number>{page.get('Id')}</page-number>\n"
+                f"{_PAGE_MARKER}{page.get('Id')}</page-number>\n"
                 + resp["Body"].read().decode("utf-8")
                 + "\n"
             )
         except Exception as e:  # noqa: BLE001
+            complete = False
             logger.warning("Failed to load page %s: %s", page.get("Id"), e)
-    return "\n".join(parts)
+    return "\n".join(parts), complete
+
+
+#: The only tracking-row status for which a chat turn writes the full-text cache.
+#: While a run is in flight (queued, or reprocessing after its output prefix was
+#: cleared) or held for review, its page set and page text can still change.
+_CACHEABLE_OBJECT_STATUS = "COMPLETED"
+
+#: Tracking-row statuses after which no more processing happens for the current
+#: run. Restated from ``idp_common.dynamodb.service._TERMINAL_WORKFLOW_STATUS``
+#: because this module's unit suite stubs ``idp_common`` (``tests/conftest.py``)
+#: and so cannot import the authority; held to it by
+#: ``test_the_finished_statuses_are_the_document_services``. Used only to word the
+#: reply to a turn with no page text; caching requires ``COMPLETED``.
+_FINISHED_OBJECT_STATUSES = frozenset(
+    {
+        "COMPLETED",
+        "REDACTED_SUPERSEDED",
+        "FAILED",
+        "ABORTED",
+        "REJECTED",
+        "QUARANTINED",
+        "MALWARE_SCAN_FAILED",
+    }
+)
+
+#: Error codes S3 returns when a conditional put loses to a concurrent write. A
+#: deleted ``IfMatch`` target (``NoSuchKey``) is handled separately in
+#: ``_store_full_text``.
+_CONDITIONAL_WRITE_LOST = frozenset(
+    {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}
+)
+
+
+def _read_cached_full_text(
+    bucket: str, key: str
+) -> tuple[str | None, str | None, datetime | None]:
+    """The cached text, its ETag and its LastModified, or ``None`` for each."""
+    try:
+        resp = _s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return None, None, None
+        raise
+    return (
+        resp["Body"].read().decode("utf-8"),
+        resp.get("ETag"),
+        resp.get("LastModified"),
+    )
+
+
+#: The tracking-row timestamps that mark the start of a document's current run.
+#: ``QueuedTime`` is stamped by an upload, a re-upload under the same key and a
+#: reprocess from the beginning; ``WorkflowStartTime`` is stamped by the queue
+#: processor when any run's execution starts, including a reprocess that starts at
+#: a later step (such as the one that follows a page-text edit), which keeps the
+#: earlier ``QueuedTime``.
+_RUN_START_ATTRIBUTES = ("QueuedTime", "WorkflowStartTime")
+
+
+def _current_run_started(document: dict) -> datetime | None:
+    """The later of the row's run-start timestamps, or ``None`` if neither parses."""
+    starts = []
+    for attribute in _RUN_START_ATTRIBUTES:
+        value = document.get(attribute)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            continue
+        if parsed.tzinfo is not None:
+            starts.append(parsed)
+    return max(starts) if starts else None
+
+
+def _predates_current_run(last_modified: datetime | None, document: dict) -> bool:
+    """Whether a cached object was written before the document's current run.
+
+    The summarization step writes the cache during a run, after its start is
+    stamped (see ``_RUN_START_ATTRIBUTES``), and a chat turn writes it only once
+    the run has completed. A cache older than the current run's start therefore
+    holds an earlier run's text: the page text from before an edit when
+    summarization is disabled, or an earlier upload under the same key whose cache
+    outlived the re-upload purge (the queue sender removes ``summary/`` on a
+    re-upload, but a failed purge is logged and processing goes on). A chat turn
+    could write an earlier run's text after the stamp only by assembling it before
+    a new run starts and putting it after; ``_run_unchanged`` narrows that to the
+    interval between its re-read of the tracking row and the put. Unknown either way (no timestamp, an
+    unparseable one) counts as current. ``LastModified`` has whole-second
+    precision and the stamps have microseconds, so a cache written in the same
+    second its run started can read as stale; that costs one rebuild, whose
+    conditional put (``IfMatch`` on the copy it read) then succeeds and replaces
+    that copy with the turn's own assembly of the same run's text.
+    """
+    started = _current_run_started(document)
+    if not isinstance(last_modified, datetime) or started is None:
+        return False
+    if last_modified.tzinfo is None:
+        return False
+    return last_modified < started
+
+
+def _run_unchanged(object_key: str, document: dict) -> bool:
+    """Whether the document is still ``COMPLETED`` in the run this turn read.
+
+    Re-reads the tracking row just before the cache is written. Page text read for
+    one run must not be cached once another run has started (a reprocess purges
+    output and then stamps new run-start timestamps). A failed re-read skips
+    caching.
+    """
+    try:
+        current = _get_document_record(object_key)
+    except Exception:  # noqa: BLE001 - skipping the cache write is always safe
+        logger.warning("Could not re-read the document before caching", exc_info=True)
+        return False
+    return current.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS and all(
+        current.get(attribute) == document.get(attribute)
+        for attribute in _RUN_START_ATTRIBUTES
+    )
+
+
+def _store_full_text(
+    bucket: str, key: str, text: str, replace_etag: str | None
+) -> None:
+    """Write the full-text cache with a conditional put, without failing the turn.
+
+    A chat turn creates the cache only when no object exists (``IfNoneMatch``), or
+    replaces exactly the object it read and judged empty, from a previous run or
+    missing pages (``IfMatch``), so it cannot overwrite text that the
+    summarization step or another turn wrote in the meantime. A put that loses that race, or fails for any other reason, is
+    logged, and the turn goes on with the text it assembled.
+    """
+    condition = {"IfMatch": replace_etag} if replace_etag else {"IfNoneMatch": "*"}
+    try:
+        _s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=text.encode("utf-8"),
+            ContentType="text/plain",
+            **condition,
+        )
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code")
+        if code == "NoSuchKey" and replace_etag:
+            # The object this turn meant to replace was deleted in the meantime,
+            # so creating it is what the write was for. One retry: the retry is
+            # an IfNoneMatch put and cannot reach this branch again.
+            logger.info("Full-text cache was deleted before the write; creating it")
+            _store_full_text(bucket, key, text, None)
+        elif code in _CONDITIONAL_WRITE_LOST:
+            logger.info("Full-text cache was written concurrently; keeping that copy")
+        else:
+            logger.warning(
+                "Could not write the full-text cache: %s", code or e, exc_info=True
+            )
+    except Exception:  # noqa: BLE001 - caching is best effort once the text exists
+        # A client-side failure (parameter validation, a connection or read
+        # timeout) is a BotoCoreError, not a ClientError.
+        logger.warning("Could not write the full-text cache", exc_info=True)
+
+
+def _load_full_text(
+    bucket: str, object_key: str, document: dict, session_id: str
+) -> str:
+    """The text a chat turn answers from: the cache, or the pages assembled now.
+
+    A cached object written for the current run is used as it is when it holds
+    every page that has text. One that is absent, empty, written before the
+    current run, or short of pages is treated as missing, and the text is
+    assembled from the per-page text objects. Both writers start each page's text
+    with a ``<page-number>`` marker and skip a page with no ``TextUri``, so a copy
+    with fewer markers than the document has pages with a ``TextUri`` is one a
+    page read failed for. If that failure persists, so that the assembly holds no
+    more pages than the short copy, the turn answers from the copy and nothing is
+    written. The result is cached only when the document's status is
+    ``COMPLETED`` (when the turn starts and again just before the write, in the
+    same run), every page with a ``TextUri`` was read and the text is not empty,
+    so a turn that arrives while a run is in flight cannot leave an empty or
+    partial cache behind.
+    """
+    fulltext_key = object_key + "/summary/fulltext.txt"
+    cached, etag, last_modified = _read_cached_full_text(bucket, fulltext_key)
+    page_count = len(document.get("Pages") or [])
+    stale = _predates_current_run(last_modified, document)
+    usable = bool(cached and cached.strip()) and not stale
+    short = (
+        usable
+        and cached is not None
+        and cached.count(_PAGE_MARKER) < _pages_with_text(document)
+    )
+    if usable and not short and cached is not None:
+        return cached
+    if stale:
+        logger.info("Cached document text predates the current run; rebuilding it")
+    elif short:
+        logger.info("Cached document text is missing pages; rebuilding it")
+
+    _emit(
+        session_id=session_id,
+        method="assistant_status",
+        status="LOADING_DOCUMENT",
+        content=f"Loading document text ({page_count} pages)…",
+    )
+    content_str, complete = _get_full_text(bucket, object_key, document)
+    if (
+        short
+        and cached is not None
+        and content_str.count(_PAGE_MARKER) <= cached.count(_PAGE_MARKER)
+    ):
+        # The page read that the copy is missing still fails: the copy is as
+        # good as anything this turn can assemble.
+        logger.info("Page text is still incomplete; answering from the cached copy")
+        return cached
+    cacheable = document.get("ObjectStatus") == _CACHEABLE_OBJECT_STATUS
+    has_text = bool(content_str.strip())
+    if not (complete and cacheable and has_text):
+        logger.info(
+            "Not caching document text: complete=%s cacheable=%s has_text=%s pages=%d",
+            complete,
+            cacheable,
+            has_text,
+            page_count,
+        )
+    elif not _run_unchanged(object_key, document):
+        logger.info(
+            "Not caching document text: a new run started during the turn "
+            "(read status=%s queued=%s started=%s)",
+            document.get("ObjectStatus"),
+            document.get("QueuedTime"),
+            document.get("WorkflowStartTime"),
+        )
+    else:
+        _store_full_text(
+            bucket, fulltext_key, content_str, etag if cached is not None else None
+        )
+    return content_str
 
 
 def _resolve_chat_settings(config_version: str | None):
@@ -1025,6 +1283,37 @@ def handler(event, _context):  # noqa: ANN001
                 is_processing=False,
             )
             return {"ok": False, "reason": "scope_denied"}
+        # A document a Test Studio run submitted is not shown to a caller without
+        # Test Studio (a Viewer or Reviewer holding none of Admin, Author and
+        # Annotator), so it is refused here with the out-of-scope answer. An
+        # explicit null identity is the direct-invoke case the scope check above
+        # already serves unrestricted.
+        identity = event.get("identity")
+        if (
+            isinstance(identity, dict)
+            and not may_read_test_run_documents(_caller_groups(identity))
+            and is_test_run_document(
+                object_key,
+                document,
+                RunRecordLookup(
+                    lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
+                ),
+            )
+        ):
+            logger.warning(
+                "Denied chat turn: the document was submitted by a Test Studio "
+                "run, and the caller has no Test Studio role."
+            )
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=(
+                    "You do not have access to this document's configuration version."
+                ),
+                is_processing=False,
+            )
+            return {"ok": False, "reason": "scope_denied"}
 
         # --- 3. Resolve chat settings ---------------------------------------
         chat_settings = _resolve_chat_settings(config_version)
@@ -1032,24 +1321,31 @@ def handler(event, _context):  # noqa: ANN001
 
         # --- 4. Assemble or load cached full text ---------------------------
         output_bucket = os.environ["OUTPUT_BUCKET"]
-        fulltext_key = object_key + "/summary/fulltext.txt"
-        if not _s3_object_exists(output_bucket, fulltext_key):
-            page_count = len(document.get("Pages") or [])
+        content_str = _load_full_text(output_bucket, object_key, document, session_id)
+        if not content_str.strip():
+            # No readable page text. While a run is in flight the text may simply
+            # not exist yet; on a finished document waiting will not help.
+            # Either way, answering would mean asking the model about an empty
+            # document.
+            if document.get("ObjectStatus") in _FINISHED_OBJECT_STATUSES:
+                message = (
+                    "No text could be read for this document, so there is "
+                    "nothing to answer from."
+                )
+            else:
+                message = (
+                    "This document's text is not available yet. Try again when "
+                    "processing has finished."
+                )
             _emit(
                 session_id=session_id,
-                method="assistant_status",
-                status="LOADING_DOCUMENT",
-                content=f"Loading document text ({page_count} pages)…",
+                method="assistant_error",
+                status="ERROR",
+                content=message,
+                is_processing=False,
             )
-            content_str = _get_full_text(output_bucket, object_key, document)
-            _s3.put_object(
-                Bucket=output_bucket,
-                Key=fulltext_key,
-                Body=content_str.encode("utf-8"),
-            )
-        else:
-            resp = _s3.get_object(Bucket=output_bucket, Key=fulltext_key)
-            content_str = resp["Body"].read().decode("utf-8")
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "text_unavailable"}
 
         # --- 5. Invoke Bedrock (streaming) ---------------------------------
         _emit(

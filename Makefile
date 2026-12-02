@@ -1537,6 +1537,45 @@ stacktest-seller: ## Seller Entitlement Service e2e: deploy throwaway stack, pro
 stacktest-sandbox-network: ## Analytics interpreter network reach: DNS, HTTPS, S3 presigned PUT, raw TCP, credential presence (no stack; [REGION=us-west-2])
 	$(RUN_FIRST_PARTY) scripts/sdlc/sandbox_network_probe.py --region $(if $(REGION),$(REGION),us-west-2) $(if $(JSON_OUT),--json-out $(JSON_OUT),)
 
+# AWS Continuum (`aws securityagent`) penetration test of a throwaway stack. A
+# per-release validation tier, MANUAL ONLY: no CI schedule runs it, because one run
+# bills up to about 50 USD per task-hour (MAX_TASK_HOURS, at least 20, is the cap).
+# It deploys a CloudFront proxy (scripts/sdlc/cfn/continuum-proxy.yml, the host whose
+# ownership the service verifies) and an IDP stack behind it, or reuses STACK_NAME,
+# creates test users, a service role and a context bucket, and creates the pentest.
+# Nothing is started without CONFIRM=1. DRY_RUN=1 prints the plan and touches nothing.
+#   make stacktest-continuum DRY_RUN=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you>
+#   make stacktest-continuum CONFIRM=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you> [REGION=us-west-2]
+#   make stacktest-continuum ACTION=teardown RUN_ID=<id from the run>
+# Optional: STACK_NAME (reuse; its CustomDomainUrl is updated), RUN_ID, REPORT_DIR
+# (default ./scratch/continuum/<run id>), KEEP_AGENT_SPACE=0 (also delete the agent
+# space and its findings), NO_TEARDOWN=1. Exit 0 = job completed and exported,
+# 1 = teardown left something behind, 2 = could not run or the job did not complete.
+# Findings are not a pass/fail verdict; triage them (see run-stack-tests).
+stacktest-continuum: ## AWS Continuum pentest of a throwaway stack (MAX_TASK_HOURS>=20 + TEMPLATE_URL/ADMIN_EMAIL or STACK_NAME; CONFIRM=1 starts the job, DRY_RUN=1 touches nothing; costs up to ~$50/task-hour)
+ifneq ($(ACTION),teardown)
+ifndef MAX_TASK_HOURS
+	$(error MAX_TASK_HOURS is not set (at least 20). Usage: make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<email> [CONFIRM=1] [DRY_RUN=1])
+endif
+else
+ifndef RUN_ID
+	$(error RUN_ID is not set. Usage: make stacktest-continuum ACTION=teardown RUN_ID=<id>)
+endif
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/continuum_pentest.py \
+	    $(if $(ACTION),--action $(ACTION),) \
+	    $(if $(REGION),--region $(REGION),) \
+	    $(if $(RUN_ID),--run-id $(RUN_ID),) \
+	    $(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
+	    $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) \
+	    $(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	    $(if $(MAX_TASK_HOURS),--max-task-hours $(MAX_TASK_HOURS),) \
+	    $(if $(REPORT_DIR),--output-dir $(REPORT_DIR),) \
+	    $(if $(filter 1,$(CONFIRM)),--confirm,) \
+	    $(if $(filter 1,$(DRY_RUN)),--dry-run,) \
+	    $(if $(filter 1,$(NO_TEARDOWN)),--no-teardown,) \
+	    $(if $(filter 0,$(KEEP_AGENT_SPACE)),--no-keep-agent-space,)
+
 # Release-vs-release benchmark audit (alias to benchmark-release).
 stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchmark-release)
 
@@ -2144,7 +2183,7 @@ dep-audit: ## Audit all pinned Python + Node dependencies against OSV (fails on 
 dep-audit-fast: ## Same as dep-audit but reuses existing dist/manifests (no regeneration)
 	@$(PYTHON) scripts/security/dep_audit.py --no-generate $(DEP_AUDIT_ARGS)
 
-##@ Automated review (advisory — reviews an MR, gates nothing)
+##@ Automated review (advisory — reviews an MR or the edge map, gates nothing)
 # Runs Claude Code over open GitLab MRs or GitHub PRs with
 # .claude/skills/pr-review/SKILL.md and posts the review as a comment. Deliberately
 # NOT a gate and deliberately NOT check-shaped in name or section: a model's
@@ -2200,6 +2239,19 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" $(PYTHON) scripts/sdlc/ai_mr_review.py \
 		--forge github --repo $(GH_REVIEW_REPO) --remote $(GH_REVIEW_REMOTE) \
 		$(if $(PR),--mr $(PR),--all-open) --dry-run $(EXTRA_ARGS)
+
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py), locally: the
+# edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
+# one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
+# every edge. The -plan form runs no model and needs no credential; the other
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+.PHONY: ai-edge-sweep ai-edge-sweep-plan
+
+ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
+	@$(PYTHON) scripts/sdlc/edge_sweep.py $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
+
+ai-edge-sweep-plan: ## Print which edges the edge sweep would review, without running a model
+	@$(PYTHON) scripts/sdlc/edge_sweep.py --plan-only $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
 
 # The MR UX test locally (scripts/ux_runner/run_in_docker.py), in the Docker image
 # built from scripts/ux_runner/install.sh, the same toolchain definition CI runs:

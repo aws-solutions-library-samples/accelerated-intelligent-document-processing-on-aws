@@ -6,7 +6,7 @@ import { useCollection } from '@cloudscape-design/collection-hooks';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { fetchSharedAuthSession } from '../../api/auth-session';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 interface DateRange {
@@ -238,7 +238,7 @@ const DocumentList = (): React.JSX.Element => {
     results: BulkResultRow[];
     exportName: string;
   } | null>(null);
-  const { isAdmin, isReviewerOnly, canWrite, canReview, canWorkReviewQueues } = useUserRole();
+  const { isAdmin, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio } = useUserRole();
   const navigate = useNavigate();
 
   // Bulk artifact download (ZIP) for the selected documents
@@ -806,7 +806,11 @@ const DocumentList = (): React.JSX.Element => {
           // Source first, then search: the segmented control chooses which set of
           // documents is in the table, and the text filter narrows within it.
           <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-            <DocumentViewSelector documentView={documentView} setDocumentView={setDocumentView} disabled={isDocumentsListLoading} />
+            {/* The Test Studio source is for the roles that have Test Studio; the API
+                returns an empty Test Studio view to everyone else. */}
+            {hasTestStudio && (
+              <DocumentViewSelector documentView={documentView} setDocumentView={setDocumentView} disabled={isDocumentsListLoading} />
+            )}
             {/* TextFilter fills its container, and a horizontal SpaceBetween sizes
                 children to their content — so it needs an explicit width here or it
                 collapses to roughly half of what it had as the sole filter child. */}

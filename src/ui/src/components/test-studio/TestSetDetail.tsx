@@ -10,7 +10,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import {
   Alert,
   AppLayout,
@@ -49,6 +49,8 @@ import {
 } from '../../graphql/generated';
 import useAppContext from '../../contexts/app';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { isRefusedPageToken } from '../../hooks/utils/graphql-error';
+import ListRestartAlert from '../common/ListRestartAlert';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
@@ -432,6 +434,13 @@ const TestSetDetail = (): React.JSX.Element => {
   const [setStatus, setSetStatus] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The server refused the token for the page asked for (BAD_CURSOR: tokens are
+   * sealed, bound to the caller and this listing, and expire after an hour). The
+   * documents already shown stay, paging is off, and the list can be loaded again
+   * from its first page.
+   */
+  const [tokenRefused, setTokenRefused] = useState(false);
   /** What is in the search box. */
   const [filterText, setFilterText] = useState('');
   /**
@@ -546,6 +555,7 @@ const TestSetDetail = (): React.JSX.Element => {
         setSetStatus(page?.status ?? null);
         setMatchCount(page?.matchCount ?? null);
         setSearchTruncated(Boolean(page?.searchTruncated));
+        setTokenRefused(false);
         setPageTokens((prev) => {
           const next = [...prev];
           next[pageIndex] = page?.nextToken ?? null;
@@ -565,7 +575,19 @@ const TestSetDetail = (): React.JSX.Element => {
         // Same reasoning as the success path: a superseded request's failure must
         // not put an error banner over a later request that worked.
         if (isCurrentFetch()) {
-          setError('Failed to load test set documents. Please try again.');
+          if (tokens[pageIndex - 1] && isRefusedPageToken(err)) {
+            // Every token held was issued with or before the refused one, so none
+            // is kept; the list restarts from its first page when asked.
+            setTokenRefused(true);
+            setHasMore(false);
+            setPageTokens([null]);
+            // Page 1 is the only page the remaining token (none) can reach, so a
+            // refetch from elsewhere (a finished draft-label job) loads page 1 under
+            // page 1's index rather than writing its token under the refused page's.
+            setCurrentPageIndex(1);
+          } else {
+            setError('Failed to load test set documents. Please try again.');
+          }
         }
       } finally {
         // Only the current request owns the spinner. An earlier one clearing it
@@ -625,6 +647,14 @@ const TestSetDetail = (): React.JSX.Element => {
   const handlePageChange = (pageIndex: number) => {
     setCurrentPageIndex(pageIndex);
     fetchPage(pageIndex, pageTokens);
+  };
+
+  /** Load the list again from its first page, after a refused page token. */
+  const restartFromFirstPage = () => {
+    setTokenRefused(false);
+    setPageTokens([null]);
+    setCurrentPageIndex(1);
+    fetchPage(1, [null]);
   };
 
   const stopArrivalWatch = () => {
@@ -1092,6 +1122,7 @@ const TestSetDetail = (): React.JSX.Element => {
         >
           <SpaceBetween size="l">
             {error && <Alert type="error">{error}</Alert>}
+            {tokenRefused && <ListRestartAlert onRestart={restartFromFirstPage} restarting={isLoading} />}
 
             {labelJob && labelJob.status === 'RUNNING' && (
               <Alert type="info">
@@ -1231,7 +1262,11 @@ const TestSetDetail = (): React.JSX.Element => {
                           Remove
                         </Button>
                       </span>
-                      <Button iconName="refresh" onClick={() => fetchPage(currentPageIndex, pageTokens)} disabled={isLoading}>
+                      <Button
+                        iconName="refresh"
+                        onClick={() => (tokenRefused ? restartFromFirstPage() : fetchPage(currentPageIndex, pageTokens))}
+                        disabled={isLoading}
+                      >
                         Refresh
                       </Button>
                     </SpaceBetween>
@@ -1339,6 +1374,7 @@ const TestSetDetail = (): React.JSX.Element => {
                   currentPageIndex={currentPageIndex}
                   pagesCount={hasMore ? currentPageIndex + 1 : currentPageIndex}
                   openEnd={hasMore}
+                  disabled={tokenRefused}
                   onChange={({ detail }) => handlePageChange(detail.currentPageIndex)}
                 />
               }

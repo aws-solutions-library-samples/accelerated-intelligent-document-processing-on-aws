@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { Badge, Box, HelpPanel, Icon, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 
 import useCatalogFeatures from '../../hooks/use-catalog-features';

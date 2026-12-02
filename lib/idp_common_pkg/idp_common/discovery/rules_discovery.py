@@ -15,20 +15,24 @@ read. (The LLM emits `x-aws-idp-rule-type`; `to_policy_class` converts it. The
 `rule_classes` config key was renamed to `policy_classes` in v0.5.9.)
 """
 
-import contextlib
+import copy
 import json
 import logging
 import os
 import re
 import secrets
-import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional, cast
+from typing import Any, Dict, List, Optional, cast
 
 from idp_common import bedrock, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
-from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.configuration_manager import (
+    DISCOVERY_SAVE_ATTEMPTS,
+    ConfigurationConflictError,
+    ConfigurationManager,
+    sleep_before_conflict_retry,
+)
 from idp_common.config.models import IDPConfig
 from idp_common.config.rule_specificity import RuleFinding, find_document_specific_rules
 from idp_common.config.schema_constants import (
@@ -37,6 +41,7 @@ from idp_common.config.schema_constants import (
 )
 from idp_common.discovery.discovered_text import clean_rule_classes
 from idp_common.discovery.models import DiscoveryWarning
+from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils import extract_json_from_text
 from idp_common.utils.s3util import S3Util
 
@@ -73,15 +78,6 @@ POLICY_GROUP_MAX_LENGTH = 64
 # policy class, and the class name is derived from it, so the alphabet is kept to
 # what survives that derivation recognisably.
 _POLICY_GROUP_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]*$")
-
-#: How long one rules-discovery save may hold a profile's save lease before
-#: another save may take it over. A save is one configuration read and one write
-#: (plus its revision), so this is far above what one needs; it bounds how long a
-#: save that died while holding the lease can block the next one.
-POLICY_SAVE_LEASE_SECONDS = 300
-
-#: How long a save waits for another save into the same profile to finish.
-POLICY_SAVE_LEASE_WAIT_SECONDS = 60
 
 
 def normalize_policy_group(value: Any) -> Optional[str]:
@@ -1378,77 +1374,6 @@ class RulesDiscovery:
             return f"policy_{suffix}"
         return f"{sanitized}_{suffix}"
 
-    @contextlib.contextmanager
-    def _policy_save_lease(self, version: str) -> Iterator[None]:
-        """Hold the profile's rules-discovery save lease for one read-modify-write.
-
-        ``_save_rules_to_config`` reads the profile, adds to ``policy_classes`` and
-        writes the whole profile back, so two discovery jobs saving into one profile
-        at once would each write a list missing the other's rules — for two
-        chapters of one policy group, a chapter's rules silently gone. The lease is
-        one item in the configuration table, created with a conditional put that
-        succeeds only when no unexpired lease exists, and deleted on exit only by
-        its holder. A save that cannot take it within
-        :data:`POLICY_SAVE_LEASE_WAIT_SECONDS` fails the job rather than writing
-        unguarded. A holder that died is taken over once its lease is older than
-        :data:`POLICY_SAVE_LEASE_SECONDS`.
-
-        It serialises rules-discovery saves only. The profile's other writers do
-        not take it — a Policy Schema edit saved from the UI, a classes-discovery
-        save, and the upload resolver's Replace clear — so one of those overlapping
-        a rules save into the same profile can still overwrite one with the other.
-        """
-        from botocore.exceptions import ClientError
-
-        table = self.config_manager.table
-        key = {"Configuration": f"PolicyDiscoverySaveLease#{version}"}
-        token = secrets.token_hex(16)
-        deadline = time.monotonic() + POLICY_SAVE_LEASE_WAIT_SECONDS
-        delay = 0.05
-        while True:
-            now = int(time.time())
-            try:
-                table.put_item(
-                    Item={
-                        **key,
-                        "LeaseToken": token,
-                        "LeaseExpiresAt": now + POLICY_SAVE_LEASE_SECONDS,
-                    },
-                    ConditionExpression=(
-                        "attribute_not_exists(Configuration) OR LeaseExpiresAt < :now"
-                    ),
-                    ExpressionAttributeValues={":now": now},
-                )
-                break
-            except ClientError as e:
-                if (
-                    e.response.get("Error", {}).get("Code")
-                    != "ConditionalCheckFailedException"
-                ):
-                    raise
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"Configuration profile '{version}' has been held by another "
-                    f"Policy Discovery save for over {POLICY_SAVE_LEASE_WAIT_SECONDS}s, "
-                    f"so this job's rules were not saved. Either another job is still "
-                    f"saving, or one stopped while saving and its hold expires "
-                    f"{POLICY_SAVE_LEASE_SECONDS}s after it began. Run the upload again."
-                )
-            time.sleep(delay)
-            delay = min(delay * 2, 2.0)
-        try:
-            yield
-        finally:
-            try:
-                table.delete_item(
-                    Key=key,
-                    ConditionExpression="LeaseToken = :token",
-                    ExpressionAttributeValues={":token": token},
-                )
-            except ClientError as e:
-                # Expired and taken over by another save: that save owns it now.
-                logger.warning(f"Could not release the policy save lease: {e}")
-
     def _save_rules_to_config(
         self,
         rules: List[Dict[str, Any]],
@@ -1513,10 +1438,36 @@ class RulesDiscovery:
             "mode": mode,
         }
 
-        with self._policy_save_lease(version):
-            return self._save_rules_to_config_locked(
-                rules, version, group, mode, superseded, upload
-            )
+        with discovery_save_lease(
+            self.config_manager.table, version, "Policy Discovery"
+        ):
+            # The lease serializes discovery jobs; a person saving the profile
+            # does not take it. The save is therefore also conditional on the
+            # profile this job read, and redone against the newer configuration
+            # when a concurrent save wins. Each attempt works on a copy of the
+            # rules, which the merge writes into, and the copy that was saved is
+            # reflected back onto the caller's list.
+            attempt = 0
+            while True:
+                attempt += 1
+                candidate = copy.deepcopy(rules)
+                try:
+                    assigned = self._save_rules_to_config_locked(
+                        candidate, version, group, mode, superseded, upload
+                    )
+                except ConfigurationConflictError:
+                    if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                        raise
+                    logger.info(
+                        f"Profile '{version}' changed while saving discovered rules "
+                        f"(attempt {attempt}); saving into the newer configuration"
+                    )
+                    sleep_before_conflict_retry(attempt)
+                    continue
+                for rule, saved in zip(rules, candidate):
+                    rule.clear()
+                    rule.update(saved)
+                return assigned
 
     def _save_rules_to_config_locked(
         self,
@@ -1529,6 +1480,8 @@ class RulesDiscovery:
     ) -> List[str]:
         """The read-modify-write of ``_save_rules_to_config``, under its lease."""
         upload = dict(upload or {"mode": mode})
+        # Read before the configuration: the save below is conditional on it.
+        token = self.config_manager.read_profile_token(version)
         existing_item_raw = self.config_manager.get_configuration(
             "Config", version=version
         )
@@ -1604,7 +1557,9 @@ class RulesDiscovery:
             existing_item = IDPConfig()
 
         existing_item.policy_classes = existing_policy_classes
-        self.config_manager.save_configuration("Config", existing_item, version=version)
+        self.config_manager.save_configuration(
+            "Config", existing_item, version=version, expected_head=token
+        )
 
         # Reflect the final assigned types back onto the caller's rules list
         # so downstream consumers (e.g. the discovery Lambda) can surface the

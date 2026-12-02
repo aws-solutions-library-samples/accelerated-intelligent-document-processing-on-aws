@@ -101,7 +101,7 @@ def handler(event, context):
             # Update job status to FAILED if we have a job_id
             if 'job_id' in locals():
                 # Create a user-friendly error message
-                error_msg = _get_user_friendly_error(str(e))
+                error_msg = _job_error_message(e, job_id)
                 update_job_status(job_id, 'FAILED', error_message=error_msg)
             results.append({'status': 'error', 'error': str(e)})
 
@@ -151,34 +151,75 @@ def _wait_for_s3_object(bucket, key, max_wait_seconds=60, initial_delay=2):
     raise Exception(f"Timed out waiting for document s3://{bucket}/{key} after {max_wait_seconds}s — the file upload may have failed")
 
 
-def _get_user_friendly_error(error_str):
+def _written_refusal(error):
+    """The message of a ``ValueError`` in ``error``'s chain, or ``None``.
+
+    Discovery refuses input it cannot use — a model that cannot read whole PDFs, a
+    page range outside the document — with a ``ValueError`` written for the person
+    who ran it, and ``ClassesDiscovery`` re-raises every failure wrapped in a plain
+    ``Exception``. The refusal is still the wrapper's ``__cause__`` or
+    ``__context__``, so it is found there rather than recognised by its wording.
+
+    Only an exact ``ValueError`` counts. Its subclasses, such as the
+    ``JSONDecodeError`` raised on malformed model output, carry the parser's text,
+    which is not written for anyone, and get the generic hint instead.
     """
-    Convert technical error messages into user-friendly messages.
-    
+    seen = 0
+    while error is not None and seen < 8:
+        if type(error) is ValueError:
+            return str(error)
+        error = error.__cause__ or error.__context__
+        seen += 1
+    return None
+
+
+def _job_error_message(error, job_id):
+    """The message stored on a failed job: a written refusal as is, else a hint."""
+    refusal = _written_refusal(error)
+    if refusal:
+        return refusal
+    return _get_user_friendly_error(str(error), job_id)
+
+
+def _get_user_friendly_error(error_str, job_id=None):
+    """
+    Turn an exception's text into the message stored on the job for the UI.
+
+    The job record is read back by every user who can list discovery jobs, so the
+    exception text is not copied into it: an AWS SDK error names this function's
+    role, the account and the resource, which a user has no use for. The message
+    says what kind of failure it was, when that can be told, and which job to look
+    up; the caller logs the full text under the same job id.
+
     Args:
         error_str: Raw error string
-        
+        job_id: The job the message is stored on, named so the log line can be found
+
     Returns:
         str: User-friendly error message
     """
     error_lower = error_str.lower()
-    
+    reference = (
+        f" The detail is logged under job {job_id}." if job_id else " The detail is logged."
+    )
+
     if "timed out waiting for document" in error_lower:
-        return f"Upload timeout — the document file was not found in S3. The browser upload may have failed or been interrupted. Please try again. Details: {error_str}"
+        hint = "Upload timeout — the document file was not found in S3. The browser upload may have failed or been interrupted. Please try again."
     elif "throttl" in error_lower:
-        return f"Service throttled — please retry in a few minutes. Details: {error_str}"
+        hint = "Service throttled — please retry in a few minutes."
     elif "timeout" in error_lower:
-        return f"Processing timed out — the document may be too large or complex. Details: {error_str}"
+        hint = "Processing timed out — the document may be too large or complex."
     elif "access denied" in error_lower or "forbidden" in error_lower:
-        return f"Access denied — check IAM permissions for the discovery processor. Details: {error_str}"
+        hint = "Access denied — an administrator should check the discovery processor's permissions."
     elif "failed to load configuration" in error_lower:
-        return f"Configuration error — unable to load IDP configuration. Details: {error_str}"
+        hint = "Configuration error — unable to load IDP configuration."
     elif "failed to extract data" in error_lower or "failed to process document" in error_lower:
-        return f"AI analysis failed — the model could not extract a valid schema from this document. Try a clearer document or different model. Details: {error_str}"
+        hint = "AI analysis failed — the model could not extract a valid schema from this document. Try a clearer document or different model."
     elif "json" in error_lower and ("parse" in error_lower or "decode" in error_lower):
-        return f"Invalid response format — the AI model returned malformed output. Please retry. Details: {error_str}"
+        hint = "Invalid response format — the AI model returned malformed output. Please retry."
     else:
-        return error_str
+        hint = "Discovery failed."
+    return hint + reference
 
 
 def process_discovery_job(job_id, document_key, ground_truth_key, bucket, version, page_range=None, class_name_hint=None):
@@ -351,8 +392,8 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
         }
 
     except Exception as e:
-        logger.error(f"Error processing discovery job {job_id}: {str(e)}")
-        error_msg = _get_user_friendly_error(str(e))
+        logger.error(f"Error processing discovery job {job_id}: {str(e)}", exc_info=True)
+        error_msg = _job_error_message(e, job_id)
         update_job_status(job_id, 'FAILED', error_message=error_msg)
         raise
 
@@ -498,9 +539,14 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
             "message": success_message,
         }
 
-    except Exception as e:
-        logger.error(f"Error processing rules discovery job {job_id}: {str(e)}")
+    except PolicyGroupChangeRefused as e:
+        # A refusal written for the person who ran discovery: its reason is kept.
+        logger.warning(f"Rules discovery job {job_id} refused: {e}")
         update_job_status(job_id, 'FAILED', str(e))
+        raise
+    except Exception as e:
+        logger.error(f"Error processing rules discovery job {job_id}: {str(e)}", exc_info=True)
+        update_job_status(job_id, 'FAILED', _job_error_message(e, job_id))
         raise
 
 

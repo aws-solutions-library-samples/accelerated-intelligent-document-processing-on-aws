@@ -210,29 +210,35 @@ operations:
       caller receives is the deployment's whole tally. ANY_GROUP, matching the list
       it is the header for.
   listDocumentsDateHour:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. It returns raw TrackingTable index rows for one date and hour,
-      each carrying ObjectKey, with no filter of any kind applied — so it is a
-      source of document keys rather than a volume-and-timing summary, and it is
-      the pairing with listDocuments (ANY_GROUP) that decides it. The web UI does
-      not call this operation: the timeline pages through listDocuments and
+      It returns raw TrackingTable index rows for one date and hour, each
+      carrying ObjectKey, with no filter of any kind applied — so it is a source
+      of document keys rather than a volume-and-timing summary. The rows include
+      the documents Test Studio runs submit, and they carry neither the document's
+      profile nor its Test Studio markers, so they cannot be filtered without a
+      second read per row. The groups are therefore the ones that have Test
+      Studio (idp_common.testrun_documents.TEST_STUDIO_GROUPS): a Viewer or a
+      Reviewer, who is not shown test-run documents in listDocuments, is refused
+      here rather than handed their keys. The web UI does not call this
+      operation: the timeline pages through listDocuments and
       listDocumentsByDateRange, so the floor costs the UI nothing.
   listDocumentsDateShard:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. Same unfiltered TrackingTable index rows carrying ObjectKey as
-      listDocumentsDateHour, for a four-hour shard instead of an hour. This is the
+      Same unfiltered TrackingTable index rows carrying ObjectKey as
+      listDocumentsDateHour, for a four-hour shard instead of an hour, and the
+      same groups for the same reason. This is the
       operation the #1033 chain was measured against: on a live stack a
       self-registered caller in no group got 200 and a document's object key and
       queued time from it, so a caller needs no prior knowledge of the deployment
@@ -270,8 +276,8 @@ operations:
       (`<test_set_id>/`) — so `key_scope` applies the caller's
       allowedConfigVersions / allowedTestSets to the key, fail-closed, before any
       S3 call. A bucket-only check was the negation of both axes for exactly the
-      callers they restrict. Per-DOCUMENT scope on the Input and Output buckets
-      is the third control, in `document_scope`: the owning document is found on
+      callers they restrict. Per-DOCUMENT scope on the Input, Output and
+      Evaluation Baseline buckets is the third control, in `document_scope`: the owning document is found on
       the tracking table from the key and its `ConfigVersion` matched against the
       caller's allowedConfigVersions, fail-closed on an unidentifiable document
       and on an unstamped one. It narrows a SCOPED caller only — a caller whose
@@ -426,6 +432,36 @@ operations:
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", runIdA: "__a__", runIdB: "__b__" }
+  lookupDocumentsByAttribute:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    scope_filtered: true
+    scope_enforced_in: _lookup_documents_by_attribute
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { key: "__not_indexed__", value: "\"__x__\"" }
+    note: >-
+      Returns documents, with their attributes, whose indexed attribute holds a
+      value (#1851). The groups are the ones whose document list is the
+      scope-filtered listing; a Reviewer or Annotator reaches documents through
+      review work, and the lookup would otherwise be a second, unfiltered route to
+      the list. Each hit is filtered by the caller's allowedConfigVersions after
+      the index read (idp_common.attribute_lookup.lookup_documents, failing closed
+      for a document with no profile), and, for a caller holding neither Admin
+      nor Author (a Viewer, who has no Test Studio), each hit a Test Studio run
+      submitted is left out the same way (idp_common.testrun_documents). The
+      nextToken is sealed and bound to the caller and the key and value, because
+      its position is the last item read, which can be a document either filter
+      left out. The dynamic test's key is
+      not indexed, so an allowed caller gets the benign "not indexed" refusal.
+  listIndexedAttributeKeys:
+    groups: ANY_GROUP
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: {}
+    note: >-
+      ANY_GROUP. Returns the attribute key NAMES the stack indexes (an Admin
+      setting), never a value or a document, so any assigned group may read it;
+      a caller in no group is refused.
 
   # ==========================================================================
   # Documents — mutations (Admin + Author)
@@ -493,7 +529,10 @@ operations:
       that is in a review queue is refused with QUEUE_MANAGED (400), as
       processChanges and saveSectionReviewEdits refuse it: the queue item's
       finalize run owns those results, so a direct write would be lost or would
-      overwrite the review's input. The groups are unchanged.
+      overwrite the review's input. The destination is one of the Input, Output
+      and Evaluation Baseline buckets only, never the Configuration or Test Set
+      bucket; an Output- or Evaluation-Baseline-bucket key must sit under a tracked
+      document inside the caller's scope. The groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation
@@ -541,8 +580,9 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
-    args: { versionName: "__nope__", customConfig: "{}" }
-    note: saveAsVersion/saveAsDefault flags are additionally Admin-only in-code
+    args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
+    note: >-
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -593,7 +633,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
+    note: >-
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -644,6 +686,24 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { prefix: "__nope__/" }
+  # Config attribute mappings (#1851): Admin-only on the same grounds as prefix
+  # mappings, since a mapping assigns the document-visibility partition, and the
+  # list is unfiltered for the same reason.
+  listConfigAttributeMappings:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+  putConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"", configProfile: "__nope__" }
+  deleteConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"" }
   # Tenant declarations. Admin-only on the same grounds as mapping CRUD: a
   # declaration decides which prefixes and profiles a scoped user can be confined
   # to, and saving one re-judges every existing mapping against it.
@@ -749,7 +809,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
-    args: { direction: "__nope__" }
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -805,7 +867,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
-    args: { fileName: "x.zip", fileSize: 1, configVersion: "__nope__" }
+    args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
+    note: >-
+      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -932,7 +996,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1" }
     note: >-
-      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); the label is stamped reviewed-human with the token's identity.
+      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); an Author is refused a document with a review copy, whose completion excludes Authors; the label is stamped reviewed-human with the token's identity, and any _editHistory in the request is discarded.
   saveTestSetDocumentSectionDraft:
     groups: [Admin, Author, Annotator]
     kind: mutation
@@ -1015,8 +1079,10 @@ operations:
     # Annotator corrects a wrong packet split in their own set — the same kind of
     # annotation work as reextractTestSetDocument, and the correction most
     # often needed in practice. The resolver additionally enforces allowedTestSets per set,
-    # and writes only the grouping and class: field values, labelSource and edit
-    # history are preserved.
+    # refuses an Author a document with a review copy (as for every ground-truth write,
+    # GROUND_TRUTH_WRITE_FIELDS), and writes only the grouping and class: field values,
+    # labelSource and edit history are preserved, and a changed section's trail gains
+    # an entry naming the caller.
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
@@ -1025,7 +1091,8 @@ operations:
 
   reextractTestSetDocument:
     # Annotator corrects a misclassified document in their own set; the resolver
-    # additionally enforces allowedTestSets per set.
+    # additionally enforces allowedTestSets per set and refuses an Author a document
+    # with a review copy, since the re-extract replaces its reviewed field values.
     groups: [Admin, Author, Annotator]
     kind: mutation
     scope_checked: true
@@ -1178,7 +1245,9 @@ operations:
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
-    # requires the document's test set to be in their allowedTestSets.
+    # requires the document's test set to be in their allowedTestSets. On a
+    # production document it refuses a finished review (REVIEW_FINISHED) and, for a
+    # caller who is not an Admin, a review the caller does not own.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
     scope_checked: true
@@ -2330,6 +2399,19 @@ mcp_tools:
     note: >-
       Every named document, or every document of the named batch, must be in the
       caller's scope; one outside it refuses the whole request.
+  lookup_documents:
+    groups: [Admin, Author, Viewer]
+    write: false
+    unscoped_only: false
+    scope_filtered: true
+    equivalent_op: lookupDocumentsByAttribute
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/lookup.py
+    note: >-
+      Returns the documents whose indexed attribute holds a value (#1851), through
+      idp_common.attribute_lookup.lookup_documents with the caller's
+      allowed_config_versions, so a document outside the scope, or with no profile
+      recorded, is left out. It returns no resume token, because a position names
+      the last document read, which can be one outside the scope.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

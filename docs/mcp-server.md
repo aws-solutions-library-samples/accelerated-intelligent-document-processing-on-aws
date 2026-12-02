@@ -76,7 +76,7 @@ When disabled, these resources are not created, reducing deployment complexity a
 
 ## Current Capabilities
 
-The AgentCore Gateway provides five integrated tools for document processing and analytics:
+The AgentCore Gateway provides six integrated tools for document processing and analytics:
 
 ### search
 
@@ -158,9 +158,23 @@ Process documents from S3 or base64 content. To process documents via S3:
   "profile": {
     "type": "string",
     "description": "Optional Configuration Profile to process under. Without it the destination decides (a configured prefix mapping, else the active profile)."
+  },
+  "attributes": {
+    "type": "object",
+    "description": "Optional document attributes stored with every queued document and returned with its results."
   }
 }
 ```
+
+`attributes` is a JSON object of key to value, for example
+`{"account_id": "ACME-0042"}`, attached to every document the call queues and
+returned unchanged with its results. Keys match `^[a-z0-9][a-z0-9_-]{0,62}$` and
+values are strings, numbers, booleans or flat lists of those; the full rules are in
+[Document Attributes](./document-attributes.md#rules). An invalid set is refused
+with `"error": "invalid_attributes"` and a message naming each key and the rule it
+broke, before anything is uploaded. The tool passes the set to the SDK, which
+stores it inline or in a sidecar. Attribute values are not written to the MCP
+server's logs.
 
 **Output Schema:**
 ```json
@@ -195,7 +209,8 @@ Process documents from S3 or base64 content. To process documents via S3:
     "arguments": {
       "content": "JVBERi0xLjQKJeLjz9MNCjEgMCBvYmo...",
       "name": "invoice.pdf",
-      "prefix": "mcp-batch"
+      "prefix": "mcp-batch",
+      "attributes": {"account_id": "ACME-0042"}
     }
   }
 }
@@ -411,6 +426,43 @@ Exactly one of `batch_id` or `document_id` must be provided; passing neither ret
   "message": "Retrieved results for 1 document"
 }
 ```
+
+### lookup_documents
+
+Find the documents whose [document attribute](./document-attributes.md#looking-documents-up-by-attribute)
+holds a value, for an attribute key an Admin has indexed. Admin, Author and Viewer
+callers only, and only documents in the caller's configuration scope are returned.
+A document a Test Studio run submitted is never returned, whatever the caller's role
+(see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
+**Parameters:**
+- `key` (string, required): an indexed attribute key, such as `account_id`
+- `value` (string, required): the value, compared exactly
+- `value_type` (string, optional): `string` (default), `number` or `boolean`;
+  values are typed, so the string `42` does not match the number `42`
+- `limit` (integer, optional): documents to return (default 25, at most 100)
+
+```json
+{
+  "success": true,
+  "documents": [
+    {
+      "document_id": "statements/acme-2026-11.pdf",
+      "status": "COMPLETED",
+      "config_version": "bank-statements",
+      "initial_event_time": "2026-11-30T09:12:03+00:00",
+      "completion_time": "2026-11-30T09:14:41+00:00",
+      "attributes": {"account_id": "ACME-0042"}
+    }
+  ],
+  "more_available": false
+}
+```
+
+The tool returns no page token, because a resume position names the last document
+read, which can be one outside the caller's scope. When `more_available` is true,
+narrow the query or use the API operation. A key that is not indexed is refused with
+a message saying so. `documents` is listed in the result's `provenance` envelope.
 
 ### status
 

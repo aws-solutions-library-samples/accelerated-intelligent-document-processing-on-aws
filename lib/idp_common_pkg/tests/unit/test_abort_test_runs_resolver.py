@@ -1311,10 +1311,13 @@ def test_every_document_is_told_to_stop_once_in_batches(
                 {"Error": {"Code": "InternalServerError", "Message": "boom"}},
                 "GetItem",
             ),
-            "Database error: ",
+            # The error code, not the message, which names the function's role.
+            "Database error: an AWS call returned InternalServerError",
             id="client-error",
         ),
-        pytest.param(RuntimeError("connection reset"), "connection reset", id="other"),
+        pytest.param(
+            RuntimeError("connection reset"), "an unexpected RuntimeError", id="other"
+        ),
     ],
 )
 def test_a_run_that_cannot_be_read_fails_alone(timed_runs, error, expected):
@@ -1348,7 +1351,10 @@ def test_a_status_update_that_fails_is_counted_as_a_failure(timed_runs):
     assert result["abortedCount"] == 2, result
     assert result["failedCount"] == 1, result
     errors, unsettled = _split_settle_reports(result["errors"])
-    assert errors == [f"{run_ids[0]}: Failed to update status: condition"]
+    # The exception's class, not its text, which is logged.
+    assert errors == [
+        f"{run_ids[0]}: Failed to update status: an unexpected RuntimeError"
+    ]
     assert unsettled == {run_id: (120, 120) for run_id in run_ids}, result
     assert result["message"] == (
         "Aborted 2 test run(s), 1 failed; 360 document(s) not seen to finish"

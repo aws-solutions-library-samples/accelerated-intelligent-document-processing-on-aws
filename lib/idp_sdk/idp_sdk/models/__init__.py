@@ -12,6 +12,11 @@ from .assessment import (
     AssessmentGeometryResult,
     AssessmentMetrics,
 )
+from .attributes import (
+    AttributeIndexBackfillResult,
+    AttributeLookupDocument,
+    AttributeLookupResult,
+)
 from .base import (
     DocumentBucket,
     DocumentState,
@@ -236,6 +241,9 @@ __all__ = [
     "AssessmentGeometryResult",
     "AssessmentFieldGeometry",
     "AssessmentMetrics",
+    "AttributeIndexBackfillResult",
+    "AttributeLookupDocument",
+    "AttributeLookupResult",
     # Review queue models
     "ReviewQueueDefinition",
     "ReviewQueuePage",

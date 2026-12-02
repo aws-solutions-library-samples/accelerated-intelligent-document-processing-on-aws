@@ -16,7 +16,7 @@
 // set's queue can open any document read-only, and Claim an unassigned one to work it.
 import React, { useCallback, useEffect, useState } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router';
 import { Box, Button, Link } from '@cloudscape-design/components';
 
 import useAppContext from '../../contexts/app';

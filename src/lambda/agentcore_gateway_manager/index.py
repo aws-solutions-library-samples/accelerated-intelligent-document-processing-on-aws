@@ -90,6 +90,10 @@ IDP_TOOLS_SCHEMA = [
                 "profile": {
                     "type": "string",
                     "description": "Optional Configuration Profile to process under. Without it the destination decides (a configured prefix mapping, else the active profile). A caller limited to some profiles must name one of them unless the destination already resolves to one."
+                },
+                "attributes": {
+                    "type": "object",
+                    "description": "Optional document attributes stored with every queued document and returned unchanged with its results, for example {\"account_id\": \"ACME-0042\"}. Keys are lower-case letters, digits, '_' and '-' (up to 63 characters, starting with a letter or digit); values are strings, numbers, booleans or flat lists of those. An invalid set is refused before anything is uploaded."
                 }
             },
             "required": []
@@ -198,6 +202,32 @@ IDP_TOOLS_SCHEMA = [
                 }
             },
             "required": []
+        }
+    },
+    {
+        "name": "lookup_documents",
+        "description": "Find the documents whose document attribute (a key-value pair the producer attached at upload, such as account_id) holds a value. Works only for attribute keys an Admin has indexed; any other key is refused with a message saying so. Returns each matching document's id, status, configuration profile, times and attributes, limited to the documents the caller may see. more_available is true when there are more matches than were returned.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string",
+                    "description": "An indexed attribute key, e.g. 'account_id'."
+                },
+                "value": {
+                    "type": "string",
+                    "description": "The value to find, compared exactly (case-sensitive). A list-valued attribute matches any one of its elements."
+                },
+                "value_type": {
+                    "type": "string",
+                    "description": "How to read value: 'string' (default), 'number' or 'boolean'. Values are typed, so the string '42' does not match the number 42."
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum documents to return (default: 25, max: 100)."
+                }
+            },
+            "required": ["key", "value"]
         }
     }
 ]

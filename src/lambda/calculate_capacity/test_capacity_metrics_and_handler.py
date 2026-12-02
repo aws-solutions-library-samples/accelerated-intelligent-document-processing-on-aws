@@ -3154,3 +3154,102 @@ def test_dynamodb_conditions_are_reached_by_import_not_through_the_boto3_attribu
         if name is not None and name.startswith("boto3.dynamodb")
     )
     assert reached_through_boto3 == []
+
+
+# ============================================================================
+# What a failed estimate reports. The plan is returned to the caller with HTTP 200,
+# so whatever the handler of last resort writes into it is what they read.
+# ============================================================================
+
+_ROLE = "arn:aws:sts::123456789012:assumed-role/IDP-CalculateCapacityRole/fn"
+
+
+@pytest.mark.unit
+def test_an_aws_error_reports_its_code_and_a_request_id_not_its_message(
+    wired, monkeypatch
+):
+    def refused(*_a):
+        raise ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": f"User: {_ROLE}"}},
+            "ListServiceQuotas",
+        )
+
+    monkeypatch.setattr(index, "get_simple_quotas", refused)
+    context = MagicMock(aws_request_id="req-cc-1")
+
+    result = index.lambda_handler(json.loads(json.dumps(HAPPY_INPUT)), context)
+
+    assert result["success"] is False
+    rendered = json.dumps(result)
+    assert _ROLE not in rendered
+    assert "AccessDeniedException" in result["errorMessage"]
+    assert "req-cc-1" in result["errorMessage"]
+    assert set(result) >= GRAPHQL_FIELDS
+
+
+@pytest.mark.unit
+def test_a_fault_in_this_code_reports_its_class_not_its_text(wired, monkeypatch):
+    def broken(*_a):
+        raise TypeError(
+            "unsupported operand type(s) for +: 'int' and 'str' at /var/task/index.py"
+        )
+
+    monkeypatch.setattr(index, "get_simple_quotas", broken)
+
+    result = index.lambda_handler(json.loads(json.dumps(HAPPY_INPUT)), None)
+
+    assert result["success"] is False
+    rendered = json.dumps(result)
+    assert "/var/task" not in rendered
+    assert "unsupported operand" not in rendered
+    assert "an unexpected TypeError" in result["errorMessage"]
+
+
+@pytest.mark.unit
+def test_a_quota_that_cannot_be_read_is_reported_by_code_only(monkeypatch):
+    client = MagicMock()
+    client.get_service_quota.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": f"User: {_ROLE}"}},
+        "GetServiceQuota",
+    )
+
+    value, reason = index._read_quota(client, "L-TEST")
+
+    assert value is None
+    assert reason == "AccessDeniedException"
+
+
+@pytest.mark.unit
+def test_the_document_config_for_a_slot_is_looked_up_not_scanned(wired):
+    """The work is linear in the two lists, not their product.
+
+    Each config's ``type`` is read through a counting mapping. Scanning the configs
+    for every slot read it once per config per slot; indexing them reads it once per
+    config, however many slots there are.
+    """
+
+    class Counting(dict):
+        reads = 0
+
+        def get(self, key, default=None):
+            if key == "type":
+                Counting.reads += 1
+            return super().get(key, default)
+
+    configs = 50
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    base = payload["documentConfigs"][0]
+    payload["documentConfigs"] = [
+        Counting({**base, "type": f"type-{n}"}) for n in range(configs)
+    ]
+    payload["timeSlots"] = [
+        {"hour": n % 24, "documentType": f"type-{configs - 1}", "docsPerHour": 1}
+        for n in range(200)
+    ]
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is True, result["errorMessage"]
+    # Validation and the other per-config passes read it a few times per config;
+    # a per-slot scan of the last type would add configs x slots = 10,000 reads.
+    assert Counting.reads < 10 * configs

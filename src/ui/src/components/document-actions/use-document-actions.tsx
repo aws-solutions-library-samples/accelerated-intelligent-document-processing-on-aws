@@ -380,6 +380,8 @@ export interface ActionDocument {
   evaluationReportUri?: string;
   ruleValidationResultUri?: string;
   executionArn?: string;
+  /** A Test Studio run submitted the document; Use As Evaluation Baseline is not offered. */
+  isTestRunDocument?: boolean;
   sections?: Record<string, unknown>[];
   pages?: Record<string, unknown>[];
   [key: string]: unknown;

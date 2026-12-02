@@ -94,16 +94,16 @@ the optional knowledge base (`nested/bedrockkb/`), and multi-document discovery
 (`nested/multi-doc-discovery/`). Deployment is reproducible from source through
 `publish.py` or the `idp-cli deploy` command.
 
-Monitoring is concrete rather than aspirational. 32 `AWS::CloudWatch::Alarm`
+Monitoring is concrete rather than aspirational. 33 `AWS::CloudWatch::Alarm`
 resources are declared in `template.yaml`, and all alerting for the whole solution runs
-through them — the nested stacks declare none. 31 of the thirty-two alarms publish to the
+through them — the nested stacks declare none. 32 of the thirty-three alarms publish to the
 `AlertsTopic` SNS topic; the remaining one, `BedrockServiceOutageAlarm`, publishes to
 `CircuitBreakerTopic`.
-Nine are conditional, so a default deployment has twenty-three:
+Nine are conditional, so a default deployment has twenty-four:
 `BedrockServiceOutageAlarm` exists only when you enable the circuit breaker, the seven
 malware-scanning alarms only when `MalwareScanning` is not `DISABLED`, and
 `TenantIsolationLookupFailedAlarm` only when `TenantIsolationMode` is `Strict`. The other
-twenty-three are unconditional. They fall into nine groups:
+twenty-four are unconditional. They fall into nine groups:
 
 | Alarm | What it detects |
 |---|---|
@@ -112,7 +112,7 @@ twenty-three are unconditional. They fall into nine groups:
 | `DocumentQueueStalledAlarm` | A metric-math expression that fires only when the oldest message exceeds `QueueStalledAgeThresholdSeconds` (default 1800) *and* zero messages left the queue over six consecutive five-minute periods — a queue that is not draining, as distinct from one that is merely deep |
 | `QueueProcessorErrorsAlarm`, `ConcurrencyCounterDriftAlarm`, `ConcurrencyCounterUnderflowAlarm`, `ConcurrencyDecrementFailedAlarm`, `ConcurrencyCounterNegativeAlarm`, `StaleOutputPurgeFailedAlarm` | Lambda errors on the queue processor; a concurrency counter that has drifted from the true running-execution count across three periods; the counter being asked to release a slot it did not hold, which means either the same terminal execution or the same queued message was processed twice; a hand-back whose counter write *raised* rather than being refused, which both callers log and continue past by design and which therefore leaks a slot with nothing else moving; the counter actually going negative, which raises the effective concurrency ceiling by that much and costs money silently; and a failed stale-output purge, after which a document can carry text from a previous document of the same name |
 | `AssessmentConfidenceUnavailableAlarm` | `ConfidenceUnavailableThreshold` (default ten) or more document sections degraded to "no confidence scores" in fifteen minutes. This is the first of several alarms here that watch a *successful* outcome — the row below and the agent-transcript row are the others — and the reason it has to exist: a deterministic confidence-model failure keeps the extraction and degrades the section rather than failing the document, so a systemic confidence failure produces no failed executions and nothing else on this list moves. It alarms on volume rather than on the first occurrence because one degraded section is an expected, self-limiting outcome |
-| `PrefixMappingLookupFailedAlarm`, `PrefixMappingUnresolvableAlarm`, `PrefixMappingRejectedAlarm` | A config prefix mapping — which assigns a Configuration Profile to everything arriving under an S3 prefix — either could not be read, names a Configuration Profile that does not exist, or is persistently refusing documents. The first watches a successful outcome, like the row above: the documents succeed, so nothing else on this list moves, while no mapping was applied to them (each carries a warning processing issue saying so). The second fires on the first document refused because its mapping's profile is missing. Resolution deliberately fails open rather than halting ingest for the whole deployment, which is precisely why the metric needs an alarm. ⚠️ A mapping's *pinned revision* going missing is **not** among the conditions detected: the ingest-time existence check is on the profile only, and such a document fails downstream when the configuration is loaded instead. The third alarm is the feature working unless it is sustained, so it alarms on volume rather than on the first occurrence |
+| `PrefixMappingLookupFailedAlarm`, `PrefixMappingUnresolvableAlarm`, `PrefixMappingRejectedAlarm`, `AttributeMappingLookupFailedAlarm` | A config prefix mapping — which assigns a Configuration Profile to everything arriving under an S3 prefix — either could not be read, names a Configuration Profile that does not exist, or is persistently refusing documents. The first watches a successful outcome, like the row above: the documents succeed, so nothing else on this list moves, while no mapping was applied to them (each carries a warning processing issue saying so). The second fires on the first document refused because its mapping's profile is missing. Resolution deliberately fails open rather than halting ingest for the whole deployment, which is precisely why the metric needs an alarm. ⚠️ A mapping's *pinned revision* going missing is **not** among the conditions detected: the ingest-time existence check is on the profile only, and such a document fails downstream when the configuration is loaded instead. The third alarm is the feature working unless it is sustained, so it alarms on volume rather than on the first occurrence. `AttributeMappingLookupFailedAlarm` is the first alarm's counterpart for [attribute mappings](configuration-profiles.md): the attribute mappings could not be read for a document that has attributes, and it was routed as if none existed |
 | `AgentTranscriptMessageDroppedAlarm`, `AgentTranscriptDrainIncompleteAlarm` | Ten or more agent conversation messages, in fifteen minutes, either dropped from the stored transcript or left behind by the bounded drain at an agent's close. Like the row above, both watch an outcome the agent itself reports as success — the user gets their answer and the workflow completes; what is at risk is an entry in the transcript the analytics UI replays. They are two alarms because they license different conclusions: a dropped message is gone (contention beyond what the bounded retry absorbs, or reads that keep failing), whereas an unfinished drain leaves a write that was never cancelled and often commits when the execution environment is next thawed |
 | the seven `<stack>-malware-*` alarms | Amazon GuardDuty found malware; a run of documents could not be scanned; a verdict was undeliverable; verdicts arrived and were not applied; a refused `/Jobs` file could not be recorded as terminal, which leaves its batch reporting `IN_PROGRESS` with that metric as the only signal; or — the one the others are blind to — documents are held with **no** verdict applied at all, meaning ingest has stopped. All conditional on `MalwareScanning`, so absent from a default deployment. The detection and job-finalize alarms fire on a single event, because one infected upload is an incident rather than a rate and one unrecorded refusal is one permanently stalled batch; the rest have thresholds or long windows, because a password-protected file and a re-uploaded filename are ordinary occurrences and only a sustained pattern is a signal. See [malware-scanning.md](./malware-scanning.md) |
 | `TestRunSweepUnclassifiedStatusAlarm` | A Test Studio document carries an `EvaluationStatus` that the run-status derivation in `idp_common.testrun_status` does not classify. An unclassified value counts as still-evaluating, so every run holding such a document is held short of a terminal status indefinitely — the failure that reached users twice in one release cycle, each time found by a report rather than by the stack. `Sum` of `TestRunsUnrecognisedEvalStatus` over an hour, above zero. `TreatMissingData: notBreaching`, the opposite choice from `DataMartRollupAbsenceAlarm` below: there the absence of data points *is* the outage, whereas the sweep publishes a sample every five minutes and a stack with no test runs legitimately reports zero |
@@ -265,16 +265,18 @@ token until the app has loaded. Those routes serve static files only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-189 operations. 179 of them require Cognito group membership and 2
+194 operations. 184 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
-principals, rejecting every Cognito caller. 28 of those accept any assigned group
+principals, rejecting every Cognito caller. 27 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
 the full list of groups `template.yaml` creates, so what they refuse is a caller an
 administrator has not placed in any group. That set is every document read
 (`getDocument`, `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
-`listDocumentsDateHour`, `listDocumentsDateShard`, `listDocumentVersions`,
-`getDocumentVersion`, `compareDocumentVersions`, `getStepFunctionExecution`,
-`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`, `queryKnowledgeBase`), the chat transcript read
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`getStepFunctionExecution`, `getFileContents`, `getFilePresignedUrl`,
+`getFilePresignedUrls`, `queryKnowledgeBase`) except `listDocumentsDateHour` and
+`listDocumentsDateShard`, which are for Admin, Author and Annotator because their raw
+index rows include Test Studio run documents, the chat transcript read
 `getChatMessages`, the processing-breaker badge `getCircuitBreakerStatus` (whose
 `lastError` carries the pausing administrator's email address after a manual pause), and
 three mutations (`deleteAgentJob`, `deleteChatSession`, `sendChatDocumentMessage`), and
@@ -464,7 +466,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 378 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 379 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

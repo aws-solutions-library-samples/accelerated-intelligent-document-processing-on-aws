@@ -12,8 +12,10 @@ import datetime
 import json
 import logging
 import re
+import time
+import uuid
 from decimal import Decimal
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
@@ -31,9 +33,105 @@ from idp_common.models import (
     serialize_issue_list,
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
-from idp_common.utils import cumulative_metering
+from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
+
+#: The tracking-row attribute holding a document's review history: the legacy
+#: review's records, and an entry for each reprocess that superseded a finished
+#: review (``idp_common.run_plan.reprocess``).
+REVIEW_HISTORY_ATTRIBUTE = "HITLReviewHistory"
+
+#: What ``read_review_record`` reads: the history, who finished the last review,
+#: and the queue cycle it was.
+REVIEW_RECORD_ATTRIBUTES = (
+    REVIEW_HISTORY_ATTRIBUTE,
+    "HITLStatus",
+    "HITLReviewedBy",
+    "HITLReviewedByEmail",
+    "ReviewCycleId",
+    "ReviewQueue",
+)
+
+#: Tracking-row attribute holding the usage of step attempts that failed
+#: transiently and were retried, which ``Metering`` cannot keep (#2155). See
+#: ``DocumentDynamoDBService.record_failed_attempt_usage``.
+FAILED_ATTEMPT_METERING_ATTRIBUTE = "FailedAttemptMetering"
+_FAILED_ATTEMPT_KEY_SEPARATOR = "|"
+
+
+def failed_attempt_key(execution_arn: str, attempt_id: str) -> str:
+    """The ``FailedAttemptMetering`` map key of one attempt of one execution."""
+    return f"{execution_arn}{_FAILED_ATTEMPT_KEY_SEPARATOR}{attempt_id}"
+
+
+#: How long another execution's failed-attempt entries are kept before a tracker
+#: invocation for a different execution removes them. Removal is only housekeeping
+#: (it stops the map growing with every reprocess), and an entry younger than this
+#: may belong to an execution still running, or one whose completion event
+#: EventBridge is still retrying (for up to 24 hours), whose tracker has yet to
+#: read it. Seven days is well past both for any execution that does not sit on a
+#: failed attempt for a week.
+STALE_FAILED_ATTEMPT_SECONDS = 7 * 24 * 3600
+
+
+class FailedAttemptUsage(NamedTuple):
+    """One execution's failed-attempt usage, read from the tracking row."""
+
+    #: The usage of every failed attempt of the execution, summed.
+    metering: Dict[str, Any]
+    #: The map keys that usage came from.
+    keys: List[str]
+    #: Keys of other executions old enough to remove (``STALE_FAILED_ATTEMPT_SECONDS``)
+    stale_keys: List[str]
+
+
+def failed_attempt_entry(metering: Dict[str, Any], recorded_at: float) -> str:
+    """The stored value of one failed attempt: its usage and when it was recorded."""
+    return json.dumps(
+        {"recordedAt": int(recorded_at), "metering": metering}, default=str
+    )
+
+
+def summarize_failed_attempts(
+    entries: Mapping[str, Any], execution_arn: str, now: float
+) -> FailedAttemptUsage:
+    """Sum the ``FailedAttemptMetering`` entries that belong to ``execution_arn``.
+
+    Another execution's entry is listed as stale only when it was recorded more
+    than ``STALE_FAILED_ATTEMPT_SECONDS`` before ``now``, so a tracker invocation
+    for one execution cannot remove an entry another execution's tracker still
+    has to read. An entry whose key or value cannot be read is stale.
+    """
+    total: Dict[str, Any] = {}
+    keys: List[str] = []
+    stale_keys: List[str] = []
+    for entry_key, raw in entries.items():
+        arn, separator, _attempt = str(entry_key).rpartition(
+            _FAILED_ATTEMPT_KEY_SEPARATOR
+        )
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            value = None
+        if not isinstance(value, dict) or not isinstance(value.get("metering"), dict):
+            logger.warning(f"Unreadable failed-attempt usage under {entry_key}")
+            stale_keys.append(entry_key)
+            continue
+        if not separator or arn != execution_arn:
+            try:
+                recorded_at = float(value.get("recordedAt"))
+            except (TypeError, ValueError):
+                recorded_at = 0.0
+            if now - recorded_at > STALE_FAILED_ATTEMPT_SECONDS:
+                stale_keys.append(entry_key)
+            continue
+        keys.append(entry_key)
+        total = merge_metering_data(
+            total, convert_decimals_to_native(value["metering"])
+        )
+    return FailedAttemptUsage(total, keys, stale_keys)
+
 
 # TypeDateIndex hash-key values. A document submitted by a non-production caller
 # (currently only Test Studio) gets its own ItemType so it never appears in the
@@ -520,6 +618,46 @@ def serialize_processing_issues(section: Section) -> List[Dict[str, Any]]:
     JSON-encoded so the tracking item stays a flat, schema-friendly shape.
     """
     return serialize_issue_list(section.processing_issues or [])
+
+
+def record_failed_attempt(
+    service: Any,
+    object_key: str,
+    execution_arn: Optional[str],
+    lambda_context: Any,
+    metering: Dict[str, Any],
+    where: str,
+) -> None:
+    """Record a transiently failed step attempt's usage, never raising (#2155).
+
+    For a Lambda handler about to re-raise a ``TransientError``: the usage goes to
+    ``FailedAttemptMetering`` (``DocumentDynamoDBService.record_failed_attempt_usage``)
+    under this execution and this invocation's request id, and a failure to write
+    it is logged, so it cannot replace the error Step Functions retries on.
+    Without an execution ARN in the event there is no execution for the tracker
+    to report the usage under, so nothing is written.
+    """
+    if not metering:
+        return
+    if not execution_arn:
+        logger.warning(
+            f"The {where} attempt that failed with a transient error carried usage, "
+            "but the event names no execution; it is not recorded"
+        )
+        return
+    attempt_id = getattr(lambda_context, "aws_request_id", None) or uuid.uuid4().hex
+    try:
+        service.record_failed_attempt_usage(
+            object_key, execution_arn, str(attempt_id), metering
+        )
+        logger.info(
+            f"Recorded the usage of the {where} attempt that failed with a "
+            "transient error, for the workflow tracker to report"
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to record the failed {where} attempt's usage: {e}", exc_info=True
+        )
 
 
 class DocumentDynamoDBService:
@@ -1357,7 +1495,12 @@ class DocumentDynamoDBService:
         return doc
 
     def create_document(
-        self, document: Document, expires_after: Optional[int] = None
+        self,
+        document: Document,
+        expires_after: Optional[int] = None,
+        *,
+        review_history: Optional[Sequence[Mapping[str, Any]]] = None,
+        indexed_attribute_keys: Sequence[str] = (),
     ) -> Optional[str]:
         """
         Create a new document in DynamoDB using a transaction.
@@ -1365,6 +1508,14 @@ class DocumentDynamoDBService:
         Args:
             document: The Document object to create
             expires_after: Optional TTL timestamp for document expiration
+            review_history: ``HITLReviewHistory`` for the new row. The row is
+                written whole, so a caller recreating the row of a document that
+                has a review history passes it here, or it is gone. Not on the
+                ``Document`` model: see ``read_review_record``.
+            indexed_attribute_keys: The stack's indexed attribute keys
+                (``idp_common.attribute_lookup.IndexedKeysStore``). When any are
+                given, the document's attribute lookup items are re-synced after
+                the row is written; when none are, nothing more is done.
 
         Returns:
             The ObjectKey of the created document
@@ -1374,6 +1525,8 @@ class DocumentDynamoDBService:
         """
         # Create the main document item
         doc_item = self._document_to_create_item(document, expires_after)
+        if review_history:
+            doc_item[REVIEW_HISTORY_ATTRIBUTE] = [dict(e) for e in review_history]
 
         # Generate shard information for list partition
         list_pk, list_sk = self._generate_shard_info(document.queued_time)
@@ -1406,7 +1559,47 @@ class DocumentDynamoDBService:
         self.client.transact_write_items(transact_items)
         logger.info(f"Successfully created document: {document.input_key}")
 
+        if indexed_attribute_keys:
+            self.sync_attribute_lookups(
+                document, indexed_attribute_keys, expires_after=expires_after
+            )
+
         return document.input_key
+
+    def sync_attribute_lookups(
+        self,
+        document: Document,
+        indexed_attribute_keys: Sequence[str],
+        *,
+        expires_after: Optional[int] = None,
+    ) -> bool:
+        """Re-sync the document's attribute lookup items (#1851). Never raises.
+
+        The document row is already written when this runs, so a failure here is
+        logged and the document still processes: it is then missing from attribute
+        lookups until a reprocess or a backfill re-syncs it, which is a smaller
+        harm than refusing the document. Returns whether the sync succeeded. The
+        log names the document and the error class, never an attribute value.
+        """
+        from idp_common.attribute_lookup import sync_document_lookups
+
+        try:
+            sync_document_lookups(
+                self.client.table,
+                document.input_key,
+                document.attributes,
+                list(indexed_attribute_keys),
+                expires_after=expires_after,
+            )
+            return True
+        except Exception as e:  # noqa: BLE001 - see docstring
+            logger.error(
+                "Could not sync the attribute lookup items of %s (%s); it is "
+                "missing from attribute lookups until it is re-synced",
+                document.input_key,
+                type(e).__name__,
+            )
+            return False
 
     def update_document(
         self,
@@ -1597,6 +1790,52 @@ class DocumentDynamoDBService:
             condition_expression="attribute_exists(PK)",
         )
 
+    def read_review_record(self, object_key: str) -> Dict[str, Any]:
+        """The review attributes of a document's tracking row, read consistently.
+
+        ``HITLReviewHistory`` and the attributes that say who finished the last
+        review and in which queue cycle (``REVIEW_RECORD_ATTRIBUTES``). None of
+        them is on the ``Document`` model. Empty when the row does not exist.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        names = {f"#a{i}": name for i, name in enumerate(REVIEW_RECORD_ATTRIBUTES)}
+        item = self.client.get_item(
+            {"PK": f"doc#{object_key}", "SK": "none"},
+            consistent_read=True,
+            projection_expression=", ".join(names),
+            expression_attribute_names=names,
+        )
+        return dict(item or {})
+
+    def append_review_history(
+        self, object_key: str, entries: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Append entries to a document's ``HITLReviewHistory``.
+
+        Appended by DynamoDB (``list_append``), as every writer of the attribute
+        does, so a concurrent append is not lost. Requires the row to exist.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        if not entries:
+            return
+        self.client.update_item(
+            key={"PK": f"doc#{object_key}", "SK": "none"},
+            update_expression=(
+                "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
+            ),
+            expression_attribute_names={"#h": REVIEW_HISTORY_ATTRIBUTE},
+            expression_attribute_values={
+                ":empty": [],
+                ":entries": [dict(e) for e in entries],
+            },
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+
     def remove_attributes(self, object_key: str, names: Sequence[str]) -> None:
         """Remove the named attributes from a document's tracking row.
 
@@ -1605,6 +1844,127 @@ class DocumentDynamoDBService:
         removes the attributes that held it. Requires the row to exist.
         """
         self.update_review_attributes(object_key, {}, names)
+
+    def record_failed_attempt_usage(
+        self,
+        object_key: str,
+        execution_arn: str,
+        attempt_id: str,
+        metering: Dict[str, Any],
+    ) -> None:
+        """Add one failed step attempt's usage to the tracking row (#2155).
+
+        A step that fails transiently is retried by Step Functions, and each
+        attempt starts by writing the document it was given, which replaces the
+        row's ``Metering``. The usage of the calls a failed attempt completed is
+        therefore kept apart, in ``FailedAttemptMetering``: a map from
+        ``failed_attempt_key(execution_arn, attempt_id)`` to that attempt's
+        usage and the time it was recorded, as JSON. ``update_document`` never writes the map, so every failed
+        attempt of the execution survives until the workflow tracker adds them to
+        the execution's usage, on failure and on eventual success.
+
+        Each attempt writes its own key, so a write repeated for the same attempt
+        replaces rather than adds, and attempts of one step or of concurrent
+        steps never overwrite each other. Requires the row to exist.
+        """
+        if not metering:
+            return
+        key = {"PK": f"doc#{object_key}", "SK": "none"}
+        names = {"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE}
+        # A nested path can be SET only once its parent map exists, and one
+        # expression cannot both create the map and set a key inside it.
+        self.client.update_item(
+            key=key,
+            update_expression="SET #F = if_not_exists(#F, :empty)",
+            expression_attribute_names=names,
+            expression_attribute_values={":empty": {}},
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+        self.client.update_item(
+            key=key,
+            update_expression="SET #F.#k = :usage",
+            expression_attribute_names={
+                **names,
+                "#k": failed_attempt_key(execution_arn, attempt_id),
+            },
+            expression_attribute_values={
+                ":usage": failed_attempt_entry(metering, time.time())
+            },
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+
+    def get_failed_attempt_usage(
+        self, object_key: str, execution_arn: str
+    ) -> "FailedAttemptUsage":
+        """The failed attempts' usage recorded on the row for one execution.
+
+        Read strongly consistently: the tracker reads it when the execution has
+        ended, right after the last attempt wrote it. An entry whose usage cannot
+        be parsed is skipped with a warning rather than failing the read.
+        """
+        item = self.client.get_item(
+            {"PK": f"doc#{object_key}", "SK": "none"},
+            consistent_read=True,
+            projection_expression="#F",
+            expression_attribute_names={"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE},
+        )
+        entries = (item or {}).get(FAILED_ATTEMPT_METERING_ATTRIBUTE) or {}
+        return summarize_failed_attempts(entries, execution_arn, time.time())
+
+    def remove_failed_attempt_usage(
+        self,
+        object_key: str,
+        keys: Sequence[str],
+        *,
+        cumulative_metering_total: Optional[Dict[str, Any]] = None,
+        only_if_present: Optional[str] = None,
+    ) -> bool:
+        """Remove failed-attempt entries, optionally writing ``Metering`` with it.
+
+        With ``cumulative_metering_total`` the row's ``Metering`` is set in the
+        same write, which is how the tracker folds an unsuccessful execution's
+        failed attempts into the row exactly once: ``only_if_present`` names one
+        of the removed keys, and the write lands only while that key is still
+        there. Returns False when that condition was refused (another invocation
+        folded them first), True otherwise.
+        """
+        if not keys:
+            return True
+        names: Dict[str, str] = {"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE}
+        values: Dict[str, Any] = {}
+        removes = []
+        for i, entry_key in enumerate(keys):
+            names[f"#k{i}"] = entry_key
+            removes.append(f"#F.#k{i}")
+        expression = "REMOVE " + ", ".join(removes)
+        if cumulative_metering_total is not None:
+            names["#Metering"] = "Metering"
+            values[":Metering"] = json.dumps(cumulative_metering_total, default=str)
+            expression = "SET #Metering = :Metering " + expression
+        condition = "attribute_exists(PK)"
+        if only_if_present is not None:
+            if only_if_present in keys:
+                placeholder = f"#k{list(keys).index(only_if_present)}"
+            else:
+                placeholder = "#present"
+                names[placeholder] = only_if_present
+            condition += f" AND attribute_exists(#F.{placeholder})"
+        try:
+            self.client.update_item(
+                key={"PK": f"doc#{object_key}", "SK": "none"},
+                update_expression=expression,
+                expression_attribute_names=names,
+                expression_attribute_values=values or None,
+                return_values="NONE",
+                condition_expression=condition,
+            )
+        except DynamoDBError as e:
+            if e.error_code == CONDITIONAL_CHECK_FAILED:
+                return False
+            raise
+        return True
 
     def get_document(
         self,

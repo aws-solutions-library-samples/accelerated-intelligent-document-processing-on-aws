@@ -80,5 +80,6 @@ query GetDocument($objectKey: ID!) {
     ProcessingIssueCount
     MissingRequiredFieldCount
     TraceId
+    IsTestRunDocument
   }
 }

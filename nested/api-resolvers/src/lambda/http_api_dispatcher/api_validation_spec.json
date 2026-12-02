@@ -671,6 +671,24 @@
         }
       ]
     },
+    "deleteConfigAttributeMapping": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeValue",
+          "non_null": true,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteConfigPrefixMapping": {
       "args": [
         {
@@ -1586,6 +1604,9 @@
         }
       ]
     },
+    "listConfigAttributeMappings": {
+      "args": []
+    },
     "listConfigPrefixMappingHistory": {
       "args": [
         {
@@ -1814,6 +1835,9 @@
         }
       ]
     },
+    "listIndexedAttributeKeys": {
+      "args": []
+    },
     "listInstalledFeatures": {
       "args": []
     },
@@ -1909,6 +1933,38 @@
     },
     "listUsers": {
       "args": []
+    },
+    "lookupDocumentsByAttribute": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "key",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "value",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "limit",
+          "non_null": false,
+          "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "nextToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
     },
     "markAllInboxMessagesRead": {
       "args": []
@@ -2040,6 +2096,45 @@
           "name": "input",
           "non_null": true,
           "type": "PublishTestSetVersionInput"
+        }
+      ]
+    },
+    "putConfigAttributeMapping": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeValue",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "configProfile",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "enabled",
+          "non_null": false,
+          "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "description",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2430,6 +2525,13 @@
           "name": "metadataRevision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributes",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -3764,6 +3866,13 @@
           "name": "revision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributes",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

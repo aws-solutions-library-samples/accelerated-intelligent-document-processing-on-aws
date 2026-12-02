@@ -188,6 +188,7 @@ client.mcp.revoke_credential(...)
 client.publish.build(...)
 client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
+client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
@@ -458,6 +459,14 @@ stack's reprocess resolver function, and `cloudformation:DescribeStackResources`
 `cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
 (an output of the nested API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
+
+**Who asked.** The SDK reads the ARN of the AWS principal it runs as
+(`sts:GetCallerIdentity`, which needs no permission) and sends it with the request.
+When a reprocess replaces a document's finished review, the document's review
+history records it as the requester (see
+[Review History](./human-review.md#review-history)). When STS cannot be reached the
+request is sent without it, and the history says only that the reprocess came
+through the SDK or the CLI.
 
 ### document.reprocess_options()
 
@@ -1005,8 +1014,11 @@ result = client.evaluation.create_baseline(
 
 Promote a processed document's output to the evaluation baseline — the
 programmatic equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies the document's output into the evaluation baseline bucket and sets its
-`EvaluationStatus` to `BASELINE_AVAILABLE`. Runs synchronously.
+Copies the document's own output (not that of a document stored beneath its key)
+into the evaluation baseline bucket and sets the existing tracking record's
+`EvaluationStatus` to `BASELINE_AVAILABLE`; it never creates a record. Runs
+synchronously. Unlike the web UI action, it does not refuse a document that is
+still processing or one belonging to a Test Studio run.
 
 Unlike `create_baseline()` (which writes a baseline you construct yourself from
 a `baseline_data` dict), this captures an already-processed document's own
@@ -1323,6 +1335,51 @@ print(f"SLA compliance: {metrics['threshold_compliance']:.2%}")
 
 ---
 
+## Attribute Operations
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute),
+and manage which attribute keys the stack indexes. These calls use your AWS
+credentials directly, so they are not filtered by a web UI user's configuration
+scope.
+
+### attributes.indexed_keys() and attributes.set_indexed_keys()
+
+`indexed_keys()` returns the indexed keys (empty by default).
+`set_indexed_keys(keys)` replaces them and returns what was stored; invalid keys,
+or more than 20, raise `IDPValidationError`.
+
+### attributes.lookup()
+
+**Parameters:**
+- `key` (str, required): an indexed attribute key
+- `value` (str, int, float or bool, required): the value, with the type it was
+  stored with (`1` and `"1"` are different values); a list-valued attribute matches
+  any one of its elements
+- `limit` (int, optional): documents per page (default 50, at most 100)
+- `next_token` (str, optional): the token a previous page returned
+
+**Returns:** `AttributeLookupResult` with `documents` (each an
+`AttributeLookupDocument`: `document_id`, `status`, `config_version`,
+`initial_event_time`, `completion_time`, `attributes`) and `next_token`. A page can
+hold fewer documents than `limit`, even none, while `next_token` is set. A key that
+is not indexed raises `IDPValidationError`.
+
+```python
+client.attributes.set_indexed_keys(["account_id"])
+client.attributes.backfill_index()
+page = client.attributes.lookup("account_id", "ACME-0042")
+for doc in page.documents:
+    print(doc.document_id, doc.status)
+```
+
+### attributes.backfill_index()
+
+Re-syncs every document's index entries with the current indexed keys: for
+documents ingested before a key was added, and to remove entries for keys no longer
+indexed. Scans the whole tracking table. `dry_run=True` counts what would change.
+Returns `AttributeIndexBackfillResult` (`indexed_keys`, `documents`, `written`,
+`deleted`, `skipped_values`, `dry_run`).
+
 ## Search Operations
 
 Operations for knowledge base queries and semantic search.
@@ -1636,7 +1693,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 
 **Parameters:**
 - `source_dir` (str, required): Path to the IDP project root directory
-- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically.
+- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically. That default bucket is used only if your account owns it; if a bucket of that name belongs to another account, the result has `success=False` and an `error` naming the bucket, and nothing is uploaded. A bucket whose name is not this account's default artifacts bucket is used as given.
 - `prefix` (str, optional): S3 key prefix for artifacts (default: `"idp-cli"`)
 - `region` (str, optional): AWS region. Falls back to the client's region, then `AWS_DEFAULT_REGION`.
 - `headless` (bool, optional): If `True`, also generate a **headless (no-UI) template variant**. For GovCloud regions (`us-gov-*`), GovCloud configuration defaults are applied automatically (ARN partition, GovCloud-compatible Bedrock models, `lending-package-sample-govcloud` preset). Default: `False`.
@@ -1756,6 +1813,26 @@ result = client.publish.transform_template_govcloud(
     source_template="./.aws-sam/idp-main.yaml",
     output_path="./.aws-sam/idp-govcloud.yaml",
 )
+```
+
+### publish.upload_variant_template()
+
+Upload a transformed `headless` or `govcloud` template to the per-account artifacts bucket, `idp-accelerator-artifacts-<account>-<region>`, under `idp-cli/idp-<variant>.yaml`, and return its HTTPS S3 URL for use as a CloudFormation `TemplateURL`. This is the upload `idp-cli deploy --headless` or `--govcloud` makes without `--from-code`. If the bucket does not exist it is created the way `publish` creates it: versioning enabled and the `EnforceSSLOnly` bucket policy applied. An existing bucket of that name is used only if your account owns it; otherwise the call raises `IDPStackError` and nothing is uploaded.
+
+**Parameters:**
+- `template_path` (str, required): Local path of the transformed template
+- `variant` (str, required): `"headless"` or `"govcloud"`
+- `region` (str, optional, keyword-only): AWS region. Defaults to the client region.
+
+**Returns:** `str`, the template's HTTPS S3 URL.
+
+```python
+result = client.publish.transform_template_headless(
+    source_template="./idp-main.yaml",
+    output_path="./idp-headless.yaml",
+)
+if result.success:
+    url = client.publish.upload_variant_template(result.output_path, "headless")
 ```
 
 ### publish.print_deployment_urls()
@@ -2338,6 +2415,16 @@ Analyze a document to generate a JSON Schema definition for a document class.
 - `model_id` (str, optional): Override the Bedrock model ID used for discovery (e.g., `us.anthropic.claude-opus-4-6-v1`). When `None` (default), the discovery model from the stack config (stack mode) or system defaults (local mode) is used. Applies to with-ground-truth, without-ground-truth, and `auto_detect` modes.
 
 **Returns:** `DiscoveryResult` with `status`, `document_class`, `json_schema`, `config_version`, `document_path`, `page_range`, and `error`. When `auto_detect=True`, returns `DiscoveryBatchResult`.
+
+**Permissions when saving to a profile.** Saving the discovered class
+(`config_profile` in stack mode) holds the profile's discovery save lease while it
+writes, so concurrent discovery jobs into one profile save one at a time. The lease
+is an item in the stack's configuration table, so besides reading and writing the
+profile the caller's credentials need `dynamodb:PutItem` and `dynamodb:DeleteItem`
+on that table. Without `DeleteItem` the save still succeeds, but the lease is left
+to expire on its own after five minutes, and other discovery saves into that
+profile wait for it in the meantime and may fail after a minute. A save with no
+profile named is refused. Policy discovery takes the same lease.
 
 ```python
 # Local mode — no stack needed

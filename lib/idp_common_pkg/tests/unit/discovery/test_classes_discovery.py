@@ -924,7 +924,7 @@ class TestDiscoveredClassIdNormalization:
                 IDPConfig()
             )
             svc = ClassesDiscovery(
-                input_bucket="b", input_prefix="d.pdf", region="us-west-2"
+                input_bucket="b", input_prefix="d.pdf", region="us-west-2", version="v1"
             )
             svc.config_manager = MagicMock()
             svc.config_manager.get_raw_configuration.return_value = {}
@@ -1166,7 +1166,7 @@ class TestRediscoveryPreservesAuthoredSettings:
                 IDPConfig()
             )
             svc = ClassesDiscovery(
-                input_bucket="b", input_prefix="d.pdf", region="us-west-2"
+                input_bucket="b", input_prefix="d.pdf", region="us-west-2", version="v1"
             )
             svc.config_manager = MagicMock()
             svc.config_manager.get_raw_configuration.return_value = {}

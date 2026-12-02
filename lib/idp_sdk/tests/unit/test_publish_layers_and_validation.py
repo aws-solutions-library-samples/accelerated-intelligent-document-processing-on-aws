@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from typing import Literal
 
 import boto3
 import pytest
@@ -82,6 +83,25 @@ def _write(root, rel_path, content="x\n"):
     path = root / rel_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    return path
+
+
+def _write_layer_zip(root, rel_path, packages=("idp_common", "idp_sdk")):
+    """Write a real zip laid out the way a built layer is.
+
+    ⚠️ Seeded layers were plain text files named `.zip` until the publisher
+    began reading layer archives to confirm they carry the first-party
+    packages. A text file satisfies a filename check and nothing else, so a
+    helper producing one can only exercise the weaker contract — and that
+    weaker contract is exactly what let a payload-less layer ship. Pass
+    `packages=()` for the incomplete case.
+    """
+    path = root / rel_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("python/third_party/mod.py", "VALUE = 1\n")
+        for pkg in packages:
+            zf.writestr(f"python/{pkg}/__init__.py", f"# {pkg}\n")
     return path
 
 
@@ -537,6 +557,537 @@ def test_a_failed_install_exits_the_publish_and_reports_the_installer_stderr(
 
 
 # ---------------------------------------------------------------------------
+# The layer payload check
+#
+# ⚠️ These pin a defect that cost a deployment five days of reporting. A
+# `reporting` layer was published containing every dependency of `idp_common`
+# (pyarrow, pydantic, yaml, jsonschema) and neither `idp_common` nor `idp_sdk`,
+# while its three sibling layers in the same run were complete. Nothing noticed,
+# at any of its opportunities: the installer exited 0, the zip step wrote
+# whatever was in the build directory, and same-source reuse then returned the
+# cached file on every later publish. The zip name folds both first-party trees
+# (`lib/idp_common_pkg` and `lib/idp_sdk`), so an edit to either moves it; what
+# kept the artifact alive was a deployment re-publishing one release, which
+# edits neither.
+#
+# Two further places could have caught it and are covered here for that reason,
+# though neither is where it got through. `_verify_layer_zips_exist` judged
+# presence by filename. `_discover_existing_layer_zips` matched a filename too,
+# but it builds that name from a different hash than the build writes, so it
+# never matches on a real tree at all — see the note at its call site.
+#
+# The S3 upload is the opportunity that matters most and is the easiest to miss:
+# the object, not the local zip, is what a LayerVersion is built from, and the
+# upload used to be skipped whenever the key already existed. A rebuild onto an
+# unchanged VERSION therefore fixed the file on disk and shipped the old object.
+#
+# What made it expensive is where the failure landed. The three Lambdas on that
+# layer died at *import*, so no handler logged anything, and the one that writes
+# the metering table is a side path of the document workflow — so Step Functions
+# still reported SUCCEEDED for every document while nothing was recorded. The
+# dashboard read "no documents processed", which looks like a widget fault.
+# ---------------------------------------------------------------------------
+
+
+def _install_without_first_party(cmd):
+    """A `uv pip install` that lands the dependencies and not the package.
+
+    This is the observed shape: a zero exit code, a populated target, and no
+    `idp_common`. Reproducing it by hand is deliberate — the real cause was
+    never identified from the artifact, and the check has to hold regardless of
+    why the payload is absent.
+    """
+    target = cmd[cmd.index("--target") + 1]
+    for rel in ("pyarrow/__init__.py", "pydantic/__init__.py", "yaml/__init__.py"):
+        path = os.path.join(target, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write("pass\n")
+    return _Completed(returncode=0, stdout="Installed 3 packages\n")
+
+
+def test_a_build_that_installs_only_dependencies_is_refused(monkeypatch, tmp_path):
+    """A successful installer exit is not evidence that the payload is there."""
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(
+        publish_mod, "subprocess", _SubprocessShim(_install_without_first_party)
+    )
+
+    pub = _publisher()
+    with pytest.raises(SystemExit) as excinfo:
+        pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert excinfo.value.code == 1
+    text = _text(pub)
+    assert "idp_common" in text
+    # And nothing was left behind for a later run to adopt.
+    assert not list((tmp_path / ".aws-sam" / "layers").glob("*.zip"))
+
+
+def test_the_sdk_copy_failing_is_caught_even_when_the_install_succeeded(
+    monkeypatch, tmp_path
+):
+    """`idp_sdk` is copied in after the install, so it has its own way to vanish.
+
+    The live artifact was missing both packages, so a check that only looked for
+    `idp_common` would have caught that one case and not this one.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    real_copytree = shutil.copytree
+
+    def _copytree_that_does_nothing(src, dst, *args, **kwargs):
+        if str(src).endswith("idp_sdk"):
+            return dst
+        return real_copytree(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(publish_mod.shutil, "copytree", _copytree_that_does_nothing)
+
+    pub = _publisher()
+    with pytest.raises(SystemExit):
+        pub.build_lambda_layer("reporting", ["reporting"])
+    assert "idp_sdk" in _text(pub)
+
+
+def test_a_cached_zip_missing_the_payload_is_replaced_not_reused(monkeypatch, tmp_path):
+    """The reuse branch reads the CACHED zip, and heals it in place.
+
+    This is the step that turned one bad artifact into a permanent one: the
+    build directory was fine on every subsequent run, and the early return
+    returned the poisoned cache entry instead of it.
+
+    Healing rather than failing is the point. The install has already run and
+    the staging directory is verified complete by the time this branch is
+    reached, so the fix is on disk and costs one compress; aborting would cost
+    a human an ``rm`` and a re-run, and in CI a red pipeline needing a cache
+    purge. The assertion is therefore on the REPLACEMENT — that the file now
+    carries the payload — because a build that exited without repairing it, or
+    one that merely deleted it, would leave the next publish to rebuild from
+    scratch or to re-adopt whatever it found.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    current = _expected_source_hash()
+    zip_rel = f".aws-sam/layers/idp-common-reporting-{current}.zip"
+    _write_layer_zip(tmp_path, zip_rel, packages=())
+
+    pub = _publisher()
+    zip_path, zip_name = pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert zip_name == f"idp-common-reporting-{current}.zip"
+    with zipfile.ZipFile(tmp_path / zip_path) as zf:
+        names = zf.namelist()
+    assert "python/idp_common/__init__.py" in names, (
+        "the poisoned cache entry was returned or removed rather than rebuilt, "
+        "so the next publish has no usable layer at this name"
+    )
+    assert "python/idp_sdk/__init__.py" in names
+    text = _text(pub)
+    assert "discarding and rebuilding" in text
+    assert "already built with same source" not in text
+
+
+def test_a_rebuilt_layer_is_uploaded_even_when_the_key_already_exists(
+    monkeypatch, tmp_path, aws_credentials
+):
+    """⚠️ The S3 object is the artifact, and it was the last place this hid.
+
+    ``AWS::Lambda::LayerVersion`` is created from ``S3Key``, and the key is
+    ``{prefix}/{version}/layers/{zip_name}`` — so for an unchanged VERSION a
+    rebuild targets the exact key an earlier payload-less object was uploaded
+    to. The upload used to be skipped whenever ``head_object`` succeeded, which
+    means fixing the local zip changed nothing about what shipped: every new
+    payload check would pass and the bad object would be published again.
+
+    Measured on the incident: a 50,327,529-byte payload-less object and the
+    66,436,423-byte good one sat under the same version prefix at once.
+    """
+    # ⚠️ chdir and seed the tree BEFORE computing the hash: it is derived from
+    # `./lib/...` relative to the working directory, so computing it first keys
+    # the object off the wrong tree and the build uploads to a different name.
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=_REGION)
+        s3.create_bucket(Bucket=_BUCKET)
+        key = (
+            f"{_PREFIX}/{_VERSION}/layers/"
+            f"idp-common-reporting-{_expected_source_hash()}.zip"
+        )
+        s3.put_object(Bucket=_BUCKET, Key=key, Body=b"payload-less object")
+
+        pub = _publisher(s3)
+        pub.build_all_lambda_layers()
+
+        shipped = s3.get_object(Bucket=_BUCKET, Key=key)["Body"].read()
+
+    assert shipped != b"payload-less object", (
+        "the rebuilt layer was not uploaded because the key existed, so the "
+        "LayerVersion would still be created from the bad object"
+    )
+    with zipfile.ZipFile(io.BytesIO(shipped)) as zf:
+        assert "python/idp_common/__init__.py" in zf.namelist()
+
+
+@mock_aws
+def test_a_rebuilt_layer_is_uploaded_even_when_the_object_is_the_same_size(
+    monkeypatch, tmp_path, aws_credentials
+):
+    """⚠️ Provenance decides for a rebuilt layer, not the size comparison.
+
+    The two mechanisms look interchangeable and are not. Comparing sizes is a
+    heuristic over a remote object; "this run built this file" is a fact about
+    it. Where they disagree — an object of identical length that is not this
+    archive — only provenance gives the right answer, and this is the test that
+    distinguishes them: without it, deleting the freshly-built bookkeeping
+    leaves every test in this file green, because the size check happens to
+    cover the incident's own shape (50,327,529 bytes against 66,436,423).
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+
+    # Build once to learn the archive's exact length, then plant an object of
+    # that length which is NOT the archive, and build again from scratch.
+    pub = _publisher(s3)
+    zip_path, zip_name = pub.build_lambda_layer("reporting", ["reporting"])
+    size = (tmp_path / zip_path).stat().st_size
+    (tmp_path / zip_path).unlink()
+
+    key = f"{_PREFIX}/{_VERSION}/layers/{zip_name}"
+    impostor = b"Y" * size
+    s3.put_object(Bucket=_BUCKET, Key=key, Body=impostor)
+
+    pub = _publisher(s3)
+    pub.build_all_lambda_layers()
+
+    shipped = s3.get_object(Bucket=_BUCKET, Key=key)["Body"].read()
+    assert shipped != impostor, (
+        "a same-size object was adopted over the archive this run built, so the "
+        "size comparison is the only thing deciding and provenance is unused"
+    )
+    with zipfile.ZipFile(io.BytesIO(shipped)) as zf:
+        assert "python/idp_common/__init__.py" in zf.namelist()
+
+
+@mock_aws
+def test_a_reused_layer_still_skips_the_upload(monkeypatch, tmp_path, aws_credentials):
+    """Non-vacuity for the test above: the skip survives for the common case.
+
+    Re-uploading an unchanged, already-validated layer on every publish costs
+    minutes per run, which is what the existence check was added for. Only a
+    zip this run WROTE bypasses it.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    current = _expected_source_hash()
+    # A COMPLETE cached zip, so the reuse branch returns it without rebuilding.
+    _seed_layer_zips(tmp_path, current)
+    # Same size as each local zip, different bytes — see the note on the
+    # re-upload test: size equality is the criterion, so this is what makes a
+    # skip distinguishable from an upload that happened to write the same bytes.
+    sentinels = {}
+    for layer in _LAYER_NAMES:
+        name = f"idp-common-{layer}-{current}.zip"
+        sentinels[layer] = (
+            b"X" * (tmp_path / ".aws-sam" / "layers" / name).stat().st_size
+        )
+        s3.put_object(
+            Bucket=_BUCKET,
+            Key=f"{_PREFIX}/{_VERSION}/layers/{name}",
+            Body=sentinels[layer],
+        )
+
+    pub = _publisher(s3)
+    pub.build_all_lambda_layers()
+
+    body = s3.get_object(
+        Bucket=_BUCKET,
+        Key=f"{_PREFIX}/{_VERSION}/layers/idp-common-reporting-{current}.zip",
+    )["Body"].read()
+    assert body == sentinels["reporting"]
+    assert "already in S3" in _text(pub)
+
+
+def test_a_verified_cache_hit_is_served_even_when_the_install_misbehaves(
+    monkeypatch, tmp_path
+):
+    """⚠️ The staging check must not fail a publish a good cache could serve.
+
+    The two are independent: the staging tree matters only to a run that is
+    about to WRITE an archive. Checking it before the cache branch would make
+    the transient installer failure this whole change exists for — deps
+    installed, first-party package absent — abort a re-publish of an unchanged
+    release, which is exactly the situation that kept the bad artifact alive.
+    A known-good cached archive is served without the staging tree being
+    consulted at all.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(
+        publish_mod, "subprocess", _SubprocessShim(_install_without_first_party)
+    )
+
+    current = _expected_source_hash()
+    name = f"idp-common-reporting-{current}.zip"
+    seeded = _write_layer_zip(tmp_path, f".aws-sam/layers/{name}")
+    before = seeded.read_bytes()
+
+    pub = _publisher()
+    zip_path, zip_name = pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert zip_name == name
+    assert (tmp_path / zip_path).read_bytes() == before
+    assert "already built with same source" in _text(pub)
+
+
+def test_a_misbehaving_install_still_fails_when_the_cache_cannot_be_served(
+    monkeypatch, tmp_path
+):
+    """Non-vacuity for the ordering above: the WRITE paths stay guarded.
+
+    With no usable cached archive the build must produce one, so the staging
+    tree is what it would package — and an incomplete tree has to stop the
+    publish rather than be compressed and shipped.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(
+        publish_mod, "subprocess", _SubprocessShim(_install_without_first_party)
+    )
+    # A cached archive that is itself payload-less, so the heal path runs and
+    # the build is on the hook for writing a replacement.
+    _write_layer_zip(
+        tmp_path,
+        f".aws-sam/layers/idp-common-reporting-{_expected_source_hash()}.zip",
+        packages=(),
+    )
+
+    pub = _publisher()
+    with pytest.raises(SystemExit) as excinfo:
+        pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert excinfo.value.code == 1
+    assert "idp_common" in _text(pub)
+
+
+def test_a_complete_cached_zip_is_still_reused(monkeypatch, tmp_path):
+    """Non-vacuity: the check must not refuse every cache hit.
+
+    Without this, a check that rejected unconditionally would pass the test
+    above and quietly turn same-source reuse off for everyone.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    current = _expected_source_hash()
+    name = f"idp-common-reporting-{current}.zip"
+    seeded = _write_layer_zip(tmp_path, f".aws-sam/layers/{name}")
+    before = seeded.read_bytes()
+
+    pub = _publisher()
+    zip_path, zip_name = pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert zip_name == name
+    assert (tmp_path / zip_path).read_bytes() == before
+    assert "already built with same source" in _text(pub)
+
+
+def test_a_corrupt_cached_zip_is_replaced_too(monkeypatch, tmp_path):
+    """A truncated download is the other way a cache entry goes bad.
+
+    Treated the same as a payload-less one: it cannot ship either way, and the
+    rebuild is already available, so it is replaced rather than refused.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    current = _expected_source_hash()
+    _write(
+        tmp_path,
+        f".aws-sam/layers/idp-common-reporting-{current}.zip",
+        "not a zip at all\n",
+    )
+
+    pub = _publisher()
+    zip_path, _ = pub.build_lambda_layer("reporting", ["reporting"])
+
+    with zipfile.ZipFile(tmp_path / zip_path) as zf:
+        assert "python/idp_common/__init__.py" in zf.namelist()
+    assert "discarding and rebuilding" in _text(pub)
+
+
+class _LossyZipModule:
+    """`zipfile` whose ZipFile silently drops one package when WRITING.
+
+    Stands in for the module as `publish.py` sees it, so the zip walk loses
+    `python/idp_common/` while the staging directory it reads is complete. That
+    is the one state only the post-zip check can catch: the build verified its
+    staging tree, then produced an archive that does not match it.
+
+    Reads delegate untouched, because the check itself opens the archive.
+    """
+
+    BadZipFile = zipfile.BadZipFile
+    ZIP_DEFLATED = zipfile.ZIP_DEFLATED
+
+    def __init__(self, drop_prefix="python/idp_common/"):
+        self._drop_prefix = drop_prefix
+
+    # ⚠️ `mode` carries the stdlib's own Literal union, not `str`. ZipFile's
+    # overloads are selected on it, so a plainly-typed parameter matches none of
+    # them and the type gate fails here rather than at the call.
+    def ZipFile(  # noqa: N802 - mirrors the stdlib name it stands in for
+        self,
+        path,
+        mode: Literal["r", "w", "x", "a"] = "r",
+        *args,
+        **kwargs,
+    ):
+        inner = zipfile.ZipFile(path, mode, *args, **kwargs)
+        drop_prefix = self._drop_prefix
+
+        class _Wrapped:
+            def write(self, filename, arcname=None, *a, **k):
+                name = str(arcname if arcname is not None else filename)
+                if mode == "w" and name.replace(os.sep, "/").startswith(drop_prefix):
+                    return None
+                return inner.write(filename, arcname, *a, **k)
+
+            def __enter__(self):
+                inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return inner.__exit__(*exc)
+
+            def __getattr__(self, attr):
+                return getattr(inner, attr)
+
+        return _Wrapped()
+
+    def __getattr__(self, attr):
+        return getattr(zipfile, attr)
+
+
+def test_a_zip_the_build_wrote_without_the_payload_fails_the_publish(
+    monkeypatch, tmp_path
+):
+    """⚠️ The post-zip check keeps failing hard, and that asymmetry is the design.
+
+    By then the build has produced the artifact that would ship and there is
+    nothing to fall back on, so continuing would publish something unusable.
+    The healing paths all have a rebuild in hand; this one does not.
+
+    Driven through `build_lambda_layer` rather than by calling the check
+    directly, because the call SITE is what needs covering: every other caller
+    invokes `_assert_layer_zip_is_complete` by hand, so deleting the build's own
+    call leaves a suite that only tests the helper entirely green.
+
+    The zip walk is made lossy while the staging directory stays complete, so
+    the staging check passes and only the post-zip check can object — which also
+    pins that the two checks are not redundant.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+    monkeypatch.setattr(publish_mod, "zipfile", _LossyZipModule())
+
+    pub = _publisher()
+    with pytest.raises(SystemExit) as excinfo:
+        pub.build_lambda_layer("reporting", ["reporting"])
+
+    assert excinfo.value.code == 1
+    text = _text(pub)
+    assert "idp_common" in text
+    # The staging check must NOT be what fired — that one names the staging
+    # directory, and if it fired the lossy walk was never reached.
+    assert "although" not in text, (
+        "the staging-directory check fired, so the post-zip check is untested"
+    )
+
+
+def test_a_normal_build_produces_a_zip_that_satisfies_the_check(monkeypatch, tmp_path):
+    """End to end: the check accepts what the real build path writes.
+
+    Asserted on the zip's own contents as well, so this fails if the zip walk
+    ever starts filtering the first-party packages out.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    pub = _publisher()
+    zip_path, _ = pub.build_lambda_layer("reporting", ["reporting"])
+
+    with zipfile.ZipFile(tmp_path / zip_path) as zf:
+        names = zf.namelist()
+    assert "python/idp_common/__init__.py" in names
+    assert "python/idp_sdk/__init__.py" in names
+    # The check itself agrees, called directly on the artifact.
+    pub._assert_layer_zip_is_complete(str(tmp_path / zip_path), "reporting")
+
+
+def test_the_payload_check_names_every_missing_package(tmp_path):
+    """Both are reported at once, so one fix does not reveal the next."""
+    pub = _publisher()
+    path = _write_layer_zip(tmp_path, "empty.zip", packages=())
+    with pytest.raises(Exception) as excinfo:
+        pub._assert_layer_zip_is_complete(str(path), "reporting")
+    message = str(excinfo.value)
+    assert "idp_common" in message and "idp_sdk" in message
+
+
+def test_a_nested_module_counts_without_a_package_init(tmp_path):
+    """A namespace-style tree has no top-level `__init__.py`.
+
+    Requiring that exact file would reject a layer that is in fact importable,
+    which would be a false refusal on a blocking build step.
+    """
+    pub = _publisher()
+    path = tmp_path / "nested.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("python/idp_common/config/models.py", "pass\n")
+        zf.writestr("python/idp_sdk/_core/publish.py", "pass\n")
+    pub._assert_layer_zip_is_complete(str(path), "reporting")
+
+
+def test_a_similarly_named_package_does_not_satisfy_the_check(tmp_path):
+    """The match is anchored at the path separator, not a prefix.
+
+    `python/idp_common_ext/...` starts with `python/idp_common`, so a prefix
+    test would accept a layer carrying only that and no `idp_common` at all.
+    The name here is illustrative — nothing in this repository ships it — and
+    the invariant is worth pinning whatever the neighbour is called, because
+    the anchoring is a one-character mistake away.
+    """
+    pub = _publisher()
+    path = tmp_path / "prefix.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("python/idp_common_ext/__init__.py", "pass\n")
+        zf.writestr("python/idp_sdk/__init__.py", "pass\n")
+    with pytest.raises(Exception) as excinfo:
+        pub._assert_layer_zip_is_complete(str(path), "reporting")
+    assert "idp_common" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
 # build_all_lambda_layers
 # ---------------------------------------------------------------------------
 
@@ -606,24 +1157,37 @@ def test_build_all_lambda_layers_does_not_re_upload_a_layer_already_in_s3(
 ):
     """An existing key is left alone, which is why the body is checked, not a call.
 
-    Layer zips run to tens of megabytes, so the skip is a real saving; the risk
-    it carries is overwriting nothing when the local zip differs, which is
-    handled by the source hash being part of the key.
+    Layer zips run to tens of megabytes, so the skip is a real saving. The risk
+    it carries is shipping the existing object when the local zip differs, and
+    the source hash being part of the key does NOT handle that: the key is
+    ``{prefix}/{version}/layers/{zip_name}``, so two builds of the same sources
+    under one VERSION share it, and a payload-less object uploaded first stays
+    the artifact every later LayerVersion is created from. That is measured, not
+    hypothetical.
+
+    What bounds the skip now is provenance rather than the key: it applies only
+    to a zip this run REUSED, which was validated before being reused. A zip the
+    run wrote is uploaded unconditionally — see the paired test above. This test
+    covers the reuse half, with the builder stubbed so nothing is marked fresh.
     """
     monkeypatch.chdir(tmp_path)
     s3 = boto3.client("s3", region_name=_REGION)
     s3.create_bucket(Bucket=_BUCKET)
     existing_key = f"{_PREFIX}/{_VERSION}/layers/idp-common-base-abcd1234.zip"
-    s3.put_object(Bucket=_BUCKET, Key=existing_key, Body=b"already-uploaded")
+    # ⚠️ Same SIZE as what the stub writes, different bytes. The skip is keyed
+    # on size, so an object of a different length is now re-uploaded — which is
+    # the point of the paired test above. Seeding distinct content of equal
+    # length is what keeps the skip observable here, and it states the known
+    # limit of the comparison plainly: size is not identity.
+    sentinel = b"X" * len(b"zip-for-base")
+    s3.put_object(Bucket=_BUCKET, Key=existing_key, Body=sentinel)
 
     pub = _publisher(s3)
     build, _ = _stub_layer_builder(tmp_path)
     monkeypatch.setattr(pub, "build_lambda_layer", build)
     pub.build_all_lambda_layers()
 
-    assert s3.get_object(Bucket=_BUCKET, Key=existing_key)["Body"].read() == (
-        b"already-uploaded"
-    )
+    assert s3.get_object(Bucket=_BUCKET, Key=existing_key)["Body"].read() == sentinel
     # The other three were uploaded normally.
     assert (
         s3.get_object(
@@ -682,15 +1246,14 @@ def test_verify_layer_zips_reports_a_rebuild_when_the_directory_or_a_layer_is_ab
     assert "No layer zips found" in _text(pub)
 
     for layer in _LAYER_NAMES[:-1]:
-        _write(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip", "zip\n")
+        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip")
     pub = _publisher()
     assert pub._verify_layer_zips_exist() is True
     assert "Layer zip for 'multi_document_discovery' missing" in _text(pub)
 
-    _write(
+    _write_layer_zip(
         tmp_path,
         ".aws-sam/layers/idp-common-multi_document_discovery-abcd1234.zip",
-        "zip\n",
     )
     assert _publisher()._verify_layer_zips_exist() is False
 
@@ -726,9 +1289,59 @@ def test_verify_layer_zips_accepts_any_hash_because_staleness_is_checked_elsewhe
     """
     monkeypatch.chdir(tmp_path)
     for layer in _LAYER_NAMES:
-        _write(tmp_path, f".aws-sam/layers/idp-common-{layer}-deadbeef.zip", "zip\n")
+        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-deadbeef.zip")
 
     assert _publisher()._verify_layer_zips_exist() is False
+
+
+def test_verify_layer_zips_ignores_a_superseded_bad_zip_beside_a_good_one(
+    monkeypatch, tmp_path
+):
+    """⚠️ One stale bad zip must not force a rebuild forever.
+
+    This check sees EVERY hash, nothing prunes superseded zips, and a rebuild
+    writes a new name beside the old one — so asking "is any match incomplete"
+    makes a single truncated leftover (a shape this file's own decoys treat as
+    realistic) reinstall all four layers on every publish, permanently, over a
+    file nobody is using. The question is whether any match is usable.
+    """
+    monkeypatch.chdir(tmp_path)
+    for layer in _LAYER_NAMES:
+        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-newhash.zip")
+    # A superseded, payload-less zip for one layer, left behind by an old build.
+    _write_layer_zip(
+        tmp_path, ".aws-sam/layers/idp-common-reporting-oldhash.zip", packages=()
+    )
+
+    pub = _publisher()
+    assert pub._verify_layer_zips_exist() is False, (
+        "a stale incomplete zip forced a rebuild although a good one is present"
+    )
+
+
+def test_verify_layer_zips_treats_a_payload_less_zip_as_missing(monkeypatch, tmp_path):
+    """Present is not usable.
+
+    From the point of view of a Lambda importing it, a zip carrying none of the
+    first-party code is indistinguishable from no zip at all — so this check
+    has to answer "rebuild", which is what it already answers for an absent
+    file.
+    """
+    monkeypatch.chdir(tmp_path)
+    for layer in _LAYER_NAMES:
+        _write_layer_zip(
+            tmp_path,
+            f".aws-sam/layers/idp-common-{layer}-deadbeef.zip",
+            packages=() if layer == "reporting" else ("idp_common", "idp_sdk"),
+        )
+
+    pub = _publisher()
+    assert pub._verify_layer_zips_exist() is True
+    text = _text(pub)
+    # The layer is named, not the file: with every hash in scope there may be
+    # several, and the finding is about the layer having no usable one.
+    assert "reporting" in text
+    assert "forcing layer rebuild" in text
 
 
 # ---------------------------------------------------------------------------
@@ -736,12 +1349,12 @@ def test_verify_layer_zips_accepts_any_hash_because_staleness_is_checked_elsewhe
 # ---------------------------------------------------------------------------
 
 
-def _seed_layer_zips(root, source_hash, layers=_LAYER_NAMES):
+def _seed_layer_zips(root, source_hash, layers=_LAYER_NAMES, **kwargs):
     for layer in layers:
-        _write(
+        _write_layer_zip(
             root,
             f".aws-sam/layers/idp-common-{layer}-{source_hash}.zip",
-            f"zip-for-{layer}\n",
+            **kwargs,
         )
 
 
@@ -864,11 +1477,138 @@ def test_layer_discovery_uploads_a_layer_that_is_present_locally_but_not_in_s3(
 
     assert set(result) == set(_LAYER_NAMES)
     for layer in _LAYER_NAMES:
-        key = f"{_PREFIX}/{_VERSION}/layers/idp-common-{layer}-{current}.zip"
+        name = f"idp-common-{layer}-{current}.zip"
+        key = f"{_PREFIX}/{_VERSION}/layers/{name}"
+        # The local bytes are what must have landed, so compare against the
+        # file rather than against a literal the helper happens to write.
         assert s3.get_object(Bucket=_BUCKET, Key=key)["Body"].read() == (
-            f"zip-for-{layer}\n".encode()
+            (tmp_path / ".aws-sam" / "layers" / name).read_bytes()
         )
-    assert "not in S3 at current version path - uploading" in _text(pub)
+    assert "or the object there is a different build - uploading" in _text(pub)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "pre-existing naming mismatch: discovery derives the expected filename "
+        "from get_source_files_checksum('./lib/idp_common_pkg') alone while the "
+        "build names it sha256(common_hash + sdk_hash), so discovery never "
+        "matches on a real tree. Left unfixed deliberately — see the docstring."
+    ),
+)
+def test_discovery_expects_the_name_the_build_writes(monkeypatch, tmp_path):
+    """⚠️ Pre-existing: discovery and the build disagree about the filename.
+
+    ``_discover_existing_layer_zips`` derives the name it looks for from
+    ``get_source_files_checksum("./lib/idp_common_pkg")`` alone, while
+    ``build_lambda_layer`` names the file ``sha256(common_hash + sdk_hash)``.
+    The two can never be equal, so discovery never matches on a real tree and
+    always reports a stale hash — which makes its whole branch, including this
+    branch's payload check inside it, unreachable in production.
+
+    Not fixed here: making discovery match would start short-circuiting the
+    layer build, a behaviour change with its own risk. This marker is the
+    record, rather than a comment claiming a tracker entry — ``strict`` means it
+    becomes a FAILURE the moment the names agree, which is the signal to fix
+    the two seeded tests below and delete this.
+
+    ⚠️ The consequence for the tests below: they seed the name discovery
+    expects, so they cover that branch's logic and say nothing about whether it
+    is reachable. This test is what holds the reachability question.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    monkeypatch.setattr(publish_mod, "subprocess", _SubprocessShim(_fake_uv_install))
+
+    _, built_name = _publisher().build_lambda_layer("reporting", ["reporting"])
+    discovery_hash = _publisher().get_source_files_checksum("./lib/idp_common_pkg")[:8]
+
+    assert built_name == f"idp-common-reporting-{discovery_hash}.zip", (
+        f"the build writes {built_name} but discovery looks for "
+        f"idp-common-reporting-{discovery_hash}.zip, so discovery is dead code"
+    )
+
+
+# The two tests below seed the name DISCOVERY expects, which the build does not
+# currently produce — see the xfail above. They exercise the branch's logic, not
+# its reachability.
+
+
+@mock_aws
+def test_layer_discovery_discards_a_payload_less_zip_and_forces_a_rebuild(
+    monkeypatch, tmp_path, aws_credentials
+):
+    """⚠️ The step that made one bad artifact permanent.
+
+    A matching filename says the zip was built from this source, not that the
+    build put the package in it. Discovery adopted it on the name and on its
+    presence in S3, so every deploy after the first re-shipped it.
+
+    This path forces a rebuild rather than raising, because deciding whether a
+    rebuild is needed is exactly what it is for — and it deletes the artifact,
+    since leaving it would have the next run match the same name again.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+
+    current = _publisher().get_source_files_checksum("./lib/idp_common_pkg")[:8]
+    _seed_layer_zips(tmp_path, current)
+    bad = f"idp-common-reporting-{current}.zip"
+    _write_layer_zip(tmp_path, f".aws-sam/layers/{bad}", packages=())
+    for layer in _LAYER_NAMES:
+        s3.put_object(
+            Bucket=_BUCKET,
+            Key=f"{_PREFIX}/{_VERSION}/layers/idp-common-{layer}-{current}.zip",
+            Body=b"in-s3",
+        )
+
+    pub = _publisher(s3)
+    assert pub._discover_existing_layer_zips() == {}
+
+    text = _text(pub)
+    assert "forcing a rebuild" in text
+    assert "idp_common" in text
+    # Deleted, or the next run matches the same name and adopts it again.
+    assert not (tmp_path / ".aws-sam" / "layers" / bad).exists()
+
+
+@mock_aws
+def test_layer_discovery_still_adopts_four_complete_zips(
+    monkeypatch, tmp_path, aws_credentials
+):
+    """Non-vacuity for the check above: a good cache is still a cache hit.
+
+    ⚠️ The S3 bodies are the LOCAL archives' bytes, which is what makes this
+    reach discovery's adopt-without-uploading branch at all. Seeding a short
+    placeholder leaves every length mismatched, so each layer takes the upload
+    branch instead — and because the result dict and the console summary are the
+    same either way, nothing turns red and the branch loses its only coverage.
+    The green "in S3" line is asserted for that reason.
+    """
+    monkeypatch.chdir(tmp_path)
+    _first_party_tree(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+
+    current = _publisher().get_source_files_checksum("./lib/idp_common_pkg")[:8]
+    _seed_layer_zips(tmp_path, current)
+    for layer in _LAYER_NAMES:
+        name = f"idp-common-{layer}-{current}.zip"
+        s3.put_object(
+            Bucket=_BUCKET,
+            Key=f"{_PREFIX}/{_VERSION}/layers/{name}",
+            Body=(tmp_path / ".aws-sam" / "layers" / name).read_bytes(),
+        )
+
+    pub = _publisher(s3)
+    assert set(pub._discover_existing_layer_zips()) == set(_LAYER_NAMES)
+    text = _text(pub)
+    assert "forcing a rebuild" not in text
+    # The adopt branch, not the upload branch.
+    assert text.count("source hash matches, in S3") == len(_LAYER_NAMES)
+    assert "uploading" not in text
 
 
 @mock_aws

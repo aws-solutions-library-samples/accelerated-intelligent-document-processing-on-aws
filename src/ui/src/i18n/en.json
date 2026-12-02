@@ -1903,6 +1903,118 @@
     "defaultMessage": "No matches",
     "description": "Heading a table shows when its filter matches no row."
   },
+  "configMappings.attributes.add": {
+    "defaultMessage": "Add attribute mapping",
+    "description": "Button that opens the form to create a configuration attribute mapping."
+  },
+  "configMappings.attributes.column.key": {
+    "defaultMessage": "Attribute",
+    "description": "Column header: the document attribute key a mapping matches."
+  },
+  "configMappings.attributes.column.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Column header: the configuration profile a matching document processes under."
+  },
+  "configMappings.attributes.column.status": {
+    "defaultMessage": "Status",
+    "description": "Column header: whether the attribute mapping is enabled."
+  },
+  "configMappings.attributes.column.value": {
+    "defaultMessage": "Value",
+    "description": "Column header: the attribute value a mapping matches."
+  },
+  "configMappings.attributes.delete.body": {
+    "defaultMessage": "Documents uploaded from now on with attribute {key} set to this value no longer claim profile {profile}.",
+    "description": "Body of the delete confirmation. {key} is the attribute key and {profile} the configuration profile name."
+  },
+  "configMappings.attributes.delete.title": {
+    "defaultMessage": "Delete attribute mapping",
+    "description": "Title of the dialog confirming deletion of an attribute mapping."
+  },
+  "configMappings.attributes.disabled": {
+    "defaultMessage": "Disabled",
+    "description": "Badge for a disabled attribute mapping."
+  },
+  "configMappings.attributes.empty": {
+    "defaultMessage": "No attribute mappings",
+    "description": "Shown in the attribute mappings table when there are none."
+  },
+  "configMappings.attributes.enabled": {
+    "defaultMessage": "Enabled",
+    "description": "Badge for an enabled attribute mapping, and the label of the enabled toggle in its form."
+  },
+  "configMappings.attributes.failed": {
+    "defaultMessage": "The attribute mapping operation failed.",
+    "description": "Error shown when an attribute mapping request fails and the server gave no message of its own."
+  },
+  "configMappings.attributes.form.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the attribute mapping form or the delete confirmation without saving."
+  },
+  "configMappings.attributes.form.description": {
+    "defaultMessage": "Description (optional)",
+    "description": "Label of the optional description field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.key": {
+    "defaultMessage": "Attribute key",
+    "description": "Label of the attribute key field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "defaultMessage": "Lower-case letters, digits, _ and -, starting with a letter or digit (at most 63).",
+    "description": "Error under the attribute key field when the key breaks the attribute key rule."
+  },
+  "configMappings.attributes.form.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of the configuration profile name field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.save": {
+    "defaultMessage": "Save",
+    "description": "Button that saves the attribute mapping form."
+  },
+  "configMappings.attributes.form.title": {
+    "defaultMessage": "Attribute mapping",
+    "description": "Title of the dialog that creates or replaces an attribute mapping."
+  },
+  "configMappings.attributes.form.type": {
+    "defaultMessage": "Value type",
+    "description": "Label of the value type selector in the attribute mapping form. Values are typed, so the text 1 and the number 1 differ."
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "defaultMessage": "True or false",
+    "description": "Value type option: the attribute value is a boolean."
+  },
+  "configMappings.attributes.form.type.number": {
+    "defaultMessage": "Number",
+    "description": "Value type option: the attribute value is a number."
+  },
+  "configMappings.attributes.form.type.string": {
+    "defaultMessage": "Text",
+    "description": "Value type option: the attribute value is text."
+  },
+  "configMappings.attributes.form.value": {
+    "defaultMessage": "Value",
+    "description": "Label of the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueHint": {
+    "defaultMessage": "Matched exactly, including case. A list attribute matches when any of its items is this value.",
+    "description": "Help text under the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "defaultMessage": "Enter a number, or true or false, to match the selected type.",
+    "description": "Error under the attribute value field when the text does not fit the chosen value type."
+  },
+  "configMappings.attributes.intro": {
+    "defaultMessage": "A document whose attribute holds the value processes under the mapping's profile, as if its upload had named that profile. A prefix mapping that governs the document decides between them by its conflict mode. Upload metadata that names a profile is used instead.",
+    "description": "Description under the attribute mappings header, explaining how an attribute mapping is weighed against prefix mappings and upload metadata."
+  },
+  "configMappings.attributes.remove": {
+    "defaultMessage": "Delete",
+    "description": "Button in an attribute mapping row that deletes it."
+  },
+  "configMappings.attributes.title": {
+    "defaultMessage": "Attribute mappings",
+    "description": "Header of the section listing configuration attribute mappings on the configuration mappings page."
+  },
   "configPrefixMappings.history.action.create": {
     "defaultMessage": "Created",
     "description": "Change history: the mapping was created."
@@ -2055,6 +2167,354 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.promptPreview.about.body": {
+    "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
+    "description": "Body of the information box in the Preview prompts dialog. The <green> and <yellow> tags render their text on a green and on a yellow background, matching the highlighting in the prompts."
+  },
+  "configuration.promptPreview.about.header": {
+    "defaultMessage": "About Prompt Preview",
+    "description": "Header of the information box in the Preview prompts dialog that explains the highlighting."
+  },
+  "configuration.promptPreview.bboxAppended": {
+    "defaultMessage": "The bounding-box instruction block is appended (Geometry mode: {geometry}).",
+    "description": "Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated."
+  },
+  "configuration.promptPreview.bboxNone": {
+    "defaultMessage": "No bounding-box block (Geometry mode: {geometry}).",
+    "description": "Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated."
+  },
+  "configuration.promptPreview.classDescription": {
+    "defaultMessage": "Select a class to see how its schema appears in the prompt",
+    "description": "Description under the Document Class label in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.classEmpty": {
+    "defaultMessage": "No document classes configured",
+    "description": "Shown in the open Document Class list of the Preview prompts dialog when the configuration has no classes."
+  },
+  "configuration.promptPreview.classLabel": {
+    "defaultMessage": "Document Class",
+    "description": "Label of the list in the Preview prompts dialog that selects the document class whose prompt is previewed."
+  },
+  "configuration.promptPreview.classPlaceholder": {
+    "defaultMessage": "Select a document class...",
+    "description": "Placeholder of the Document Class list in the Preview prompts dialog before a class is chosen."
+  },
+  "configuration.promptPreview.classSystemPrompt": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, which this preview does not display, so neither this class key nor <code>{setting}</code> is sent.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes."
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "defaultMessage": "This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.",
+    "description": "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "defaultMessage": "This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "defaultMessage": "Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "defaultMessage": "Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.",
+    "description": "Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence)."
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "defaultMessage": "Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceIntegrated": {
+    "defaultMessage": "Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog when confidence is integrated into extraction. Extraction is the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceOff": {
+    "defaultMessage": "Confidence scoring mode is Off — this prompt is not used.",
+    "description": "Warning above the Confidence Assessment step of the Preview prompts dialog when confidence scoring is off."
+  },
+  "configuration.promptPreview.confidenceSeparate": {
+    "defaultMessage": "Separate confidence mode: this prompt runs as a second inference (Advanced in-shard) or the standalone Assessment step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog when confidence is scored separately. Advanced is an extraction mode and Assessment the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "defaultMessage": "Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps."
+  },
+  "configuration.promptPreview.copy.failed": {
+    "defaultMessage": "Failed to copy",
+    "description": "Shown when copying a prompt to the clipboard fails in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawSuccess": {
+    "defaultMessage": "Raw template copied",
+    "description": "Shown after a raw prompt template is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawSystemAria": {
+    "defaultMessage": "Copy raw system template",
+    "description": "Accessible name of the copy button on the Raw System Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawTaskAria": {
+    "defaultMessage": "Copy raw task template",
+    "description": "Accessible name of the copy button on the Raw Task Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.systemAria": {
+    "defaultMessage": "Copy system prompt",
+    "description": "Accessible name of the copy button on the System Prompt tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.systemSuccess": {
+    "defaultMessage": "System prompt copied",
+    "description": "Shown after the system prompt is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.taskAria": {
+    "defaultMessage": "Copy task prompt",
+    "description": "Accessible name of the copy button on the Task Prompt tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.taskSuccess": {
+    "defaultMessage": "Task prompt copied",
+    "description": "Shown after the task prompt is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.toolAria": {
+    "defaultMessage": "Copy tool schema",
+    "description": "Accessible name of the copy button on the Tool Schema tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.toolSuccess": {
+    "defaultMessage": "Tool schema copied",
+    "description": "Shown after the tool schema is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.divergence.authoritative": {
+    "defaultMessage": "The section's stored metadata is the authoritative record of what was sent.",
+    "description": "Last line of the warning in the Preview prompts dialog listing what the preview cannot show exactly."
+  },
+  "configuration.promptPreview.divergence.forcedTool": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.",
+    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
+  },
+  "configuration.promptPreview.divergence.header": {
+    "defaultMessage": "The real prompt differs from this preview",
+    "description": "Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly."
+  },
+  "configuration.promptPreview.divergence.probe": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.",
+    "description": "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode."
+  },
+  "configuration.promptPreview.divergence.restatesSchema": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so the agent's built-in system prompt ends with the <code>{label}</code> block, which the <strong>System Prompt</strong> tab below shows — as an <strong>approximation</strong>. The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with <code>{nullType}</code>, and object-level descriptions are dropped. The real block is therefore substantially LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of leaving the restatement on.",
+    "description": "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it and {label} the block's label in the prompt; neither is translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name."
+  },
+  "configuration.promptPreview.divergence.wrapped": {
+    "defaultMessage": "<strong>{setting}</strong> is on for this class, so the schema actually sent wraps the fields below in an <code>instances[]</code> array — one entry per instance found in the section.",
+    "description": "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it; it is not translated, nor is instances[]."
+  },
+  "configuration.promptPreview.extractionDowngraded": {
+    "defaultMessage": "Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here ({setting}) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set {snippet} on it once you have verified its lists come back complete.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple mode with integrated confidence, when the class has list fields. {setting} is a configuration key and {snippet} a configuration line; neither is translated. 1S-TopK is the name of a prompt technique, not translated."
+  },
+  "configuration.promptPreview.extractionIntegrated": {
+    "defaultMessage": "Integrated confidence mode: showing the extraction + confidence template (one inference emits value and confidence).",
+    "description": "Note above the Extraction step of the Preview prompts dialog when confidence scoring is integrated into extraction."
+  },
+  "configuration.promptPreview.extractionOnly": {
+    "defaultMessage": "Showing the extraction-only template (confidence scoring is off or runs separately).",
+    "description": "Note above the Extraction step of the Preview prompts dialog when confidence scoring is off or separate."
+  },
+  "configuration.promptPreview.noClassSelected": {
+    "defaultMessage": "No class selected",
+    "description": "Shown in square brackets inside a previewed extraction or confidence prompt in place of the class name and schema, when no document class is selected."
+  },
+  "configuration.promptPreview.noPromptTemplate": {
+    "defaultMessage": "No prompt template configured for this step.",
+    "description": "Empty state of a prompt tab in the Preview prompts dialog when the selected step has no prompt."
+  },
+  "configuration.promptPreview.noSystemTemplate": {
+    "defaultMessage": "No system prompt template configured.",
+    "description": "Empty state of the Raw System Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.noTaskTemplate": {
+    "defaultMessage": "No task prompt template configured.",
+    "description": "Empty state of the Raw Task Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.placeholder.actualValue": {
+    "defaultMessage": "Actual extracted value will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the value actually extracted for a field is inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.documentImage": {
+    "defaultMessage": "Document page image(s) will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the page images are inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.documentText": {
+    "defaultMessage": "Document OCR text will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the document text is inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.expectedValue": {
+    "defaultMessage": "Expected value will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the expected value of a field is inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.extractionResults": {
+    "defaultMessage": "Extraction results JSON will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the extraction results (as JSON) are inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.fewShotExamples": {
+    "defaultMessage": "Few-shot examples from class configuration will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the class's few-shot examples are inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.ocrTextConfidence": {
+    "defaultMessage": "OCR text with confidence scores will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the OCR text with its confidence scores is inserted when a document is processed."
+  },
+  "configuration.promptPreview.rawSystemNotSent": {
+    "defaultMessage": "Not sent in Advanced extraction mode: the agent uses its own built-in system prompt.",
+    "description": "Note on the Raw System Template tab of the Preview prompts dialog in Advanced extraction mode, above the configured system prompt."
+  },
+  "configuration.promptPreview.stat.covers": {
+    "defaultMessage": "Covers the system prompt and task prompt. Excludes document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts."
+  },
+  "configuration.promptPreview.stat.coversAdvanced": {
+    "defaultMessage": "Covers the task prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt and the schema of the tool it fills in are not shown or counted."
+  },
+  "configuration.promptPreview.stat.coversAdvancedRestated": {
+    "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy."
+  },
+  "configuration.promptPreview.stat.coversTool": {
+    "defaultMessage": "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request."
+  },
+  "configuration.promptPreview.stat.model": {
+    "defaultMessage": "Model",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the ID of the model the step calls."
+  },
+  "configuration.promptPreview.stat.modelFromClass": {
+    "defaultMessage": "(this class's <code>{key}</code>)",
+    "description": "Shown after the model ID in the statistics row of the Preview prompts dialog when the selected document class sets its own extraction model, which the backend uses instead of the configured one. {key} is the class's configuration key; it is not translated."
+  },
+  "configuration.promptPreview.stat.modelNotConfigured": {
+    "defaultMessage": "Not configured",
+    "description": "Shown after the Model badge in the Preview prompts dialog when the step has no model set."
+  },
+  "configuration.promptPreview.stat.restatedSchema": {
+    "defaultMessage": "Restated schema",
+    "description": "Badge in the statistics row of the Preview prompts dialog, in Advanced extraction mode, before the estimated token count of the class schema the backend appends to the agent's system prompt."
+  },
+  "configuration.promptPreview.stat.system": {
+    "defaultMessage": "System",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the system prompt."
+  },
+  "configuration.promptPreview.stat.task": {
+    "defaultMessage": "Task",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the task prompt."
+  },
+  "configuration.promptPreview.stat.tokens": {
+    "defaultMessage": "{count, plural, one {~# token} other {~# tokens}}",
+    "description": "Estimated token count after a badge in the statistics row of the Preview prompts dialog. ~ means approximately."
+  },
+  "configuration.promptPreview.stat.toolSchema": {
+    "defaultMessage": "Tool schema",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on."
+  },
+  "configuration.promptPreview.stat.total": {
+    "defaultMessage": "Total (est.)",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated total token count. \"est.\" abbreviates estimated."
+  },
+  "configuration.promptPreview.step.classification": {
+    "defaultMessage": "Classification: split and classify together",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the single classification call that both splits a document into sections and classifies them."
+  },
+  "configuration.promptPreview.step.classificationSection": {
+    "defaultMessage": "Classification: section classification (split then classify)",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the second of the two classification calls of the split-then-classify strategy, which classifies each section found."
+  },
+  "configuration.promptPreview.step.classificationSplitting": {
+    "defaultMessage": "Classification: splitting (split then classify)",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the first of the two classification calls of the split-then-classify strategy, which only finds the section boundaries."
+  },
+  "configuration.promptPreview.step.confidence": {
+    "defaultMessage": "Confidence Assessment",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the confidence assessment processing step."
+  },
+  "configuration.promptPreview.step.extraction": {
+    "defaultMessage": "Extraction",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the extraction processing step."
+  },
+  "configuration.promptPreview.step.summarization": {
+    "defaultMessage": "Summarization",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the summarization processing step."
+  },
+  "configuration.promptPreview.stepDescription": {
+    "defaultMessage": "Select a pipeline step to preview its prompts",
+    "description": "Description under the Processing Step label in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.stepLabel": {
+    "defaultMessage": "Processing Step",
+    "description": "Label of the list in the Preview prompts dialog that selects which processing step to preview."
+  },
+  "configuration.promptPreview.substitution.attributesBody": {
+    "defaultMessage": "<strong>Optional placeholder.</strong> Expands to each class's name, description, <em>and</em> the names of its schema attributes (extraction fields). Useful for disambiguating classes with similar names but different extraction schemas. Only materialized into the prompt when the template references it — token cost stays unchanged for users who don't use it. Per-class attribute counts are soft-capped at {cap} with a <code>{marker}</code> truncation marker. See <link>issue #262</link> for context.",
+    "description": "Explanation under the attribute-names heading of the Substitution Details panel of the Preview prompts dialog. {cap} is a number and {marker} the literal truncation marker, which is not translated. <link> is a link to a GitHub issue."
+  },
+  "configuration.promptPreview.substitution.attributesHeading": {
+    "defaultMessage": "{placeholder} → Class List with Schema Attribute Names (opt-in)",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated."
+  },
+  "configuration.promptPreview.substitution.classListBody": {
+    "defaultMessage": "This is the class list with descriptions that gets inserted into the classification prompt. The LLM uses this to classify document pages.",
+    "description": "Explanation under the class-list heading of the Substitution Details panel of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.substitution.classListHeading": {
+    "defaultMessage": "{placeholder} → Formatted Class List",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated."
+  },
+  "configuration.promptPreview.substitution.header": {
+    "defaultMessage": "Substitution Details",
+    "description": "Header of the panel at the bottom of the Preview prompts dialog showing the values filled into the prompt placeholders."
+  },
+  "configuration.promptPreview.substitution.schemaBody": {
+    "defaultMessage": "This is the cleaned version of the class JSON Schema (with x-aws-idp-* custom fields removed) that gets inserted into the prompt. This is what the LLM sees when extracting/assessing attributes.",
+    "description": "Explanation under the cleaned-schema heading of the Substitution Details panel of the Preview prompts dialog. x-aws-idp-* is a code term."
+  },
+  "configuration.promptPreview.substitution.schemaHeading": {
+    "defaultMessage": "{placeholder} → Cleaned JSON Schema for \"{className}\"",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder and {className} a document class name; neither is translated."
+  },
+  "configuration.promptPreview.systemBuiltIn": {
+    "defaultMessage": "In Advanced extraction mode the agent receives its own built-in system prompt, which this preview does not display, and <code>{setting}</code> is not sent. The built-in prompt is not counted in the token total.",
+    "description": "Note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode. {setting} is the configured system prompt's configuration key; it is not translated."
+  },
+  "configuration.promptPreview.systemRestated": {
+    "defaultMessage": "Below is the config-derived <code>{label}</code> block that Advanced (agentic) extraction appends to that built-in prompt, shown as an <strong>approximation</strong>: the real one is generated from a Pydantic model built from this class and runs roughly 1.7–2.9x larger. See the warning above.",
+    "description": "Second note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode, when the class schema is appended to the agent's system prompt. {label} is the block's label in the prompt; it is not translated. Pydantic is a product name."
+  },
+  "configuration.promptPreview.tab.rawSystem": {
+    "defaultMessage": "Raw System Template",
+    "description": "Tab of the Preview prompts dialog showing the system prompt template as typed, before placeholders are filled."
+  },
+  "configuration.promptPreview.tab.rawTask": {
+    "defaultMessage": "Raw Task Template",
+    "description": "Tab of the Preview prompts dialog showing the task prompt template as typed, before placeholders are filled."
+  },
+  "configuration.promptPreview.tab.system": {
+    "defaultMessage": "{count, plural, one {System Prompt (~# token)} other {System Prompt (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the rendered system prompt, with its estimated token count. ~ means approximately."
+  },
+  "configuration.promptPreview.tab.systemBuiltIn": {
+    "defaultMessage": "System Prompt (built-in)",
+    "description": "Tab of the Preview prompts dialog in Advanced extraction mode, where the agent uses its own built-in system prompt, which the tab does not display."
+  },
+  "configuration.promptPreview.tab.task": {
+    "defaultMessage": "{count, plural, one {Task Prompt (~# token)} other {Task Prompt (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the rendered task prompt, with its estimated token count. ~ means approximately."
+  },
+  "configuration.promptPreview.tab.toolSchema": {
+    "defaultMessage": "{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count."
+  },
+  "configuration.promptPreview.toolSchemaNote": {
+    "defaultMessage": "Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.",
+    "description": "Note on the Tool Schema tab of the Preview prompts dialog. Converse is an Amazon Bedrock API name. {toolChoice} and the other code terms are request fields and {pattern} a regular expression; none is translated. {count} is how many property names of the class are rewritten and {names} lists the first of them."
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."
@@ -2162,6 +2622,22 @@
   "discovery.warnings.sampleHeader": {
     "defaultMessage": "This document looks like a sample",
     "description": "Header of the warning on a Policy Discovery job when the uploaded document looks like a sample document (for example one bank statement) rather than a policy that states rules."
+  },
+  "discovery.writableProfiles.noneWritable": {
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "defaultMessage": "No configuration profile you can save to",
+    "description": "Header of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles."
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "defaultMessage": "No profile you can save to",
+    "description": "Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles."
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
   },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
@@ -2898,6 +3374,10 @@
   "documents.configSource.activeProfile": {
     "defaultMessage": "Active profile",
     "description": "Why the document got its configuration profile: the active profile applied."
+  },
+  "documents.configSource.attributeMapping": {
+    "defaultMessage": "Assigned by attribute mapping",
+    "description": "Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it."
   },
   "documents.configSource.documentPin": {
     "defaultMessage": "Kept from the previous run",
@@ -6099,6 +6579,18 @@
     "defaultMessage": "Troubleshoot Document",
     "description": "Title of the Troubleshoot dialog, which asks an agent why a document failed."
   },
+  "documents.upload.attributes.description": {
+    "defaultMessage": "A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.",
+    "description": "Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is."
+  },
+  "documents.upload.attributes.invalid": {
+    "defaultMessage": "Document attributes must be a JSON object, such as {example}.",
+    "description": "Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is."
+  },
+  "documents.upload.attributes.label": {
+    "defaultMessage": "Document attributes (optional)",
+    "description": "Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file."
+  },
   "documents.upload.autoImport.alreadyImported": {
     "defaultMessage": "This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
     "description": "Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile."
@@ -7007,9 +7499,21 @@
     "defaultMessage": "Not resubmitted for downstream processing",
     "description": "Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook."
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "defaultMessage": "Requested through the SDK or the CLI",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known."
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "defaultMessage": "Requested through the MCP server",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column."
+  },
   "editScreen.reviewActivity.section": {
     "defaultMessage": "Section {sectionId}",
     "description": "Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. \"2\"."
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "defaultMessage": "The superseded review was finished by {reviewer}",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name."
   },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
@@ -11322,6 +11826,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "defaultMessage": "Superseded",
     "description": "Event in a review item's history: a newer review of the same document replaced this one."
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "defaultMessage": "Finished review superseded by reprocessing",
+    "description": "Event in a document's review history: someone reprocessed the document after its review had finished (completed, skipped or rejected), so the new run replaces that review's result. The By column names who asked for the reprocess."
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "defaultMessage": "Taken over",

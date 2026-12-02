@@ -23,7 +23,7 @@
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
     "files": 125,
-    "findings": 3967
+    "findings": 3869
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -31,12 +31,13 @@
     "2026-11-06: upstream 3eb9b3a6e (PR #1803, develop merged into this branch) added src/ui/src/components/common/ResizableModal.tsx with 3 hardcoded strings (a resize-handle aria-label and its description, plus a '[role=\"dialog\"]' selector the counter cannot tell from text). Recorded rather than converted here: the foundation PR converts no screens; this component belongs to the configuration editor (follow-up PR 10) and is converted with the first conversion PR that touches components/common.",
     "2026-11-07: a fix to the counting configuration, not new strings. Two WORDS entries ('utf-?8|UTF-?8' and 'en(-[A-Z]{2})?|fr(-[A-Z]{2})?') carried a top-level '|', which under the plugin's ^...$ anchoring reads as 'starts with a OR ends with b' and excused every string starting with lowercase 'en' or 'utf-8', or ending with 'fr'/'UTF-8'. Grouped as (?:...), the two strings that had slipped past are counted: components/step-function-flow/StepDetails.tsx ('enabled: false') and components/user-management/UserManagementLayout.tsx ('entitlement push'); 6,447 -> 6,449. eslint-i18n-config.test.ts now fails on any top-level '|' in WORDS.",
     "2026-11-12: develop's Quick Start tour fix, merged while this PR was open, added one hardcoded string to src/ui/src/contexts/guidedTour.tsx (42 -> 43). Recorded at merge time rather than converted: the foundation PR converts no screens; the tour is converted with the app-shell conversion PR (#1770).",
-    "Bringing develop into backlog/staging-ab: the MCP Configuration page (McpConfigurationLayout.tsx), its navigation entry (navigation.tsx, 2 strings) and one Agent Chat string (AgentChatLayout.tsx) were written on the staging branch before the string-debt ratchet reached it, so they predate the gate on that branch. Converting them to react-intl messages is follow-up work, not part of a merge."
+    "Bringing develop into backlog/staging-ab: the MCP Configuration page (McpConfigurationLayout.tsx), its navigation entry (navigation.tsx, 2 strings) and one Agent Chat string (AgentChatLayout.tsx) were written on the staging branch before the string-debt ratchet reached it, so they predate the gate on that branch. Converting them to react-intl messages is follow-up work, not part of a merge.",
+    "useSchemaValidation.ts: the class-shape messages (must be object, must be string, must have required property) were already shown to users untranslated, as Ajv's own English messages; they became literals when the check was rewritten as plain code so it runs under a CSP without unsafe-eval. Converting this file's messages to react-intl is separate work."
   ],
   "stringDebt": {
     "src/ui/src/api/presign-batch.ts": 1,
     "src/ui/src/api/rest-client.ts": 1,
-    "src/ui/src/components/agent-chat/AgentChatLayout.tsx": 17,
+    "src/ui/src/components/agent-chat/AgentChatLayout.tsx": 16,
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.tsx": 443,
     "src/ui/src/components/capacity-planning/DocumentPickerModal.tsx": 24,
     "src/ui/src/components/capacity-planning/tools-panel.tsx": 12,
@@ -54,7 +55,7 @@
     "src/ui/src/components/configuration-layout/ConfigurationComparison.tsx": 18,
     "src/ui/src/components/configuration-layout/ConfigurationLayout.tsx": 276,
     "src/ui/src/components/configuration-layout/ConfigurationVersionsTable.tsx": 47,
-    "src/ui/src/components/configuration-layout/PromptPreview.tsx": 113,
+    "src/ui/src/components/configuration-layout/PromptPreview.tsx": 12,
     "src/ui/src/components/configuration-layout/tools-panel.tsx": 44,
     "src/ui/src/components/custom-models/CreateConfigVersionModal.tsx": 36,
     "src/ui/src/components/custom-models/CustomModelsLayout.tsx": 67,
@@ -152,7 +153,7 @@
     "src/ui/src/hooks/use-tenants.ts": 8,
     "src/ui/src/hooks/use-test-doc-pages.ts": 2,
     "src/ui/src/hooks/useSchemaDesigner.ts": 1,
-    "src/ui/src/hooks/useSchemaValidation.ts": 15,
+    "src/ui/src/hooks/useSchemaValidation.ts": 19,
     "src/ui/src/hooks/utils/graphql-error.ts": 1,
     "src/ui/src/routes/constants.ts": 6,
     "src/ui/src/utils/config-prefix-key.ts": 3,

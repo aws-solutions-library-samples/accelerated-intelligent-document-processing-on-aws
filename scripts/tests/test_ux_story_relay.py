@@ -1802,6 +1802,7 @@ _COMPLETION = "components/review-queues/ReviewCompletionModal.tsx"
 _PROCESS_CHANGES = "sharedLabelMessages.processChanges"
 _INBOX = "components/inbox/InboxMessagesTable.tsx"
 _MAPPINGS = "components/config-prefix-mappings/ConfigPrefixMappingsLayout.tsx"
+_ATTRIBUTE_MAPPINGS = "components/config-prefix-mappings/AttributeMappingsSection.tsx"
 _MCP = "components/mcp-configuration/McpConfigurationLayout.tsx"
 _TENANTS = "components/config-prefix-mappings/TenantsSection.tsx"
 _PRODUCTION_MODEL = "components/edit-screen/production-item-edit-model.tsx"
@@ -1962,6 +1963,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             source="defaultMessage: 'Delete chat session: {title}'",
         ),
     ),
+    "DeleteConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Delete"),),
     "DeleteConfigPrefixMapping": (Shipped(_MAPPINGS, "Delete"),),
     "DeleteTenant": (Shipped(_TENANTS, "Delete tenant"),),
     "DeleteConfigProfileRevision": (Shipped(_REVISIONS, "Delete"),),
@@ -2086,6 +2088,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "PublishTestSetVersion": (
         Shipped("components/test-studio/PublishVersionModal.tsx", "Publish version"),
     ),
+    "PutConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Save"),),
     "PutConfigPrefixMapping": (Shipped(_MAPPINGS, "Save"),),
     "PutTenant": (Shipped(_TENANTS, "Save tenant"),),
     "ReassignReviewItem": (Shipped(_ASSIGN, "Assign", inside_dialog=True),),

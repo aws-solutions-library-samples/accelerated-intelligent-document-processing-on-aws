@@ -290,11 +290,16 @@ ProcessResults with an error no retrier matches.
 The raised `TransientError` carries the usage of the calls the attempt completed (the
 pool's finished calls, the earlier packet windows, and under split-then-classify the
 splitting calls) as its failure metering (`utils.failure_metering`). The
-classification Lambda writes that usage to the tracking record together with the
-document as the attempt started it, with status `CLASSIFYING`, so a retried document
-is never shown half-classified or failed. On the page-level path the pages that
-succeeded are cached and the retry reads their usage back from the cache, so their
-usage is counted once.
+classification Lambda records that usage in the tracking record's
+`FailedAttemptMetering`, under the execution and the attempt (see the DynamoDB
+service's `record_failed_attempt_usage`), and leaves the document as the attempt
+started it, with status `CLASSIFYING`, so a retried document is never shown
+half-classified or failed. Every failed attempt is kept there, and the workflow
+tracker adds them to the execution's usage on failure and on eventual success. The
+page-level path is the exception: the pages that succeeded are cached and every retry
+reads their usage back from the cache, so the Lambda writes the attempt's usage to
+`Metering` with the document as the attempt started it, and those pages are counted
+once.
 
 #### Section classification by a decision model
 
@@ -738,7 +743,10 @@ is how the service does it.
   whose `order` is the page IDs in printed order, or `None` with a `reason_code`.
   The text is each page's `parsed_text_uri`, read once per page in parallel; a
   transient read error is raised so the step retries, rather than being taken as a
-  page with no text.
+  page with no text. Before the header and footer lines are taken, the text is cut
+  at the first note the OCR step appended (the signature summary or the
+  `ocr.mark_handwriting` legend, each recognised by its exact header line after a
+  blank line), and the `(HANDWRITING)` marker is removed from each line.
 - **Classifying in that order** happens in `classify_document`, after the zero-call
   short-circuits and before the strategy dispatch (`_dispatch_classification`). The
   dispatch runs unchanged over a **view** of the document whose page `str(i)` is the
