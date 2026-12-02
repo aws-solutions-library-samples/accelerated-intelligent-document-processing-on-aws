@@ -697,3 +697,16 @@ def test_a_stack_from_before_the_reads_says_which_release_it_needs(monkeypatch):
             assert "0.6.17" in str(e)
         else:
             raise AssertionError("not refused")
+
+
+def test_a_questionnaire_that_is_not_json_is_refused_by_the_model():
+    import pytest as _pytest
+
+    from idp_sdk.models import ReviewQueueDefinition
+
+    with _pytest.raises(ValueError, match="questionnaire is not JSON"):
+        ReviewQueueDefinition.model_validate({"id": "cc", "questionnaire": "{nope"})
+    parsed = ReviewQueueDefinition.model_validate(
+        {"id": "cc", "questionnaire": '{"questions": []}'}
+    )
+    assert parsed.questionnaire == {"questions": []}

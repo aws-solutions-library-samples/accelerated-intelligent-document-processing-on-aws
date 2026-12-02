@@ -77,7 +77,7 @@ def caller(roles=("Admin",), scope=None):
 
 
 #: What the role's IAM condition lets the tool read from the review table.
-IAM_ALLOWED_ATTRIBUTES = {
+RESULT_READ_ATTRIBUTES = {
     "PK",
     "SK",
     "ResultJson",
@@ -184,7 +184,7 @@ def test_every_read_stays_inside_what_the_role_allows(tables):
     assert hitl_reads, "the probe read nothing"
     for read in hitl_reads:
         assert read[1].startswith("DOC#")
-        assert _projected(read) <= IAM_ALLOWED_ATTRIBUTES, read
+        assert _projected(read) <= RESULT_READ_ATTRIBUTES, read
 
 
 def test_the_template_grants_exactly_those_attributes():
@@ -200,7 +200,7 @@ def test_the_template_grants_exactly_those_attributes():
         .splitlines()
         if line.strip().startswith("- ")
     }
-    assert granted == IAM_ALLOWED_ATTRIBUTES
+    assert granted == RESULT_READ_ATTRIBUTES
     assert '"DOC#*"' in block and "SPECIFIC_ATTRIBUTES" in block
     # The tool no longer invokes the review queues resolver, whose direct invoke
     # can also answer and administer reviews.
