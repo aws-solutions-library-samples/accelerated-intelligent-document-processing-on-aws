@@ -107,9 +107,6 @@
       "F841": 1,
       "I001": 1
     },
-    "nested/api-resolvers/src/lambda/process_changes_resolver/index.py": {
-      "I001": 1
-    },
     "nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py": {
       "I001": 1
     },
@@ -467,8 +464,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 68,
-    "lintFindings": 166,
+    "lintDebtFiles": 67,
+    "lintFindings": 165,
     "formatDebtFiles": 147
   }
 }

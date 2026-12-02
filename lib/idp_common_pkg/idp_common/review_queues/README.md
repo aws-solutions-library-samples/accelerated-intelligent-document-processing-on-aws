@@ -862,12 +862,25 @@ results of the document's current processing (`{queue, cycle_id}`, oldest first,
 at most 50), and the tracking row keeps them as `ReviewResults`. The finalize
 message of an item with a result appends its reference (once: a re-sent message
 adds nothing), and the reference rides in the run's document and in its compressed
-wrapper, so the run never carries answers, whatever they hold. A reprocess, a Send
-back included, clears the list. The pipeline-hooks dispatcher (which reads the
+wrapper, so the run never carries answers, whatever they hold. A reprocess (a Send
+back included), saving edits on a reviewed document, and a legacy review's
+restart each start a new processing and clear the list. A document step that
+decompresses a wrapper takes the references from the wrapper, never from the
+body, so a hook that rewrites the body cannot change them. The pipeline-hooks dispatcher (which reads the
 review table directly, with the same key layout) and the post-processing
 decompressor read each result from its row every time they build an event, and
 pass `reviewResults`, or `reviewResultsUri` in the working bucket when the list is
-over 64 KB. A hook cannot change the references a run carries. The status object
+over 64 KB. A hook cannot change the references a run carries. When the dispatcher
+cannot read the results after three attempts, each hook at that point counts as
+failed and its `onError` decides: a `fail` hook fails the run rather than being
+skipped. A reference whose row is gone (its TTL passed) is skipped with a
+warning. A list longer than 50 keeps the newest 50.
+
+⚠️ **After a rollback and a re-upgrade a list can outlive its processing.** The
+release before questionnaires neither reads nor clears `ReviewResults`, so a
+reprocess made while rolled back leaves it, and the next finalize after the
+re-upgrade appends to it. Reprocess such documents once after re-upgrading if
+their hooks act on results. The status object
 gets the same list (1.2), and an item's detail shows the earlier results of its
 document with the notes left on them (`earlier_results`). Admins and integrators
 list a document's results with `listDocumentReviewResults`.

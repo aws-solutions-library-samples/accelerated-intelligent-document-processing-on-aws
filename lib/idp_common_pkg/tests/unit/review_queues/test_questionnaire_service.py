@@ -1039,3 +1039,24 @@ class TestADocumentsResults:
     def test_admin_only(self, service):
         with pytest.raises(ReviewAccessDenied):
             service.document_results(ANNOTATOR, "a.pdf")
+
+
+@pytest.mark.unit
+class TestPart2ReviewFollowUps:
+    def test_a_reprocessed_document_does_not_list_its_old_result(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.complete(ANNOTATOR, "a.pdf", CYCLE, answers={"approve_change": True})
+        raw = service.store.client.get_item(keys.item_key("a.pdf"))
+        raw["State"] = "COMPLETE"
+        service.store.client.put_item(raw)
+        # The reprocess cleared the document's references.
+        _with_refs(service, [])
+        assert service.document_results(ADMIN, "a.pdf") == []
+
+    def test_the_items_own_cycle_is_not_an_earlier_result(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.complete(ANNOTATOR, "a.pdf", CYCLE, answers={"approve_change": True})
+        _with_refs(service, [{"queue": "cc", "cycle_id": CYCLE}])
+        assert service.get_item_detail(ADMIN, "a.pdf").earlier_results is None

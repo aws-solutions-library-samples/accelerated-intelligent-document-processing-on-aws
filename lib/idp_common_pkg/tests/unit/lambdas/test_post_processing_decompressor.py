@@ -292,3 +292,25 @@ def test_referenced_results_with_no_table_fail_the_invocation(mod, monkeypatch):
     with pytest.raises(RuntimeError, match="cannot be read"):
         mod.handler(_event(doc, include_input=False), None)
     mod.lambda_client.invoke.assert_not_called()
+
+
+def test_large_review_results_go_through_the_working_bucket(mod, monkeypatch):
+    big = [{**_RESULT, "answers": {"note": "x" * 70_000}}]
+    _with_results(mod, monkeypatch, big)
+    puts = []
+    s3 = MagicMock()
+    s3.put_object.side_effect = lambda **k: puts.append(k)
+    monkeypatch.setattr(mod.boto3, "client", lambda name, **k: s3)
+    doc = {
+        "id": "doc.pdf",
+        "input_key": "doc.pdf",
+        "status": "COMPLETED",
+        "review_results": [{"queue": "customer-changes", "cycle_id": _CYCLE}],
+    }
+    mod.handler(_event(doc, include_input=False), None)
+    payload = _invoked_payload(mod)
+    assert "reviewResults" not in payload
+    assert payload["reviewResultsUri"].startswith(
+        "s3://test-working-bucket/review_results/"
+    )
+    assert json.loads(puts[0]["Body"]) == big

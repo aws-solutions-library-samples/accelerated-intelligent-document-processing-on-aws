@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import uuid
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
@@ -33,6 +34,10 @@ logger = logging.getLogger()
 INLINE_LIMIT_BYTES = 64 * 1024
 #: Where large results are written, under the working bucket.
 SPILL_PREFIX = "review_results/"
+#: Reads of the review table before the dispatch counts each hook as failed.
+READ_ATTEMPTS = 3
+#: What a hook's result says when its results could not be read.
+READ_FAILED = "the review results this run references could not be read"
 
 
 def result_key(doc_key: str, cycle_id: str) -> Dict[str, str]:
@@ -87,8 +92,9 @@ def event_fields(
     """What a hook event gains for this document: nothing when it carries no
     references, else ``reviewResults`` or ``reviewResultsUri``.
 
-    Raises when a result cannot be read: a hook told nothing about results it is
-    owed would act on an incomplete picture, so the dispatch fails and is retried.
+    Raises when a result cannot be read; ``event_fields_or_error`` retries it and
+    then reports it as every hook at the point failing, so each hook's ``onError``
+    decides (a ``fail`` gate fails the run).
     """
     refs = document_refs(document)
     if not refs:
@@ -110,3 +116,41 @@ def event_fields(
         ContentType="application/json",
     )
     return {"reviewResultsUri": f"s3://{working_bucket}/{key}"}
+
+
+def event_fields_or_error(
+    document: Any,
+    *,
+    table_factory: Callable[[], Any],
+    s3: Any,
+    working_bucket: str,
+    table_name: str = "",
+    attempts: int = READ_ATTEMPTS,
+    sleep: Optional[Callable[[float], None]] = None,
+) -> "tuple[Dict[str, Any], Optional[str]]":
+    """``event_fields``, retried; ``({}, reason)`` when it still fails.
+
+    The caller treats the reason as every hook at the point failing, so each
+    hook's ``onError`` applies. Never logs a result.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return (
+                event_fields(
+                    document,
+                    table_factory=table_factory,
+                    s3=s3,
+                    working_bucket=working_bucket,
+                    table_name=table_name,
+                ),
+                None,
+            )
+        except Exception as exc:  # noqa: BLE001 — reported as a hook failure
+            logger.warning(
+                "event=review_results_unreadable attempt=%d error=%s",
+                attempt,
+                type(exc).__name__,
+            )
+            if attempt < attempts:
+                (sleep or time.sleep)(0.5 * attempt)
+    return {}, READ_FAILED

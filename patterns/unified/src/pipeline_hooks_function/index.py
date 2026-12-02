@@ -117,7 +117,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 from hook_errors import HookFatalError
 from hook_point_reachability import unreachable_hook_points
-from review_results import event_fields as review_result_fields
+from review_results import event_fields_or_error as review_result_fields_or_error
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -889,6 +889,14 @@ def _resolve_updated_document(
             return None, reason
         resolved = copy.deepcopy(candidate)
     else:
+        # The body a later step decompresses carries the run's references too,
+        # not the hook's: the same rule as the wrapper below.
+        candidate = copy.deepcopy(candidate)
+        inbound_refs = previous.get("review_results") if isinstance(previous, dict) else None
+        if inbound_refs:
+            candidate["review_results"] = inbound_refs
+        else:
+            candidate.pop("review_results", None)
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
@@ -1087,7 +1095,10 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     # The results of the document's current processing, read from the review
     # table now (never carried in the run), and only for a document that names
     # some: every other hook event is unchanged.
-    review_fields = review_result_fields(
+    # A read that still fails after its retries counts as each hook failing
+    # (below), so a hook's own onError policy decides: a `fail` gate fails the
+    # run rather than being skipped by the state's catch-all.
+    review_fields, review_error = review_result_fields_or_error(
         inbound_document,
         table_factory=lambda: _dynamodb.Table(_HITL_TABLE),
         s3=_s3,
@@ -1114,7 +1125,17 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
             **run_fields,
             **review_fields,
         }
-        r = _invoke_hook(h, payload)
+        if review_error:
+            # Not invoked: a hook told nothing about results it is owed would act
+            # on an incomplete picture.
+            r = {
+                "featureId": h["featureId"],
+                "arn": h["arn"],
+                "ok": False,
+                "error": review_error,
+            }
+        else:
+            r = _invoke_hook(h, payload)
         if h.get("onErrorInvalid") is not None:
             # Visible in $.HookResults.<point> in the execution history, so the
             # disagreement between what the config declares and what the

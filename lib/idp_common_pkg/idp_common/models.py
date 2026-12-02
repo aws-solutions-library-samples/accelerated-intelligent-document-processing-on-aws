@@ -1908,6 +1908,15 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The review result references a run carries are the wrapper's: the
+            # pipeline-hooks dispatcher holds them to the run's own whatever a
+            # hook wrote into the body, so the body is never the authority. A
+            # wrapper without the key carries none.
+            document.review_results = [
+                {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+                for r in (compressed_data.get("review_results") or [])
+                if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+            ]
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

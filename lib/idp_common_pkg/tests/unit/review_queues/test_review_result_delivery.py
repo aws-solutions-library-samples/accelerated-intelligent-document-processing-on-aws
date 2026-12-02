@@ -292,3 +292,27 @@ class TestStatusObject:
         )
         kwargs = s3.write_content.call_args.kwargs
         assert kwargs["metadata"]["review-schema-version"] == "1.2"
+
+
+@pytest.mark.unit
+class TestTheWrapperIsTheAuthority:
+    def test_a_body_a_hook_rewrote_cannot_change_the_references(self, monkeypatch):
+        import boto3
+        from moto import mock_aws
+
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        refs = [{"queue": "a", "cycle_id": CYCLE}]
+        with mock_aws():
+            s3 = boto3.client("s3", region_name="us-east-1")
+            s3.create_bucket(Bucket="working")
+            wrapper = _document(refs).compress("working", "test")
+            # A hook rewrote the body without the references, or with forged ones.
+            _, key = wrapper["s3_uri"].split("s3://working/", 1)
+            for body_refs in ([], [{"queue": "forged", "cycle_id": "9" * 21}]):
+                body = _document(body_refs).to_dict()
+                s3.put_object(Bucket="working", Key=key, Body=json.dumps(body))
+                loaded = Document.load_document(wrapper, "working")
+                assert loaded.review_results == refs
+            # A wrapper with none carries none, whatever the body says.
+            plain = {k: v for k, v in wrapper.items() if k != "review_results"}
+            assert Document.load_document(plain, "working").review_results == []

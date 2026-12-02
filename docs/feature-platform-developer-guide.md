@@ -612,8 +612,11 @@ questionnaire `id` and `version` it answers, the `outcome` (`complete` or
 `rejected`), who submitted it and how (`submitted_by`), the `answers` by the keys
 the Admin chose, and the `labels` of choice answers. The run itself carries only
 references; the dispatcher reads each result from the review queue table every
-time it builds an event, so a retried hook gets the same results. A document with
-no result gets the event it always got. A hook cannot change which results a run
+time it builds an event, so a retried hook gets the same results; if it cannot
+read them, the hook counts as failed and its `onError` applies. To read
+`reviewResultsUri`, the hook's role needs `s3:GetObject` on
+`<WorkingBucket>/review_results/*` and `kms:Decrypt` on the stack's key. A
+document with no result gets the event it always got. A hook cannot change which results a run
 carries. **Answers are user input:** treat them as data, render them as plain
 text, and never put them in a model prompt. See
 [Queue questionnaires](review-queues.md#questionnaires).

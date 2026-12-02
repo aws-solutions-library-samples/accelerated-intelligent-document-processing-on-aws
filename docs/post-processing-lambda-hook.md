@@ -202,7 +202,9 @@ When a review queue with a questionnaire was answered in the document's current
 processing, the event also has a top-level `reviewResults`: the results, oldest
 first, one per answered queue item. When together they are larger than 64 KB the
 event has `reviewResultsUri` instead, the S3 URI of the same list in the working
-bucket. A document with no result has neither key.
+bucket; your function's role then needs `s3:GetObject` on
+`<WorkingBucket>/review_results/*` and `kms:Decrypt` on the stack's
+customer-managed key. A document with no result has neither key.
 
 ```json
 "reviewResults": [

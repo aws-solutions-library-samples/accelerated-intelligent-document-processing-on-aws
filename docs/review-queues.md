@@ -773,7 +773,8 @@ result is at most 16 KB as compact JSON.
 **Using results downstream.** A document can collect several results in one
 processing: after a review, routing runs again and can place it in another queue.
 The document's record keeps references to them (never the answers), oldest first,
-and a reprocess or a **Send back** starts a new list. Every
+and a reprocess, a **Send back** or saving edits on the reviewed document starts a
+new list. Every
 [pipeline hook](feature-platform-developer-guide.md#optional-pipeline-hooks) in
 the run after a review and the
 [post-processing Lambda](post-processing-lambda-hook.md#review-results) receive

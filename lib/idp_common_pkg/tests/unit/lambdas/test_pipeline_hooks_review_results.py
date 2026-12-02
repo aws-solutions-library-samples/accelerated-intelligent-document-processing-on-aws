@@ -146,10 +146,14 @@ class TestTheEvent:
         assert seen[0]["reviewResultsUri"].startswith("s3://working/review_results/")
         assert json.loads(s3.puts[0]["Body"]) == [big, big]
 
-    def test_a_referenced_result_with_no_table_fails_the_dispatch(self, monkeypatch):
+    def test_a_referenced_result_with_no_table_fails_a_fail_hook(self, monkeypatch):
+        import review_results
+
         mod = _reload(monkeypatch, hitl="")
-        with pytest.raises(RuntimeError, match="cannot be read"):
+        monkeypatch.setattr(review_results.time, "sleep", lambda s: None)
+        with pytest.raises(Exception) as exc:
             _dispatch(mod, monkeypatch, _wrapper())
+        assert type(exc.value).__name__ == "HookFatalError"
 
     def test_the_key_layout_matches_the_review_queues_package(self):
         import review_results
@@ -194,3 +198,64 @@ class TestAHookCannotChangeTheReferences:
             hook_result={"updatedDocument": returned},
         )
         assert "review_results" not in out["document"]
+
+
+@pytest.mark.unit
+class TestTheBodyAHookReturnsInline:
+    def test_the_spilled_body_carries_the_runs_references(self, monkeypatch):
+        mod = _reload(monkeypatch)
+        inline = {"id": DOC_KEY, "input_key": DOC_KEY, "status": "COMPLETED"}
+        _, out, _, s3 = _dispatch(
+            mod,
+            monkeypatch,
+            _wrapper(),
+            rows={f"RESULT#{CYCLE}": _row(RESULT)},
+            hook_result={"updatedDocument": inline},
+        )
+        body = json.loads(s3.puts[-1]["Body"])
+        assert body["review_results"] == [REF]
+        assert out["document"]["review_results"] == [REF]
+
+
+class _FailingTable:
+    def get_item(self, **kwargs):
+        raise RuntimeError("ProvisionedThroughputExceededException")
+
+
+@pytest.mark.unit
+class TestAResultThatCannotBeRead:
+    def _dispatch(self, mod, monkeypatch, on_error):
+        import review_results
+
+        monkeypatch.setattr(review_results.time, "sleep", lambda s: None)
+        hooks = [{"featureId": "f", "arn": "arn:f", "onError": on_error}]
+        monkeypatch.setattr(mod, "_read_hooks_from_config", lambda *a, **k: hooks)
+        monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: "default")
+        monkeypatch.setattr(
+            mod._dynamodb,
+            "Table",
+            lambda name: _FailingTable() if name == "HITLTable" else object(),
+        )
+        invoked = []
+        monkeypatch.setattr(
+            mod, "_invoke_hook", lambda h, p: invoked.append(p) or {"ok": True}
+        )
+        return invoked, lambda: mod.lambda_handler(
+            {"hookPoint": "postprocessing", "document": _wrapper()}, None
+        )
+
+    def test_a_fail_gate_fails_the_dispatch_instead_of_being_skipped(self, monkeypatch):
+        mod = _reload(monkeypatch)
+        invoked, run = self._dispatch(mod, monkeypatch, "fail")
+        with pytest.raises(Exception) as exc:
+            run()
+        assert type(exc.value).__name__ == "HookFatalError"
+        assert invoked == []
+
+    def test_a_continue_hook_is_reported_failed_and_not_invoked(self, monkeypatch):
+        mod = _reload(monkeypatch)
+        invoked, run = self._dispatch(mod, monkeypatch, "continue")
+        out = run()
+        assert invoked == []
+        assert out["results"][0]["ok"] is False
+        assert "could not be read" in out["results"][0]["error"]
