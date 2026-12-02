@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 from decimal import Decimal
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
@@ -1501,6 +1501,7 @@ class DocumentDynamoDBService:
         *,
         review_history: Optional[Sequence[Mapping[str, Any]]] = None,
         indexed_attribute_keys: Sequence[str] = (),
+        on_lookup_sync_failure: Optional[Callable[[], None]] = None,
     ) -> Optional[str]:
         """
         Create a new document in DynamoDB using a transaction.
@@ -1516,6 +1517,10 @@ class DocumentDynamoDBService:
                 (``idp_common.attribute_lookup.IndexedKeysStore``). When any are
                 given, the document's attribute lookup items are re-synced after
                 the row is written; when none are, nothing more is done.
+            on_lookup_sync_failure: Called, with no arguments, when that re-sync
+                fails, so the caller can publish a metric. The document row is
+                written either way, and an exception from the callback is logged
+                and dropped.
 
         Returns:
             The ObjectKey of the created document
@@ -1560,9 +1565,17 @@ class DocumentDynamoDBService:
         logger.info(f"Successfully created document: {document.input_key}")
 
         if indexed_attribute_keys:
-            self.sync_attribute_lookups(
+            synced = self.sync_attribute_lookups(
                 document, indexed_attribute_keys, expires_after=expires_after
             )
+            if not synced and on_lookup_sync_failure is not None:
+                try:
+                    on_lookup_sync_failure()
+                except Exception as e:  # noqa: BLE001 - telemetry never fails a write
+                    logger.warning(
+                        "The lookup sync failure callback raised (%s)",
+                        type(e).__name__,
+                    )
 
         return document.input_key
 

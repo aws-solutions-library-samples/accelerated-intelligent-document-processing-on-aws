@@ -1,0 +1,8 @@
+query LookupDocumentsByAttribute($key: String!, $value: AWSJSON!, $limit: Int, $nextToken: String) {
+  lookupDocumentsByAttribute(key: $key, value: $value, limit: $limit, nextToken: $nextToken) {
+    documents {
+      ObjectKey
+    }
+    nextToken
+  }
+}

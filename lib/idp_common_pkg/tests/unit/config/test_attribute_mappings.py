@@ -278,3 +278,48 @@ def test_neither_key_is_read_as_a_configuration_profile():
 
     for key in (ATTRIBUTE_MAP_INDEX_KEY, ATTRIBUTE_MAP_HISTORY_HEAD):
         assert not key.startswith("Config#")
+
+
+def test_a_stored_entry_carrying_a_revision_loads_and_cannot_pin_it(table):
+    """Attribute mappings follow the published revision and never pin one. An entry
+    written with a ``configRevision`` (no API ever set one, but the field used to be
+    stored) still loads, and the revision neither appears nor reaches routing, where
+    it would pin a revision retention does not know a mapping depends on."""
+    from idp_common.config.attribute_mappings import ATTRIBUTE_MAP_INDEX_KEY
+
+    store = AttributeMappingStore(table)
+    store.put("document_type", "bordereau", "bordereaux", actor="admin@example.com")
+    item = table.get_item(Key={"Configuration": ATTRIBUTE_MAP_INDEX_KEY})["Item"]
+    item["Mappings"][0]["configRevision"] = 3
+    table.put_item(Item=item)
+
+    (entry,) = store.list()
+    assert "configRevision" not in entry
+    assert entry["configProfile"] == "bordereaux"
+
+    a = _resolve(
+        attributes={"document_type": "bordereau"},
+        attribute_mappings=store.list(),
+        published_revision=lambda _p: 9,
+    )
+    assert (a.profile, a.source) == ("bordereaux", SOURCE_ATTRIBUTE_MAPPING)
+    # Passed through unpinned, as for upload metadata naming only a profile.
+    assert a.revision is None
+
+
+def test_matches_on_one_profile_are_not_split_by_a_stale_revision():
+    """Two matches naming the same profile agree, whatever revision a stored entry
+    once carried, so the document is not refused as a conflict."""
+    a = _resolve(
+        attributes={"document_type": "bordereau", "region": "eu"},
+        attribute_mappings=[
+            {**BORDEREAU, "configRevision": 3},
+            {
+                "attributeKey": "region",
+                "attributeValue": "eu",
+                "configProfile": "bordereaux",
+            },
+        ],
+    )
+    assert not a.rejected
+    assert a.profile == "bordereaux"

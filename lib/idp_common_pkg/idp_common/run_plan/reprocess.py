@@ -898,8 +898,10 @@ class ReprocessService:
         logger.info("Reprocess of %s: %s", object_key, assignment.reason)
         if assignment.mapping_prefix:
             self._emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
-        else:
-            self._emit("AttributeMappingApplied", {})
+        if assignment.mapping_attribute:
+            # Same condition as `queue_sender`: an attribute mapping's claim
+            # decided the profile. Dimensionless, as at ingest.
+            self._emit("AttributeMappingApplied")
         # Both, or neither: the mapping's revision, never the caller's.
         return (
             assignment.profile,
@@ -1196,6 +1198,11 @@ class ReprocessService:
         indexed_keys = self._indexed_attribute_keys()
         if indexed_keys:
             options["indexed_attribute_keys"] = indexed_keys
+            # Same metric as intake: the row is written, and the document is
+            # missing from attribute lookups until it is re-synced.
+            options["on_lookup_sync_failure"] = lambda: self._emit(
+                "AttributeLookupSyncFailed"
+            )
         self._documents.create_document(document, **options)
         logger.info("Created fresh document object for reprocessing: %s", object_key)
         return document
@@ -1214,6 +1221,7 @@ class ReprocessService:
             logger.error(
                 "Could not read the indexed attribute keys (%s)", type(e).__name__
             )
+            self._emit("AttributeIndexSettingsLookupFailed")
             return []
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:

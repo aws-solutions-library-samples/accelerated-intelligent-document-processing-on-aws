@@ -20,7 +20,12 @@ import {
   Toggle,
 } from '@cloudscape-design/components';
 
-import useConfigAttributeMappings, { AttributeValue, ConfigAttributeMapping } from '../../hooks/use-config-attribute-mappings';
+import useConfigAttributeMappings, {
+  AttributeValue,
+  AttributeValueType,
+  ConfigAttributeMapping,
+  parseAttributeValue,
+} from '../../hooks/use-config-attribute-mappings';
 
 /**
  * Configuration attribute mappings (#1851), shown beside the prefix mappings.
@@ -34,7 +39,7 @@ import useConfigAttributeMappings, { AttributeValue, ConfigAttributeMapping } fr
 /** Mirrors `KEY_PATTERN` in `lib/idp_common_pkg/idp_common/document_attributes.py`. */
 const KEY_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
-type ValueType = 'string' | 'number' | 'boolean';
+type ValueType = AttributeValueType;
 
 const messages = defineMessages<{
   title: NoMessageValues;
@@ -210,20 +215,6 @@ const messages = defineMessages<{
   },
 });
 
-const parseValue = (text: string, type: ValueType): AttributeValue | null => {
-  if (type === 'string') return text;
-  if (type === 'boolean') {
-    const lowered = text.trim().toLowerCase();
-    if (lowered === 'true') return true;
-    if (lowered === 'false') return false;
-    return null;
-  }
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const number = Number(trimmed);
-  return Number.isFinite(number) ? number : null;
-};
-
 /** A row's identity: key, type and value, so "1" and 1 are different rows. */
 const rowId = (m: ConfigAttributeMapping): string => [m.attributeKey, typeOf(m.attributeValue), String(m.attributeValue)].join('\u0000');
 
@@ -256,7 +247,7 @@ const AttributeMappingsSection = (): React.JSX.Element => {
     [intl],
   );
 
-  const parsed = parseValue(valueText, valueType);
+  const parsed = parseAttributeValue(valueText, valueType);
   const keyInvalid = key !== '' && !KEY_RE.test(key);
   const valueInvalid = valueText !== '' && parsed === null;
   const formInvalid = !key || keyInvalid || parsed === null || !profile.trim();
