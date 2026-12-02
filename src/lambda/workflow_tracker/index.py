@@ -17,6 +17,7 @@ from idp_common.docs_service import (
 )
 from idp_common.document_versions import (  # type: ignore[import-untyped]
     build_run_id,
+    run_started_at,
     snapshot_output_versions,
 )
 from idp_common.models import (  # type: ignore[import-untyped]
@@ -711,6 +712,9 @@ def record_document_run(
             # So the manifest pins only this document's objects, not those of a
             # document stored beneath its key.
             input_bucket=INPUT_BUCKET or None,
+            # ...and never drops an object this run wrote, whatever document's key
+            # its path happens to fall under.
+            written_since=run_started_at(document.start_time),
         )
         expires_after = int(
             (

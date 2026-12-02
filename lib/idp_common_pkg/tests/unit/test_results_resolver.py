@@ -1037,6 +1037,11 @@ def test_athena_evaluation_metrics_accepts_name_with_spaces_and_parens():
     with (
         patch.dict(os.environ, {"ATHENA_DATABASE": "idp1-reporting-db"}),
         patch.object(index, "_execute_athena_query", side_effect=fake_execute),
+        patch.object(
+            index,
+            "_test_run_member_document_ids",
+            return_value=[f"{_UNSAFE_RUN_ID}/a.pdf"],
+        ),
     ):
         result = index._get_evaluation_metrics_from_athena(_UNSAFE_RUN_ID)
 
@@ -1044,8 +1049,9 @@ def test_athena_evaluation_metrics_accepts_name_with_spaces_and_parens():
     assert captured, "query should have been built and executed"
     # The name is interpolated verbatim (nothing to escape) and paired with the
     # ESCAPE clause that _sql_like_prefix's output requires.
-    assert f"LIKE '{_UNSAFE_RUN_ID}%'" in captured[0]
+    assert f"LIKE '{_UNSAFE_RUN_ID}/%'" in captured[0]
     assert "ESCAPE '\\'" in captured[0]
+    assert f"document_id IN ('{_UNSAFE_RUN_ID}/a.pdf')" in captured[0]
 
 
 @pytest.mark.unit
@@ -1061,6 +1067,11 @@ def test_athena_cost_query_accepts_name_with_spaces_and_parens():
             side_effect=lambda q, d: captured.append(q) or [],
         ),
         patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+        patch.object(
+            index,
+            "_test_run_member_document_ids",
+            return_value=[f"{_UNSAFE_RUN_ID}/a.pdf"],
+        ),
     ):
         result = index._get_cost_data_from_athena(_UNSAFE_RUN_ID)
 
@@ -2875,3 +2886,130 @@ def test_a_promoted_document_stops_counting_as_a_failed_file():
 
     assert result["failedFiles"] == 0
     assert promoted.metadata["Status"] == "COMPLETE"
+
+
+# ---------------------------------------------------------------------------
+# A run's reported figures come from its own documents only
+#
+# The usage and evaluation lake is keyed by document_id, and a document can be
+# stored under the run's folder by anyone who may upload. The run's documents are
+# the ones its own record lists, so the queries are bounded by that list rather
+# than by a key prefix.
+# ---------------------------------------------------------------------------
+
+
+class _RunRecordTable:
+    def __init__(self, files):
+        self.files = files
+        self.calls = []
+
+    def get_item(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.files is None:
+            return {}
+        return {"Item": {"Files": self.files}}
+
+
+@pytest.mark.unit
+def test_member_document_ids_come_from_the_runs_files_list():
+    table = _RunRecordTable(["b.pdf", "a.pdf", "a.pdf"])
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+    ):
+        ids = index._test_run_member_document_ids("run-1")
+    assert ids == ["run-1/a.pdf", "run-1/b.pdf"]
+    assert table.calls[0]["Key"] == {"PK": "testrun#run-1", "SK": "metadata"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("files", [None, []])
+def test_a_run_with_no_documents_queries_nothing(files):
+    table = _RunRecordTable(files)
+    with (
+        patch.dict(
+            os.environ,
+            {"ATHENA_DATABASE": "idp1-reporting-db", "TRACKING_TABLE": "tracking"},
+        ),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_execute_athena_query") as execute,
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        cost = index._get_cost_data_from_athena("run-1")
+        evaluation = index._get_evaluation_metrics_from_athena("run-1")
+    execute.assert_not_called()
+    assert cost == {"total_cost": 0, "cost_breakdown": {}}
+    assert evaluation == {}
+
+
+@pytest.mark.unit
+def test_the_run_queries_name_only_the_runs_documents():
+    """Every statement carries the IN list of the run's own documents."""
+    captured = []
+    table = _RunRecordTable(["a.pdf"])
+    with (
+        patch.dict(
+            os.environ,
+            {"ATHENA_DATABASE": "idp1-reporting-db", "TRACKING_TABLE": "tracking"},
+        ),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(
+            index,
+            "_execute_athena_query",
+            side_effect=lambda q, d: (
+                captured.append(q)
+                or ([{"total_pages": 1}] if "document_evaluations" in q else [])
+            ),
+        ),
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        index._get_cost_data_from_athena("run-1")
+        index._get_evaluation_metrics_from_athena("run-1")
+    # The cost query, the evaluation query and the confidence query.
+    assert len(captured) == 3
+    for query in captured:
+        assert "document_id IN ('run-1/a.pdf')" in query
+
+
+@pytest.mark.unit
+def test_member_ids_are_escaped_as_literals():
+    assert index._member_id_chunks(["run/it's.pdf"]) == ["'run/it''s.pdf'"]
+
+
+@pytest.mark.unit
+def test_a_long_member_list_is_split_and_the_partial_aggregates_combine(monkeypatch):
+    """Two chunks must report what one statement over both would: sums add, and
+    the unit-cost average is weighted by how many rows each chunk averaged."""
+    monkeypatch.setattr(index, "_MEMBER_ID_LIST_MAX_BYTES", 20)
+    ids = ["run-1/a.pdf", "run-1/b.pdf"]
+    assert len(index._member_id_chunks(ids)) == 2
+
+    def row(value, unit_cost_sum, unit_cost_count, cost):
+        return [
+            {
+                "context": "Extraction",
+                "service_api": "bedrock/m",
+                "unit": "tokens",
+                "total_value": value,
+                "unit_cost_sum": unit_cost_sum,
+                "unit_cost_count": unit_cost_count,
+                "total_estimated_cost": cost,
+            }
+        ]
+
+    rows = iter([row(10.0, 3.0, 3, 1.5), row(5.0, 5.0, 1, 0.5)])
+    with (
+        patch.dict(os.environ, {"ATHENA_DATABASE": "idp1-reporting-db"}),
+        patch.object(index, "_test_run_member_document_ids", return_value=ids),
+        patch.object(
+            index, "_execute_athena_query", side_effect=lambda q, d: next(rows)
+        ),
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        result = index._get_cost_data_from_athena("run-1")
+
+    entry = result["cost_breakdown"]["Extraction"]["bedrock/m_tokens"]
+    assert entry["value"] == 15.0
+    assert entry["unit_cost"] == 2.0  # (3.0 + 5.0) / (3 + 1)
+    assert entry["estimated_cost"] == 2.0
+    assert result["total_cost"] == 2.0
