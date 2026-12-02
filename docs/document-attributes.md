@@ -284,8 +284,19 @@ appears for a value it no longer holds. Deleting a document deletes its index
 entries, and a reprocess from the beginning re-syncs them with the current indexed
 keys.
 
-The web UI's document list does not have an attribute filter yet; use the API, SDK,
-CLI or MCP tool.
+Indexing fails open. If the indexed keys cannot be read, or a document's index
+entries cannot be written, the document is still processed and is missing from
+lookups until a reprocess from the beginning or a backfill re-syncs it. Each case
+publishes a metric that an alarm watches; see
+[Monitoring](monitoring.md#configuration-prefix-mappings).
+
+In the web UI, the **Documents** list has an attribute filter beside **Find
+documents** for Admins, Authors and Viewers, shown when the stack indexes at least one
+key. Choose an indexed key, the value's type and the value, then **Filter**. It calls
+`lookupDocumentsByAttribute`, so it shows only documents the API returns for you, and
+it narrows the documents already loaded for the chosen time period: a match outside
+that period is counted under the filter rather than shown, and **Load** widens the
+period. One filter reads at most 1,000 matches; use the CLI or SDK for more.
 
 ## Choosing the profile by attribute
 

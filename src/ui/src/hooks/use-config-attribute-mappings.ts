@@ -38,6 +38,28 @@ export interface PutAttributeMappingInput {
   description?: string;
 }
 
+/** How a typed attribute value is entered: values are typed, so "1" and 1 differ. */
+export type AttributeValueType = 'string' | 'number' | 'boolean';
+
+/**
+ * The text a user typed, as a value of the chosen type, or `null` when it does not
+ * fit the type. Shared by the attribute mapping form and the document list's
+ * attribute filter, so both read a value the same way.
+ */
+export const parseAttributeValue = (text: string, type: AttributeValueType): AttributeValue | null => {
+  if (type === 'string') return text;
+  if (type === 'boolean') {
+    const lowered = text.trim().toLowerCase();
+    if (lowered === 'true') return true;
+    if (lowered === 'false') return false;
+    return null;
+  }
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const number = Number(trimmed);
+  return Number.isFinite(number) ? number : null;
+};
+
 /** `AWSJSON` arrives as a JSON string, or already decoded. */
 export const decodeAttributeValue = (raw: unknown): AttributeValue => {
   if (typeof raw === 'string') {

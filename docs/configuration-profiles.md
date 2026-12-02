@@ -1012,11 +1012,15 @@ claim a profile outside the caller's scope. The tenant boundary at ingest applie
 resolved profile whatever chose it, so an attribute mapping cannot carry a document
 across a tenant boundary either; such a document is refused.
 
-An attribute mapping follows its profile's published revision; it does not pin one. A
+An attribute mapping follows its profile's published revision; it does not pin one, and
+an entry has no revision field. A
 profile an attribute mapping names cannot be deleted until the mapping is deleted or
 repointed. Each change is recorded in the mappings' own change log. A document's
 **Config source** reads `attribute-mapping` when an attribute mapping chose its
 profile. The upload page's preview takes the attributes you enter into account.
+Attribute mappings publish `AttributeMappingApplied` when one chose a document's
+profile and `AttributeMappingLookupFailed` when they could not be read; see
+[Monitoring](monitoring.md#configuration-prefix-mappings).
 
 ## Profile Tracking in Document Processing
 

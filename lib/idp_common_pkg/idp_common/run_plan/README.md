@@ -569,8 +569,12 @@ reads only. For each document it returns `objectKey`, `mode`, `defaultStep`
 Metrics the service publishes through `metrics`: `StaleOutputPurgeFailed` (the
 output of a run from the beginning could not be deleted; the run is still
 queued), and `PrefixMappingApplied` (with `Prefix`), `PrefixMappingConflict`
-(with `Winner`), `PrefixMappingRejected`, `PrefixMappingUnresolvable` and
-`PrefixMappingLookupFailed`, with the meanings they have at upload.
+(with `Winner`), `PrefixMappingRejected`, `PrefixMappingUnresolvable`,
+`PrefixMappingLookupFailed`, `AttributeMappingApplied`,
+`AttributeMappingLookupFailed`, `AttributeIndexSettingsLookupFailed` and
+`AttributeLookupSyncFailed`, with the meanings they have at upload. The last
+is reported by `DocumentDynamoDBService.create_document` through its
+`on_lookup_sync_failure` callback.
 
 ## The processing mode
 

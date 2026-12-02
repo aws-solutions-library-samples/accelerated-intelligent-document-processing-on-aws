@@ -4375,6 +4375,78 @@
     "message": "Ajouter à un jeu de tests",
     "sourceHash": "12880f2e402e3041"
   },
+  "documents.list.attributeFilter.active": {
+    "message": "Affichage des documents dont l’attribut {key} vaut {value}.",
+    "sourceHash": "310390eaefcb0948"
+  },
+  "documents.list.attributeFilter.apply": {
+    "message": "Filtrer",
+    "sourceHash": "638e249f4a15ebb8"
+  },
+  "documents.list.attributeFilter.clear": {
+    "message": "Effacer le filtre d’attribut",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.attributeFilter.failed": {
+    "message": "La recherche par attribut a échoué. Réessayez.",
+    "sourceHash": "6687bc1e2aab7c8f"
+  },
+  "documents.list.attributeFilter.keyAriaLabel": {
+    "message": "Clé d’attribut à filtrer",
+    "sourceHash": "a1a481db470a0eb6"
+  },
+  "documents.list.attributeFilter.keyPlaceholder": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "documents.list.attributeFilter.keysFailed": {
+    "message": "Les clés d’attribut n’ont pas pu être chargées.",
+    "sourceHash": "0526fb5335df3520"
+  },
+  "documents.list.attributeFilter.keysLoading": {
+    "message": "Chargement des clés d’attribut",
+    "sourceHash": "1dc5533fe7d8616b"
+  },
+  "documents.list.attributeFilter.keysRetry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "documents.list.attributeFilter.looking": {
+    "message": "Recherche des documents ayant cet attribut",
+    "sourceHash": "a252b5c5c98f391b"
+  },
+  "documents.list.attributeFilter.outside": {
+    "message": "{count, plural, one {# document correspondant est} other {# documents correspondants sont}} hors de la période chargée. Élargissez la plage avec Load pour les inclure.",
+    "sourceHash": "58210424d11a2f75"
+  },
+  "documents.list.attributeFilter.truncated": {
+    "message": "Seules les {count, number} premières correspondances ont été lues. Utilisez la recherche de la CLI ou du SDK pour toutes les obtenir.",
+    "sourceHash": "1b547c907af94125"
+  },
+  "documents.list.attributeFilter.type.boolean": {
+    "message": "Vrai ou faux",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "documents.list.attributeFilter.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "documents.list.attributeFilter.type.string": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "documents.list.attributeFilter.typeAriaLabel": {
+    "message": "Type de valeur",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "documents.list.attributeFilter.valueAriaLabel": {
+    "message": "Valeur d’attribut à filtrer",
+    "sourceHash": "a14d22a201e09fad"
+  },
+  "documents.list.attributeFilter.valuePlaceholder": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
   "documents.list.bulkSkipJobStarted": {
     "message": "L’action « Ignorer toutes les révisions » s’exécute en tant que travail en arrière-plan.",
     "sourceHash": "4f82161c065a1141"
@@ -4414,6 +4486,18 @@
   "documents.list.empty.title": {
     "message": "Aucun document",
     "sourceHash": "d36a9d93a116f0f1"
+  },
+  "documents.list.emptyAttribute.body": {
+    "message": "Aucun document chargé pour cette période n’a cette valeur d’attribut.",
+    "sourceHash": "d60a52e051b157a8"
+  },
+  "documents.list.emptyAttribute.clear": {
+    "message": "Effacer le filtre d’attribut",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.emptyAttribute.title": {
+    "message": "Aucun document correspondant",
+    "sourceHash": "4e0ae55148f95f35"
   },
   "documents.list.emptyReviewer.body": {
     "message": "Il n’y a aucun document en attente de votre révision pour le moment.",

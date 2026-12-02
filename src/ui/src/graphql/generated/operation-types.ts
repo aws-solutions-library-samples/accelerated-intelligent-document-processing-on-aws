@@ -4960,6 +4960,11 @@ export type ListInboxMessagesQueryVariables = Exact<{
 
 export type ListInboxMessagesQuery = { listInboxMessages?: { nextToken?: string | null, unreadCount: number, items: Array<{ id: string, type: string, title: string, body: string, severity: string, link?: string | null, source: string, createdAt: string, read: boolean, readAt?: string | null, metadata?: string | null }> } | null };
 
+export type ListIndexedAttributeKeysQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ListIndexedAttributeKeysQuery = { listIndexedAttributeKeys?: { keys?: Array<string | null> | null } | null };
+
 export type ListMcpCredentialsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -5016,6 +5021,16 @@ export type ListUsersQueryVariables = Exact<{ [key: string]: never; }>;
 
 
 export type ListUsersQuery = { listUsers?: { users?: Array<{ userId: string, email: string, persona: string, status?: string | null, createdAt?: string | null, allowedConfigVersions?: Array<string | null> | null, allowedTestSets?: Array<string | null> | null, scopeSource?: string | null, scopeTenant?: string | null } | null> | null } | null };
+
+export type LookupDocumentsByAttributeQueryVariables = Exact<{
+  key: Scalars['String']['input'];
+  value: Scalars['AWSJSON']['input'];
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type LookupDocumentsByAttributeQuery = { lookupDocumentsByAttribute?: { nextToken?: string | null, documents?: Array<{ ObjectKey: string } | null> | null } | null };
 
 export type QueryKnowledgeBaseQueryVariables = Exact<{
   input: Scalars['String']['input'];
