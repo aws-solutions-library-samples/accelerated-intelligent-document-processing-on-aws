@@ -49,9 +49,10 @@ def caller(roles=("Viewer",), scope=None, write=True, kind="user"):
 # --- the policy table -------------------------------------------------------
 
 #: Written out by hand from the REST operations each tool corresponds to
-#: (sendAgentChatMessage, getDocument, uploadDocument, reprocessDocument), NOT
-#: derived from MCP_TOOL_POLICY — a matrix read back from the table under test
-#: would agree with any table.
+#: (sendAgentChatMessage, getDocument, uploadDocument, reprocessDocument,
+#: lookupDocumentsByAttribute, listDocumentReviewResults), NOT derived from
+#: MCP_TOOL_POLICY — a matrix read back from the table under test would agree with
+#: any table.
 ROLE_TOOL_MATRIX = {
     "Admin": {
         "search",
@@ -60,6 +61,7 @@ ROLE_TOOL_MATRIX = {
         "process",
         "reprocess",
         "lookup_documents",
+        "review_results",
     },
     "Author": {
         "search",
@@ -88,6 +90,7 @@ def test_the_policy_covers_exactly_the_gateway_tools():
         "process",
         "reprocess",
         "lookup_documents",
+        "review_results",
     }
 
 

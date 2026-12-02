@@ -93,5 +93,14 @@ query GetReviewItem($objectKey: String!) {
     machineOutputManifestUri
     canClaim
     claimBlockedReason
+    questionnaire
+    extractedData
+    documentPages
+    answers
+    answersRevision
+    answersUpdatedAt
+    answersUpdatedBy
+    result
+    earlierResults
   }
 }
