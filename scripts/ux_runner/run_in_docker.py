@@ -48,8 +48,8 @@ managed policy and users as CI does. It has four modes.
     authoring helpers; ``--search`` runs in the image, because the docs index runs
     ``docs-site/setup.sh``.
 ``translation``
-    The screen review of the translated web UI in ``fr-CA`` and the pseudo-locale
-    ``en-XA``, run by ``scripts/sdlc/ai_ux_translation_review.py`` in one
+    The screen review of the translated web UI in ``fr-CA`` (and ``ko`` when
+    named) and the pseudo-locale ``en-XA``, run by ``scripts/sdlc/ai_ux_translation_review.py`` in one
     container that publishes nothing, against the stack's web URL or a
     ``--build-dir`` that holds the locales, with the glossary bound read-only.
     Every run gets its own ``test-reports/ux-translation-review/<UTC
@@ -3122,20 +3122,44 @@ TRANSLATION_ENTRY = "scripts/sdlc/ai_ux_translation_review.py"
 #: screenshots are another stack's screens and are not redacted.
 TRANSLATION_OUT = REPO_ROOT / "test-reports" / "ux-translation-review"
 TRANSLATION_GLOSSARY = REPO_ROOT / "src" / "ui" / "src" / "i18n" / "glossary.fr-CA.csv"
+#: The locales reviewed when ``--locale`` names none (the entry point's default).
 TRANSLATION_LOCALES = ("fr-CA", "en-XA")
+#: Every locale ``--locale`` may name (``signin.REVIEW_LOCALES`` in the image).
+REVIEWABLE_LOCALES = ("fr-CA", "ko", "en-XA")
+#: The translated locales, each with a glossary; the pseudo-locale has none.
+TRANSLATED_LOCALES = ("fr-CA", "ko")
+#: The name of a locale's glossary file, as the entry point's ``glossary_path``
+#: reads it (``scripts/sdlc/ai_ux_translation_review.py``); the two agree.
+_GLOSSARY_NAME_RE = re.compile(r"^glossary\.([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})*)\.csv$")
 
 
-def _translation_glossary(args: argparse.Namespace) -> Path | None:
-    """The glossary file to bind, or None when no locale reviewed needs one."""
-    if "fr-CA" not in (args.locale or TRANSLATION_LOCALES):
-        return None
-    path = Path(args.glossary).expanduser() if args.glossary else TRANSLATION_GLOSSARY
-    if not path.is_file():
-        raise DockerRunError(
-            f"the fr-CA glossary {path} is not there; pass --glossary with the "
-            "translators' CSV (en,fr-CA,note)"
-        )
-    return path.resolve()
+def _glossary_path(given: Path, locale: str) -> Path:
+    """``given`` for the locale its name carries (``fr-CA`` when the name says
+    nothing), else ``glossary.<locale>.csv`` beside it."""
+    match = _GLOSSARY_NAME_RE.match(given.name)
+    named = match.group(1) if match else "fr-CA"
+    return given if named == locale else given.with_name(f"glossary.{locale}.csv")
+
+
+def _translation_glossaries(args: argparse.Namespace) -> list[Path]:
+    """The glossary files to bind, one per translated locale reviewed, in locale
+    order; empty when no locale reviewed needs one. ``--glossary`` is the file of
+    the locale its name carries (``fr-CA`` when the name says nothing); every other
+    translated locale's file is ``glossary.<locale>.csv`` beside it, as the entry
+    point resolves them."""
+    given = Path(args.glossary).expanduser() if args.glossary else TRANSLATION_GLOSSARY
+    paths: list[Path] = []
+    for locale in args.locale or TRANSLATION_LOCALES:
+        if locale not in TRANSLATED_LOCALES:
+            continue
+        path = _glossary_path(given, locale)
+        if not path.is_file():
+            raise DockerRunError(
+                f"the {locale} glossary {path} is not there; pass --glossary with the "
+                f"translators' CSV (en,{locale},note)"
+            )
+        paths.append(path.resolve())
+    return paths
 
 
 def translation(
@@ -3155,7 +3179,7 @@ def translation(
     _check_stack(args.stack)
     _require(env, "UX_TEST_PERSONAS", "UX_TEST_AWS_ACCOUNT_ID")
     local_build = _local_build(args)
-    glossary = _translation_glossary(args)
+    glossaries = _translation_glossaries(args)
     docker = resolve_tool(args.docker)
     out = story_run_dir("review", out=args.out, root=TRANSLATION_OUT)
     print(f"-> run directory: {out}", flush=True)
@@ -3185,9 +3209,11 @@ def translation(
             "--web-url",
             _web_url(args, ui_env, args.stack, region=region, run=run),
         ]
-    if glossary is not None:
+    for glossary in glossaries:
         mounts += bind(glossary, f"/glossary/{glossary.name}", readonly=True)
-        command += ["--glossary", f"/glossary/{glossary.name}"]
+    if glossaries:
+        # The entry point finds the other locales' files beside this one.
+        command += ["--glossary", f"/glossary/{glossaries[0].name}"]
     for locale in args.locale or ():
         command += ["--locale", locale]
     if args.max_usd is not None:
@@ -3469,14 +3495,15 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     )
     translation_parser.add_argument(
         "--glossary",
-        help="the fr-CA glossary CSV on the host (default: "
+        help="a translated locale's glossary CSV on the host; the other translated "
+        "locales reviewed read glossary.<locale>.csv beside it (default: "
         "src/ui/src/i18n/glossary.fr-CA.csv)",
     )
     translation_parser.add_argument(
         "--locale",
         action="append",
-        choices=TRANSLATION_LOCALES,
-        help="a locale to review, repeatable (default: fr-CA, then en-XA)",
+        choices=REVIEWABLE_LOCALES,
+        help="a locale to review, repeatable (default: fr-CA, then en-XA; ko when named)",
     )
     translation_parser.add_argument(
         "--max-usd",
