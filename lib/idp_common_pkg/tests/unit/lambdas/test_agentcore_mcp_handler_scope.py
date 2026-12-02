@@ -884,6 +884,28 @@ def lookup_stack(monkeypatch):
                 }
             )
             al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+        # Two documents a Test Studio run submitted, in scope and holding the same
+        # value: one says so by its own row, the other by sitting under the prefix
+        # of a run whose record exists.
+        from idp_common import testrun_documents as trd
+
+        tracking.put_item(Item=trd.run_record_key("run-7"))
+        for key, extra in (
+            ("t.pdf", {"TestSetId": "set-1"}),
+            ("run-7/r.pdf", {}),
+        ):
+            attrs = {"account_id": "ACME-0042"}
+            tracking.put_item(
+                Item={
+                    "PK": f"doc#{key}",
+                    "SK": "none",
+                    "ObjectKey": key,
+                    "ConfigVersion": "acme-invoices",
+                    "DocumentAttributes": attrs,
+                    **extra,
+                }
+            )
+            al.sync_document_lookups(tracking, key, attrs, ["account_id"])
         yield importlib.import_module("tools.lookup").AttributeLookupTool()
 
 
@@ -898,6 +920,17 @@ def test_lookup_documents_leaves_out_documents_outside_scope(lookup_stack):
         caller=caller(), key="account_id", value="ACME-0042"
     )
     assert sorted(d["document_id"] for d in everyone["documents"]) == ["a.pdf", "g.pdf"]
+
+
+def test_lookup_documents_leaves_out_test_studio_run_documents(lookup_stack):
+    """The MCP lookup hides a Test Studio run's documents from every caller,
+    an unrestricted one included, whichever way the run is recognised."""
+    for who in (caller(), SCOPED):
+        out = lookup_stack.execute(caller=who, key="account_id", value="ACME-0042")
+        found = {d["document_id"] for d in out["documents"]}
+        assert out["success"] is True
+        assert not found & {"t.pdf", "run-7/r.pdf"}
+        assert "a.pdf" in found
 
 
 def test_lookup_documents_reads_the_value_as_its_declared_type(lookup_stack):

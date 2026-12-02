@@ -712,6 +712,35 @@ _REGROUPED_IN_REVIEW_MESSAGE = (
 )
 
 
+def _record_superseded_review(documents, event, object_key, document, record, start):
+    """Record in the review history that saved edits superseded a finished review.
+
+    The entry is the one a reprocess that supersedes a finished review records
+    (``idp_common.run_plan.reprocess.superseded_review_entry``), with the run kind
+    ``saved_edits``, so the web UI's Review Activity lists it the same way: who
+    saved the edits, when, the step the run starts at (``start``), and the review
+    they superseded, from ``record`` (its review attributes as they were before
+    this call wrote any).
+    """
+    from idp_common.run_plan.reprocess import superseded_review_entry
+
+    identity = event.get("identity") or {}
+    claims = identity.get("claims") or {}
+    # A name for the history, as the reprocess resolver records it: the email
+    # claim, else the username.
+    actor = claims.get("email") or identity.get("username") or ""
+    entry = superseded_review_entry(
+        record,
+        document,
+        actor=actor,
+        requested_via="api",
+        run_kind=RunKind.SAVED_EDITS,
+        start=start,
+    )
+    documents.append_review_history(object_key, [entry])
+    logger.info("Recorded that saved edits superseded a finished review")
+
+
 def _caller_key(event):
     """The caller's owner key from verified claims, as a review claim records it."""
     from idp_common.notifications.keys import recipient_key_from_claims
@@ -1046,6 +1075,9 @@ def handler(event, context):
         if field_name == "updateDocumentSections":
             return update_document_sections(event)
 
+        # The review record of a finished review these edits supersede, if any.
+        superseded_record = None
+
         # Extract arguments from the GraphQL event
         args = event.get("arguments", {})
         logger.info(f"Arguments received: {json.dumps(args)}")
@@ -1181,7 +1213,13 @@ def handler(event, context):
                     f"Marked HITL review as completed by {username} via Process Changes"
                 )
             elif document.hitl_status:
-                # Already finished. A review completed section by section used to
+                # Already finished, so the caller is an Admin
+                # (`_assert_caller_may_process` refuses everyone else), and the
+                # edits supersede that review. Its record is read here, before the
+                # reviewer fill-in below, so the history entry written once the run
+                # is planned names who finished it.
+                superseded_record = dynamodb_service.read_review_record(object_key)
+                # A review completed section by section used to
                 # finish without recording who did it; fill that in from this caller,
                 # never overwriting a recorded reviewer. The name and email are one
                 # record, written together or not at all: a review queue records its
@@ -1365,6 +1403,17 @@ def handler(event, context):
             f"Run plan: start={run_plan.start} sections={run_plan.sections} "
             f"reviewed={run_plan.reviewed}"
         )
+
+        if superseded_record is not None:
+            # Before the run is queued, so a failed append queues nothing.
+            _record_superseded_review(
+                dynamodb_service,
+                event,
+                object_key,
+                document,
+                superseded_record,
+                run_plan.start,
+            )
 
         # Update document status and timing - reset for reprocessing
         current_time = datetime.now(timezone.utc).isoformat()
