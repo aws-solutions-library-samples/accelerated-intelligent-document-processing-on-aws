@@ -211,11 +211,13 @@ PROMPT_REVISION = 1
 #: a new push changes the SHA, a prompt change changes the revision, and
 #: anything else is a re-run that should do nothing.
 #:
-#: Note it is read from ANY note on the MR, so any project member can suppress a
-#: review by posting a comment containing one. Accepted for an advisory tool —
-#: suppressing a review you did not want is not an attack — and the alternative
-#: (filtering notes to the token's own author id) costs a second API call per MR.
-#: If the register ever becomes load-bearing, that is the fix.
+#: For idempotency it is read from ANY note on the MR, so any project member can
+#: suppress a review by posting a comment containing one. Accepted for an advisory
+#: tool: suppressing a review you did not want is not an attack. :func:`review_gate`
+#: is where a marker is load-bearing, and it counts only markers in notes the review
+#: token's own user wrote, so a typed marker cannot satisfy the gate. A typed marker
+#: can still make the review job post nothing, and the gate then runs the review
+#: itself with ``--force``.
 MARKER_RE = re.compile(
     r"<!--\s*ai-review:\s*sha=(?P<sha>[0-9a-f]{7,40})\s+rev=(?P<rev>\d+)\s*-->"
 )
@@ -481,9 +483,14 @@ class Gitlab:
         self._encoded = urllib.parse.quote(str(self.project), safe="")
 
     def _request(
-        self, method: str, path: str, body: dict | None = None
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        project_scoped: bool = True,
     ) -> tuple[object, dict[str, str]]:
-        url = f"{self.api_url}/projects/{self._encoded}{path}"
+        scope = f"/projects/{self._encoded}" if project_scoped else ""
+        url = f"{self.api_url}{scope}{path}"
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(url, data=data, method=method)
         request.add_header("PRIVATE-TOKEN", self.token)
@@ -544,30 +551,46 @@ class Gitlab:
         mistake.
         """
         found: list[MergeRequest] = []
+        for item in self._every_page(
+            "/merge_requests",
+            {
+                "state": "opened",
+                "target_branch": target_branch,
+                "wip": "no",
+                "order_by": "updated_at",
+            },
+        ):
+            merge_request = MergeRequest.from_api(item)
+            if merge_request.draft or merge_request.title.startswith("Draft:"):
+                continue
+            found.append(merge_request)
+        return found
+
+    def _every_page(self, path: str, params: Mapping[str, str]) -> list[dict]:
+        """Every item of a list endpoint, following ``X-Next-Page``.
+
+        An answer that is not a list, or a next page that is not ahead of the
+        current one, is a :class:`Failure` rather than an ``assert`` or an endless
+        loop, so a changed endpoint is reported as the tooling breaking.
+        """
+        items: list[dict] = []
         page = 1
         while True:
             query = urllib.parse.urlencode(
-                {
-                    "state": "opened",
-                    "target_branch": target_branch,
-                    "wip": "no",
-                    "per_page": "100",
-                    "page": str(page),
-                    "order_by": "updated_at",
-                }
+                {**params, "per_page": "100", "page": str(page)}
             )
-            payload, headers = self._request("GET", f"/merge_requests?{query}")
-            assert isinstance(payload, list)
-            for item in payload:
-                merge_request = MergeRequest.from_api(item)
-                if merge_request.draft or merge_request.title.startswith("Draft:"):
-                    continue
-                found.append(merge_request)
-            next_page = headers.get("X-Next-Page", "").strip()
-            if not next_page:
-                break
-            page = int(next_page)
-        return found
+            payload, headers = self._request("GET", f"{path}?{query}")
+            if not isinstance(payload, list):
+                raise Failure(
+                    f"GET {path} answered {type(payload).__name__}, not a list"
+                )
+            items.extend(item for item in payload if isinstance(item, dict))
+            following = _header(headers, "X-Next-Page").strip()
+            if not following:
+                return items
+            if not following.isdigit() or int(following) <= page:
+                raise Failure(f"GET {path} gave a next page that is not ahead")
+            page = int(following)
 
     def merge_request(self, iid: int) -> MergeRequest:
         payload, _ = self._request("GET", f"/merge_requests/{iid}")
@@ -576,22 +599,30 @@ class Gitlab:
 
     def reviewed_shas(self, iid: int) -> set[tuple[str, int]]:
         """(sha, prompt revision) pairs this tool has already reviewed."""
-        seen: set[tuple[str, int]] = set()
-        page = 1
-        while True:
-            query = urllib.parse.urlencode({"per_page": "100", "page": str(page)})
-            payload, headers = self._request(
-                "GET", f"/merge_requests/{iid}/notes?{query}"
-            )
-            assert isinstance(payload, list)
-            for note in payload:
-                for match in MARKER_RE.finditer(note.get("body", "")):
-                    seen.add((match.group("sha"), int(match.group("rev"))))
-            next_page = headers.get("X-Next-Page", "").strip()
-            if not next_page:
-                break
-            page = int(next_page)
-        return seen
+        return {(sha, rev) for sha, rev, _ in self.review_markers(iid)}
+
+    def review_markers(self, iid: int) -> list[tuple[str, int, int | None]]:
+        """(sha, prompt revision, note author id) for every marker on the MR."""
+        found: list[tuple[str, int, int | None]] = []
+        for note in self._every_page(f"/merge_requests/{iid}/notes", {}):
+            author = (note.get("author") or {}).get("id")
+            for match in MARKER_RE.finditer(note.get("body") or ""):
+                found.append(
+                    (
+                        match.group("sha"),
+                        int(match.group("rev")),
+                        author if isinstance(author, int) else None,
+                    )
+                )
+        return found
+
+    def token_user_id(self) -> int:
+        """The id of the user this token posts as: the review's author."""
+        payload, _ = self._request("GET", "/user", project_scoped=False)
+        user_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(user_id, int):
+            raise Failure("GET /user did not return the token's user id")
+        return user_id
 
     def post_note(self, iid: int, body: str) -> None:
         self._request("POST", f"/merge_requests/{iid}/notes", {"body": body})
@@ -2191,6 +2222,18 @@ SCOPING THE AWS CREDENTIAL
     )
     selection.add_argument("--mr", type=int, help="review one MR by iid")
     parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="review nothing; report whether --head of --mr has a review this "
+        "tool posted: exit 0 if it has, 3 if not, 4 if the MR is still a Draft, "
+        "1 if that cannot be read. GitLab only. The verdict is never read",
+    )
+    parser.add_argument(
+        "--head",
+        default="",
+        help="the commit --gate asks about: the pipeline's head commit",
+    )
+    parser.add_argument(
         "--target-branch",
         default=DEFAULT_TARGET_BRANCH,
         help=f"target branch to sweep (default: {DEFAULT_TARGET_BRANCH})",
@@ -2399,6 +2442,8 @@ def main(argv: list[str] | None = None) -> int:
     platform: Platform = args.platform
     unit = platform.unit
     token = os.environ.get(platform.credential_env, "")
+    if args.gate:
+        return _gate_main(args, platform, token)
     forge: Forge | None = None
     try:
         if args.no_api:
@@ -2462,6 +2507,76 @@ def main(argv: list[str] | None = None) -> int:
 
     outcomes = _review_all(forge, targets, args)
     return _report(outcomes, args)
+
+
+#: :func:`review_gate`'s answers besides 0 (the head has a review) and 1 (the
+#: gate could not read the MR). The CI job runs the review on GATE_NO_REVIEW and
+#: then asks again.
+GATE_NO_REVIEW = 3
+GATE_STILL_DRAFT = 4
+
+
+def _marker_matches(marker_sha: str, head: str) -> bool:
+    return head == marker_sha or (len(marker_sha) >= 7 and head.startswith(marker_sha))
+
+
+def review_gate(forge: Gitlab, iid: int, head: str) -> int:
+    """Whether ``head`` of MR ``iid`` has a review this tool posted.
+
+    It reads only that a review exists, never what it says: the verdict and the
+    findings stay advisory, and the author decides which to act on. A withheld
+    review counts, because its note carries the marker too: the review ran, and
+    only its text was kept back. A marker counts only in a note the review token's
+    own user wrote, because a marker is plain text and anyone can type one.
+    """
+    poster = forge.token_user_id()
+    markers = forge.review_markers(iid)
+    if any(
+        author == poster and _marker_matches(sha, head) for sha, _, author in markers
+    ):
+        print(
+            f"✅ {head[:8]} on !{iid} has an AI review. Its findings are advisory; "
+            "this gate checks only that the review exists."
+        )
+        return 0
+    if any(
+        author != poster and _marker_matches(sha, head) for sha, _, author in markers
+    ):
+        print(
+            "  A review marker for this head is in a note the review token did not "
+            "write, so it is not counted."
+        )
+    merge_request = forge.merge_request(iid)
+    if merge_request.draft or merge_request.title.startswith("Draft:"):
+        print(
+            f"❌ !{iid} is still a Draft. Mark it ready, then run this job again: it "
+            "reviews the head first when no review exists."
+        )
+        return GATE_STILL_DRAFT
+    print(
+        f"❌ {head[:8]} on !{iid} has no AI review. This job runs the review when "
+        "one is missing; if it still finds none, the review's own output above "
+        "says why. Retry this job once that is fixed."
+    )
+    return GATE_NO_REVIEW
+
+
+def _gate_main(args: argparse.Namespace, platform: Platform, token: str) -> int:
+    try:
+        if platform is not GITLAB:
+            raise Failure("--gate reads GitLab merge requests only")
+        if args.mr is None or not args.head:
+            raise Failure("--gate needs --mr <iid> and --head <sha>")
+        if not token:
+            raise Failure(_no_token_message(platform))
+        if not args.project:
+            raise Failure("no project: pass --project or run inside GitLab CI")
+        return review_gate(
+            Gitlab(args.api_url, args.project, token), args.mr, args.head
+        )
+    except (Skip, Failure) as problem:
+        print(f"FAILED: {problem}")
+        return 1
 
 
 def _no_token_message(platform: Platform) -> str:
