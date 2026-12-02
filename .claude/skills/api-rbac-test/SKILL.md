@@ -213,8 +213,9 @@ regenerate the manifest.
 
 ## Files
 
-- `scripts/api_rbac_expectations.yaml` — single source of truth (191 ops + gap
-  register). Entry schema is documented at the top of the file.
+- `scripts/api_rbac_expectations.yaml` — single source of truth (one entry per
+  API operation under `operations:`, plus the gap register; count them with
+  `python3 -c "import yaml; print(len(yaml.safe_load(open('scripts/api_rbac_expectations.yaml'))['operations']))"`). Entry schema is documented at the top of the file.
 - `scripts/sdlc/scan_api_rbac.py` — static scanner (`--strict` fails on known
   gaps, use to confirm a gap was fixed; `--json PATH` for machine output).
 - `scripts/sdlc/generate_api_rbac_manifest.py` — writes the dispatcher's

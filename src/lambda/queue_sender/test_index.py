@@ -147,6 +147,7 @@ class FakeAssignment:
     unresolvable: bool = False
     reason: str = "because"
     scope_denied: bool = False
+    mapping_attribute: object = None
 
 
 @pytest.fixture(autouse=True)
@@ -2901,6 +2902,39 @@ class TestConfigPrefixMappings:
         )
         assert "PrefixMappingApplied" in result["metrics"]
 
+    def test_an_attribute_mapping_claim_emits_its_own_metric(self):
+        """#1851: the ingest counterpart of the reprocess path's emit, so the
+        metric counts both intake paths."""
+        result = self._run(
+            FakeAssignment(
+                profile="bordereaux",
+                source="attribute-mapping",
+                mapping_attribute="document_type",
+            )
+        )
+        assert result["metrics"].count("AttributeMappingApplied") == 1
+        assert "PrefixMappingApplied" not in result["metrics"]
+        assert result["enqueued"] is True
+
+    def test_no_attribute_mapping_claim_emits_no_attribute_metric(self):
+        result = self._run(
+            FakeAssignment(source="prefix-mapping", mapping_prefix="acme/invoices/")
+        )
+        assert "AttributeMappingApplied" not in result["metrics"]
+
+    def test_a_refused_attribute_claim_is_not_counted_as_applied(self):
+        result = self._run(
+            FakeAssignment(
+                profile=None,
+                source="rejected",
+                rejected=True,
+                conflict=True,
+                mapping_attribute="document_type",
+            )
+        )
+        assert "AttributeMappingApplied" not in result["metrics"]
+        assert result["enqueued"] is False
+
     def test_a_conflict_is_emitted_and_the_document_still_processes(self):
         result = self._run(
             FakeAssignment(
@@ -3808,8 +3842,26 @@ class TestDocumentAttributes:
             patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
             patch.object(index, "_config_table", return_value=MagicMock()),
             patch.object(index, "IndexedKeysStore", return_value=store),
+            patch.object(index, "cloudwatch") as mock_cw,
         ):
             assert index._indexed_attribute_keys() == []
+        (call,) = mock_cw.put_metric_data.call_args_list
+        assert [d["MetricName"] for d in call.kwargs["MetricData"]] == [
+            "AttributeIndexSettingsLookupFailed"
+        ]
+
+    def test_intake_hands_create_document_the_lookup_sync_failure_metric(self):
+        """#1851: a failed lookup-item write is reported by the document service
+        through this callback, which publishes `AttributeLookupSyncFailed`."""
+        import index
+
+        callback = self._ingest(["account_id"])["on_lookup_sync_failure"]
+        with patch.object(index, "cloudwatch") as mock_cw:
+            callback()
+        (call,) = mock_cw.put_metric_data.call_args_list
+        assert [d["MetricName"] for d in call.kwargs["MetricData"]] == [
+            "AttributeLookupSyncFailed"
+        ]
 
     def test_an_attributes_sidecar_is_not_processed_as_a_document(self):
         import index

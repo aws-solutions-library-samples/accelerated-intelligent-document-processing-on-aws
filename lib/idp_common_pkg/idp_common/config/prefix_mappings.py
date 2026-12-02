@@ -1002,15 +1002,8 @@ def _decide(
             keys = ", ".join(
                 sorted({repr(m["attributeKey"]) for m in attribute_matches})
             )
-            if (
-                len(
-                    {
-                        (m["configProfile"], m["configRevision"])
-                        for m in attribute_matches
-                    }
-                )
-                > 1
-            ):
+            # By profile alone: an attribute mapping never pins a revision.
+            if len({m["configProfile"] for m in attribute_matches}) > 1:
                 return ConfigAssignment(
                     source=SOURCE_REJECTED,
                     rejected=True,
@@ -1049,7 +1042,9 @@ def _decide(
                         ),
                     )
             metadata_profile = chosen["configProfile"]
-            metadata_revision = chosen["configRevision"]
+            # The published revision, resolved as for upload metadata naming only
+            # a profile: an attribute mapping does not pin one.
+            metadata_revision = None
             claim_attribute = chosen["attributeKey"]
 
     claimant = (

@@ -15,6 +15,7 @@ annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole
 API key,clé d’API,Noun phrase; alternative: clé API.
 assignment,attribution,Noun; feminine.
 assignments,attributions,"Noun, plural; feminine."
+attribute lookup,recherche par attribut,"Noun phrase; feminine. Finding documents by an indexed document attribute."
 attribute mapping,mappage d’attribut,Noun phrase; a configuration attribute mapping.
 authentication,authentification,Noun.
 author,auteur,Role name; masculine generic.
