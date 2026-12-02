@@ -26,6 +26,7 @@ from typing import (
     Dict,
     List,
     Literal,
+    Mapping,
     Optional,
     Sequence,
     Tuple,
@@ -80,6 +81,7 @@ __all__ = [
     "ReprocessOrigin",
     "ReprocessOutcome",
     "ReprocessService",
+    "superseded_review_entry",
 ]
 
 #: The kinds of run this service queues.
@@ -174,6 +176,7 @@ class _Call:
         self._documents: Dict[str, Tuple[Any, Optional[Exception]]] = {}
         self._modes: Dict[Tuple[Optional[str], Optional[int]], ProcessingMode] = {}
         self._mappings: Optional[List[Any]] = None
+        self._attribute_mappings: Optional[List[Any]] = None
 
     def document(self, object_key: str) -> Any:
         """The document as the tracking row has it. A failed read raises again."""
@@ -237,6 +240,11 @@ class _Call:
         if self._mappings is None:
             self._mappings = self._service._prefix_mappings(self.manager)
         return self._mappings
+
+    def attribute_mappings(self) -> List[Any]:
+        if self._attribute_mappings is None:
+            self._attribute_mappings = self._service._attribute_mappings(self.manager)
+        return self._attribute_mappings
 
     def context(self) -> EligibilityContext:
         return EligibilityContext(
@@ -564,6 +572,12 @@ class ReprocessService:
                     mappings=call.mappings(),
                     manager=call.manager,
                     seam_cache=call.seams,
+                    attributes=getattr(document, "attributes", None),
+                    attribute_mappings=(
+                        call.attribute_mappings()
+                        if getattr(document, "attributes", None)
+                        else []
+                    ),
                 )
             )
 
@@ -611,6 +625,26 @@ class ReprocessService:
             self._emit("PrefixMappingLookupFailed")
             return []
 
+    def _attribute_mappings(self, manager: Any) -> List[Any]:
+        """The configuration attribute mappings (#1851), or ``[]`` if unavailable.
+
+        Fails open for the reason :meth:`_prefix_mappings` gives.
+        """
+        if manager is None:
+            return []
+        try:
+            from idp_common.config.attribute_mappings import AttributeMappingStore
+
+            return AttributeMappingStore(manager.table).list()
+        except Exception as error:  # noqa: BLE001
+            logger.error(
+                "Could not read the configuration attribute mappings (%s); "
+                "reprocessing without them",
+                type(error).__name__,
+            )
+            self._emit("AttributeMappingLookupFailed")
+            return []
+
     def _version_for_document(
         self,
         requested_version: Optional[str],
@@ -621,6 +655,8 @@ class ReprocessService:
         mappings: Optional[List[Any]] = None,
         manager: Any = None,
         seam_cache: Optional[Dict[Any, Any]] = None,
+        attributes: Optional[Mapping[str, Any]] = None,
+        attribute_mappings: Optional[List[Any]] = None,
     ) -> Tuple[Optional[str], Optional[int], Optional[str], Optional[str]]:
         """The configuration to reprocess one document under, and where it came from.
 
@@ -691,6 +727,10 @@ class ReprocessService:
                 published_revision=_memo_published(manager, seam_cache),
                 profile_exists=_memo_exists(manager, seam_cache),
                 allowed_profiles=list(allowed_versions) if allowed_versions else None,
+                # A requested profile is the claim, so attribute mappings are not
+                # consulted; passed so this call answers ingest's question.
+                attributes=attributes,
+                attribute_mappings=attribute_mappings,
             )
             if decided.rejected and decided.unresolvable:
                 # Refused rather than reprocessed under the caller's profile
@@ -790,7 +830,7 @@ class ReprocessService:
             # dialog sends.
             return pinned, requested_revision, SOURCE_DOCUMENT_PIN, None
 
-        if not mappings:
+        if not mappings and not (attributes and attribute_mappings):
             # `active-profile`, not an empty source. The profile is left None so
             # the queue processor resolves whatever is active when the document
             # is picked up, but the PROVENANCE is known now and is the whole
@@ -809,6 +849,10 @@ class ReprocessService:
             # `allowed_versions` is empty, which `scope_allows` reads as
             # unrestricted.
             allowed_profiles=list(allowed_versions) if allowed_versions else None,
+            # The document's stored attributes and the attribute mappings (#1851),
+            # so a reprocess from the beginning is routed as its upload would be.
+            attributes=attributes,
+            attribute_mappings=attribute_mappings,
         )
         if assignment.unresolvable:
             # Logged as well as emitted, with the same marker queue_sender uses.
@@ -819,13 +863,23 @@ class ReprocessService:
             )
             self._emit("PrefixMappingUnresolvable")
         if assignment.rejected:
-            # Only reachable through an unresolvable mapping: with no profile
-            # requested there is nothing for a `reject` mapping to conflict with.
-            # Refused rather than reprocessed under the active profile (#597).
+            if assignment.mapping_prefix is None and (
+                assignment.mapping_attribute or assignment.conflict
+            ):
+                # An attribute mapping's claim (#1851) refused it: matches naming
+                # different profiles, or a mapped profile that does not exist. The
+                # resolver's reason names the attribute keys, never their values.
+                raise ValueError(f"Cannot reprocess {object_key}: {assignment.reason}")
+            # Otherwise only reachable through an unresolvable prefix mapping:
+            # with no profile requested there is nothing for a `reject` mapping to
+            # conflict with. Refused rather than reprocessed under the active
+            # profile (#597).
             raise ValueError(
                 _unresolvable_refusal(object_key, assignment.mapping_prefix)
             )
-        if assignment.scope_denied or not assignment.mapping_prefix:
+        if assignment.scope_denied or not (
+            assignment.mapping_prefix or assignment.mapping_attribute
+        ):
             if assignment.scope_denied:
                 logger.warning(
                     "Not applying a prefix mapping to %s on reprocess: the mapped "
@@ -842,7 +896,10 @@ class ReprocessService:
             return None, requested_revision, SOURCE_ACTIVE_PROFILE, None
 
         logger.info("Reprocess of %s: %s", object_key, assignment.reason)
-        self._emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
+        if assignment.mapping_prefix:
+            self._emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
+        else:
+            self._emit("AttributeMappingApplied", {})
         # Both, or neither: the mapping's revision, never the caller's.
         return (
             assignment.profile,
@@ -870,7 +927,7 @@ class ReprocessService:
         the message is sent.
 
         A run that supersedes a finished review records it in the document's
-        review history (``_superseded_entry``). The record is part of the run:
+        review history (``superseded_review_entry``). The record is part of the run:
         when it cannot be read or written the document is not queued, and it is
         read before anything is changed so that such a failure changes nothing.
         """
@@ -912,7 +969,18 @@ class ReprocessService:
             else {}
         )
         entries = (
-            [_superseded_entry(record, existing, origin, start)] if finished else []
+            [
+                superseded_review_entry(
+                    record,
+                    existing,
+                    actor=origin.actor,
+                    requested_via=origin.requested_via,
+                    run_kind=origin.kind,
+                    start=start,
+                )
+            ]
+            if finished
+            else []
         )
         withdrawn = self._withdraw_review(object_key, origin, start)
 
@@ -1204,8 +1272,14 @@ class ReprocessService:
             logger.warning("Could not publish the metric %s: %s", name, error)
 
 
-def _superseded_entry(
-    record: Dict[str, Any], document: Any, origin: ReprocessOrigin, start: str
+def superseded_review_entry(
+    record: Dict[str, Any],
+    document: Any,
+    *,
+    actor: str,
+    requested_via: str,
+    run_kind: RunKind,
+    start: str,
 ) -> Dict[str, Any]:
     """The review-history entry of a run that supersedes a finished review.
 
@@ -1218,14 +1292,20 @@ def _superseded_entry(
     (``user``; ``requestedVia`` says how the request arrived), when, the step the
     run starts at, and the review it supersedes: its status, who finished it and,
     for a queue review, the cycle and the queue.
+
+    ``actor``, ``requested_via`` and ``run_kind`` are the request's
+    ``ReprocessOrigin`` fields. ``processChanges`` (the legacy save-and-reprocess
+    resolver) records an Admin's saved edits to a finished review with this same
+    entry, ``run_kind`` being ``RunKind.SAVED_EDITS``, so there is one builder of
+    the entry's shape.
     """
     status = record.get("HITLStatus") or getattr(document, "hitl_status", None)
     entry: Dict[str, Any] = {
         "action": SUPERSEDED_BY_REPROCESS,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "user": origin.actor or None,
-        "requestedVia": origin.requested_via or None,
-        "runKind": origin.kind.value,
+        "user": actor or None,
+        "requestedVia": requested_via or None,
+        "runKind": run_kind.value,
         "startStep": start,
         "supersededStatus": status,
         "supersededReviewBy": (

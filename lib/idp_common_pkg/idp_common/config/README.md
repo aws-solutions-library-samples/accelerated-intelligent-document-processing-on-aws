@@ -1309,6 +1309,41 @@ mapping-supplied profile. That is the same hazard `resolve_config_assignment` gu
 internally when it clears the metadata's revision on a profile change, and passing one
 through at the call site would reintroduce it there.
 
+## Config attribute mappings — `attribute_mappings.py`
+
+A caller-supplied document attribute (`idp_common.document_attributes`) and value to a
+Configuration Profile (#1851). User-facing guide:
+[docs/configuration-profiles.md](../../../../docs/configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute).
+
+**Weighed as upload metadata, never above it.** `resolve_config_assignment(...,
+attributes=, attribute_mappings=)` takes the document's attributes and the mapping
+list. When `metadata_profile` names nothing, the matching enabled mappings
+(`find_matches`, typed and list-aware through `attribute_lookup.document_matches`)
+become the claim in the metadata slot, and every later rule (prefix-mapping
+precedence, scope) applies to it unchanged. Matches naming different
+`(profile, revision)` pairs refuse the document (`rejected`, `conflict`); a match naming
+a missing profile refuses it (`unresolvable`). Internal producers are exempt. A claim
+that wins records `source = "attribute-mapping"` and `mapping_attribute = <key>`. With
+no attributes or no mappings the result is identical to a call without them, and the
+existing prefix-mapping suite passes unchanged.
+
+**The scope block covers the claim.** As the requested `metadata_profile` is checked
+even where a mapping overrides it, so is every profile a matching attribute mapping
+would claim. `scripts/tests/test_prefix_mapping_call_sites.py` requires every call
+site to pass `attributes` and `attribute_mappings`, so the upload resolver, the dry
+run, the MCP `process` tool and the reprocess service all scope-check the claim; the
+ingest path and the upload resolver read the mappings only for a document that has
+attributes.
+
+**Storage.** `AttributeMappingStore` is `PrefixMappingStore` with a different entry
+type, through the class attributes `INDEX_KEY`, `ENTRIES_ATTRIBUTE`, `HISTORY_HEAD`,
+`HISTORY_PREFIX`, `MAX_ENTRIES` and the `_normalize`/`_sort`/`_identity` hooks: one item,
+`ConfigAttrMap#__index`, its own change log under `ConfigAttrMapHistory#`, the same
+optimistic concurrency and transactional history, at most 200 entries. An entry's
+identity is `attribute_lookup.lookup_key(key, value)`, so values are typed and
+NFC-normalised. An attribute mapping does not pin a revision. The profile-delete guard
+in the configuration resolver refuses while an attribute mapping names the profile.
+
 ## Tenant declarations — `tenants.py`
 
 A tenant declaration names a set of Input-bucket prefix subtrees and one profile name

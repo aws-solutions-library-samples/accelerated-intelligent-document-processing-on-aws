@@ -2287,3 +2287,87 @@ class TestOptions:
 
         assert harness.events == []
         assert harness.queue.sent == []
+
+
+# ----- configuration attribute mappings on reprocess (#1851) ------------------
+
+
+class TestAttributeMappingsOnReprocess:
+    """A reprocess from the beginning is routed as its upload would be, so the
+    document's stored attributes and the attribute mappings apply."""
+
+    MAPPING = {
+        "attributeKey": "document_type",
+        "attributeValue": "bordereau",
+        "configProfile": "bordereaux",
+    }
+
+    def test_an_attribute_mapping_routes_a_document_with_no_pin(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None, revision=None, attributes={"document_type": "bordereau"}
+            )
+        )
+        harness.mappings(monkeypatch)
+        monkeypatch.setattr(
+            harness.service, "_attribute_mappings", lambda _m: [dict(self.MAPPING)]
+        )
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "bordereaux", "attribute-mapping")]
+
+    def test_attribute_mappings_are_not_read_for_a_document_without_attributes(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        harness.documents.add(_document(profile=None, revision=None))
+        harness.mappings(monkeypatch)
+
+        def unexpected(_m):
+            raise AssertionError("read for a document with no attributes")
+
+        monkeypatch.setattr(harness.service, "_attribute_mappings", unexpected)
+        harness.service.reprocess([KEY])
+        assert harness.created() == [(KEY, None, "active-profile")]
+
+    def test_an_unreadable_attribute_mapping_set_fails_open(self, harness):
+        class Broken:
+            @property
+            def table(self):
+                raise RuntimeError("throttled")
+
+        assert harness.service._attribute_mappings(Broken()) == []
+        assert "AttributeMappingLookupFailed" in [n for n, _ in harness.metrics]
+        assert harness.service._attribute_mappings(None) == []
+
+    def test_matches_naming_different_profiles_refuse_the_reprocess(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None,
+                revision=None,
+                attributes={"document_type": "bordereau", "region": "eu"},
+            )
+        )
+        harness.mappings(monkeypatch)
+        other = {
+            "attributeKey": "region",
+            "attributeValue": "eu",
+            "configProfile": "eu",
+        }
+        monkeypatch.setattr(
+            harness.service,
+            "_attribute_mappings",
+            lambda _m: [dict(self.MAPPING), other],
+        )
+        with pytest.raises(ValueError, match="name different profiles"):
+            harness.service.reprocess([KEY])
+        assert harness.queue.sent == []

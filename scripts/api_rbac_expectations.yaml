@@ -686,6 +686,24 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { prefix: "__nope__/" }
+  # Config attribute mappings (#1851): Admin-only on the same grounds as prefix
+  # mappings, since a mapping assigns the document-visibility partition, and the
+  # list is unfiltered for the same reason.
+  listConfigAttributeMappings:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+  putConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"", configProfile: "__nope__" }
+  deleteConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"" }
   # Tenant declarations. Admin-only on the same grounds as mapping CRUD: a
   # declaration decides which prefixes and profiles a scoped user can be confined
   # to, and saving one re-judges every existing mapping against it.

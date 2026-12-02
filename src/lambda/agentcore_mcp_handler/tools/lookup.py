@@ -40,8 +40,10 @@ class AttributeLookupTool(IDPTool):
     """Find documents by a caller-supplied attribute, within the caller's scope.
 
     Uses ``idp_common.attribute_lookup.lookup_documents``, the same answer the API
-    operation and the SDK give, with the verified caller's configuration scope. It
-    returns no page token: a resume position names the last item read, which can
+    operation and the SDK give, with the verified caller's configuration scope. A
+    document a Test Studio run submitted is never returned
+    (``hide_test_run_documents``), whatever the caller's role. It returns no page
+    token: a resume position names the last item read, which can
     be a document outside the caller's scope. ``more_available`` says whether a
     narrower query is needed instead.
     """
@@ -87,6 +89,9 @@ class AttributeLookupTool(IDPTool):
                     value,
                     indexed_keys=indexed,
                     allowed_config_versions=caller.scope,
+                    # A Test Studio run's documents are left out for every MCP
+                    # caller, whatever its role.
+                    hide_test_run_documents=True,
                     limit=al.MAX_LOOKUP_PAGE,
                     exclusive_start_key=start,
                 )
