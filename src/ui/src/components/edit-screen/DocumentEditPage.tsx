@@ -8,7 +8,7 @@
 // documents list's In Review link, Home › Tasks and Inbox messages.
 import React from 'react';
 import { useIntl } from 'react-intl';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router';
 
 import useUserRole from '../../hooks/use-user-role';
 import DocumentEdit from './DocumentEdit';

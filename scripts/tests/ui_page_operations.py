@@ -68,7 +68,7 @@ def reading(ui_source: Path, expectations_file: Path) -> Iterator[None]:
 
 #: The module whose flags and group list say what a role is.
 USER_ROLE_HOOK = "hooks/use-user-role.ts"
-ROUTER_PACKAGE = "react-router-dom"
+ROUTER_PACKAGE = "react-router"
 #: The component that renders its children only for users in one of ``roles``.
 ROLE_GUARD = ("routes/RequireRole.tsx", "default")
 #: Where rendering starts.
@@ -1593,7 +1593,7 @@ class Route:
 
 
 def _router_tags(key: Key, imported: str) -> List[int]:
-    """Where a statement opens a ``react-router-dom`` tag of that name."""
+    """Where a statement opens a ``react-router`` tag of that name."""
     return [
         at
         for at, tag in _tags(key)

@@ -21,7 +21,7 @@ import {
   Alert,
 } from '@cloudscape-design/components';
 import type { BoxProps } from '@cloudscape-design/components';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';

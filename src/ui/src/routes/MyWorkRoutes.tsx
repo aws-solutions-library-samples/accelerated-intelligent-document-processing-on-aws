@@ -5,7 +5,7 @@
 // them) and Queues (the queues that list them). Home › Jobs (Admins and Reviewers):
 // bulk Skip All Reviews runs. Home › Inbox, which every user has, keeps its own route.
 import React from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import GenAIIDPTopNavigation from '../components/genai-idp-top-navigation';
