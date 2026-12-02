@@ -11,7 +11,7 @@ import React from 'react';
 import { act, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { api, role, polling } = vi.hoisted(() => ({

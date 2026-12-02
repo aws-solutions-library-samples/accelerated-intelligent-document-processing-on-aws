@@ -11,7 +11,7 @@ description: "Use for React, TypeScript and Cloudscape changes in src/ui: compon
 - **Bundler**: Vite 7.3 with `@vitejs/plugin-react` (automatic JSX)
 - **Auth**: AWS Amplify v6 + Cognito (`@aws-amplify/ui-react`)
 - **API**: API Gateway REST API — `POST /op/<field>` behind a Cognito User Pools authorizer — reached through a GraphQL-shaped client shim (`src/api/client-shim.ts` → `src/api/rest-client.ts`). Operation documents and TypeScript types are still generated from `schema.graphql` via `codegen.config.mjs`. AppSync has been removed.
-- **Router**: react-router-dom v6 (HashRouter)
+- **Router**: react-router v7 (HashRouter), imported from `react-router`; `react-router-dom` is not a dependency
 - **State**: React Context + `immer` (NO Redux)
 - **Node**: `>=26.0.0`, npm `>=10.0.0`
 - **Module**: ESM (`"type": "module"`)
