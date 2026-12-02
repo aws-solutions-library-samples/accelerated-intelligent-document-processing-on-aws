@@ -1,16 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-# Specifies models available in GovCloud. All other settings are currently
-# inherited from system defaults.
+# Pins the Bedrock models used by the GovCloud lending preset.
 #
-# Model availability verified live against us-gov-west-1 via bedrock-runtime
-# Converse on 2026-07-17 (`aws bedrock list-foundation-models` alone is
-# insufficient — several listed models return AccessDeniedException because
-# GovCloud model-access agreements are managed through the paired commercial
-# account, not directly in GovCloud, and Anthropic's older Claude 3.x models
-# are ResourceNotFoundException/"Legacy" in this account). Do not add a model
-# here without confirming a real Converse call succeeds in-region first.
+# Claude Sonnet 5.5 and Claude Haiku 5.5 GovCloud inference profiles both
+# responded to Bedrock Runtime Converse in us-gov-west-1 on 2026-12-02.
+# With a synthetic prompt and a default cachePoint, both reported 20,802
+# cache-write tokens on the first request and 20,802 cache-read tokens on
+# an identical second request. Confirm a live Converse call for each new
+# profile before adding it to this preset.
 
 use_bda: false
 
