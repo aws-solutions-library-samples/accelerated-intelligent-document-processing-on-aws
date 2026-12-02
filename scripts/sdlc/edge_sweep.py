@@ -35,16 +35,23 @@ recorded head at ``base``, so the next night covers its changes again.
 Memory (carry-forward)
 ----------------------
 ``state.json`` also remembers each edge's last review under ``edges``: the head it
-read, when, its verdict, and its text when it found something. A touched edge none
-of whose sides changed between that head and ``head`` (:func:`touched` over that
-range, the test the nightly range itself uses) is **carried**: not reviewed again,
-listed in the report under "Still open from earlier sweeps" when its review found
-something, and counted as covered. An edge that changed since is reviewed again and
-its new review replaces the entry; never-reviewed and changed edges are ranked before
-the carried ones, so none waits behind the cap. The weekly full sweep reviews every
-edge whatever the memory says, carried edges last. A state written before the memory
-existed has no ``edges`` and means no memory; review texts are dropped oldest first
-when the memory would not fit the state's size bound.
+read, when, its verdict, and its text when it found something. Every remembered edge
+none of whose sides changed between that head and ``head`` (:func:`touched` over that
+range, the test the nightly range itself uses) is **carried**, whether or not tonight's
+range touched it: not reviewed again, listed in the report under "Still open from
+earlier sweeps" every night while its review's findings stand (with no row in the
+Edges table unless the range touched it), and counted as covered. A carried text
+goes through :func:`kept_text` again before it is written. An edge that changed since
+is reviewed again and its new review replaces the entry; never-reviewed and changed
+edges are ranked before the carried ones, so none waits behind the cap. The weekly
+full sweep reviews every edge whatever the memory says, carried edges last. A state
+written before the memory existed has no ``edges`` and means no memory; review texts
+are dropped oldest first when the memory would not fit the state's size bound.
+
+A night that cannot read the earlier states writes ``memoryRead: false``, says so in
+its report and summary line, and carries nothing. The next night reads past such a
+state to the newest one whose memory was read, keeping the newer nights' own reviews
+on top, so one bad night does not erase the memory.
 
 Review (agentic)
 ----------------
@@ -67,10 +74,10 @@ Output
 Under ``--artifact-dir``: ``report.md`` (every edge's result and findings),
 ``edges/<edge>.md`` (one review each), ``summary.txt`` (one line, also printed),
 ``summary.json``, ``plan.json`` and ``state.json`` (what the next night reads: the
-covered head and the per-edge memory). Each
-review goes through ``ai_mr_review.publishable_review`` before it is written, so a
-review holding a credential shape, an internal hostname or image markup is replaced
-by a notice naming what it held.
+covered head and the per-edge memory). Each review, and each carried one again, goes
+through ``ai_mr_review.publishable_review`` before it is written, so a review holding
+a credential shape, an internal hostname or image markup is replaced by a notice
+naming what it held.
 
 Bounds
 ------
@@ -160,6 +167,14 @@ VERDICTS = ("no drift found", "drift found", "could not tell")
 REVIEWED_STATES = frozenset({"reviewed", "withheld"})
 #: Verdicts whose review text is kept in the memory and listed while it is carried.
 FINDING_VERDICTS = frozenset({"drift found", "could not tell"})
+#: What the summary line and report say when the earlier sweeps' memory was not read.
+MEMORY_UNREAD_NOTE = (
+    "memory from earlier sweeps could not be read, so nothing was carried tonight"
+)
+MEMORY_IN_PART_NOTE = (
+    "memory from earlier sweeps was read only in part, so an earlier finding may be "
+    "missing tonight"
+)
 
 WITHHELD_NOTE = (
     "**Verdict:** could not tell\n\nThis edge's review was withheld because its "
@@ -525,6 +540,33 @@ def recorded_head(raw: bytes | None) -> str | None:
     return head_of(read_state(raw))
 
 
+def memory_from(
+    states: Sequence[Mapping[str, Any] | None] | None, edge_names: Iterable[str]
+) -> tuple[dict[str, Memory], bool]:
+    """The memory earlier sweeps left, and whether it was read in full.
+
+    ``states`` is newest first, ``None`` when the history could not be read at all.
+    A state written by a night that could not read its own predecessors
+    (``memoryRead`` false) holds only that night's reviews, so older states are read
+    as well, the newest entry for each edge winning, down to the first state whose
+    memory was read. No earlier sweep at all is a full read of an empty memory.
+    """
+    if states is None:
+        return {}, False
+    if not states:
+        return {}, True
+    names = list(edge_names)
+    found: dict[str, Memory] = {}
+    for state in states:
+        if state is None:
+            continue
+        for name, entry in memory_of(state, names).items():
+            found.setdefault(name, entry)
+        if state.get("memoryRead", True) is not False:
+            return found, True
+    return found, False
+
+
 def memory_of(
     state: Mapping[str, Any] | None, edge_names: Iterable[str]
 ) -> dict[str, Memory]:
@@ -723,19 +765,21 @@ def recorded_states(
     *,
     forge: Callable[[str, str, str], Any] | None = None,
     clock: Callable[[], float] = time.monotonic,
-) -> tuple[list[dict[str, Any] | None], str]:
+) -> tuple[list[dict[str, Any] | None] | None, str]:
     """Earlier scheduled sweeps' ``state.json``, parsed, newest first, and what was read.
 
     GET requests only, with ``GITLAB_REVIEW_TOKEN``: ``develop``'s newest scheduled
     pipelines but this one, and in each the newest finished :data:`JOB_NAME` job's
     ``state.json``. A pipeline without the job is not a night; one whose state
-    cannot be read is a gap (``None``). Nothing here raises.
+    cannot be read is a gap (``None``). When the history itself cannot be read the
+    states are ``None``, which is not the same as there being no earlier sweep.
+    Nothing here raises.
     """
     credential = environ.get(review.GITLAB.credential_env, "").strip()
     if not credential:
-        return [], f"{review.GITLAB.credential_env} is not set"
+        return None, f"{review.GITLAB.credential_env} is not set"
     if not api_url or not project:
-        return [], "the GitLab API URL or the project is not known"
+        return None, "the GitLab API URL or the project is not known"
     try:
         client = (forge or gitlab_api.UxGitlab)(api_url, project, credential)
         pairs = gitlab_api.scheduled_digests(
@@ -749,7 +793,7 @@ def recorded_states(
             clock=clock,
         )
     except (review.Skip, review.Failure, ValueError, OSError) as error:
-        return [], f"earlier sweeps could not be read: {error}"
+        return None, f"earlier sweeps could not be read: {error}"
     states = [read_state(raw) for _, raw in pairs]
     found = sum(head_of(state) is not None for state in states)
     return states, f"{found} of {len(states)} earlier sweep(s) recorded a head"
@@ -765,7 +809,7 @@ def recorded_heads(
 ) -> tuple[list[str | None], str]:
     """The heads earlier scheduled sweeps covered, newest first, and what was read."""
     states, note = recorded_states(environ, api_url, project, forge=forge, clock=clock)
-    return [head_of(state) for state in states], note
+    return [head_of(state) for state in states or []], note
 
 
 def unchanged_since_review(
@@ -812,20 +856,33 @@ def unchanged_since_review(
     return unchanged, kept
 
 
-def carried_outcomes(plan: Plan, memory: Mapping[str, Memory]) -> list[Outcome]:
-    """One ``carried`` outcome per edge the plan carries, from its memory."""
-    return [
-        Outcome(
-            name,
-            "carried",
-            f"unchanged since `{memory[name].head[:12]}`, reviewed "
-            f"{memory[name].at[:10]}",
-            text=memory[name].text,
-            known_verdict=memory[name].verdict,
+def carried_outcomes(
+    plan: Plan, memory: Mapping[str, Memory]
+) -> tuple[list[Outcome], dict[str, Memory]]:
+    """One ``carried`` outcome per edge the plan carries, and the memory to keep.
+
+    A carried text is model output read back out of an earlier artifact, so it goes
+    through :func:`kept_text` again, under tonight's rules. One those rules withhold
+    is carried as the withheld notice, and the memory keeps the notice, not the text.
+    """
+    outcomes: list[Outcome] = []
+    kept = dict(memory)
+    for name in plan.carried:
+        entry = memory.get(name)
+        if entry is None:
+            continue
+        detail = f"unchanged since `{entry.head[:12]}`, reviewed {entry.at[:10]}"
+        text = entry.text
+        if text.strip():
+            screened, refusals = kept_text(text)
+            if refusals:
+                text = screened
+                detail += f"; its text is withheld now ({', '.join(refusals)})"
+                kept[name] = Memory(entry.head, entry.at, entry.verdict, screened)
+        outcomes.append(
+            Outcome(name, "carried", detail, text=text, known_verdict=entry.verdict)
         )
-        for name in plan.carried
-        if name in memory
-    ]
+    return outcomes, kept
 
 
 # ---------------------------------------------------------------------------
@@ -1235,6 +1292,7 @@ def summary_line(
     plan: Plan,
     outcomes: Sequence[Outcome],
     gap: str | None = None,
+    memory_note: str | None = None,
 ) -> str:
     counts: dict[str, int] = {}
     for outcome in outcomes:
@@ -1266,6 +1324,8 @@ def summary_line(
         + ", ".join(parts)
         + f"; ${total:.2f}"
     )
+    if memory_note:
+        line = f"{line}; {memory_note}"
     return f"{line}; NOT SWEPT: {gap}" if gap else line
 
 
@@ -1282,6 +1342,8 @@ def write_artifacts(
     gap: str | None = None,
     memory: Mapping[str, Memory] | None = None,
     at: str = "",
+    memory_read: bool = True,
+    memory_note: str | None = None,
 ) -> str:
     """Write every artifact and return the summary line."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -1304,7 +1366,7 @@ def write_artifacts(
         ),
         encoding="utf-8",
     )
-    line = summary_line(base, head, plan, outcomes, gap)
+    line = summary_line(base, head, plan, outcomes, gap, memory_note)
     (directory / "summary.txt").write_text(line + "\n", encoding="utf-8")
     (directory / "summary.json").write_text(
         json.dumps(
@@ -1333,6 +1395,7 @@ def write_artifacts(
                 "coveredThrough": covered,
                 "scope": plan.scope,
                 "reviewed": [o.edge for o in outcomes if o.status in REVIEWED_STATES],
+                "memoryRead": memory_read,
                 "edges": memory_document(
                     remembered(memory or {}, outcomes, head, at),
                     STATE_MAX_BYTES // 2,
@@ -1462,9 +1525,10 @@ def _choose_range(
     now: datetime.datetime,
     environ: Mapping[str, str],
     notes: list[str],
-) -> tuple[str, str, str | None, dict[str, Any] | None]:
+) -> tuple[str, str, str | None, list[dict[str, Any] | None] | None]:
     """The base, how it was chosen, what no sweep will cover when a recorded head
-    was refused, and the newest earlier state that could be read."""
+    was refused, and the earlier states, newest first (``None`` when the history was
+    not read)."""
     if args.since:
         return rev_parse(args.since), f"since `{args.since}`", None, None
     fallback = window_base(head, args.since_hours, now)
@@ -1472,8 +1536,7 @@ def _choose_range(
         return fallback, f"over the last {args.since_hours:g} hours", None, None
     states, read = recorded_states(environ, args.api_url, args.project)
     notes.append(f"Earlier sweeps: {read}.")
-    newest = next((state for state in states if state is not None), None)
-    recorded = [head_of(state) for state in states]
+    recorded = [head_of(state) for state in states or []]
     oldest = now - datetime.timedelta(hours=args.max_window_hours)
     base, kind = choose_base(
         recorded, lambda sha: usable_base(sha, head, oldest), fallback
@@ -1486,7 +1549,7 @@ def _choose_range(
                 kind
             ],
             None,
-            newest,
+            states,
         )
     stale = next(sha for sha in recorded if sha is not None)
     return (
@@ -1499,7 +1562,7 @@ def _choose_range(
             f"the last sweep covered through {stale[:8]}, which this sweep refused, "
             f"so what merged between it and {base[:8]} is not swept by any run"
         ),
-        newest,
+        states,
     )
 
 
@@ -1519,7 +1582,7 @@ def main(
     notes: list[str] = []
     try:
         head = rev_parse(args.head)
-        base, how, gap, newest = _choose_range(args, head, now, environ, notes)
+        base, how, gap, states = _choose_range(args, head, now, environ, notes)
         if gap:
             notes.append(f"Not swept: {gap}.")
         map_text = read_blob(head, MAP_PATH)
@@ -1531,8 +1594,9 @@ def main(
         touches = touched(
             edges, changes, resource_changes(edges, changes, read_blob, base, head)
         )
+        earlier, memory_read = memory_from(states, edges)
         unchanged, memory = unchanged_since_review(
-            edges, memory_of(newest, edges), head, [t.edge for t in touches]
+            edges, earlier, head, [t.edge for t in touches]
         )
     except review.Failure as failure:
         print(f"FAILED: {failure}")
@@ -1540,7 +1604,11 @@ def main(
     scope = sweep_scope(args.scope, args.full_sweep_weekday, now.date())
     bounds = bounds_for(scope, args)
     plan = make_plan(edges, touches, scope, bounds.max_edges, unchanged)
-    carried = carried_outcomes(plan, memory)
+    carried, memory = carried_outcomes(plan, memory)
+    memory_note = None
+    if args.since_last_sweep and not memory_read:
+        memory_note = MEMORY_UNREAD_NOTE if not earlier else MEMORY_IN_PART_NOTE
+        notes.append(f"{memory_note[0].upper()}{memory_note[1:]}.")
     at = now.astimezone(datetime.timezone.utc).isoformat(timespec="minutes")
     args.artifact_dir.mkdir(parents=True, exist_ok=True)
     (args.artifact_dir / "plan.json").write_text(
@@ -1569,6 +1637,8 @@ def main(
             gap=gap,
             memory=memory,
             at=at,
+            memory_read=memory_read,
+            memory_note=memory_note,
         )
         print(f"\n{line}")
         return line

@@ -855,9 +855,24 @@ def _state(covered: str, **edges: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-def _memory(head: str, text: str = OLD_REVIEW_TEXT, at: str = "2026-11-26T03:00+00:00"):
-    verdict = "drift found" if "drift found" in text else "no drift found"
+def _memory(
+    head: str,
+    text: str = OLD_REVIEW_TEXT,
+    at: str = "2026-11-26T03:00+00:00",
+    verdict: str | None = None,
+):
+    if verdict is None:
+        match = edge_sweep._VERDICT.search(text)
+        verdict = match.group(1).lower() if match else None
     return {"head": head, "at": at, "verdict": verdict, "text": text}
+
+
+def _unreadable_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        edge_sweep,
+        "recorded_states",
+        lambda *a, **k: (None, "earlier sweeps could not be read: redirected"),
+    )
 
 
 def _history(monkeypatch: pytest.MonkeyPatch, *states: dict[str, Any] | None) -> None:
@@ -968,6 +983,151 @@ def test_a_clean_carried_edge_is_remembered_but_not_listed(
     state = json.loads((out / "state.json").read_text())
     assert state["edges"]["alpha-calls-beta"]["head"] == head
     assert state["coveredThrough"] == head
+
+
+@pytest.mark.unit
+def test_the_helper_labels_a_clean_review_clean() -> None:
+    assert _memory("a" * 40, CLEAN_TEXT)["verdict"] == "no drift found"
+    assert _memory("a" * 40)["verdict"] == "drift found"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "verdict,listed",
+    [("no drift found", False), ("drift found", True)],
+    ids=["clean", "drift"],
+)
+def test_a_carried_entry_whose_text_was_dropped_is_listed_by_its_verdict(
+    repo: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    verdict: str,
+    listed: bool,
+) -> None:
+    head = _change_alpha_and_beta(repo)
+    entry = _memory(head, "", verdict=verdict)
+    _history(monkeypatch, _state(repo["base"], **{"alpha-calls-beta": entry}))
+    _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.2})
+    out = tmp_path / "out"
+
+    assert _run(repo, out, *WIDE) == 0
+
+    report = (out / "report.md").read_text()
+    assert ("Still open from earlier sweeps" in report) is listed
+    assert ("The review's text was not kept" in report) is listed
+
+
+@pytest.mark.unit
+def test_a_remembered_edge_the_range_did_not_touch_is_still_carried(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _change_alpha_and_beta(repo)
+    _history(monkeypatch, _state(repo["base"], **{"gamma-names-alpha": _memory(head)}))
+    claude = _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.2})
+    out = tmp_path / "out"
+
+    assert _run(repo, out, *WIDE) == 0
+
+    assert "gamma-names-alpha" not in _reviewed(claude)
+    report = (out / "report.md").read_text()
+    table, _, findings = report.partition("## Still open from earlier sweeps")
+    assert "### `gamma-names-alpha`" in findings
+    assert "| `gamma-names-alpha` |" not in table
+    assert "1 carried forward" in (out / "summary.txt").read_text()
+
+
+@pytest.mark.unit
+def test_a_carried_text_is_screened_again_before_it_is_written(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _change_alpha_and_beta(repo)
+    token = "gh" + "p_" + "Q7" * 15
+    entry = _memory(head, f"{OLD_REVIEW_TEXT}\n{token}\n", verdict="drift found")
+    _history(monkeypatch, _state(repo["base"], **{"alpha-calls-beta": entry}))
+    _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.2})
+    out = tmp_path / "out"
+
+    assert _run(repo, out, *WIDE) == 0
+
+    for name in ("report.md", "summary.json", "state.json"):
+        assert token not in (out / name).read_text(), name
+    report = (out / "report.md").read_text()
+    assert "### `alpha-calls-beta`" in report.partition("Still open")[2]
+    assert "review was withheld" in report
+    row = next(
+        r
+        for r in json.loads((out / "summary.json").read_text())
+        if r["edge"] == "alpha-calls-beta"
+    )
+    assert row["status"] == "carried" and "withheld now" in row["detail"]
+
+
+@pytest.mark.unit
+def test_the_memory_reads_past_a_night_that_could_not_read_its_own() -> None:
+    edges = _edges()
+    good = _state("a" * 40, **{"alpha-calls-beta": _memory("a" * 40)})
+    bad = {
+        **_state("b" * 40, **{"host-grants-beta": _memory("b" * 40)}),
+        "memoryRead": False,
+    }
+    memory, read = edge_sweep.memory_from([bad, None, good], edges)
+    assert read is True
+    assert set(memory) == {"alpha-calls-beta", "host-grants-beta"}
+    newer = {**bad, "edges": {"alpha-calls-beta": _memory("c" * 40)}}
+    memory, _ = edge_sweep.memory_from([newer, good], edges)
+    assert memory["alpha-calls-beta"].head == "c" * 40
+    assert edge_sweep.memory_from([bad], edges)[1] is False
+    assert edge_sweep.memory_from(None, edges) == ({}, False)
+    assert edge_sweep.memory_from([], edges) == ({}, True)
+    assert edge_sweep.memory_from([good], edges)[1] is True
+
+
+@pytest.mark.unit
+def test_a_history_that_cannot_be_read_is_not_an_empty_one() -> None:
+    states, note = edge_sweep.recorded_states({}, "https://x.example", "7")
+    assert states is None and "GITLAB_REVIEW_TOKEN" in note
+
+
+@pytest.mark.unit
+def test_an_unreadable_history_carries_nothing_and_says_so(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _change_alpha_and_beta(repo)
+    _unreadable_history(monkeypatch)
+    _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.2})
+    out = tmp_path / "out"
+
+    assert _run(repo, out, *WIDE) == 0
+
+    summary = (out / "summary.txt").read_text()
+    assert edge_sweep.MEMORY_UNREAD_NOTE in summary
+    assert "carried forward" not in summary
+    assert (
+        "Memory from earlier sweeps could not be read"
+        in (out / "report.md").read_text()
+    )
+    assert json.loads((out / "state.json").read_text())["memoryRead"] is False
+
+
+@pytest.mark.unit
+def test_the_night_after_an_unread_one_recovers_the_memory(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _change_alpha_and_beta(repo)
+    good = _state(repo["base"], **{"alpha-calls-beta": _memory(head)})
+    bad = {**_state(repo["base"]), "edges": {}, "memoryRead": False}
+    _history(monkeypatch, bad, good)
+    claude = _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.2})
+    out = tmp_path / "out"
+
+    assert _run(repo, out, *WIDE) == 0
+
+    assert _reviewed(claude) == ["host-grants-beta"]
+    summary = (out / "summary.txt").read_text()
+    assert "1 carried forward" in summary and "memory from" not in summary
+    state = json.loads((out / "state.json").read_text())
+    assert state["memoryRead"] is True
+    assert state["edges"]["alpha-calls-beta"]["head"] == head
 
 
 @pytest.mark.unit
