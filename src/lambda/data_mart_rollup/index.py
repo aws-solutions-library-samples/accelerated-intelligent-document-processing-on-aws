@@ -235,6 +235,16 @@ _resource_tags_cache: Dict[str, Dict[str, str]] = {}
 # are queried under a different tag key than the host's own stacks on a
 # Terraform deployment — see ``_CFN_STACK_NAME_TAG``.
 _feature_stack_cache: Optional[List[str]] = None
+
+# One invocation scans for feature stacks at most once, outcome included.
+#
+# ⚠️ The failure is memoised as well as the success. The scan is a key-only tag
+# query over every CloudFormation-created Lambda in the account, so in a large
+# account it is many paginated calls; and a throttle inside it re-raises by
+# design, which means ``_cached_stack_tree`` never assigns its cache and the
+# next arm of the same invocation would re-enter and scan the account again
+# before the hour finally fails. Holding the exception makes that one scan.
+_feature_names_memo: Optional[Tuple[str, Any]] = None
 _data_plane_arn_cache: Optional[List[str]] = None
 
 # Per-invocation cache of the ``document_sections_*`` table list. Both
@@ -273,6 +283,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # after the container recycles.
     global _bedrock_pricing_map, _bedrock_pricing_unavailable
     global _stack_tree_cache, _data_plane_arn_cache, _feature_stack_cache
+    global _feature_names_memo
     global _document_sections_tables_cache
     global _MIGRATION_NONCE
     _lambda_memory_cache.clear()
@@ -311,6 +322,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     _data_plane_arn_cache = None
     _document_sections_tables_cache = None
     _feature_stack_cache = None
+    _feature_names_memo = None
     _resource_tags_cache.clear()
 
     mode = event.get("mode", "hourly")
@@ -3472,6 +3484,13 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
     cannot reach. Never raises: a rollup that fails because an optional feature
     could not be enumerated is worse than one that prices the core stack.
     """
+    global _feature_names_memo
+    if _feature_names_memo is not None:
+        kind, payload = _feature_names_memo
+        if kind == "err":
+            raise payload
+        return list(payload)
+
     prefix = f"{root_stack_name}-feature-"
     found: set = set()
     next_page: Optional[str] = None
@@ -3482,6 +3501,10 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
                 # is done below.
                 "TagFilters": [{"Key": _CFN_STACK_NAME_TAG}],
                 "ResourceTypeFilters": ["lambda:function"],
+                # The key-only filter means this pages every
+                # CloudFormation-created Lambda in the account, so ask for the
+                # largest page rather than the 50-item default.
+                "ResourcesPerPage": 100,
             }
             if next_page:
                 kwargs["PaginationToken"] = next_page
@@ -3512,6 +3535,7 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
         # a back-off, which is what clears a throttle.
         code = exc.response.get("Error", {}).get("Code", "")
         if code in _RETRYABLE_AWS_ERROR_CODES:
+            _feature_names_memo = ("err", exc)
             raise
         logger.warning(
             "Feature-stack discovery failed (%s: %s); pricing the core stack "
@@ -3520,6 +3544,7 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
             code,
             exc,
         )
+        _feature_names_memo = ("ok", [])
         return []
     except Exception as exc:  # noqa: BLE001
         # A genuine code defect in the loop above. Keep the rollup alive — the
@@ -3531,8 +3556,11 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
             exc,
             exc_info=True,
         )
+        _feature_names_memo = ("ok", [])
         return []
-    return sorted(found)
+    result = sorted(found)
+    _feature_names_memo = ("ok", result)
+    return result
 
 
 def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:

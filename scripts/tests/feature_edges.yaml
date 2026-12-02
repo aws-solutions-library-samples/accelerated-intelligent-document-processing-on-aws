@@ -567,8 +567,10 @@ edges:
       The hourly rollup prices an installed extension's Lambdas. It finds them by
       the stack name the feature CLI computes by default, and labels their cost
       from the idp:feature-id tag the extension's own template stamps. An
-      extension installed under an explicit --stack-name is not found, and on a
-      Terraform deployment neither half applies.
+      On a Terraform deployment the feature stacks are queried under the
+      CloudFormation key while the host's own functions are queried under
+      idp:stack-name, so both halves hold there. An extension installed under a
+      stack name that does not start with <host>-feature- is not found.
     contract:
       - kind: naming-convention
         detail: the <host>-feature-<id> stack name idp-feature-cli defaults to

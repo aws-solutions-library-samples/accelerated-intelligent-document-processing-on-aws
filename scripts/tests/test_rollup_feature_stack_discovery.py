@@ -61,6 +61,24 @@ def rollup() -> Any:
     return _load()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_invocation(rollup: Any) -> Any:
+    """Reset the rollup's per-invocation state before each test.
+
+    ⚠️ The module is loaded once for the whole file, so its module-level caches
+    outlive a test. ``handler`` clears them at the start of every real
+    invocation, and each test here stands for one invocation — without this, the
+    first test's memoised feature-stack result answers every later test and they
+    pass or fail for reasons that have nothing to do with their own setup.
+    """
+    rollup._feature_names_memo = None
+    rollup._stack_tree_cache = None
+    rollup._feature_stack_cache = None
+    rollup._data_plane_arn_cache = None
+    rollup._resource_tags_cache.clear()
+    return rollup
+
+
 def _tag_page(*stack_names: str, token: str | None = None) -> dict:
     """One ``get_resources`` page, one Lambda per stack name."""
     return {
@@ -608,3 +626,52 @@ class TestTerraformDeployment:
                 ],
             )
         ]
+
+
+@pytest.mark.unit
+class TestFeatureScanIsMemoised:
+    """One invocation scans the account for feature stacks at most once.
+
+    ⚠️ The scan is a key-only tag query over every CloudFormation-created
+    Lambda in the account, so in a large account it is many paginated calls.
+    Both outcomes are memoised, and the failure matters more than the success:
+    a throttle re-raises by design, so ``_cached_stack_tree`` never assigns its
+    cache, and the next arm of the same invocation would re-enter and scan the
+    whole account again before the hour finally fails.
+    """
+
+    def test_a_second_call_does_not_rescan(self, rollup: Any) -> None:
+        client = MagicMock()
+        client.get_resources.return_value = _tag_page(
+            "idp-dev-qs1", "idp-dev-qs1-feature-idp-monitor"
+        )
+        with patch.object(rollup, "tagging_client", client):
+            first = rollup._feature_stack_names("idp-dev-qs1")
+            second = rollup._feature_stack_names("idp-dev-qs1")
+
+        assert first == second == ["idp-dev-qs1-feature-idp-monitor"]
+        assert client.get_resources.call_count == 1
+
+    def test_a_throttle_is_re_raised_without_rescanning(self, rollup: Any) -> None:
+        client = MagicMock()
+        client.get_resources.side_effect = ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow down"}},
+            "GetResources",
+        )
+        with patch.object(rollup, "tagging_client", client):
+            for _ in range(3):
+                with pytest.raises(ClientError):
+                    rollup._feature_stack_names("idp-dev-qs1")
+
+        assert client.get_resources.call_count == 1, (
+            "the account was scanned again after a throttle; a multi-arm "
+            "invocation would repeat the whole scan before failing the hour"
+        )
+
+    def test_the_scan_asks_for_the_largest_page(self, rollup: Any) -> None:
+        """The default page is 50; a key-only filter pages the whole account."""
+        client = MagicMock()
+        client.get_resources.return_value = _tag_page("idp-dev-qs1")
+        with patch.object(rollup, "tagging_client", client):
+            rollup._feature_stack_names("idp-dev-qs1")
+        assert client.get_resources.call_args.kwargs["ResourcesPerPage"] == 100
