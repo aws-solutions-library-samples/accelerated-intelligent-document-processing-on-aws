@@ -11,6 +11,9 @@ import pytest
 import yaml
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
+# Optional, filled in by the delivery team: document class -> the field names that
+# class must define and require. See expected_fields.example.yaml.
+EXPECTED_FIELDS = CONFIG.parent / "expected_fields.yaml"
 
 
 @pytest.fixture(scope="module")
@@ -71,3 +74,57 @@ def test_the_review_confidence_threshold_is_set(config: dict[str, Any]) -> None:
     assert 0.0 < float(threshold) <= 1.0, (
         f"confidence_threshold {threshold} is not in (0, 1]"
     )
+
+
+def _fields_without_description(node: Any, path: str) -> list[str]:
+    """Every field under ``node`` (nested objects, list items, $defs) lacking one."""
+    if not isinstance(node, dict):
+        return []
+    missing = []
+    for name, prop in (node.get("properties") or {}).items():
+        where = f"{path}.{name}"
+        if not isinstance(prop, dict):
+            continue
+        # A field that is only a $ref takes its meaning from the definition.
+        if "$ref" not in prop and not str(prop.get("description") or "").strip():
+            missing.append(where)
+        missing += _fields_without_description(prop, where)
+        missing += _fields_without_description(prop.get("items"), f"{where}[]")
+    for name, definition in (node.get("$defs") or {}).items():
+        missing += _fields_without_description(definition, f"{path}.$defs.{name}")
+    return missing
+
+
+def test_every_extraction_field_has_a_description(
+    classes: list[dict[str, Any]],
+) -> None:
+    # The description is the prompt for that field: without one, extraction has
+    # only the field's name to go on.
+    missing = [
+        field
+        for cls in classes
+        for field in _fields_without_description(cls, _class_name(cls))
+    ]
+    assert not missing, f"fields with no description: {missing}"
+
+
+def test_the_expected_fields_are_defined_and_required(
+    classes: list[dict[str, Any]],
+) -> None:
+    if not EXPECTED_FIELDS.is_file():
+        pytest.skip(f"{EXPECTED_FIELDS.name} is absent; nothing to compare")
+    expected = yaml.safe_load(EXPECTED_FIELDS.read_text(encoding="utf-8")) or {}
+    assert isinstance(expected, dict), f"{EXPECTED_FIELDS.name} is not a mapping"
+    by_name = {_class_name(cls): cls for cls in classes}
+    problems = []
+    for class_name, fields in expected.items():
+        cls = by_name.get(class_name)
+        if cls is None:
+            problems.append(f"{class_name}: no such class")
+            continue
+        for field in fields or []:
+            if field not in (cls.get("properties") or {}):
+                problems.append(f"{class_name}.{field}: not defined")
+            elif field not in (cls.get("required") or []):
+                problems.append(f"{class_name}.{field}: defined but not required")
+    assert not problems, problems

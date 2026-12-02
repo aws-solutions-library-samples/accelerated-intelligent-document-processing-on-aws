@@ -588,3 +588,100 @@ aws_services:
     required: always
     alternative: None by parameter; blocking it affects only the reporting rollup's cost attribution.
     evidence: [template.yaml, docs/aws-services-and-roles.md]
+
+# Which commands call AWS, for an action guard that asks a person before a live
+# step. Patterns are searched for in the whole command line. A command matching
+# no entry is live, and one matching both lists is live: the lists fail closed.
+# `effect` says what a live command does; a guard asks before every effect except
+# `read` at least. Read from the CLI's own help and source for this release.
+live_commands:
+  - id: cli-deploy
+    pattern: '\bidp-cli\s+(deploy|terraform\s+migrate-from-genai-idp-terraform)\b'
+    description: Create or update the stack (or move a Terraform deployment)
+    effect: deploy
+    evidence: [docs/idp-cli.md#deploy, lib/idp_cli_pkg/idp_cli/cli.py]
+  - id: cli-delete-stack
+    pattern: '\bidp-cli\s+(delete(\s|$)|remove-deleted-stack-resources\b)'
+    description: Delete the stack, or the resources a deleted stack left behind
+    effect: delete
+    evidence: [docs/idp-cli.md#delete, docs/idp-cli.md#remove-deleted-stack-resources]
+  - id: cli-delete-data
+    pattern: '\bidp-cli\s+(delete-documents|config-delete)\b'
+    description: Delete documents and their results, or a configuration profile
+    effect: delete
+    evidence: [docs/idp-cli.md#delete-documents, docs/idp-cli.md#config-delete]
+  - id: cli-process
+    pattern: '\bidp-cli\s+(process|run-inference|reprocess|rerun-inference|load-test|fit-check)\b'
+    description: Upload documents and run them through the workflow (including a Test Studio test set with --test-set, and load tests)
+    effect: process
+    evidence: [docs/idp-cli.md#process--run-inference, docs/idp-cli.md#reprocess--rerun-inference, docs/idp-cli.md#load-test, docs/idp-cli.md#fit-check]
+  - id: cli-config-upload
+    pattern: '\bidp-cli\s+config-upload\b'
+    description: Upload a configuration to a deployed stack as a new revision
+    effect: upload
+    evidence: [docs/idp-cli.md#config-upload]
+  - id: cli-update
+    pattern: '\bidp-cli\s+(config-activate|config-sync-bda|use-as-baseline|stop-workflows|abort-test-run|attributes|review-queues|tenancy|mcp)\b'
+    description: Change a deployed stack's configuration, baselines, workflows, queues, tenants or credentials (some subcommands only read; they are listed here so a guard asks)
+    effect: update
+    evidence: [docs/idp-cli.md#config-activate, docs/idp-cli.md#review-queues, docs/idp-cli.md#tenancy, docs/idp-cli.md#mcp-credentials]
+  - id: cli-invoke
+    pattern: '\bidp-cli\s+(discover|discover-multidoc|bootstrap|chat)\b'
+    description: Call Bedrock models on documents or prompts (bootstrap does so even without --stack-name)
+    effect: invoke
+    evidence: [docs/idp-cli.md#discover, docs/idp-cli.md#bootstrap, docs/idp-cli.md#chat]
+  - id: cli-publish
+    pattern: '\bidp-cli\s+publish\b'
+    description: Build the templates and artifacts and upload them to S3
+    effect: upload
+    evidence: [docs/idp-cli.md#publish]
+  - id: cli-read
+    pattern: '\bidp-cli\s+(status|list-batches|list-versions|download-results|config-download|config-list|config-revisions|test-result|test-compare)\b'
+    description: Read status, results, configuration or test results from a deployed stack
+    effect: read
+    evidence: [docs/idp-cli.md#status, docs/idp-cli.md#download-results, docs/idp-cli.md#test-result]
+  - id: cli-generate-manifest-remote
+    pattern: '\bidp-cli\s+generate-manifest\b.*--(stack-name|s3-uri|test-set)\b'
+    description: Build a manifest by reading an S3 prefix or a stack's test set
+    effect: read
+    evidence: [docs/idp-cli.md#generate-manifest]
+  - id: feature-cli-live
+    pattern: '\bidp-feature-cli\s+(publish|publish-pack|deploy|deploy-pack|seller-service)\b'
+    description: Publish an extension's artifacts, or deploy it as a stack
+    effect: deploy
+    evidence: [docs/feature-platform-developer-guide.md#4-build--publish-artifacts, lib/idp_feature_sdk/idp_feature_sdk/cli.py]
+  - id: starter-live
+    pattern: '\bmake\b.*\b(deploy|update-config|process-samples|evaluate|delete)\b'
+    description: The build starter's live targets; each prints its command and runs it only with CONFIRM=1
+    effect: other
+    evidence: [solution-profile/skills/idp-build/starter/Makefile]
+  - id: aws-cli
+    pattern: '(^|[\s;&|(])aws\s+[a-z]'
+    description: Any AWS CLI call; judge the subcommand itself
+    effect: other
+    evidence: [docs/deployment.md]
+offline_commands:
+  - id: cli-config-local
+    pattern: '\bidp-cli\s+(config-validate|config-create|config-routing-export|config-routing-import|validate-manifest)\b'
+    description: Validate, generate or convert configuration and manifest files locally
+    evidence: [docs/idp-cli.md#config-validate, docs/idp-cli.md#config-create, docs/idp-cli.md#validate-manifest, docs/idp-cli.md#config-routing-export-and-config-routing-import]
+  - id: cli-generate-manifest-local
+    pattern: '\bidp-cli\s+generate-manifest\b'
+    description: Build a manifest from a local directory (the remote forms are live)
+    evidence: [docs/idp-cli.md#generate-manifest]
+  - id: cli-help
+    pattern: '\bidp-cli\b.*(\s--help\b|\s--version\b)'
+    description: Print help or the version
+    evidence: [docs/idp-cli.md]
+  - id: feature-cli-local
+    pattern: '\bidp-feature-cli\s+(validate|show-schema|init|build)\b'
+    description: Validate, scaffold or build an extension locally
+    evidence: [docs/feature-platform-developer-guide.md, lib/idp_feature_sdk/idp_feature_sdk/cli.py]
+  - id: starter-offline
+    pattern: '\bmake\b.*\s(setup|check|init|help)\b'
+    description: The build starter's offline targets; make setup installs packages from the local checkout and pytest from the package index, but calls no AWS service
+    evidence: [solution-profile/skills/idp-build/starter/Makefile]
+  - id: infra-validate
+    pattern: '\b(cfn-lint|terraform\s+validate|tofu\s+validate|sam\s+validate\s+--lint)\b'
+    description: Validate infrastructure code offline
+    evidence: [docs/terraform.md]

@@ -216,6 +216,23 @@ aws_services:                        # optional
     evidence: [template.yaml]
 ```
 
+A deployment file can also list commands, for a consumer whose action guard asks a person before a step that reaches AWS (optional):
+
+```yaml
+live_commands:
+  - id: cli-deploy
+    pattern: '\bidp-cli\s+deploy\b'   # searched for in the whole command line
+    description: Create or update the stack
+    effect: deploy                   # deploy | update | delete | process | upload | invoke | read | other
+    evidence: [docs/idp-cli.md#deploy]
+offline_commands:
+  - id: cli-config-validate
+    pattern: '\bidp-cli\s+config-validate\b'
+    description: Validate a configuration file locally
+```
+
+A live command calls AWS and an offline one makes no AWS call. The lists fail closed: a command matching no entry is live, and one matching both is live. Patterns are regular expressions in the syntax Python `re` and ECMAScript share. `effect` is required on a live command and absent on an offline one.
+
 `aws_services` lists every AWS service a deployment uses, so a consumer can compare it with an account's allowed and blocked services before deploying. `always` means every deployment uses it. `feature` means only some deployments do, and `needed_by` says which capabilities or deployment options need it. `alternative` says what to do if an account blocks the service.
 
 ## `delivery.yaml`
@@ -244,6 +261,24 @@ typical_work:
     depends_on: [deploy-nearest-preset]
     prerequisites: [Ground-truth labels for at least 20 documents of the class]
     evidence: [docs/evaluation.md]
+```
+
+`decisions` (optional) lists the design decisions every delivery makes, each with the common item fields plus `options` (at least two, each with `id`, `title`, `choose_when` and optional `refs`), an optional `default` naming the option the published solution starts from, and `refs`. A decision can be referenced as `decision:<id>`.
+
+```yaml
+decisions:
+  - id: processing-mode
+    title: Processing mode
+    description: ...
+    evidence: [docs/pattern-2.md]
+    default: pipeline
+    options:
+      - id: pipeline
+        title: Pipeline mode
+        choose_when: Prompts, few-shot examples or step hooks are needed.
+      - id: bda
+        title: Bedrock Data Automation
+        choose_when: The managed service's blueprints cover the documents.
 ```
 
 `kind` and `acceptance` are optional on `day_one` and `typical_work` items. `kind` says what sort of work an item is, for a consumer that turns items into units of work. Each `acceptance` entry is one criterion that a person or a script can check.
@@ -294,7 +329,7 @@ releases:
 A conforming validator checks:
 
 1. Every file against `solution-profile.schema.json`.
-2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite`, `delivery` and `metric`, and `aws_services` ids are unique within `deployment.yaml`.
+2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite`, `delivery`, `metric` and `decision`. `aws_services` ids, and command ids across `live_commands` and `offline_commands`, are unique within `deployment.yaml`, every command `pattern` compiles, and each decision's option ids are unique and its `default` is one of them.
 3. Every repository path in `evidence` existing at the commit being built.
 4. `version` equal to the solution's own version file.
 5. At release (a tag build): `reviewed_for_version == version`, and `changes.yaml` holding an entry for `version`.

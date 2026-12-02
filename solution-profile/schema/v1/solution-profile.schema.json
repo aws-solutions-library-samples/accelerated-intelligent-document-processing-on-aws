@@ -12,7 +12,7 @@
     "ref": {
       "description": "<kind>:<id>, for example limitation:simple-extraction-row-limit",
       "type": "string",
-      "pattern": "^(capability|extension|limitation|question|deployment|prerequisite|delivery|metric):[a-z0-9][a-z0-9-]{1,63}$"
+      "pattern": "^(capability|extension|limitation|question|deployment|prerequisite|delivery|metric|decision):[a-z0-9][a-z0-9-]{1,63}$"
     },
     "version": {
       "type": "string",
@@ -72,6 +72,25 @@
       "type": "array",
       "minItems": 1,
       "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+    },
+    "commandItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pattern", "description"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "pattern": {
+          "description": "A regular expression searched for in a whole command line. Keep to the syntax Python re and ECMAScript share.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "effect": {
+          "description": "Live commands only: what the command does to the account.",
+          "enum": ["deploy", "update", "delete", "process", "upload", "invoke", "read", "other"]
+        },
+        "evidence": { "$ref": "#/$defs/evidence" }
+      }
     },
     "itemBase": {
       "type": "object",
@@ -353,6 +372,16 @@
             }
           }
         },
+        "live_commands": {
+          "description": "Commands that call AWS. A command matching no entry in either list is treated as live, and one matching both is live.",
+          "type": "array",
+          "items": { "allOf": [{ "$ref": "#/$defs/commandItem" }], "required": ["effect"] }
+        },
+        "offline_commands": {
+          "description": "Commands that make no AWS call.",
+          "type": "array",
+          "items": { "allOf": [{ "$ref": "#/$defs/commandItem" }], "not": { "required": ["effect"] } }
+        },
         "aws_services": {
           "description": "Every AWS service a deployment uses, for comparison with an account's allowed and blocked services.",
           "type": "array",
@@ -380,6 +409,34 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "decisions": {
+          "description": "The design decisions every delivery makes, with the options and when to choose each.",
+          "type": "array",
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/itemBase" }],
+            "unevaluatedProperties": false,
+            "required": ["options"],
+            "properties": {
+              "options": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "title", "choose_when"],
+                  "properties": {
+                    "id": { "$ref": "#/$defs/id" },
+                    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+                    "choose_when": { "type": "string", "minLength": 1, "maxLength": 1000 },
+                    "refs": { "$ref": "#/$defs/refList" }
+                  }
+                }
+              },
+              "default": { "$ref": "#/$defs/id" },
+              "refs": { "$ref": "#/$defs/refList" }
+            }
+          }
+        },
         "day_one": {
           "type": "array",
           "items": {

@@ -6,11 +6,149 @@
 # version, not a commitment or a measurement: S is up to 2 days, M up to 2
 # weeks, L more than 2 weeks. The stack deployment time (10 to 15 minutes) is
 # the figure docs/deployment.md quotes for the one-click template.
+# The design decisions every delivery makes before or during day one. `default`
+# is the option the published stack and presets start from, not a recommendation.
+decisions:
+  - id: processing-mode
+    title: Processing mode
+    description: >-
+      Whether documents run through the pipeline (OCR, then classification and
+      extraction with Bedrock models, all configurable) or through Bedrock Data
+      Automation against a BDA project's blueprints. It is the use_bda flag of a
+      configuration profile, not a stack parameter, so it can be set per profile and
+      changed later; every preset leaves it false.
+    evidence:
+      - docs/pattern-2.md
+      - docs/pattern-1.md#limitations
+      - docs/configuration.md#when-to-choose-bda-vs-textract-for-ocr
+      - config_library/README.md#processing-modes
+    default: pipeline
+    options:
+      - id: pipeline
+        title: Pipeline mode (use_bda false)
+        choose_when: >-
+          The default for most deliveries: when prompts, few-shot examples, the
+          model per step, the post-OCR, post-classification or post-extraction hooks,
+          or agentic extraction for long tables are needed.
+        refs: [capability:pipeline-mode, capability:advanced-extraction]
+      - id: bda
+        title: Bedrock Data Automation (use_bda true)
+        choose_when: >-
+          BDA's blueprints already cover the documents, or the customer wants a
+          managed service rather than prompt tuning, and the pipeline-only features
+          and hooks are not needed.
+        refs: [capability:bda-mode, limitation:bda-mode-disabled-features, limitation:step-hooks-not-in-bda]
+    refs: [question:ground-truth]
+  - id: preset
+    title: Starting configuration
+    description: >-
+      Which configuration the delivery starts from. Presets are the directories of
+      config_library/unified and are organised by document type, not by mode.
+    evidence:
+      - config_library/README.md
+      - docs/discovery.md
+      - docs/quick-start.md
+    default: nearest-preset
+    options:
+      - id: nearest-preset
+        title: The preset nearest the customer's documents, then tuned
+        choose_when: A preset covers most of the customer's document types, for example bank statements, W-2s, lending or healthcare packets.
+        refs: [capability:configuration-presets, extension:config-library-presets]
+      - id: discovery-drafted
+        title: Classes drafted from the customer's own samples with Discovery or Quick Start
+        choose_when: No preset is close, or the documents are customer-specific forms.
+        refs: [capability:discovery, capability:quick-start]
+    refs: [extension:json-schema-classes]
+  - id: repository-strategy
+    title: Where the delivery's changes live
+    description: >-
+      Whether the delivery's work is configuration and customer-owned hooks kept in
+      the customer's own repository against the published release, or a fork of the
+      accelerator that the customer maintains.
+    evidence:
+      - ROADMAP.md#extensibility-instead-of-forking
+      - GOVERNANCE.md#branch-and-release-model
+      - docs/configuration-versions.md
+    default: configuration-repo
+    options:
+      - id: configuration-repo
+        title: A configuration repository (configuration as code) plus customer-owned hooks and extensions
+        choose_when: >-
+          Every gap can be met by configuration, a hook or an extension, which is the
+          usual case. Upgrades are a stack update to a new published release followed
+          by the configuration's offline check.
+        refs: [extension:config-profiles-and-versions, extension:lambda-hook-model, extension:feature-platform-extension]
+      - id: fork-and-own
+        title: A private fork of the accelerator
+        choose_when: >-
+          A hard requirement needs a change to templates, Lambda code or the shared
+          library that no configuration, hook, extension or upstream contribution can
+          meet, and the customer accepts merging every release by hand.
+        refs: [extension:private-fork, extension:contribute-upstream]
+  - id: region
+    title: AWS Region and partition
+    description: >-
+      Where the stack runs. The published template is released for a fixed set of
+      Regions; the models a configuration calls must be available there, and data
+      residency decides the rest.
+    evidence:
+      - docs/deployment.md
+      - docs/eu-region-model-support.md
+      - docs/canada-region-model-support.md
+      - docs/govcloud-deployment.md
+    options:
+      - id: us-east-1
+        title: US East (N. Virginia)
+        choose_when: No residency constraint, or the customer's other workloads are there.
+        refs: [deployment:cloudformation]
+      - id: us-west-2
+        title: US West (Oregon)
+        choose_when: No residency constraint, or the customer's other workloads are there.
+        refs: [deployment:cloudformation]
+      - id: eu-central-1
+        title: Europe (Frankfurt)
+        choose_when: Documents must stay in the EU; check each configured model against the EU model guide.
+        refs: [deployment:cloudformation, extension:model-region-availability]
+      - id: ca-central-1
+        title: Canada (Central)
+        choose_when: Documents must stay in Canada; check each configured model against the Canada model guide.
+        refs: [deployment:cloudformation, extension:model-region-availability]
+      - id: govcloud
+        title: AWS GovCloud (US)
+        choose_when: The workload must run in GovCloud; built from source with the govcloud transform rather than the one-click template.
+        refs: [deployment:govcloud]
+    refs: [prerequisite:bedrock-model-access]
+  - id: web-ui-hosting
+    title: Web UI hosting
+    description: >-
+      How users reach the web UI: through CloudFront (the default), through API
+      Gateway (which can be private to a VPC), or not at all in a headless
+      deployment driven by the CLI, SDK and events. It is the WebUIHosting stack
+      parameter, or the headless template.
+    evidence:
+      - docs/apigateway-hosting.md#when-to-use-api-gateway-hosting
+      - docs/headless-deployment.md
+      - docs/deployment-private-network.md
+    default: cloudfront
+    options:
+      - id: cloudfront
+        title: CloudFront (WebUIHosting=CloudFront)
+        choose_when: Users reach the UI over the internet, optionally limited by WAFAllowedIPv4Ranges.
+        refs: [capability:web-ui, deployment:cloudformation]
+      - id: api-gateway
+        title: API Gateway (WebUIHosting=APIGateway)
+        choose_when: CloudFront is not allowed in the account, or the UI must be reachable only from a VPC (ApiGatewayVisibility=PRIVATE).
+        refs: [deployment:private-network]
+      - id: headless
+        title: No web UI (headless template)
+        choose_when: Documents are processed by other systems only, through the CLI, SDK, events and output bucket, and no person needs the UI or review screens.
+        refs: [deployment:headless]
 day_one:
   - id: deploy-nearest-preset
     title: Deploy the stack with the configuration preset nearest the customer's documents
     kind: deploy
     acceptance:
+      - Before the deploy, every service in deployment.yaml aws_services that the chosen options need is confirmed allowed in the account, and Bedrock access is granted for every model the configuration names
       - The stack reaches CREATE_COMPLETE in the chosen Region with the chosen configuration preset
       - The admin user signs in to the web UI with the temporary password from the invitation email
       - The alerts-subscription email is confirmed, so the stack's alarms reach a person
@@ -34,8 +172,9 @@ day_one:
     title: Run the customer's own sample documents through Discovery or Quick Start to draft classes and schemas
     kind: configure
     acceptance:
+      - Before the first customer document is uploaded, the document owner's consent to process those documents in this account is recorded, with the kinds of data they contain
       - A draft class with a JSON Schema exists for each document type in the customer's samples
-      - The drafted configuration is saved as a configuration version and passes idp-cli config-validate
+      - The drafted configuration passes the offline check (make check in the configuration repository, or idp-cli config-validate --strict) before it is uploaded
       - At least one customer sample processed with the drafted configuration returns values for its required fields
     evidence:
       - docs/discovery.md
@@ -78,8 +217,8 @@ typical_work:
     refs: [extension:json-schema-classes, extension:prompt-customisation, capability:few-shot-examples, capability:configuration-versions, capability:bedrock-model-choice]
     kind: configure
     acceptance:
-      - Each change is a new configuration version, run against the same test set as the baseline
-      - idp-cli test-compare shows the tuned version against the baseline, per field
+      - Each change passes the offline check (make check, or idp-cli config-validate --strict) before it is uploaded as a new configuration revision
+      - Each revision is run against the same test set as the baseline, and idp-cli test-compare shows it against the baseline per field
       - The agreed accuracy target is met on the weighted fields, or the remaining gap is written down with its cause
     evidence:
       - docs/idp-configuration-best-practices.md
@@ -98,12 +237,32 @@ typical_work:
     kind: extend
     acceptance:
       - The hook Lambda is registered at the chosen hook point and runs on every document of the targeted classes
-      - Its unit tests pass, including the payload-size and timeout limits of the hook contract
+      - Its unit tests pass, including one that runs it twice on the same payload and gets the same result, and the hook contract's payload-size and timeout limits
+      - The hook's infrastructure code passes cfn-lint (or terraform validate) offline before it is deployed
       - A document processed end to end shows the hook's change in its result, and a hook failure surfaces in the document's status
     evidence:
       - docs/feature-platform.md#pipeline-hooks
       - docs/lambda-hook-inference.md
       - docs/feature-platform-developer-guide.md
+  - id: extension-build
+    title: Build a feature-platform extension when a hook is not enough (for example a review screen or an API of its own)
+    category: extension
+    effort: L
+    kind: extend
+    acceptance:
+      - The extension's manifest passes idp-feature-cli validate offline
+      - Its infrastructure code passes cfn-lint offline, and its unit tests pass
+      - Installed on a test stack, it appears in the web UI's navigation for the roles it targets, and uninstalling it removes it cleanly
+      - Re-installing or updating it over an existing installation leaves the stack and its data as they were before, apart from the intended change
+    depends_on: [deploy-nearest-preset]
+    prerequisites:
+      - A team that can build and operate a CloudFormation stack, a Lambda function and, for a screen, a React bundle
+      - A reason the need cannot be met by configuration or a hook
+    refs: [extension:feature-platform-extension, extension:lambda-hook-model]
+    evidence:
+      - docs/feature-platform-developer-guide.md
+      - docs/feature-platform.md
+      - lib/idp_feature_sdk/idp_feature_sdk/cli.py
   - id: review-queue-setup
     title: Turn on human review, set confidence thresholds per field, and give reviewers their roles
     category: configuration
@@ -115,7 +274,7 @@ typical_work:
     refs: [capability:hitl-review-queues, capability:assessment-confidence, question:review-needs, question:reviewer-roles]
     kind: configure
     acceptance:
-      - Review routing is on and a confidence threshold is set for every field that needs one
+      - Review routing is on and a confidence threshold is set for every field that needs one, and the configuration passes the offline check before it is uploaded
       - On a labelled sample, the known-wrong values fall below their thresholds and are routed to review
       - Each named reviewer signs in with the reviewer role and can complete a review in the web UI
     evidence:
@@ -135,7 +294,8 @@ typical_work:
     kind: integrate
     acceptance:
       - Every completed document's agreed output reaches the target system, and a failed delivery is retried or reported
-      - The output JSON for each class matches the agreed shape, checked by a test against a processed sample
+      - Delivering the same document twice leaves one record in the target system, shown by a test that delivers it twice
+      - The output JSON for each class matches the agreed shape, checked by a test against a processed sample, and any infrastructure code passes cfn-lint or terraform validate offline
       - The customer-side owner confirms receipt from a batch of at least 10 documents
     evidence:
       - docs/post-processing-lambda-hook.md
@@ -155,7 +315,7 @@ typical_work:
     refs: [capability:load-testing, capability:capacity-planning, extension:bedrock-quotas, prerequisite:service-quotas, question:peak-volume]
     kind: validate
     acceptance:
-      - idp-cli load-test runs the expected peak-hour schedule to completion
+      - idp-cli load-test runs the expected peak-hour schedule to completion, with source files that are synthetic or covered by the recorded consent
       - No document fails or dead-letters during the run, and the queue backlog returns to zero after it
       - Capacity Planning shows the Bedrock quotas granted cover the peak, with the safety buffer
     evidence:

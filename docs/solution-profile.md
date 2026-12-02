@@ -79,8 +79,8 @@ The validator needs PyYAML and jsonschema.
 | `limitations.yaml` | Where it stops, with numbers and their conditions, how much each limit matters, the questions that detect it and what mitigates it |
 | `discovery-questions.yaml` | The questions that decide fit and configuration, and what each answer implies |
 | `sizing.yaml` | The inputs that size a deployment, and the accelerator's own estimators (the Capacity Planning page and the cost calculator) |
-| `deployment.yaml` | The deployment options, where each deploys, the prerequisites, and `aws_services`: every AWS service a deployment uses, whether it is always used or only for a feature, and what to do if an account blocks it |
-| `delivery.yaml` | Day one, a walking skeleton and typical work items, with effort, a `kind` and checkable acceptance criteria |
+| `deployment.yaml` | The deployment options, where each deploys, the prerequisites, `aws_services` (every AWS service a deployment uses, whether it is always used or only for a feature, and what to do if an account blocks it), and `live_commands` and `offline_commands`: which CLI and starter commands call AWS, for a guard that asks a person first |
+| `delivery.yaml` | The design decisions every delivery makes (processing mode, starting configuration, configuration repository or fork, Region, web UI hosting) with their options; day one, a walking skeleton and typical work items, with effort, a `kind` and checkable acceptance criteria |
 | `evaluation.yaml` | The metrics a delivery measures (accuracy, latency, throughput, cost, review rate) and how the accelerator measures each |
 | `changes.yaml` | What each recent release changed, and what an upgrade requires someone to act on |
 | `skills/idp-solution-fit/SKILL.md` | An Agent Skill that tells an assistant how to read the profile, ask the questions and classify each gap |

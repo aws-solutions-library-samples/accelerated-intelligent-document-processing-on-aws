@@ -45,18 +45,26 @@ signals:
     - Amazon Bedrock
     - Amazon Textract
     - Bedrock Data Automation
+    - re-key
+    - confidence score
   phrases:
     - we key in data from PDFs by hand
     - documents arrive by email and someone reads them
     - we need to pull fields and tables out of scanned forms
     - a packet of many documents arrives as one PDF and has to be split and sorted
     - extraction accuracy has to be measured before we go live
+    - staff re-key data from incoming documents into another system
+    - we receive hundreds or thousands of documents per day and pull the same fields from each
+    - each extracted value needs a confidence score so low-confidence ones go to a person
   anti_signals:
     - document management system or records archive
     - e-signature or document authoring workflow
     - real-time video or audio understanding
     - general enterprise search over all company content
     - an on-premises or non-AWS deployment
+    - a chatbot answering open questions over a document library, with no fields to extract from each document
+    - voice or call-recording transcription
+    - product recommendations or personalisation from customer behaviour
 licence: MIT-0
 support:
   model: community-sample

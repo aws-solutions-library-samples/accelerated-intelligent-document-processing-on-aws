@@ -13,7 +13,9 @@ validates against the checkout you point it at, so pin both to the same release 
 ## What needs a person's approval
 
 Nothing in this skill reaches AWS until a person approves that exact step. Ask first,
-show the command, and wait, for:
+show the command, and wait, for the commands `deployment.yaml` lists under
+`live_commands` (a command it lists in neither `live_commands` nor `offline_commands`
+counts as live), and in particular for:
 
 - every stack **deploy**, **update** and **delete**;
 - every **configuration upload** to a deployed stack;
@@ -25,6 +27,11 @@ unless it is run with `CONFIRM=1`, and its offline targets run with AWS credenti
 removed from the environment, so an offline check cannot pass by reaching an account.
 
 ## 1. Read the profile first
+
+Before anything else, settle `delivery.yaml`'s `decisions` with the customer:
+processing mode, starting configuration, where the changes live (a configuration
+repository, which this skill builds, or a fork), Region, and web UI hosting. Each lists
+its options and when to choose each.
 
 | File | What the build takes from it |
 |---|---|
@@ -40,17 +47,21 @@ hook, then an extension, and only then a change to the accelerator itself.
 ## 2. Set up the configuration repository
 
 `starter/` is a minimal configuration repository. Copy it into the customer's own
-version control, then:
+version control and rename `gitignore.template` to `.gitignore`: the profile's release
+asset leaves out dot-files, so the file ships under that name, and it is what keeps
+customer documents in `samples/` and the `.venv/` out of version control. Then:
 
 ```bash
 cd <customer-config-repo>
+mv gitignore.template .gitignore
 make setup IDP_REPO=<accelerator checkout at the deployed release>
 make init PRESET=<nearest preset> IDP_REPO=...   # optional: replace the starter config
 make check IDP_REPO=...
 ```
 
-- `IDP_REPO` is a checkout of the accelerator. `make setup` installs `idp_common` and
-  `idp_sdk` from it into `.venv`. Never install them by bare package name: those
+- `IDP_REPO` is a checkout of the accelerator. `make setup` installs `idp_common`,
+  `idp_sdk` and `idp-cli` from it into `.venv`, and the live targets use that
+  `idp-cli`, so the CLI matches the release the configuration is validated against. Never install them by bare package name: those
   names on public PyPI belong to unrelated parties.
 - The presets are the directories of `config_library/unified/` in that checkout.
   Choose by the documents, not the processing mode: every preset runs in pipeline
@@ -73,7 +84,10 @@ All changes go into `config/config.yaml`, which overrides the system defaults:
 - Change one thing at a time, and measure each change against the accuracy baseline
   (step 6) rather than judging it on one document.
 
-Add a test in `tests/` for every rule the customer cares about (a field that must be
+List the fields the customer needs in `config/expected_fields.yaml` (copy the
+example), so a later edit cannot drop or un-require one. Every field needs a
+`description`; the tests fail on a field without one. Add a test in `tests/` for every
+other rule the customer cares about (a field that must be
 required, a threshold that must not drop). `make check` must pass before any upload.
 
 ## 4. Validate offline

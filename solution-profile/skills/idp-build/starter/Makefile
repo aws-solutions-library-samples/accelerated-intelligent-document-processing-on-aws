@@ -17,6 +17,8 @@ IDP_REPO ?= $(abspath $(CURDIR)/../../../..)
 PYTHON ?= python3.12
 VENV := .venv
 VPY := $(VENV)/bin/python
+# The CLI from the same checkout, installed by make setup.
+IDP_CLI := $(VENV)/bin/idp-cli
 
 CONFIG ?= config/config.yaml
 STACK ?=
@@ -46,12 +48,13 @@ $(VPY):
 	$(PYTHON) -m venv $(VENV)
 	@# First-party packages come from the checkout, in one pip call, never by bare
 	@# name: those names on public PyPI belong to unrelated parties.
-	$(VPY) -m pip install --quiet -e "$(IDP_REPO)/lib/idp_common_pkg[image]" -e "$(IDP_REPO)/lib/idp_sdk" "pytest>=8"
+	$(VPY) -m pip install --quiet -e "$(IDP_REPO)/lib/idp_common_pkg[image]" -e "$(IDP_REPO)/lib/idp_sdk" -e "$(IDP_REPO)/lib/idp_cli_pkg" "pytest>=8"
 
-setup: $(VPY) ## Create .venv with idp_common and idp_sdk from IDP_REPO, plus pytest
+setup: $(VPY) ## Create .venv with idp_common, idp_sdk and idp-cli from IDP_REPO, plus pytest
 
 check: $(VPY) ## Offline: validate the configuration and run the tests
 	$(OFFLINE) $(VPY) scripts/validate_config.py $(CONFIG)
+	$(OFFLINE) $(IDP_CLI) config-validate --config-file $(CONFIG) --strict
 	$(OFFLINE) $(VPY) -m pytest -q tests
 
 init: ## Offline: replace config/config.yaml with a preset (PRESET=<name>)
@@ -71,21 +74,21 @@ need = @test -n "$($(1))" || { echo "set $(1)=..."; exit 2; }
 deploy: ## Live: create or update the stack with this configuration
 	$(call need,STACK)
 	$(call need,ADMIN_EMAIL)
-	$(call live,idp-cli deploy --stack-name $(STACK) --region $(REGION) --admin-email $(ADMIN_EMAIL) --custom-config $(CONFIG) $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) --wait)
+	$(call live,$(IDP_CLI) deploy --stack-name $(STACK) --region $(REGION) --admin-email $(ADMIN_EMAIL) --custom-config $(CONFIG) $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) --wait)
 
 update-config: ## Live: upload the configuration to a profile of a deployed stack
 	$(call need,STACK)
-	$(call live,idp-cli config-upload --stack-name $(STACK) --region $(REGION) --config-file $(CONFIG) --config-profile $(CONFIG_PROFILE))
+	$(call live,$(IDP_CLI) config-upload --stack-name $(STACK) --region $(REGION) --config-file $(CONFIG) --config-profile $(CONFIG_PROFILE))
 
 process-samples: ## Live: process the documents in SAMPLES and wait for them
 	$(call need,STACK)
-	$(call live,idp-cli process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --config-profile $(CONFIG_PROFILE) --monitor)
+	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --config-profile $(CONFIG_PROFILE) --monitor)
 
 evaluate: ## Live: run a Test Studio test set (TEST_SET=<id>) and wait; read it with idp-cli test-result
 	$(call need,STACK)
 	$(call need,TEST_SET)
-	$(call live,idp-cli process --stack-name $(STACK) --region $(REGION) --test-set $(TEST_SET) --config-profile $(CONFIG_PROFILE) --context "$(CONTEXT)" --monitor)
+	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --test-set $(TEST_SET) --config-profile $(CONFIG_PROFILE) --context "$(CONTEXT)" --monitor)
 
 delete: ## Live: delete the stack (buckets are retained unless you add idp-cli delete flags)
 	$(call need,STACK)
-	$(call live,idp-cli delete --stack-name $(STACK) --region $(REGION) --wait)
+	$(call live,$(IDP_CLI) delete --stack-name $(STACK) --region $(REGION) --wait)

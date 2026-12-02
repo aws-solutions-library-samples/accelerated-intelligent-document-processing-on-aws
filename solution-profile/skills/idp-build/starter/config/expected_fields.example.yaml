@@ -1,0 +1,5 @@
+# Copy to expected_fields.yaml and list, for each document class
+# (x-aws-idp-document-type), the fields the customer needs. make check then fails
+# if a class is missing, or a listed field is not defined or not required.
+Bank Statement:
+  - Account Number
