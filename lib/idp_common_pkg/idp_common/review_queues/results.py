@@ -1,0 +1,155 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""An item's result: its outcome and answers, and what it showed.
+
+A result is written once, with the item, when a person submits (``complete``) or
+rejects an item whose queue has a questionnaire. It is stored per cycle
+(``DOC#<docKey>`` / ``RESULT#<cycleId>``), never on the document, and has the
+shape downstream steps read::
+
+    {
+      "queue": "customer-changes",
+      "cycle_id": "1762944128000a3f9c2e1",
+      "content": [{"type": "document", "key": "...", "version": "...",
+                   "sections": [{"id": "1", "data_version": "..."}]}],
+      "questionnaire": {"id": "customer-changes", "version": 3},
+      "outcome": "complete",
+      "submitted_by": {"user": "...", "kind": "person", "via": "web_ui"},
+      "submitted_at": "2026-11-12T10:42:08.000Z",
+      "answers": {...},
+      "labels": {...}
+    }
+
+``content`` lists what the item showed as typed parts, so items that later show
+several documents, none, or other content keep this shape. A document part records
+the S3 version of the document and of each shown section's extracted data, so the
+item can be reopened as it was while the stack's data retention keeps those
+versions. A version that cannot be read is ``null``; the result is still saved.
+
+``submitted_by.kind`` is ``person`` (only signed-in users submit results today)
+and ``via`` is the channel the client declared: ``web_ui`` or ``api``. ``sdk`` and
+``cli`` are reserved for a later increment. The channel is self-reported; the user
+and the kind are verified.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Literal, Mapping, Optional, Sequence
+
+from .exceptions import ReviewValidationError
+from .questionnaire import MAX_RESULT_BYTES, Questionnaire, answer_labels
+
+logger = logging.getLogger(__name__)
+
+#: The channels a client may declare when it submits a result.
+Channel = Literal["web_ui", "api"]
+CHANNELS: tuple[str, ...] = ("web_ui", "api")
+#: Every value ``submitted_by.via`` may hold, including the reserved ones.
+ALL_CHANNELS: tuple[str, ...] = ("web_ui", "api", "sdk", "cli")
+DEFAULT_CHANNEL: Channel = "api"
+#: The most sections a document part lists.
+MAX_CONTENT_SECTIONS = 200
+
+
+def _version(s3: Any, bucket: Optional[str], key: Optional[str]) -> Optional[str]:
+    """The current version id of an object, or ``None`` when it cannot be read."""
+    if not bucket or not key:
+        return None
+    reader = getattr(s3, "object_version", None)
+    if reader is None:
+        return None
+    try:
+        version = reader(bucket, key)
+    except Exception:  # noqa: BLE001 — recorded as unknown, never blocks a result
+        logger.warning("event=review_result_version_unreadable")
+        return None
+    return version if isinstance(version, str) and version else None
+
+
+def _split_uri(uri: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    if not uri or not uri.startswith("s3://"):
+        return None, None
+    bucket, _, key = uri[len("s3://") :].partition("/")
+    return (bucket or None), (key or None)
+
+
+def document_part(
+    *,
+    s3: Any,
+    doc_key: str,
+    document: Any,
+    section_ids: Sequence[str],
+    extracted_data: str,
+    input_bucket: Optional[str],
+) -> dict[str, Any]:
+    """The ``document`` content part of an item that showed this document.
+
+    Sections are listed only when the item showed the extracted data (``edit`` or
+    ``view_only``), each with the version of its result object.
+    """
+    bucket = getattr(document, "input_bucket", None) or input_bucket
+    part: dict[str, Any] = {
+        "type": "document",
+        "key": doc_key,
+        "version": _version(s3, bucket, doc_key),
+        "sections": [],
+    }
+    if extracted_data == "hidden":
+        return part
+    by_id = {
+        str(getattr(s, "section_id", "")): s
+        for s in (getattr(document, "sections", None) or [])
+    }
+    for section_id in list(section_ids)[:MAX_CONTENT_SECTIONS]:
+        section = by_id.get(str(section_id))
+        result_bucket, result_key = _split_uri(
+            getattr(section, "extraction_result_uri", None)
+        )
+        part["sections"].append(
+            {
+                "id": str(section_id),
+                "data_version": _version(s3, result_bucket, result_key),
+            }
+        )
+    return part
+
+
+def build_result(
+    *,
+    queue: str,
+    cycle_id: str,
+    content: Sequence[Mapping[str, Any]],
+    questionnaire: Questionnaire,
+    outcome: Literal["complete", "rejected"],
+    user: str,
+    via: str,
+    submitted_at: str,
+    answers: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The result in its published shape. ``answers`` are already checked."""
+    return {
+        "queue": queue,
+        "cycle_id": cycle_id,
+        "content": [dict(part) for part in content],
+        "questionnaire": {"id": questionnaire.id, "version": questionnaire.version},
+        "outcome": outcome,
+        "submitted_by": {"user": user, "kind": "person", "via": via},
+        "submitted_at": submitted_at,
+        "answers": dict(answers),
+        "labels": answer_labels(questionnaire, answers),
+    }
+
+
+def result_json(result: Mapping[str, Any]) -> str:
+    """The result as compact JSON; refused when over the size limit."""
+    text = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
+    if len(text.encode("utf-8")) > MAX_RESULT_BYTES:
+        raise ReviewValidationError(
+            "RESULT_TOO_LARGE",
+            f"the answers make a result larger than {MAX_RESULT_BYTES // 1024} KB; "
+            "shorten the text answers",
+        )
+    return text

@@ -30,7 +30,13 @@ from idp_common.utils.transient_errors import reraise_if_transient
 
 from . import keys
 from .finalize import apply_corrections
-from .models import ReviewDecision, ReviewItemRecord, ReviewReason, RoutedBy
+from .models import (
+    ReviewDecision,
+    ReviewItemRecord,
+    ReviewReason,
+    RoutedBy,
+    presentation,
+)
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, QueueDefStore
 from .reasons import MAX_REASONS, build_reasons, failed_extraction_issue
 from .statuses import LIVE_ITEM_STATES, MACHINE_RESULT_DISPOSITIONS, QueueItemState
@@ -336,6 +342,7 @@ def place_for_review(
         processing_mode=mode,
         carried_metering_json=carried_metering_json,
         placed_layout=layout_of(document),
+        **presentation(queue),
     )
     history = None
     if supersede is not None:

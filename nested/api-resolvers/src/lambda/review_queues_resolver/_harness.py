@@ -57,4 +57,7 @@ def stub_service():
             functools.partial(getattr(ReviewQueueService, name), service),
         )
     service._definition = ReviewQueueService._definition
+    service._with_questionnaire = functools.partial(
+        ReviewQueueService._with_questionnaire, service
+    )
     return service

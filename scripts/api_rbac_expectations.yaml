@@ -1757,6 +1757,16 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", sectionId: "1", data: "{}" }
     note: >-
       Saves a section draft for an item assigned to the caller (bounded size and depth).
+  saveReviewAnswers:
+    groups: [Admin, Annotator, Reviewer]
+    kind: mutation
+    enforced_in: *rq
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", answers: "{}" }
+    note: >-
+      Saves questionnaire answers as a draft for an item assigned to the caller. The
+      service also requires the caller to hold the item and to be a signed-in person.
   completeReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1840,6 +1850,22 @@ operations:
     args: {}
     note: >-
       Lists the system-wide queue definitions, a page at a time in id order (limit, nextToken). Admin only.
+  getReviewResult:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    note: >-
+      Reads an item's submitted questionnaire result (answers are user input). Admin
+      only on the REST route; integrators read results by direct invoke (SDK, CLI).
+  getReviewQuestionnaire:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { queueId: "__x__", version: 1 }
+    note: >-
+      Reads a saved version of a queue's questionnaire. Admin only on the REST route;
+      also offered to a direct invoke (SDK, CLI).
   testRoutingTable:
     groups: [Admin]
     kind: read

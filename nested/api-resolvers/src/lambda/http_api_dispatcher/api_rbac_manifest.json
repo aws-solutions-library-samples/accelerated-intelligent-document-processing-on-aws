@@ -360,10 +360,16 @@
       "Annotator",
       "Reviewer"
     ],
+    "getReviewQuestionnaire": [
+      "Admin"
+    ],
     "getReviewQueueReferences": [
       "Admin"
     ],
     "getReviewQueuesOverview": [
+      "Admin"
+    ],
+    "getReviewResult": [
       "Admin"
     ],
     "getSampleDocumentUrl": [
@@ -654,6 +660,11 @@
     ],
     "rotateMcpCredential": [
       "Admin"
+    ],
+    "saveReviewAnswers": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
     ],
     "saveReviewDraft": [
       "Admin",

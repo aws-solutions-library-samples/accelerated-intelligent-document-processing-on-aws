@@ -54,6 +54,8 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `section_writes.py` | `assert_section_result_writable`: refuses (`QUEUE_MANAGED`) a direct write of `<document>/sections/<id>/result.json` to the Output bucket while the document is in review, reading its tracking row. Used by `uploadDocument` (`upload_resolver`) |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
 | `api_models.py` | The camelCase API views and argument models |
+| `questionnaire.py` | Queue questionnaires: `Question`, `Questionnaire` (one saved version), the definition rules (`spec_from_input`, which also generates missing keys from labels), the checklist migration (`with_checklist`) and the answer checks (`check_answers`, `ANSWERS_INVALID`). See [Questionnaires](#questionnaires) |
+| `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId` and `resubmitted`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
@@ -737,6 +739,115 @@ not part of any run manifest and is deleted by Reprocess. A top-level `review`
 key in the posted result is dropped: the review record of a section result is
 written when a completed review is applied, never by a draft.
 
+## Questionnaires
+
+A production queue can have a **questionnaire**: questions the person working an
+item answers. Their answers and the item's outcome become the item's **result**,
+which downstream steps read. Nothing in this package gives an answer a meaning:
+approve, decline and reject are choices an Admin writes into a questionnaire.
+
+**Definition.** `QueueDefinition.questionnaire` is the current version, or `None`
+until the questionnaire is first edited. Question types and the value each answer
+takes: `yes_no` (`true`/`false`), `choice` (a choice key), `multi_choice` (a list
+of choice keys, in the questionnaire's order), `text` (a string, `max_length` up
+to 2,000 characters, one line or `multiline`), `number` (optional `minimum` and
+`maximum`) and `date` (`"YYYY-MM-DD"`). At most 20 questions and 20 choices per
+question; question and choice keys match `^[a-z][a-z0-9_]{0,39}$`, are unique, and
+are generated from the label when left out. `show_when` makes a question depend on
+one **earlier** `yes_no` or `choice` question (`is`, `is_not`, `is_one_of`); an
+unanswered or hidden source shows nothing that depends on it. The JSON uses
+snake_case keys, as `review/status.json` does. Only Admins edit questionnaires,
+through `createReviewQueue`/`updateReviewQueue` (`questionnaire`, AWSJSON) and the
+SDK and CLI, with the same checks; a refusal is `BAD_QUESTIONNAIRE`.
+
+**Versions.** Every saved change makes a new version, one more than any version
+ever saved under the queue's id, and each version is written once to its own row,
+`QNR#<queueId>` / `V#<version:06d>`, in the same transaction as the definition.
+Saving the same questions makes no version. Rows are kept when the queue is
+deleted, so every result stays readable (`getReviewQuestionnaire`) and a queue
+re-created under the id continues the numbering. The rows are deliberately not
+under `PK=QDEF`, because every row there is read as a queue definition.
+
+**What an item shows.** `extracted_data` is `edit` (the default), `view_only` or
+`hidden`; `document_pages` is `shown` (the default) or `not_shown`. In `view_only`
+and `hidden` the service refuses corrections (`saveReviewDraft`) and regrouping
+(`regroup_refusal`) with `CORRECTIONS_NOT_ALLOWED`; completing such an item applies
+no correction. These change what the item displays and are not access control.
+
+**When the questionnaire is fixed.** An item records, when it is placed (routing,
+Send to review) or moved, the queue's current questionnaire version and both
+settings (`models.presentation`). Its drafts and its result use that version; a
+saved change applies to items queued after it. A move discards the answers saved
+for the old queue.
+
+**Checklist migration.** A queue with a `checklist` keeps it, and it works through
+the API exactly as before, until its questionnaire is first saved. That first
+version starts with the checklist items as optional `yes_no` questions `check_1`,
+`check_2`, … (unless the submission already has those keys), and the queue's
+`checklist` is then empty; sending a non-empty checklist with a queue that has a
+questionnaire is refused.
+
+**Answering.** `saveReviewAnswers` saves the holder's answers as a draft,
+`DOC#<docKey>` / `ANSWERS#<cycleId>` (not under `DRAFT#`, which lists section
+drafts), under the same rules as a section draft: it extends the lease, uses
+`baseRevision` (`STALE_ANSWERS`), and is kept when the item is skipped, reassigned
+or released. Saving checks types, choice keys, ranges and lengths, and clears the
+answer of a question its condition hides; required answers wait for Submit. The
+history records `answers_saved` once per claim, without the values.
+
+**Submitting.** `completeReviewItem` (Submit) and `rejectReviewItem` take
+`answers`, or use the saved draft when it is left out, and `channel` (`web_ui` or
+`api`, the default). Before saving a result the service checks the answers against
+the item's version: required questions answered (Submit only; a Reject records what
+was answered), each value of its question's type, choice keys that exist, numbers
+in range, text within its length, hidden questions `null`, and no unknown keys. A
+refusal is `ANSWERS_INVALID` and names the questions, never the values. Only the
+item's holder can answer (an Admin takes the item over first), and only a signed-in
+person: a caller with no email, including a direct invoke, is refused with
+`PERSON_REQUIRED`, so the SDK and the CLI read results but cannot submit one. An
+item with no questionnaire refuses `answers` and saves no result; everything else
+about it is unchanged. Send back discards the answers with the corrections, and
+Remove records no result.
+
+**The result.** Written once, in the same transaction that moves the item to
+`FINALIZING`, as `DOC#<docKey>` / `RESULT#<cycleId>` with the item's TTL, and the
+item records `result_outcome`. Its shape (`results.py`):
+
+```json
+{
+  "queue": "customer-changes",
+  "cycle_id": "1762944128000a3f9c2e1",
+  "content": [{"type": "document", "key": "claims/acme-0042.pdf",
+               "version": "3HL4kqtJlcpXroDT",
+               "sections": [{"id": "1", "data_version": "Lz8vQ2mNcY7aPq0R"}]}],
+  "questionnaire": {"id": "customer-changes", "version": 3},
+  "outcome": "complete",
+  "submitted_by": {"user": "reviewer@example.com", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-11-12T10:42:08.000Z",
+  "answers": {"approve_change": false, "decline_reason": "name_mismatch"},
+  "labels": {"decline_reason": "Name doesn't match the account"}
+}
+```
+
+`content` lists what the item showed as typed parts: in this release one
+`document` part, with the S3 version of the input document and of each section
+result the item showed (none when the extracted data is `hidden`). A version that
+cannot be read is `null` and does not block the result. `submitted_by.via` is the
+channel the client declared and is self-reported; `user` and `kind` (`person`) are
+verified. `sdk` and `cli` are reserved values. A result over 16 KB as compact JSON
+is refused with `RESULT_TOO_LARGE`. Admins read a result with `getReviewResult`,
+and the item's own detail carries it once it exists. Answers are user input: they
+are rendered as plain text, never put in a model prompt, and never logged.
+
+**Upgrade and rollback.** The release before questionnaires reads the new
+attributes without error (a `QueueDefinition` reads only the keys it names, and
+`ReviewItemRecord` ignores unknown ones), and never touches `QNR#`, `ANSWERS#` or
+`RESULT#` rows; a reprocess there withdraws the item in place, and only deleting
+the document deletes the `DOC#` partition (`purge_document`). Because that release
+writes definitions and items whole, a queue it saves loses its questionnaire
+pointer and settings (the version rows remain), and an item it rewrites reads
+afterwards as one with no questionnaire, in Edit mode.
+
 ## Test Studio labels and drafts
 
 `testset_labels.TestSetLabels` writes a Test Studio document's labels. Both
@@ -783,7 +894,7 @@ A **section draft** is a section's saved edits that are not reviewed and start n
 
 | Operation | Who | Effect |
 |---|---|---|
-| `completeReviewItem` | the assignee | → `FINALIZING`, disposition `complete`; the queue checklist answers are recorded, and where the run after it starts (`restart_step`, `restart_sections`; see [Completing a review](#completing-a-review)) |
+| `completeReviewItem` | the assignee | → `FINALIZING`, disposition `complete`; the queue checklist answers are recorded, or with a questionnaire the answers are checked and saved as the item's result (see [Questionnaires](#questionnaires)), and where the run after it starts (`restart_step`, `restart_sections`; see [Completing a review](#completing-a-review)) |
 | `rejectReviewItem` | the assignee | → `FINALIZING`, disposition `rejected`, a reason from the queue's `reject_reasons` and an optional note, both kept on the item and in the `rejected` history event. The edit screen's **Reject** asks for the reason; for an Admin on an unassigned item it assigns the item first, since only a held item can be rejected |
 | `reassignReviewItem`, `forceReleaseReviewItem` | Admin | assign to an eligible Annotator, or unassign (→ `OPEN`, draft kept) |
 | `takeOverReviewItem` | Admin | an item `CLAIMED` by someone else → `CLAIMED` by the calling Admin, draft kept; a `taken_over` history event, both claim counters moved, and the former holder told (`review.claim_released`). Refused with `NOT_ASSIGNED` for an `OPEN` item (claim it instead), `ALREADY_YOURS` for the Admin's own, and `INVALID_STATE` once the item has left review |

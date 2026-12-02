@@ -6,7 +6,9 @@
 The handler holds no queue-definition logic of its own: it parses the call into a
 typed argument model, hands it to ``ReviewQueueService`` and shapes the answer.
 A direct Lambda invoke (the SDK and the CLI, with no identity) may run the four
-queue-definition operations as a system Admin, and nothing else.
+queue-definition operations and the two that read results and questionnaire
+versions, as a system Admin, and nothing else: in particular nothing that answers
+a questionnaire.
 """
 
 from unittest.mock import MagicMock, patch
@@ -29,6 +31,9 @@ QUEUE_FIELDS = (
     "updateReviewQueue",
     "deleteReviewQueue",
 )
+#: What integrators read by direct invoke (issue #1980).
+READ_FIELDS = ("getReviewResult", "getReviewQuestionnaire")
+DIRECT_FIELDS = QUEUE_FIELDS + READ_FIELDS
 
 
 @pytest.fixture
@@ -243,15 +248,18 @@ class TestADirectInvoke:
         assert module._SERVICE.mock_calls == []
 
     def test_every_other_field_is_refused(self, module):
-        refused = sorted(set(module._FIELDS) - set(QUEUE_FIELDS))
+        refused = sorted(set(module._FIELDS) - set(DIRECT_FIELDS))
         assert "sendBackReviewItem" in refused and "testRoutingTable" in refused
+        assert {"saveReviewAnswers", "completeReviewItem", "rejectReviewItem"} <= set(
+            refused
+        )
         for field in refused:
             with pytest.raises(PermissionError, match="ROLE"):
                 module.handler(direct_event(field), None)
         assert module._SERVICE.mock_calls == []
 
-    def test_the_fields_a_direct_invoke_may_run_are_the_four(self, module):
-        assert set(module._DIRECT_INVOKE_FIELDS) == set(QUEUE_FIELDS)
+    def test_the_fields_a_direct_invoke_may_run(self, module):
+        assert set(module._DIRECT_INVOKE_FIELDS) == set(DIRECT_FIELDS)
 
     @pytest.mark.parametrize("identity", [{}, {"claims": {}}])
     def test_an_identity_with_no_groups_is_not_a_direct_invoke(self, module, identity):

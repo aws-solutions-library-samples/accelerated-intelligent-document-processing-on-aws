@@ -42,7 +42,7 @@ from .bulk_models import (
 )
 from .exceptions import ReviewValidationError
 from .legacy_skip import tracking_key
-from .models import ManualRequest, ReviewItemRecord
+from .models import ManualRequest, ReviewItemRecord, presentation
 from .review_skip import in_scope, is_test_studio
 from .statuses import (
     FINISHED_HITL_STATUSES,
@@ -232,6 +232,7 @@ class SendToReviewService:
             ),
             placed_layout=layout_of(document),
             history_count=1,
+            **presentation(default),
         )
         history = self.store.history_txn_item(
             key,

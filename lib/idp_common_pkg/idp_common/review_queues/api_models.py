@@ -12,7 +12,7 @@ argument but never echoes its value (``summarize_validation_error``).
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from pydantic.alias_generators import to_camel
@@ -29,6 +29,9 @@ MAX_LIMIT = 100
 MAX_NOTE = 1000
 MAX_DRAFT_BYTES = 2_000_000
 MAX_DRAFT_DEPTH = 64
+#: The largest ``answers`` argument, as text: well above a 16 KB result, so the
+#: size refusal comes from the result check, which names it.
+MAX_ANSWERS_BYTES = 256 * 1024
 CYCLE_ID_PATTERN = r"^[0-9a-f]{21}$"
 
 
@@ -251,6 +254,27 @@ class ReviewItemDetail(_View):
     machine_output_manifest_uri: Optional[str] = None
     can_claim: bool = False
     claim_blocked_reason: Optional[str] = None
+    #: The questionnaire version the item answers (AWSJSON), or ``None``.
+    questionnaire: Optional[str] = None
+    #: What the item shows: ``edit``, ``view_only`` or ``hidden``, and ``shown``
+    #: or ``not_shown``. Display settings, not access control.
+    extracted_data: str = "edit"
+    document_pages: str = "shown"
+    #: The answers saved as a draft (AWSJSON), and their revision.
+    answers: Optional[str] = None
+    answers_revision: Optional[int] = None
+    answers_updated_at: Optional[str] = None
+    answers_updated_by: Optional[str] = None
+    #: The item's submitted result (AWSJSON), once it has one.
+    result: Optional[str] = None
+
+
+class ReviewAnswersDraftView(_View):
+    revision: int
+    updated_at: str
+    lease_expires_at: Optional[str] = None
+    #: The answers as saved (AWSJSON): checked, with hidden questions cleared.
+    answers: str
 
 
 class ClaimNextResult(_View):
@@ -360,9 +384,48 @@ class SaveDraftArgs(ItemArgs):
         return v
 
 
-class CompleteArgs(ItemArgs):
+def _parse_answers(v: Any) -> Any:
+    """``answers`` as an object: AWSJSON arrives as its text."""
+    if isinstance(v, str):
+        if len(v.encode("utf-8")) > MAX_ANSWERS_BYTES:
+            raise ValueError("answers are too large")
+        try:
+            return json.loads(v)
+        except json.JSONDecodeError as exc:
+            raise ValueError("answers must be JSON") from exc
+    return v
+
+
+class _AnswerArgs(ItemArgs):
+    #: The questionnaire answers by key (AWSJSON); left out, the saved draft.
+    answers: Optional[Any] = None
+    #: The channel the client declares: ``web_ui`` or ``api`` (the default).
+    channel: Optional[Literal["web_ui", "api"]] = None
+
+    @field_validator("answers", mode="before")
+    @classmethod
+    def parse_answers(cls, v: Any) -> Any:
+        return _parse_answers(v)
+
+
+class CompleteArgs(_AnswerArgs):
     checklist: Optional[list[bool]] = Field(default=None, max_length=20)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+
+
+class SaveAnswersArgs(ItemArgs):
+    answers: Any
+    base_revision: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("answers", mode="before")
+    @classmethod
+    def parse_answers(cls, v: Any) -> Any:
+        return _parse_answers(v)
+
+
+class QuestionnaireVersionArgs(_Args):
+    queue_id: str = Field(pattern=QUEUE_REF_PATTERN)
+    version: StrictInt = Field(ge=1)
 
 
 class ReleaseArgs(ItemArgs):
@@ -370,7 +433,7 @@ class ReleaseArgs(ItemArgs):
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
-class RejectArgs(ItemArgs):
+class RejectArgs(_AnswerArgs):
     reason: str = Field(min_length=1, max_length=200)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
@@ -428,6 +491,14 @@ class _QueueDefinitionArgs(_Args):
     time_limit_minutes: Optional[int] = None
     eligible_annotators: Optional[list[str]] = None
     enabled: Optional[bool] = None
+    #: The questionnaire (AWSJSON: an object with ``questions``). Left out, an
+    #: update keeps the stored one; a change saves a new version.
+    questionnaire: Optional[Any] = None
+    #: ``edit``, ``view_only`` or ``hidden``; an update keeps the stored value
+    #: when left out.
+    extracted_data: Optional[Literal["edit", "view_only", "hidden"]] = None
+    #: ``shown`` or ``not_shown``; an update keeps the stored value when left out.
+    document_pages: Optional[Literal["shown", "not_shown"]] = None
     #: The version an update was built from. A create ignores it.
     version: Optional[StrictInt] = Field(default=None, ge=0)
     #: Sent by clients written when a queue had a threshold of its own. Accepted
