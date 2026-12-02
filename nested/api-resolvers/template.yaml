@@ -1162,6 +1162,13 @@ Resources:
               Action:
                 - s3:GetObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            # A questionnaire result records the S3 version of the document the
+            # item showed (HeadObject, which needs GetObject; nothing narrower
+            # exists). Read only, and only when a result is submitted.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
             - Effect: Allow
               Action:
                 - s3:PutObject
@@ -5232,7 +5239,8 @@ Outputs:
     Description: ARN of the Reprocess Document Resolver Lambda function
     Value: !GetAtt ReprocessDocumentResolverFunction.Arn
 
-  # Invoked directly by the SDK and the CLI for review queue administration.
+  # Invoked directly by the SDK and the CLI for review queue administration and
+  # result reads.
   ReviewQueuesResolverFunctionArn:
     Description: ARN of the Review Queues Resolver Lambda function
     Value: !GetAtt ReviewQueuesResolverFunction.Arn

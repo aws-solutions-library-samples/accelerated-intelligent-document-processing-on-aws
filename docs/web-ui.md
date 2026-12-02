@@ -851,7 +851,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   beside **Refresh** chooses which. Each lists Queue, Items, Pending, Assigned and
   Annotators with an actions menu. Admins create (**Create queue**), edit and delete
   Production queues here, setting each one's name, priority, time limit, eligible
-  Annotators (who works the queue) and **Enabled** switch in its **Settings**.
+  Annotators (who works the queue) and **Enabled** switch in its **Settings**, whose
+  **Questionnaire** tab holds the queue's questions and what its items show (see
+  [Questionnaires](review-queues.md#questionnaires)).
   Which queue a document goes to is decided by the routing rules of its
   configuration profile (see [Routing Rules Tab](#routing-rules-tab)); with the
   built-in routing rules, a production document that raised confidence alerts, left
@@ -918,7 +920,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
   are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
   (Production queue items: ends the document as rejected, with a reason), **Cancel**
-  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**. A
+  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**
+  (**Submit** on a queue item whose queue has a questionnaire or doesn't let its
+  extracted data be edited; see [Answering a questionnaire](#answering-a-questionnaire)). A
   menu item that doesn't apply yet, such as Summary before a document is finished, or
   Policy Rule Validation Summary on a document that has no such report, is
   disabled with the reason on hover. The info icon opens a panel describing the screen. Process Changes
@@ -997,6 +1001,20 @@ be read, the dialog says so with **Retry**, and the review can still be finished
   takes an optional note for the review history.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
+
+### Answering a questionnaire
+
+A queue item whose queue has a questionnaire shows a **Questionnaire** panel beside
+the document, and its finishing button reads **Submit**, as it does on any item
+whose queue shows the extracted data **View only** or **Hidden**. Answers save as
+you go, and a question that depends on an earlier answer appears only when that
+answer calls for it. **Submit** with a required question unanswered names the
+questions and opens nothing; otherwise it opens **Finish the review**. A queue can
+also show the fields read-only (**View only**), the document without its fields
+(**Hidden**), or neither (**Document pages: Not shown**), and an item can show the
+results its document collected in earlier queues. A submitted item shows its result
+read-only. The panel, its controls and the queue settings are described in
+[Questionnaires](review-queues.md#questionnaires).
 
 ### What Process Changes runs
 

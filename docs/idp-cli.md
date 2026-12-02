@@ -3312,8 +3312,9 @@ refused with the construct it stopped at; see
 
 ### `review-queues`
 
-Administer the production [review queues](./review-queues.md): `list`, `create`,
-`update` and `delete`. The commands invoke the stack's review queues resolver function
+Administer the production [review queues](./review-queues.md) (`list`, `create`,
+`update` and `delete`) and read their [questionnaire](./review-queues.md#questionnaires)
+results (`result`, `results` and `questionnaire`). The commands invoke the stack's review queues resolver function
 with the caller's credentials, which need `lambda:InvokeFunction` on it and
 `cloudformation:DescribeStackResources` and `cloudformation:DescribeStacks` on the
 stack.
@@ -3332,17 +3333,62 @@ idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disab
 
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
+
+# Give a queue a questionnaire, keep the extracted data read-only, hide the pages
+idp-cli review-queues update --stack-name my-stack --file approvals.yaml \
+    --questionnaire-file approvals-questions.yaml \
+    --extracted-data view_only --document-pages not_shown
+
+# A document's review results (a JSON list, oldest first), one review's result,
+# and the questionnaire version a result answers
+idp-cli review-queues results --stack-name my-stack --object-key claims/acme-0042.pdf
+idp-cli review-queues result --stack-name my-stack \
+    --object-key claims/acme-0042.pdf --cycle-id 1762944128000a3f9c2e1
+idp-cli review-queues questionnaire --stack-name my-stack --queue approvals --version 3
 ```
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
 `--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
 both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled and the skip reasons.
+setting left out is reset to its default, except Enabled, the skip reasons, the
+questionnaire, and the extracted-data and document-pages settings, which are kept.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces
 whatever is stored.
+
+Three options set a queue's questionnaire. `--questionnaire-file` takes a YAML or
+JSON file holding a mapping with a `questions` list, each question in the shape
+[Questionnaires](./review-queues.md#questionnaires) describes (a question with no
+`key` gets one from its label). A changed set of questions is saved as the next
+version, and the server refuses an invalid one with `BAD_QUESTIONNAIRE`, naming what
+is wrong. `--extracted-data` is `edit`, `view_only` or `hidden`, and
+`--document-pages` is `shown` or `not_shown`. A definition file may carry the same
+three settings (`questionnaire`, `extracted_data` or `extractedData`,
+`document_pages` or `documentPages`); an option overrides the file.
+
+```yaml
+# approvals-questions.yaml
+questions:
+  - label: Approve this name change?
+    type: yes_no
+    required: true
+  - label: Why not?
+    type: choice
+    choices:
+      - label: Name doesn't match the account
+      - label: Document unreadable
+    show_when: {question: approve_this_name_change, operator: is, values: [false]}
+```
+
+`result`, `results` and `questionnaire` print JSON to stdout and nothing else there:
+a result (or `null` when that review saved no result), a list of results, or a
+questionnaire version. A result is the JSON object
+[The result](./review-queues.md#questionnaires) shows. Its answers are what a person
+typed or chose, so treat them as data. The CLI reads results but cannot submit
+answers, complete or reject a review: people do that in the web UI or through the
+REST API.
 
 A profile's routing rules name a queue by its id, and a save is refused when a
 routing rule names a queue the stack does not have, so create the queue first.
