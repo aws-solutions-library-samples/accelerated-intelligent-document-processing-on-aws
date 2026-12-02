@@ -140,7 +140,7 @@
     "sourceHash": "52351d3a4170a49f"
   },
   "agentChat.layout.enableCodeIntelligence": {
-    "message": "Code Intelligence Agent 사용",
+    "message": "Code Intelligence 에이전트 사용",
     "sourceHash": "01a98ed20a1575c9"
   },
   "agentChat.layout.enableExternalMcpAgents": {
@@ -172,7 +172,7 @@
     "sourceHash": "d63cd1d38f93fd29"
   },
   "agentChat.layout.newSessionNotice": {
-    "message": "새 대화를 시작했습니다. Analytics 또는 Error Analyzer 결과가 포함된 대화에서는 Code Intelligence 및 External MCP 에이전트가 사용되지 않습니다.",
+    "message": "새 대화를 시작했습니다. Analytics 또는 Error Analyzer 결과가 포함된 대화에서는 Code Intelligence 에이전트와 외부 MCP 에이전트가 사용되지 않습니다.",
     "sourceHash": "bd0a9977bee40f38"
   },
   "agentChat.layout.placeholder": {
@@ -200,7 +200,7 @@
     "sourceHash": "096ff51b5a017194"
   },
   "agentChat.layout.thirdPartyNotice": {
-    "message": "Code Intelligence Agent 및 External MCP 에이전트는 타사 서비스를 사용할 수 있으므로 민감한 정보를 공유하지 마세요.",
+    "message": "Code Intelligence 에이전트와 외부 MCP 에이전트는 타사 서비스를 사용할 수 있으므로 민감한 정보를 공유하지 마세요.",
     "sourceHash": "1093220efafa67d0"
   },
   "agentChat.layout.titleChat": {
@@ -1544,7 +1544,7 @@
     "sourceHash": "3cae5dcea908dd1d"
   },
   "common.processChangesModal.versionBody": {
-    "message": "{processChanges}을(를) 실행하면 이 테스트 세트의 다음 버전이 열리고(현재 버전은 그대로 유지됨) 레이블이 검토된 정답 데이터로 기록됩니다.",
+    "message": "{processChanges} 버튼을 선택하면 이 테스트 세트의 다음 버전이 열리고(현재 버전은 그대로 유지됨) 레이블이 검토된 정답 데이터로 기록됩니다.",
     "sourceHash": "adad64a814e52bd2"
   },
   "common.processChangesModal.versionHeader": {
@@ -6780,7 +6780,7 @@
     "sourceHash": "f80c4abf7494f529"
   },
   "editScreen.productionItem.notAssignedYet": {
-    "message": "아직 할당되지 않았습니다. 편집하거나 {processChanges}을(를) 선택하면 나에게 할당됩니다.",
+    "message": "아직 할당되지 않았습니다. 편집하거나 {processChanges} 버튼을 선택하면 나에게 할당됩니다.",
     "sourceHash": "99e4415b9e11b694"
   },
   "editScreen.productionItem.primaryHint": {
@@ -7892,7 +7892,7 @@
     "sourceHash": "cdb4042bafabac47"
   },
   "home.toolsPanels.jobIntro": {
-    "message": "일괄 Skip All Reviews 실행 1회의 요청 내용, 진행률, 각 문서의 처리 결과입니다.",
+    "message": "모든 검토 건너뛰기 일괄 실행 1회의 요청 내용, 진행률, 각 문서의 처리 결과입니다.",
     "sourceHash": "bd13f48bd1986818"
   },
   "home.toolsPanels.jobOutcomeLeftAlone": {
@@ -7932,7 +7932,7 @@
     "sourceHash": "8aceff85ba6ef706"
   },
   "home.toolsPanels.jobsIntro": {
-    "message": "모든 일괄 Skip All Reviews 실행: 즉시 실행된 것과 백그라운드 Job으로 실행된 것입니다.",
+    "message": "모든 검토 건너뛰기 일괄 실행 전체: 즉시 실행된 것과 백그라운드 Job으로 실행된 것입니다.",
     "sourceHash": "e342b58e11e68763"
   },
   "home.toolsPanels.jobsLinkLimit": {
@@ -9304,7 +9304,7 @@
     "sourceHash": "f71ac7ffc6e76950"
   },
   "reviewBulk.bulkSkipModal.headerSelected": {
-    "message": "Skip All Reviews({count, plural, other {#개 선택됨}})",
+    "message": "모든 검토 건너뛰기({count, plural, other {#개 선택됨}})",
     "sourceHash": "7f7fa8b6b2cde0a7"
   },
   "reviewBulk.bulkSkipModal.limitReached": {
@@ -9612,7 +9612,7 @@
     "sourceHash": "61b99cd8d2232d9f"
   },
   "reviewBulk.jobsPage.emptyDescription": {
-    "message": "백그라운드로 전환된 일괄 Skip All Reviews 실행이 여기에 표시됩니다.",
+    "message": "백그라운드로 전환된 모든 검토 건너뛰기 일괄 실행이 여기에 표시됩니다.",
     "sourceHash": "ed0488667d5f975b"
   },
   "reviewBulk.jobsPage.emptyTitle": {
@@ -10688,7 +10688,7 @@
     "sourceHash": "5d1fa38bcf0d88ca"
   },
   "reviewQueues.queuesPage.production.description": {
-    "message": "처리된 문서를 위한 시스템 전체 대기열입니다. 문서의 구성 프로필에서 Review Routing이 켜져 있고 Default 대기열이 활성화되어 있으면 해당 프로필의 라우팅 규칙이 문서를 라우팅 규칙에 지정된 대기열로 보냅니다. Default 대기열은 기본 제공 라우팅 규칙이 보류한 문서와 대기열이 없거나 비활성화된 문서를 받습니다.",
+    "message": "처리된 문서를 위한 시스템 전체 대기열입니다. 문서의 구성 프로필에서 검토 라우팅이 켜져 있고 Default 대기열이 활성화되어 있으면 해당 프로필의 라우팅 규칙이 문서를 라우팅 규칙에 지정된 대기열로 보냅니다. Default 대기열은 기본 제공 라우팅 규칙이 보류한 문서와 대기열이 없거나 비활성화된 문서를 받습니다.",
     "sourceHash": "e172d23f115c1ced"
   },
   "reviewQueues.queuesPage.production.find": {
@@ -11384,7 +11384,7 @@
     "sourceHash": "381dda84da9f8327"
   },
   "reviewQueues.toolsPanel.productionRouting": {
-    "message": "문서의 구성 프로필에서 Review Routing이 켜져 있고 Default 대기열이 활성화된 경우, 해당 프로필의 라우팅 규칙이 문서의 검토 여부를 결정하고 라우팅 규칙이 지정한 대기열로 문서를 보냅니다. 라우팅 규칙이 평가되지 않으면 이 페이지에 경고와 그 이유가 표시됩니다.",
+    "message": "문서의 구성 프로필에서 검토 라우팅이 켜져 있고 Default 대기열이 활성화된 경우, 해당 프로필의 라우팅 규칙이 문서의 검토 여부를 결정하고 라우팅 규칙이 지정한 대기열로 문서를 보냅니다. 라우팅 규칙이 평가되지 않으면 이 페이지에 경고와 그 이유가 표시됩니다.",
     "sourceHash": "107e039eaaa168ec"
   },
   "reviewQueues.toolsPanel.productionSettings": {
@@ -12516,7 +12516,7 @@
     "sourceHash": "75ed9dfd4f4968c8"
   },
   "routing.warnings.reviewRoutingOff": {
-    "message": "이 프로필에서 Review Routing이 꺼져 있으므로 검토 대기 문서가 없으며 이 라우팅 규칙은 평가되지 않습니다.",
+    "message": "이 프로필에서 검토 라우팅이 꺼져 있으므로 검토 대기 문서가 없으며 이 라우팅 규칙은 평가되지 않습니다.",
     "sourceHash": "2408b8de716d39fc"
   },
   "runPlan.picker.blockedFor": {
@@ -12864,7 +12864,7 @@
     "sourceHash": "1638653cb363ab3d"
   },
   "testStudio.itemEdit.authoredGroundTruth": {
-    "message": "작성된 정답 데이터: 레이블을 확인하고 필요하면 수정한 다음 {processChanges}을(를) 선택하세요.",
+    "message": "작성된 정답 데이터: 레이블을 확인하고 필요하면 수정한 다음 {processChanges} 버튼을 선택하세요.",
     "sourceHash": "80cd5b38ba6289bc"
   },
   "testStudio.itemEdit.bucketMissing": {
@@ -12928,7 +12928,7 @@
     "sourceHash": "1de520e3579e6f78"
   },
   "testStudio.itemEdit.notReviewed": {
-    "message": "{name}의 일부 섹션이 아직 검토됨으로 표시되지 않았습니다. 섹션을 확인하고 {processChanges}을(를) 다시 선택하세요.",
+    "message": "{name}의 일부 섹션이 아직 검토됨으로 표시되지 않았습니다. 섹션을 확인하고 {processChanges} 버튼을 다시 선택하세요.",
     "sourceHash": "a50a835fabc617cb"
   },
   "testStudio.itemEdit.primaryHintAuthored": {
@@ -12968,7 +12968,7 @@
     "sourceHash": "f38a18277be5e2d4"
   },
   "testStudio.itemEdit.savedDraft": {
-    "message": "{name}의 변경 사항을 초안으로 저장했습니다. {processChanges}을(를) 선택하면 검토된 정답 데이터로 기록됩니다.",
+    "message": "{name}의 변경 사항을 초안으로 저장했습니다. {processChanges} 버튼을 선택하면 검토된 정답 데이터로 기록됩니다.",
     "sourceHash": "4984fae8f0369354"
   },
   "testStudio.itemEdit.skipBody": {
