@@ -66,7 +66,12 @@ def _event():
         "info": {"fieldName": "processChanges"},
         "identity": {
             "username": "admin-user",
-            "claims": {"email": "admin@example.com", "cognito:groups": ["Admin"]},
+            "claims": {
+                "email": "admin@example.com",
+                "cognito:username": "admin-user",
+                "sub": "0000-admin-sub",
+                "cognito:groups": ["Admin"],
+            },
         },
         "arguments": {"objectKey": "packet.pdf", "modifiedSections": []},
     }
@@ -163,9 +168,16 @@ def test_the_entry_is_the_one_a_reprocess_records(resolver):
 
 
 @pytest.mark.unit
-def test_a_caller_with_no_email_is_recorded_by_username(resolver):
+@pytest.mark.parametrize(
+    "dropped, expected",
+    [(("email",), "admin-user"), (("email", "cognito:username"), "0000-admin-sub")],
+)
+def test_a_caller_with_no_email_is_recorded_by_username(resolver, dropped, expected):
+    """As the reprocess resolver names who asked: the email claim alone, else the
+    ``cognito:username`` claim, else the ``sub``."""
     event = _event()
-    del event["identity"]["claims"]["email"]
+    for claim in dropped:
+        del event["identity"]["claims"][claim]
     document = MagicMock(hitl_status="Review Completed", sections=[], pages={})
     service = MagicMock()
     service.get_document.return_value = document
@@ -183,7 +195,7 @@ def test_a_caller_with_no_email_is_recorded_by_username(resolver):
     ):
         resolver.handler(event, None)
     (entry,) = _entries(service)
-    assert entry["user"] == "admin-user"
+    assert entry["user"] == expected
 
 
 @pytest.mark.unit
