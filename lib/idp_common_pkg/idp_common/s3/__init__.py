@@ -167,6 +167,16 @@ def delete_content(bucket: str, key: str) -> None:
     get_s3_client().delete_object(Bucket=bucket, Key=key)
 
 
+def object_version(bucket: str, key: str) -> Optional[str]:
+    """The version id of an object's current version, or ``None``.
+
+    ``None`` when the bucket is not versioned (S3 answers ``"null"``) or the object
+    has no version id. A missing object or a refused read raises.
+    """
+    version = get_s3_client().head_object(Bucket=bucket, Key=key).get("VersionId")
+    return version if isinstance(version, str) and version != "null" else None
+
+
 def list_images_from_path(image_path: str) -> List[str]:
     """
     List all image files from an S3 prefix or local directory.

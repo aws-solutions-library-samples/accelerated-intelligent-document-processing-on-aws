@@ -481,3 +481,47 @@ def test_the_hold_document_needs_no_metering_attribute():
     )
 
     fake_store.replace_item.assert_called_once()
+
+
+class TestTheStatusObjectCarriesTheResults:
+    """review/status.json is 1.2 with the results the run's document references,
+    and 1.1 without (#1980); pinned through the tracker, which writes it."""
+
+    def _written(self, store, document):
+        s3 = MagicMock()
+        _seed(store)
+        ctx = tracker.load_context("hold", None, KEY, ARN, store)
+        tracker.after_completion(
+            ctx,
+            workflow_status="SUCCEEDED",
+            run_ref=None,
+            document=document,
+            store=store,
+            s3=s3,
+            output_bucket="out",
+            notifier=MagicMock(),
+            document_service=MagicMock(),
+            retention_days=30,
+            now=NOW,
+        )
+        return s3.write_content.call_args.args[0]
+
+    def test_a_held_document_with_an_earlier_result_writes_1_2(self, store):
+        earlier = "1" * 21
+        store.client.put_item(
+            {
+                "PK": f"DOC#{KEY}",
+                "SK": f"RESULT#{earlier}",
+                "ResultJson": json.dumps({"queue": "check", "cycle_id": earlier}),
+            }
+        )
+        document = _document(FINALIZE_OWN)
+        document.review_results = [{"queue": "check", "cycle_id": earlier}]
+        written = self._written(store, document)
+        assert written["schema_version"] == "1.2"
+        assert written["results"] == [{"queue": "check", "cycle_id": earlier}]
+
+    def test_a_document_with_none_writes_1_1_with_no_results_key(self, store):
+        written = self._written(store, _document(FINALIZE_OWN))
+        assert written["schema_version"] == "1.1"
+        assert "results" not in written

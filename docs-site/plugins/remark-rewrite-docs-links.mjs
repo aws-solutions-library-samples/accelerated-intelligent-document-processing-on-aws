@@ -27,6 +27,13 @@
  *   ./sibling.md            → ../sibling/                (stays in /extensions/)
  *   ../quick-start.md       → ../../quick-start/
  *   ../../README.md         → https://github.com/…/blob/main/README.md
+ *
+ * A folder's `index.md` is served at the folder's URL, `/<dir>/`, not at
+ * `/<dir>/index/`. So a link to one points at the folder, and a link from one
+ * steps out of one level fewer:
+ *   ./benchmarking/index.md (from docs/testing.md)          → ../benchmarking/
+ *   ./index.md#scope (from docs/benchmarking/studies.md)    → ../../benchmarking/#scope
+ *   ./config-guidance.md (from docs/benchmarking/index.md)  → ../benchmarking/config-guidance/
  */
 import { posix as path } from "node:path";
 import { visit } from "unist-util-visit";
@@ -37,22 +44,26 @@ const GITHUB_REPO =
 const CONTENT_DOCS_MARKER = "/src/content/docs/";
 
 /**
- * Directory of the current page relative to src/content/docs/ ("" for a
- * top-level page, "extensions" for docs/extensions/*.md). Falls back to ""
- * when the file path is unavailable so top-level behaviour is unchanged.
+ * Path of the current page relative to src/content/docs/
+ * ("architecture.md", "extensions/auto-optimizer.md"). Falls back to ""
+ * when the file path is unavailable, which reads as a top-level page.
  */
-function pageDirWithinDocs(file) {
+function pageWithinDocs(file) {
   const filePath = (file && (file.path || (file.history && file.history[0]))) || "";
   const idx = filePath.lastIndexOf(CONTENT_DOCS_MARKER);
   if (idx === -1) return "";
-  const rel = filePath.slice(idx + CONTENT_DOCS_MARKER.length);
-  const dir = path.dirname(rel);
-  return dir === "." ? "" : dir;
+  return filePath.slice(idx + CONTENT_DOCS_MARKER.length);
+}
+
+/** True for a page Starlight serves at its folder's URL rather than its own. */
+function isIndexPage(pageRel) {
+  return /^index\.mdx?$/.test(path.basename(pageRel));
 }
 
 export default function remarkRewriteDocsLinks() {
   return (tree, file) => {
-    const pageDir = pageDirWithinDocs(file);
+    const pageRel = pageWithinDocs(file);
+    const pageDir = path.dirname(pageRel) === "." ? "" : path.dirname(pageRel);
 
     visit(tree, "link", (node) => {
       const url = node.url;
@@ -85,14 +96,18 @@ export default function remarkRewriteDocsLinks() {
       }
 
       // Inside docs/: the page is served at a directory-style URL
-      // (/<pageDir>/<slug>/), so first step out of the page's own directory
-      // ("../"), then out of each nesting level of pageDir, then down to the
-      // target's directory-style URL.
+      // (/<pageDir>/<slug>/, or /<pageDir>/ for an index page), so first step
+      // out of the page's own directory ("../", none for an index page), then
+      // out of each nesting level of pageDir, then down to the target's
+      // directory-style URL: /<targetDir>/<slug>/, or /<targetDir>/ for an index.
       const pageDepth = pageDir === "" ? 0 : pageDir.split("/").length;
+      const up = "../".repeat(isIndexPage(pageRel) ? pageDepth : pageDepth + 1);
       const targetDir = path.dirname(targetWithinDocs);
       const targetSlug = path.basename(targetWithinDocs, ".md").toLowerCase();
-      const targetPrefix = targetDir === "." ? "" : `${targetDir.toLowerCase()}/`;
-      node.url = `${"../".repeat(pageDepth + 1)}${targetPrefix}${targetSlug}/${anchor}`;
+      const segments = targetDir === "." ? [] : [targetDir.toLowerCase()];
+      if (targetSlug !== "index") segments.push(targetSlug);
+      const targetPath = segments.length ? `${segments.join("/")}/` : "";
+      node.url = `${up}${targetPath}${anchor}` || "./";
     });
   };
 }

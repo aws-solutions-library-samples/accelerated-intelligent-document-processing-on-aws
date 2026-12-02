@@ -892,7 +892,7 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 157 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 161 |
 | `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 27 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
@@ -1556,6 +1556,7 @@ the same roles and configuration scope as UI users.
 | `process` | ✅ | ✅ | ❌ | ❌ | `uploadDocument`; refuses a destination profile outside scope |
 | `reprocess` | ✅ | ✅ | ❌ | ❌ | `reprocessDocument`; refuses if any named document is outside scope |
 | `lookup_documents` | ✅ | ✅ | ❌ | ✅ | `lookupDocumentsByAttribute`; omits documents outside scope and a Test Studio run's documents for every caller, and returns no resume token |
+| `review_results` | ✅ | ❌ | ❌ | ❌ | `listDocumentReviewResults` and `getReviewResult`; read only, and refused to any caller with a configuration scope |
 
 Annotator is admitted by none of them: it reaches documents only through test-set
 labelling, whose per-object control has no MCP counterpart.

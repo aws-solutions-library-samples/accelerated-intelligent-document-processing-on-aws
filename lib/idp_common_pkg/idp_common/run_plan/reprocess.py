@@ -46,7 +46,10 @@ from idp_common.config.prefix_mappings import (
 )
 from idp_common.config_scope import scope_allows
 from idp_common.document_versions import delete_current_output_objects
-from idp_common.dynamodb.service import REVIEW_HISTORY_ATTRIBUTE
+from idp_common.dynamodb.service import (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_RESULTS_ATTRIBUTE,
+)
 from idp_common.models import Document, Status, attributes_dropped_issue
 from idp_common.review_queues.exceptions import ReviewConflict
 from idp_common.review_queues.statuses import is_review_finished
@@ -1240,7 +1243,14 @@ class ReprocessService:
         document.completion_time = None
         document.workflow_execution_arn = None
         document.config_revision = pins.revision
+        # A reprocess, a Send back included, starts a new processing: the review
+        # results of the last one are no longer the document's (#1980). The
+        # results themselves stay with their review items.
+        had_results = bool(document.review_results)
+        document.review_results = []
         self._documents.update_document(document)
+        if had_results:
+            removed = [*removed, REVIEW_RESULTS_ATTRIBUTE]
         if removed:
             # `update_document` sets attributes and removes none, so what was
             # cleared would stay on the row.
