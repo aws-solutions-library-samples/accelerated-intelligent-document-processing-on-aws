@@ -333,3 +333,39 @@ def assert_not_hidden_test_run_document(
             "Studio run, and the caller has no Test Studio role."
         )
         raise PermissionError(REFUSAL)
+
+
+def assert_test_runs_in_scope(
+    scope: Optional[Iterable[str]],
+    test_run_ids: Iterable[str],
+    *,
+    tracking_table: Any,
+) -> None:
+    """Refuse unless every named test run's configuration profile is in ``scope``.
+
+    A test run is scoped by the profile it ran under (``ConfigVersion`` on its
+    ``testrun#<id>`` record), the same axis a document is: its documents are
+    stamped with that profile. A run with no record, or with no profile recorded,
+    is refused with the same message as an out-of-scope one, so the refusal does
+    not say whether the id exists. The whole batch is refused on the first refused
+    run, and every run is checked before the caller acts on any of them.
+
+    A no-op, with no read, for an unrestricted caller (``scope is None``).
+    ``tracking_table`` may be a table or a zero-argument callable returning one.
+    """
+    if scope is None:
+        return
+    # A table is recognised by what it does rather than by being callable, since a
+    # test double for one is callable too (the rule RunRecordLookup applies).
+    table = tracking_table if hasattr(tracking_table, "get_item") else tracking_table()
+    for test_run_id in test_run_ids:
+        item = table.get_item(
+            Key=testrun_documents.run_record_key(str(test_run_id)),
+            ProjectionExpression="PK, " + ", ".join(CONFIG_VERSION_ATTRIBUTES),
+        ).get("Item")
+        if not item:
+            logger.warning(
+                "Denied a test-run operation: no such run for a scoped caller"
+            )
+            raise PermissionError(REFUSAL)
+        assert_profile_in_scope(scope, config_version_of_item(item), what="test-run")

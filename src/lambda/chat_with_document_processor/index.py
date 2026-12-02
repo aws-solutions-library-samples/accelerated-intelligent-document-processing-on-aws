@@ -44,6 +44,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.bedrock.client import (
     ASTRA_EFFORT_LEVELS,
     CLAUDE_EFFORT_LEVELS,
@@ -1176,7 +1177,7 @@ def _remove_text_between_brackets(text: str) -> str:
     return text
 
 
-def handler(event, _context):  # noqa: ANN001
+def handler(event, context):  # noqa: ANN001
     """Process one Chat-with-Document turn end-to-end.
 
     Expected event payload (from ``send_chat_document_message_resolver``, or from
@@ -1231,7 +1232,16 @@ def handler(event, _context):  # noqa: ANN001
         )
         document = _get_document_record(object_key)
         if not document:
-            raise Exception(f"Document '{object_key}' not found")
+            message = "This document was not found."
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=message,
+                is_processing=False,
+            )
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "document_not_found"}
 
         config_version = (
             document.get("ConfigVersion")
@@ -1425,15 +1435,21 @@ def handler(event, _context):  # noqa: ANN001
         return {"ok": True, "turnId": turn_id}
 
     except Exception as e:  # noqa: BLE001
-        logger.exception("chat-doc processor failed: %s", e)
+        # An unexpected failure here is most often a Bedrock or S3 call, whose
+        # message names the processor's role, the account and the resource it was
+        # refused on. The detail is logged under a request id and the caller is
+        # given that id, on the streamed event and on the stored reply alike.
+        message = caller_safe_error_message(
+            e, operation="chatWithDocument", context=context
+        )
         _emit(
             session_id=session_id,
             method="assistant_error",
             status="ERROR",
-            content=str(e),
+            content=message,
             is_processing=False,
         )
         # Persist the error as the assistant reply so a polling client sees a
         # terminal message instead of waiting until timeout.
-        _persist_chat_messages(session_id, prompt, f"Error: {e}")
-        return {"ok": False, "error": str(e)}
+        _persist_chat_messages(session_id, prompt, f"Error: {message}")
+        return {"ok": False, "error": message}

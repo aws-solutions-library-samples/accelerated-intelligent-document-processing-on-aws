@@ -2015,13 +2015,31 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           DELETE_DOCUMENT_FUNCTION_NAME: !Ref DeleteDocumentResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - S3CrudPolicy:
@@ -2081,10 +2099,28 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           ABORT_WORKFLOW_FUNCTION_NAME: !Ref AbortWorkflowResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueueUrl
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref AbortTestRunsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - Statement:
@@ -4030,6 +4066,14 @@ Resources:
             BucketName: !Ref ConfigurationBucketName
         - S3WritePolicy:
             BucketName: !Ref OutputBucketName
+        # List only, on the Output bucket: a new document's key is refused when the
+        # Output bucket already holds another document's outputs at that path
+        # (_assert_new_document_placement). No read of any object.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
         - S3WritePolicy:
             BucketName: !If
               - ShouldCreateEvaluationBaselineBucket

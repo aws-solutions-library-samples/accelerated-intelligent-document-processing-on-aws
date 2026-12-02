@@ -426,9 +426,13 @@ screen produces:
   one slot per document type in each of the 24 hours.
 - Every number must be a finite number: `NaN` and infinities are refused, and so are
   negative values. Documents per hour are at most 10,000,000, average pages at most
-  100,000, and each token figure at most 1,000,000,000.
+  100,000, and each token figure at most 1,000,000,000. A number may be sent as text,
+  as form fields are, but that text may be at most 32 characters long; the
+  calculator converts it to a number before using it.
 - The history window (`latencyMetricsHours`) is a whole number of hours from 1 to 8,760,
-  the range the screen's selector offers.
+  the range the screen's selector offers. The timing analysis is cached for five
+  minutes per pattern and window, so one request's window never changes what a
+  request for another window, or for the deployed default, is given.
 - The request may nest objects and lists at most 8 levels deep, and may be at most
   1,000,000 bytes.
 

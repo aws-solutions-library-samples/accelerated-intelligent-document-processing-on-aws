@@ -82,6 +82,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from sse import now_iso, sse
 
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.chat_session_owner import (
     claim_chat_session,
@@ -322,13 +323,16 @@ def _run_in_thread(target, q: "queue.Queue") -> threading.Thread:
         try:
             target()
         except Exception as e:  # noqa: BLE001
-            logger.exception("stream producer failed: %s", e)
+            # Logged in full under a request id; the frame carries only the id,
+            # because an SDK exception's text names the role and the account.
             q.put(
                 sse(
                     {
                         "method": "assistant_error",
                         "status": "ERROR",
-                        "content": str(e),
+                        "content": caller_safe_error_message(
+                            e, operation="chat stream"
+                        ),
                         "role": "assistant",
                         "isProcessing": False,
                         "timestamp": now_iso(),
