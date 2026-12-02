@@ -40,7 +40,7 @@ import logging
 from typing import Any, Literal, Mapping, Optional, Sequence
 
 from .exceptions import ReviewValidationError
-from .questionnaire import MAX_RESULT_BYTES, Questionnaire, answer_labels
+from .questionnaire import Questionnaire, answer_labels, check_answers_size
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +50,13 @@ CHANNELS: tuple[str, ...] = ("web_ui", "api")
 #: Every value ``submitted_by.via`` may hold, including the reserved ones.
 ALL_CHANNELS: tuple[str, ...] = ("web_ui", "api", "sdk", "cli")
 DEFAULT_CHANNEL: Channel = "api"
-#: The most sections a document part lists.
+#: The most sections a document part lists. A document with more lists the first
+#: ones and says so (``sections_truncated``); nothing is dropped silently.
 MAX_CONTENT_SECTIONS = 200
+#: A result, whole, always fits its DynamoDB row (400 KB). The answers are bounded
+#: at 16 KB, the labels by the questionnaire (64 KB) and the content by
+#: ``MAX_CONTENT_SECTIONS``, so this is never reached by anything a limit admits.
+MAX_RESULT_BYTES = 300 * 1024
 
 
 def _version(s3: Any, bucket: Optional[str], key: Optional[str]) -> Optional[str]:
@@ -99,6 +104,8 @@ def document_part(
     }
     if extracted_data == "hidden":
         return part
+    if len(section_ids) > MAX_CONTENT_SECTIONS:
+        part["sections_truncated"] = True
     by_id = {
         str(getattr(s, "section_id", "")): s
         for s in (getattr(document, "sections", None) or [])
@@ -144,12 +151,16 @@ def build_result(
 
 
 def result_json(result: Mapping[str, Any]) -> str:
-    """The result as compact JSON; refused when over the size limit."""
+    """The result as compact JSON.
+
+    Refused when its answers are over 16 KB (``ANSWERS_TOO_LARGE``, which the
+    person can fix by shortening them), and, as a safety net that no limit lets
+    a result reach, when the whole result would not fit its row.
+    """
+    check_answers_size(result.get("answers") or {})
     text = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_RESULT_BYTES:
         raise ReviewValidationError(
-            "RESULT_TOO_LARGE",
-            f"the answers make a result larger than {MAX_RESULT_BYTES // 1024} KB; "
-            "shorten the text answers",
+            "RESULT_TOO_LARGE", "the result is too large to save"
         )
     return text

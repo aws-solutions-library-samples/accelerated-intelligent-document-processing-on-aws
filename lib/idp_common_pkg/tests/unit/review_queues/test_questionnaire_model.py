@@ -412,3 +412,17 @@ class TestStoredForm:
     def test_same_questions_ignores_id_and_version(self):
         a = Questionnaire(id="cc", version=1, questions=_approval().questions)
         assert QuestionnaireSpec(questions=_approval().questions).same_questions(a)
+
+
+@pytest.mark.unit
+class TestReviewFollowUps:
+    def test_whitespace_does_not_answer_a_required_text(self):
+        spec = spec_from_input({"questions": [_q(type="text", required=True)]})
+        with pytest.raises(ReviewValidationError):
+            check_answers(spec, {"q": "   \n"}, mode="submit")
+
+    def test_the_key_pattern_refuses_a_trailing_newline(self):
+        from idp_common.review_queues.questionnaire import KEY_RE
+
+        assert KEY_RE.match("abc")
+        assert not KEY_RE.match("abc\n")

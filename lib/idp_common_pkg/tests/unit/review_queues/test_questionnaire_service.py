@@ -438,7 +438,7 @@ class TestSubmitting:
             is True
         )
 
-    def test_a_result_over_sixteen_kilobytes_is_refused(self, service):
+    def test_answers_over_sixteen_kilobytes_are_refused(self, service):
         long_text = {
             "questions": [
                 {"key": f"t{i}", "label": "T", "type": "text"} for i in range(10)
@@ -453,7 +453,7 @@ class TestSubmitting:
                 CYCLE,
                 answers={f"t{i}": "x" * 2000 for i in range(10)},
             )
-        assert exc.value.code == "RESULT_TOO_LARGE"
+        assert exc.value.code == "ANSWERS_TOO_LARGE"
 
     def test_hidden_extracted_data_lists_no_sections(self, service):
         _create(service, questionnaire=APPROVAL, extracted_data="hidden")
@@ -558,3 +558,382 @@ def test_presentation_of_a_queue_with_no_questions_names_no_version():
         "extracted_data": "edit",
         "document_pages": "shown",
     }
+
+
+# ------------------------------------------------- guards that must each fail alone
+
+
+@pytest.mark.unit
+class TestGuards:
+    def test_a_result_row_is_never_replaced(self, service):
+        """The conditional write itself, not only the item's state."""
+        put = service.store.result_txn_item(
+            "a.pdf",
+            CYCLE,
+            result_json="{}",
+            queue="cc",
+            outcome="complete",
+            submitted_at="t",
+            expires_after=None,
+        )
+        service.store.client.transact_write_items([put])
+        with pytest.raises(Exception, match="ConditionalCheckFailed|cancel"):
+            service.store.client.transact_write_items([put])
+
+    def test_a_move_between_the_two_reads_refuses_the_submit(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _create(service, "plain")
+        _claimed(service, "a.pdf")
+        stale = service.store.get_item("a.pdf")
+        service.move(ADMIN, "a.pdf", CYCLE, "plain")
+        service.claim(ANNOTATOR, "a.pdf", CYCLE)
+        first = [True]
+        real = service._load
+
+        def load(key):
+            if first[0]:
+                first[0] = False
+                return stale
+            return real(key)
+
+        service._load = load
+        with pytest.raises(ReviewConflict):
+            service.complete(
+                ANNOTATOR, "a.pdf", CYCLE, answers={"approve_change": True}
+            )
+        assert _result_row(service, "a.pdf") is None
+        assert service.store.get_item("a.pdf").state == "CLAIMED"
+
+    def test_a_draft_saved_in_an_edit_queue_is_not_applied_after_a_move_to_view_only(
+        self, service
+    ):
+        _create(service)
+        _create(service, "readonly", extracted_data="view_only")
+        _claimed(service, "a.pdf")
+        service.save_draft(ANNOTATOR, "a.pdf", CYCLE, "1", {"x": 1}, None)
+        service.move(ADMIN, "a.pdf", CYCLE, "readonly")
+        service.claim(ANNOTATOR, "a.pdf", CYCLE)
+        service.complete(ANNOTATOR, "a.pdf", CYCLE)
+        assert service.store.list_drafts("a.pdf", CYCLE) == []
+
+    def test_two_saves_cannot_take_one_version(self, service):
+        _create(service, questionnaire=APPROVAL)
+        defs = service.directory.queue_defs
+        # Another save took version 2 after this one read the numbering.
+        other = defs.read_current("cc")
+        defs.put(
+            other.model_copy(
+                update={
+                    "questionnaire": other.questionnaire.model_copy(
+                        update={"version": 2}
+                    )
+                }
+            ),
+            create=False,
+            expected_version=other.version,
+            new_questionnaire=True,
+        )
+        defs.latest_questionnaire_version = lambda queue_id: 1
+        defs.list_questionnaires = lambda queue_id: []
+        stale = defs.read_current("cc").model_copy(
+            update={"questionnaire": other.questionnaire}
+        )
+        defs.read_current = lambda queue_id: stale
+        defs.get = lambda queue_id: stale
+        with pytest.raises(ReviewConflict) as exc:
+            service.update_queue(
+                ADMIN,
+                UpdateQueueArgs(
+                    id="cc",
+                    eligible_annotators=[ANN],
+                    version=stale.version,
+                    questionnaire={"questions": APPROVAL["questions"][:1]},
+                ),
+            )
+        assert exc.value.code == "QUEUE_CHANGED"
+
+    def test_an_item_whose_version_row_is_gone_is_refused_not_completed(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.store.client.delete_item(keys.questionnaire_key("cc", 1))
+        service.directory.queue_defs._versions.clear()
+        with pytest.raises(ReviewValidationError) as exc:
+            service.complete(ANNOTATOR, "a.pdf", CYCLE)
+        assert exc.value.code == "QUESTIONNAIRE_UNAVAILABLE"
+        assert service.store.get_item("a.pdf").state == "CLAIMED"
+
+    def test_a_concurrent_answer_save_is_refused_as_stale(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {}, None)
+        # This save read revision 0 (none), but revision 1 was written meanwhile.
+        service.store.get_answers = lambda key, cycle: None
+        with pytest.raises(ReviewConflict) as exc:
+            service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {}, None)
+        assert exc.value.code == "STALE_ANSWERS"
+
+    def test_an_autosave_between_reading_the_draft_and_submitting_cancels(
+        self, service
+    ):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {"approve_change": True}, None)
+        old = service.store.get_answers("a.pdf", CYCLE)
+        service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {"approve_change": False}, 1)
+        service.store.get_answers = lambda key, cycle: old
+        with pytest.raises(ReviewConflict):
+            service.complete(ANNOTATOR, "a.pdf", CYCLE)
+        assert _result_row(service, "a.pdf") is None
+
+    def test_a_caller_with_no_email_is_refused(self, service):
+        nobody = CallerContext(
+            reviewer_key="client-credentials-app",
+            email="",
+            groups=frozenset({"Annotator"}),
+        )
+        _create(service, questionnaire=APPROVAL)
+        _queue_item(service, "a.pdf")
+        record = service.store.get_item("a.pdf")
+        with pytest.raises(ReviewAccessDenied) as exc:
+            service._require_person(nobody)
+        assert exc.value.code == "PERSON_REQUIRED"
+        assert record.state == "OPEN"
+
+    def test_answer_values_are_never_logged(self, service, caplog):
+        # This package's own logging (botocore's DEBUG dump of a request body is
+        # not something the service writes).
+        caplog.set_level("DEBUG", logger="idp_common")
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        secret = "the-customer-said-ZX81"
+        service.save_answers(ANNOTATOR, "a.pdf", CYCLE, {"customer_note": secret}, None)
+        with pytest.raises(ReviewValidationError):
+            service.complete(
+                ANNOTATOR, "a.pdf", CYCLE, answers={"customer_note": secret}
+            )
+        service.complete(
+            ANNOTATOR,
+            "a.pdf",
+            CYCLE,
+            answers={"approve_change": True, "customer_note": secret},
+        )
+        ours = [r for r in caplog.records if r.name.startswith("idp_common")]
+        assert ours, "the probe captured nothing"
+        assert not any(secret in r.getMessage() for r in ours)
+
+
+@pytest.mark.unit
+class TestSkipAllReviews:
+    def test_a_reviewer_cannot_skip_past_a_questionnaire(self, service):
+        reviewer = _caller("rev@example.com", "Reviewer")
+        _create(service, questionnaire=APPROVAL)
+        _queue_item(service, "a.pdf")
+        with pytest.raises(ReviewAccessDenied) as exc:
+            service.skip_all_reviews(reviewer, "a.pdf", CYCLE, reason=_skip_reason())
+        assert exc.value.code == "QUESTIONNAIRE_REQUIRED"
+        assert service.store.get_item("a.pdf").state == "OPEN"
+
+    def test_an_admin_can_and_no_result_is_recorded(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _queue_item(service, "a.pdf")
+        service.skip_all_reviews(ADMIN, "a.pdf", CYCLE, reason=_skip_reason())
+        assert service.store.get_item("a.pdf").state == "FINALIZING"
+        assert _result_row(service, "a.pdf") is None
+
+    def test_a_queue_with_no_questionnaire_skips_as_before(self, service):
+        reviewer = _caller("rev@example.com", "Reviewer")
+        _create(service)
+        _queue_item(service, "a.pdf")
+        service.skip_all_reviews(reviewer, "a.pdf", CYCLE, reason=_skip_reason())
+        assert service.store.get_item("a.pdf").state == "FINALIZING"
+
+
+def _skip_reason():
+    from idp_common.review_queues.statuses import SKIP_ALL_REASONS
+
+    return SKIP_ALL_REASONS[0]
+
+
+@pytest.mark.unit
+class TestQuestionnaireStorage:
+    def test_a_non_latin_questionnaire_within_the_limits_is_saved(self, service):
+        label = "名前の変更を承認しますか" * 4
+        questions = {
+            "questions": [
+                {
+                    "key": f"q{i}",
+                    "label": label,
+                    "type": "choice",
+                    "choices": [{"key": f"c{j}", "label": label} for j in range(10)],
+                }
+                for i in range(5)
+            ]
+        }
+        saved = _create(service, questionnaire=questions)
+        stored = service.directory.queue_defs.get_questionnaire("cc", 1)
+        assert stored.questions[0].label == label
+        assert saved.questionnaire.version == 1
+        # Stored as UTF-8, not six-byte escapes.
+        row = service.store.client.get_item(keys.questionnaire_key("cc", 1))
+        assert label in row["QuestionnaireJson"]
+
+    def test_one_too_large_to_store_is_refused_by_name(self, service):
+        # Over the 64 KB stored bound, under the argument's own size bound.
+        label = "名" * 60
+        questions = {
+            "questions": [
+                {
+                    "key": f"q{i}",
+                    "label": label,
+                    "type": "multi_choice",
+                    "choices": [{"key": f"c{j}", "label": label} for j in range(20)],
+                }
+                for i in range(20)
+            ]
+        }
+        with pytest.raises(ReviewValidationError) as exc:
+            _create(service, questionnaire=questions)
+        assert exc.value.code == "BAD_QUESTIONNAIRE"
+        assert "KB" in str(exc.value)
+
+    def test_a_saved_key_cannot_come_back_as_another_type(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _update(service, questionnaire={"questions": APPROVAL["questions"][2:]})
+        with pytest.raises(ReviewValidationError, match="keeps its meaning"):
+            _update(
+                service,
+                questionnaire={
+                    "questions": [
+                        {"key": "approve_change", "label": "Note", "type": "text"}
+                    ]
+                },
+            )
+
+    def test_a_checklist_sent_with_the_first_questionnaire_becomes_questions(
+        self, service
+    ):
+        created = _create(service, checklist=["Check the name"], questionnaire=APPROVAL)
+        assert created.questionnaire.questions[0].key == "check_1"
+        assert created.checklist == []
+
+    def test_an_integer_bound_stays_an_integer(self, service):
+        _create(
+            service,
+            questionnaire={
+                "questions": [
+                    {"key": "n", "label": "N", "type": "number", "minimum": 1}
+                ]
+            },
+        )
+        stored = service.directory.queue_defs.get_questionnaire("cc", 1)
+        assert json.loads(stored.to_json())["questions"][0]["minimum"] == 1
+        assert isinstance(stored.questions[0].minimum, int)
+
+
+@pytest.mark.unit
+class TestFreshDefinitions:
+    def test_an_item_is_fixed_to_the_queue_as_stored_not_as_cached(
+        self, service, review_table
+    ):
+        from idp_common.review_queues.queue_defs import QueueDefStore
+        from idp_common.review_queues.routing import current_definition
+
+        _create(service)
+        cached = service.store.queue_defs.get("cc")  # warms this process's cache
+        # Another container saves the questionnaire.
+        other = QueueDefStore(lambda: service.store.client)
+        stored = other.read_current("cc")
+        service.update_queue(
+            ADMIN,
+            UpdateQueueArgs(id="cc", version=stored.version, questionnaire=APPROVAL),
+        )
+        service.store.queue_defs._cached = [cached]  # still the old listing
+        assert service.store.queue_defs.get("cc").questionnaire is None
+        fresh = current_definition(service.store, cached)
+        assert presentation(fresh)["questionnaire_version"] == 1
+
+
+@pytest.mark.unit
+class TestRollback:
+    def test_a_result_is_shown_even_when_a_rewrite_dropped_its_marker(self, service):
+        _create(service, questionnaire=APPROVAL)
+        _claimed(service, "a.pdf")
+        service.complete(ANNOTATOR, "a.pdf", CYCLE, answers={"approve_change": True})
+        raw = service.store.client.get_item(keys.item_key("a.pdf"))
+        raw.pop("ResultOutcome")
+        service.store.client.put_item(raw)
+        assert (
+            json.loads(service.get_item_detail(ADMIN, "a.pdf").result)["outcome"]
+            == "complete"
+        )
+
+    def test_a_mode_a_later_release_added_reads_as_view_only(self):
+        item = QueueDefinition(id="cc").to_item()
+        item["ExtractedData"] = "annotate_only"
+        assert QueueDefinition.from_item(item).extracted_data == "view_only"
+
+    def test_a_stored_version_with_settings_this_release_lacks_still_reads(self):
+        from idp_common.review_queues.questionnaire import Questionnaire
+
+        text = json.dumps(
+            {
+                "id": "cc",
+                "version": 4,
+                "added_later": True,
+                "questions": [
+                    {
+                        "key": "a",
+                        "label": "A",
+                        "type": "choice",
+                        "colour": "red",
+                        "choices": [{"key": "x", "label": "X", "icon": "y"}],
+                    }
+                ],
+            }
+        )
+        assert Questionnaire.from_json(text).questions[0].choices[0].key == "x"
+
+
+@pytest.mark.unit
+class TestTheFinalizeRunAppliesNoCorrectionInAViewOnlyQueue:
+    """Defence in depth: Complete drops such drafts, and the run does not apply
+    any that survive (a draft written by another path, say)."""
+
+    @pytest.mark.parametrize(
+        "mode,applied", [("view_only", 0), ("hidden", 0), ("edit", 1)]
+    )
+    def test_drafts_are_applied_only_in_edit(self, monkeypatch, mode, applied):
+        from datetime import datetime, timezone
+
+        from idp_common.review_queues import routing
+
+        calls = []
+        monkeypatch.setattr(
+            routing, "apply_corrections", lambda *a, **k: calls.append(a)
+        )
+        item = ReviewItemRecord(
+            doc_key="a.pdf",
+            cycle_id=CYCLE,
+            profile="default",
+            queue="cc",
+            state="FINALIZING",
+            enqueued_at="t",
+            enqueued_at_ms=1,
+            disposition="complete",
+            finalize_token="rvw-" + "0" * 32,
+            finalize_execution_name="exec",
+            extracted_data=mode,
+        )
+        store = MagicMock()
+        store.list_drafts.return_value = ["draft"]
+        routing._finalize_of(
+            item,
+            SimpleNamespace(input_key="a.pdf"),
+            store,
+            "arn:aws:states:us-east-1:111122223333:execution:sm:exec",
+            apply=True,
+            s3=MagicMock(),
+            output_bucket="out",
+            now=datetime.now(timezone.utc),
+        )
+        assert len(calls) == applied

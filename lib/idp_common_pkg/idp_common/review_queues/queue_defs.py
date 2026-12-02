@@ -32,6 +32,8 @@ from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 from . import keys
 from .exceptions import ReviewConflict, ReviewValidationError
 from .questionnaire import (
+    DOCUMENT_PAGES_MODES,
+    EXTRACTED_DATA_MODES,
     DocumentPagesMode,
     ExtractedDataMode,
     Questionnaire,
@@ -226,9 +228,21 @@ class QueueDefinition(BaseModel):
                 if item.get("QuestionnaireJson")
                 else None
             ),
-            extracted_data=item.get("ExtractedData") or "edit",
-            document_pages=item.get("DocumentPages") or "shown",
+            # A mode this release does not know (written by a later one, read
+            # after a rollback) reads as the most restrictive it does.
+            extracted_data=_known(
+                item.get("ExtractedData"), EXTRACTED_DATA_MODES, "edit", "view_only"
+            ),
+            document_pages=_known(
+                item.get("DocumentPages"), DOCUMENT_PAGES_MODES, "shown", "not_shown"
+            ),
         )
+
+
+def _known(raw: Any, allowed: tuple[str, ...], absent: str, unknown: str) -> Any:
+    if not raw:
+        return absent
+    return raw if raw in allowed else unknown
 
 
 def _stored_version(raw: Any, queue_id: Any) -> int:
@@ -710,6 +724,22 @@ class QueueDefStore:
         with self._lock:
             self._versions[cache_key] = questionnaire
         return questionnaire
+
+    def list_questionnaires(self, queue_id: str) -> list[Questionnaire]:
+        """Every saved version of the queue's questionnaire, oldest first."""
+        out: list[Questionnaire] = []
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :v)",
+            expression_attribute_values={
+                ":pk": keys.questionnaire_pk(queue_id),
+                ":v": keys.QUESTIONNAIRE_SK_PREFIX,
+            },
+            consistent_read=True,
+        ):
+            for item in page.get("Items", []):
+                if item.get("QuestionnaireJson"):
+                    out.append(Questionnaire.from_json(item["QuestionnaireJson"]))
+        return sorted(out, key=lambda q: q.version)
 
     def read_current(self, queue_id: str) -> Optional[QueueDefinition]:
         """The definition as stored now: a strongly consistent read, past the cache.

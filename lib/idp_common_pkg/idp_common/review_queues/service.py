@@ -89,6 +89,8 @@ from .models import (
 from .questionnaire import (
     Questionnaire,
     check_answers,
+    check_answers_size,
+    check_key_stability,
     spec_from_input,
     with_checklist,
 )
@@ -217,16 +219,23 @@ def _resume_after(
     return f"{fms:013d}#{fh}"
 
 
-def _same_questionnaire(read: ReviewItemRecord, current: ReviewItemRecord) -> None:
-    """Refuse a result built from a read the item has since moved on from.
+def _presentation_of(record: ReviewItemRecord) -> tuple[Any, ...]:
+    return (
+        record.queue,
+        record.questionnaire_version,
+        record.extracted_data_mode,
+        record.document_pages_mode,
+    )
 
-    The result names the queue and questionnaire version of the item as first
-    read; if a move changed either before the write, it is refused.
+
+def _same_presentation(read: ReviewItemRecord, current: ReviewItemRecord) -> None:
+    """Refuse a disposition decided from a read the item has since moved on from.
+
+    Whether answers are required, what the result names and whether corrections
+    are applied were decided from the item as first read; a move that changed
+    any of them before the write refuses it.
     """
-    if (current.queue, current.questionnaire_version) != (
-        read.queue,
-        read.questionnaire_version,
-    ):
+    if _presentation_of(current) != _presentation_of(read):
         raise ReviewConflict("INVALID_STATE", "the item changed; reload it")
 
 
@@ -968,11 +977,9 @@ class ReviewQueueService:
             if questionnaire is not None
             else None
         )
-        result = (
-            self.store.get_result(object_key, record.cycle_id)
-            if record.result_outcome
-            else None
-        )
+        # Read whatever the item records: a release that predates results may
+        # have rewritten the item without its ResultOutcome while the row stays.
+        result = self.store.get_result(object_key, record.cycle_id)
         return ReviewItemDetail(
             item=item_view(
                 record, caller, queue_name=definition.name if definition else None
@@ -1403,9 +1410,8 @@ class ReviewQueueService:
             )
         normalised = check_answers(questionnaire, answers, mode="draft")
         body = _json(normalised)
-        result_json(  # the same size bound as the result the answers become
-            {"answers": normalised, "labels": {}}
-        )
+        # The bound the result applies, so the person learns it while typing.
+        check_answers_size(normalised)
         current = self.store.get_answers(object_key, cycle_id)
         current_rev = current["revision"] if current else 0
         if base_revision is not None and base_revision != current_rev:
@@ -1501,9 +1507,19 @@ class ReviewQueueService:
         via = channel or DEFAULT_CHANNEL
         if via not in CHANNELS:
             raise ReviewValidationError("BAD_ARGUMENT", "channel must be web_ui or api")
+        guards: list[dict[str, Any]] = []
         if answers is None:
             draft = self.store.get_answers(record.doc_key, record.cycle_id)
             answers = draft["answers"] if draft else {}
+            # The draft read is the one submitted: an autosave landing between
+            # this read and the write cancels the write instead of being lost.
+            guards.append(
+                self.store.answers_check_txn_item(
+                    record.doc_key,
+                    record.cycle_id,
+                    draft["revision"] if draft else None,
+                )
+            )
         checked = check_answers(
             questionnaire,
             answers,
@@ -1542,7 +1558,10 @@ class ReviewQueueService:
             submitted_at=now_iso,
             expires_after=record.expires_after,
         )
-        return [txn], {"questionnaire_version": questionnaire.version, "via": via}
+        return [txn, *guards], {
+            "questionnaire_version": questionnaire.version,
+            "via": via,
+        }
 
     def get_result(
         self, caller: CallerContext, object_key: str, cycle_id: str
@@ -1806,6 +1825,16 @@ class ReviewQueueService:
             raise ReviewValidationError("BAD_ARGUMENT", "the note is too long")
 
         def apply(r: ReviewItemRecord) -> None:
+            if r.questionnaire_version and not caller.is_admin:
+                # A questionnaire queue is a gate: skipping it would send the
+                # document on with no answers. Only an Admin may, as with Remove,
+                # and the skip records no result.
+                logger.warning("Rejecting skip of a questionnaire item: ROLE")
+                raise ReviewAccessDenied(
+                    "QUESTIONNAIRE_REQUIRED",
+                    "this item's questionnaire must be answered; only an Admin can "
+                    "skip it",
+                )
             r.complete_note = note
             r.skip_job_id = job_id
 
@@ -1911,8 +1940,8 @@ class ReviewQueueService:
             r.complete_note = note
             r.restart_step = decision.start
             r.restart_sections = list(decision.sections)
+            _same_presentation(record, r)
             if result_txn:
-                _same_questionnaire(record, r)
                 r.result_outcome = "complete"
 
         return self._finalize(
@@ -2132,8 +2161,8 @@ class ReviewQueueService:
         def apply(r: ReviewItemRecord) -> None:
             r.reject_reason = reason
             r.reject_note = note
+            _same_presentation(record, r)
             if result_txn:
-                _same_questionnaire(record, r)
                 r.result_outcome = "rejected"
 
         return self._finalize(
@@ -2384,6 +2413,9 @@ class ReviewQueueService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the item is already in that queue"
             )
+        # Fixed from the target as stored now, not from the cached listing: an
+        # Admin's change to its questionnaire must apply to the items moved after.
+        target = self.directory.queue_defs.read_current(target.id) or target
         _, now_ms, now_iso = self._now()
         new = old.model_copy(deep=True)
         former_key, former_email = (
@@ -2527,10 +2559,13 @@ class ReviewQueueService:
                 False,
             )
         defs = self.directory.queue_defs
+        earlier = defs.list_questionnaires(definition.id)
+        check_key_stability(spec, [*earlier, *([current] if current else [])])
         version = (
             max(
                 defs.latest_questionnaire_version(definition.id),
                 current.version if current is not None else 0,
+                *(q.version for q in earlier),
             )
             + 1
         )

@@ -37,7 +37,7 @@ from .models import (
     RoutedBy,
     presentation,
 )
-from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, QueueDefStore
+from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, QueueDefStore, QueuesView
 from .reasons import MAX_REASONS, build_reasons, failed_extraction_issue
 from .statuses import LIVE_ITEM_STATES, MACHINE_RESULT_DISPOSITIONS, QueueItemState
 
@@ -65,6 +65,20 @@ def queue_definitions(store: Any) -> QueueDefStore:
     return (
         defs if isinstance(defs, QueueDefStore) else QueueDefStore(lambda: store.client)
     )
+
+
+def current_definition(store: Any, queue: QueueDefinition) -> QueueDefinition:
+    """``queue`` as stored now: a consistent read past the 30-second cache.
+
+    What an item is fixed to when it is queued (its questionnaire version and
+    content settings) must be the queue's current definition, not one an Admin
+    has since changed. A store with no definition store of its own (a test
+    double) gets ``queue`` back.
+    """
+    defs = getattr(store, "queue_defs", None)
+    if not isinstance(defs, QueueDefStore):
+        return queue
+    return QueuesView(defs.list(fresh=True)).queue(queue.id) or queue
 
 
 def default_queue(store: Any, *, strict: bool = False) -> Optional[QueueDefinition]:
@@ -216,7 +230,9 @@ def _finalize_of(
         logger.debug("FinalizeStartedAt not recorded", exc_info=True)
     outcome: Literal["complete", "rejected"]
     if item.disposition == "complete":
-        if apply and item.restart_step != EXTRACTION:
+        # A queue whose extracted data is View only or Hidden applies no
+        # correction, whatever drafts exist (one saved before a move, say).
+        if apply and item.restart_step != EXTRACTION and item.corrections_allowed:
             drafts = store.list_drafts(doc_key, item.cycle_id)
             apply_corrections(document, drafts, s3, output_bucket)
         outcome = "complete"
@@ -342,7 +358,7 @@ def place_for_review(
         processing_mode=mode,
         carried_metering_json=carried_metering_json,
         placed_layout=layout_of(document),
-        **presentation(queue),
+        **presentation(current_definition(store, queue)),
     )
     history = None
     if supersede is not None:

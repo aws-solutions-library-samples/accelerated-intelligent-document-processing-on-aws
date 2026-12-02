@@ -753,6 +753,19 @@ class ReviewStore:
             }
         }
 
+    def answers_check_txn_item(
+        self, doc_key: str, cycle_id: str, revision: Optional[int]
+    ) -> dict[str, Any]:
+        """A transact check that the answers draft is still at ``revision``
+        (``None``: that there is none)."""
+        check: dict[str, Any] = {"Key": keys.answers_key(doc_key, cycle_id)}
+        if revision is None:
+            check["ConditionExpression"] = "attribute_not_exists(PK)"
+        else:
+            check["ConditionExpression"] = "Revision = :r"
+            check["ExpressionAttributeValues"] = {":r": revision}
+        return {"ConditionCheck": check}
+
     def delete_answers(self, doc_key: str, cycle_id: str) -> None:
         self.client.delete_item(keys.answers_key(doc_key, cycle_id))
 

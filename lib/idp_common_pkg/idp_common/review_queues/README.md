@@ -756,7 +756,10 @@ question; question and choice keys match `^[a-z][a-z0-9_]{0,39}$`, are unique, a
 are generated from the label when left out. `show_when` makes a question depend on
 one **earlier** `yes_no` or `choice` question (`is`, `is_not`, `is_one_of`); an
 unanswered or hidden source shows nothing that depends on it. The JSON uses
-snake_case keys, as `review/status.json` does. Only Admins edit questionnaires,
+snake_case keys, as `review/status.json` does, and is stored as UTF-8, at most
+64 KB. A key, once saved, keeps its meaning: a later version may remove a
+question, but a removed key never comes back as a question of another type (or a
+choice question sharing none of its choices). Only Admins edit questionnaires,
 through `createReviewQueue`/`updateReviewQueue` (`questionnaire`, AWSJSON) and the
 SDK and CLI, with the same checks; a refusal is `BAD_QUESTIONNAIRE`.
 
@@ -776,7 +779,9 @@ no correction. These change what the item displays and are not access control.
 
 **When the questionnaire is fixed.** An item records, when it is placed (routing,
 Send to review) or moved, the queue's current questionnaire version and both
-settings (`models.presentation`). Its drafts and its result use that version; a
+settings (`models.presentation`), read from the definition as stored (a
+consistent read, not the 30-second cache), so a change applies to every item
+queued after it. Its drafts and its result use that version; a
 saved change applies to items queued after it. A move discards the answers saved
 for the old queue.
 
@@ -802,9 +807,17 @@ the item's version: required questions answered (Submit only; a Reject records w
 was answered), each value of its question's type, choice keys that exist, numbers
 in range, text within its length, hidden questions `null`, and no unknown keys. A
 refusal is `ANSWERS_INVALID` and names the questions, never the values. Only the
-item's holder can answer (an Admin takes the item over first), and only a signed-in
-person: a caller with no email, including a direct invoke, is refused with
-`PERSON_REQUIRED`, so the SDK and the CLI read results but cannot submit one. An
+item's holder can answer (an Admin takes the item over first; on a questionnaire
+queue an Admin can no longer complete or reject someone else's claim), and only a
+signed-in person: a caller with no email, including a direct invoke and a user
+federated without an email claim, is refused with `PERSON_REQUIRED`, so the SDK
+and the CLI read results but cannot submit one. Skip All Reviews of a
+questionnaire item is refused (`QUESTIONNAIRE_REQUIRED`, reported as
+`NOT_PERMITTED` in a bulk job) unless the caller is an Admin, for whom it records
+no result, like Remove. Submitting the saved draft is conditional on the draft
+read: an autosave that lands in between cancels the submit rather than being left
+out. A move that changes the item's queue or settings between the service's two
+reads refuses the disposition. An
 item with no questionnaire refuses `answers` and saves no result; everything else
 about it is unchanged. Send back discards the answers with the corrections, and
 Remove records no result.
@@ -834,8 +847,13 @@ item records `result_outcome`. Its shape (`results.py`):
 result the item showed (none when the extracted data is `hidden`). A version that
 cannot be read is `null` and does not block the result. `submitted_by.via` is the
 channel the client declared and is self-reported; `user` and `kind` (`person`) are
-verified. `sdk` and `cli` are reserved values. A result over 16 KB as compact JSON
-is refused with `RESULT_TOO_LARGE`. Admins read a result with `getReviewResult`,
+verified. `sdk` and `cli` are reserved values. The answers are at most 16 KB as
+compact JSON (`ANSWERS_TOO_LARGE`, checked as drafts are saved and again on
+Submit); the labels and the content a result also holds are bounded by the
+questionnaire and the document, and a document part lists at most 200 sections,
+with `sections_truncated: true` when it lists fewer than the item showed. In a
+View-only or Hidden queue no correction is applied by Complete or by the run after
+it, whatever drafts exist. Admins read a result with `getReviewResult`,
 and the item's own detail carries it once it exists. Answers are user input: they
 are rendered as plain text, never put in a model prompt, and never logged.
 
@@ -846,7 +864,17 @@ attributes without error (a `QueueDefinition` reads only the keys it names, and
 the document deletes the `DOC#` partition (`purge_document`). Because that release
 writes definitions and items whole, a queue it saves loses its questionnaire
 pointer and settings (the version rows remain), and an item it rewrites reads
-afterwards as one with no questionnaire, in Edit mode.
+afterwards as one with no questionnaire, in Edit mode; a result row it leaves is
+still read. A setting or mode a later release adds is read leniently by this one:
+an unknown question setting is ignored and an unknown content mode reads as View
+only, so a queue never becomes unreadable after a rollback.
+
+**A residual of the direct-invoke trust model.** The resolver treats an event with
+no `identity` as a direct invoke, and one with `identity.claims` as verified
+claims from the REST dispatcher. A principal allowed to invoke the resolver
+function directly can therefore present claims of its own choosing. That was true
+before questionnaires and is unchanged: permission to invoke the function is the
+authorisation, as for every other operation, so grant it as you would Admin.
 
 ## Test Studio labels and drafts
 

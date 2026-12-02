@@ -43,15 +43,20 @@ from .exceptions import ReviewValidationError
 
 #: A question or choice key: what an answer is read by.
 KEY_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
-KEY_RE = re.compile(KEY_PATTERN)
+KEY_RE = re.compile(KEY_PATTERN.removesuffix("$") + r"\Z")
 MAX_QUESTIONS = 20
 MAX_CHOICES = 20
 #: The longest text answer a question may allow, in characters.
 MAX_TEXT_LENGTH = 2000
 MAX_LABEL_LENGTH = 200
 MAX_HELP_LENGTH = 500
-#: The largest result, as compact UTF-8 JSON.
-MAX_RESULT_BYTES = 16 * 1024
+#: The largest set of answers a result holds, as compact UTF-8 JSON. The rest of
+#: a result (the content it showed, the labels of its choices) is bounded by the
+#: questionnaire and the document, not by what the person typed.
+MAX_ANSWERS_BYTES = 16 * 1024
+#: The largest questionnaire, as compact UTF-8 JSON: it is stored twice (the
+#: definition and its version row), each well inside DynamoDB's 400 KB item.
+MAX_QUESTIONNAIRE_BYTES = 64 * 1024
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #: A number answer and a range bound stay within what a JSON consumer reads exactly.
 _MAX_NUMBER = 2**53 - 1
@@ -76,9 +81,14 @@ DocumentPagesMode = Literal["shown", "not_shown"]
 DOCUMENT_PAGES_MODES: tuple[str, ...] = ("shown", "not_shown")
 
 ConditionValue = Union[bool, str]
+#: A range bound: an int stays an int (``1``, not ``1.0``).
+Bound = Union[int, float]
 
 
 class _Strict(BaseModel):
+    """Admin input: an unknown setting is refused. A stored version is read
+    leniently instead (``Questionnaire.from_json``)."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -126,8 +136,8 @@ class Question(_Strict):
     #: Text: the longest answer, in characters.
     max_length: Optional[int] = Field(default=None, ge=1, le=MAX_TEXT_LENGTH)
     #: Number: the smallest and largest answer allowed.
-    minimum: Optional[float] = None
-    maximum: Optional[float] = None
+    minimum: Optional[Bound] = None
+    maximum: Optional[Bound] = None
     show_when: Optional[ShowWhen] = None
 
     @field_validator("label", "help", mode="before")
@@ -137,7 +147,7 @@ class Question(_Strict):
 
     @field_validator("minimum", "maximum")
     @classmethod
-    def _finite(cls, v: Optional[float]) -> Optional[float]:
+    def _finite(cls, v: Optional[Bound]) -> Optional[Bound]:
         if v is not None and (not math.isfinite(v) or abs(v) > _MAX_NUMBER):
             raise ValueError("a range bound must be a finite number")
         return v
@@ -245,11 +255,41 @@ class Questionnaire(QuestionnaireSpec):
     version: int = Field(ge=1)
 
     def to_json(self) -> str:
-        return json.dumps(self.model_dump(mode="json"), separators=(",", ":"))
+        # Not ASCII-escaped: a non-Latin label would otherwise take six bytes a
+        # character and a questionnaire inside every limit could not be stored.
+        return json.dumps(
+            self.model_dump(mode="json"), separators=(",", ":"), ensure_ascii=False
+        )
 
     @classmethod
     def from_json(cls, text: str) -> "Questionnaire":
-        return cls.model_validate(json.loads(text))
+        """A stored version, read leniently: a setting this release does not know
+        (one a later release added, read after a rollback) is ignored rather than
+        making the queue unreadable."""
+        return cls.model_validate(_known_fields(cls, json.loads(text)))
+
+
+def _known_fields(model: Any, data: Any) -> Any:
+    """``data`` with the keys ``model`` (and its nested models) does not declare
+    removed, so a stored row written by a later release still parses."""
+    if not isinstance(data, dict):
+        return data
+    nested = {
+        "questions": Question,
+        "choices": Choice,
+        "show_when": ShowWhen,
+    }
+    out = {}
+    for key, value in data.items():
+        if key not in model.model_fields:
+            continue
+        child = nested.get(key)
+        if child is not None and isinstance(value, list):
+            value = [_known_fields(child, v) for v in value]
+        elif child is not None:
+            value = _known_fields(child, value)
+        out[key] = value
+    return out
 
 
 # ------------------------------------------------------------------ editing
@@ -322,9 +362,25 @@ def spec_from_input(raw: Any) -> QuestionnaireSpec:
             filled.append(question)
         raw = {**raw, "questions": filled}
     try:
-        return QuestionnaireSpec.model_validate(raw)
+        spec = QuestionnaireSpec.model_validate(raw)
     except ValueError as exc:
         raise ReviewValidationError("BAD_QUESTIONNAIRE", _first_error(exc)) from None
+    _check_size(spec)
+    return spec
+
+
+def _check_size(spec: QuestionnaireSpec) -> None:
+    size = len(
+        json.dumps(
+            spec.model_dump(mode="json"), separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    )
+    if size > MAX_QUESTIONNAIRE_BYTES:
+        raise ReviewValidationError(
+            "BAD_QUESTIONNAIRE",
+            f"the questionnaire is larger than {MAX_QUESTIONNAIRE_BYTES // 1024} KB; "
+            "shorten its labels and help text",
+        )
 
 
 def _first_error(exc: ValueError) -> str:
@@ -361,7 +417,9 @@ def with_checklist(
     if not added:
         return spec
     try:
-        return QuestionnaireSpec(questions=[*added, *spec.questions])
+        migrated = QuestionnaireSpec(questions=[*added, *spec.questions])
+        _check_size(migrated)
+        return migrated
     except ValueError as exc:
         raise ReviewValidationError(
             "BAD_QUESTIONNAIRE",
@@ -432,7 +490,10 @@ def _value_problem(question: Question, value: Any) -> tuple[Any, Optional[str]]:
 
 
 def _unanswered(value: Any) -> bool:
-    return value is None or value == "" or value == []
+    """No answer: ``None``, an empty list, or text that is empty or only spaces."""
+    if isinstance(value, str):
+        return not value.strip()
+    return value is None or value == []
 
 
 def check_answers(
@@ -529,3 +590,57 @@ def answer_labels(
 
 def has_questions(questionnaire: Optional[QuestionnaireSpec]) -> bool:
     return questionnaire is not None and bool(questionnaire.questions)
+
+
+def answers_size(answers: Mapping[str, Any]) -> int:
+    """The answers' size as compact UTF-8 JSON, which ``MAX_ANSWERS_BYTES`` bounds."""
+    return len(
+        json.dumps(dict(answers), separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    )
+
+
+def check_answers_size(answers: Mapping[str, Any]) -> None:
+    if answers_size(answers) > MAX_ANSWERS_BYTES:
+        raise ReviewValidationError(
+            "ANSWERS_TOO_LARGE",
+            f"the answers are larger than {MAX_ANSWERS_BYTES // 1024} KB; "
+            "shorten the text answers",
+        )
+
+
+def check_key_stability(
+    spec: QuestionnaireSpec, earlier: Sequence[QuestionnaireSpec]
+) -> None:
+    """Refuse a key an earlier version used for another type of question.
+
+    A key is the name downstream code reads an answer by, so once saved it keeps
+    its meaning: a question may be removed, but its key never comes back as a
+    different type (or, for a choice question, without the choice keys it had).
+    """
+    seen: dict[str, Question] = {}
+    for version in earlier:
+        for question in version.questions:
+            seen.setdefault(question.key, question)
+    problems = []
+    for question in spec.questions:
+        before = seen.get(question.key)
+        if before is None:
+            continue
+        if before.type != question.type:
+            problems.append(f"{question.key} was a {before.type} question")
+        elif before.type in ("choice", "multi_choice"):
+            missing = {c.key for c in before.choices} - {
+                c.key for c in question.choices
+            }
+            # Removing a choice is allowed; this guards a key reused for a question
+            # that shares none of its choices, which is a different question.
+            if missing == {c.key for c in before.choices}:
+                problems.append(f"{question.key} had other choices")
+    if problems:
+        raise ReviewValidationError(
+            "BAD_QUESTIONNAIRE",
+            "a saved key keeps its meaning; use a new key instead: "
+            + "; ".join(problems),
+        )

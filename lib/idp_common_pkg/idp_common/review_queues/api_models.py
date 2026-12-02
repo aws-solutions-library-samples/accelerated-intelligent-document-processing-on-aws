@@ -501,6 +501,18 @@ class _QueueDefinitionArgs(_Args):
     document_pages: Optional[Literal["shown", "not_shown"]] = None
     #: The version an update was built from. A create ignores it.
     version: Optional[StrictInt] = Field(default=None, ge=0)
+
+    @field_validator("questionnaire", mode="before")
+    @classmethod
+    def bound_questionnaire(cls, v: Any) -> Any:
+        """The argument is bounded before it is read; the service checks the rest."""
+        if v is None:
+            return v
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        if len(text.encode("utf-8")) > MAX_ANSWERS_BYTES:
+            raise ValueError("questionnaire is too large")
+        return v
+
     #: Sent by clients written when a queue had a threshold of its own. Accepted
     #: and ignored: queues have none.
     confidence_threshold: Optional[Any] = None
