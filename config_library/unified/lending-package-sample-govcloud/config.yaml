@@ -32,51 +32,46 @@ notes: "Lending package sample - processes payslips, driver licenses, bank check
 ocr:
   # The backend stays the default, textract. model_id is read only when
   # ocr.backend is set to bedrock; the system default
-  # (us.amazon.nova-2-lite-v1:0) is not available in GovCloud. Nova Pro is the
-  # model this preset already sends page images to for classification.
-  model_id: amazon.nova-pro-v1:0
+  # (us.amazon.nova-2-lite-v1:0) is not available in GovCloud.
+  model_id: us-gov.anthropic.claude-haiku-5-5
 
 classification:
   combined:
     llm:
-      model: amazon.nova-pro-v1:0
+      model: us-gov.anthropic.claude-sonnet-5-5
       max_tokens: '4096'
   split_then_classify:
     splitting:
       llm:
-        model: amazon.nova-pro-v1:0
+        model: us-gov.anthropic.claude-sonnet-5-5
         max_tokens: '4096'
     section_classification:
       llm:
-        model: amazon.nova-pro-v1:0
+        model: us-gov.anthropic.claude-sonnet-5-5
         max_tokens: '4096'
 extraction:
-  model: amazon.nova-pro-v1:0
+  model: us-gov.anthropic.claude-haiku-5-5
   # v0.6: confidence scoring settings (was the top-level `assessment` block —
   # GovCloud pins a GovCloud-available assessment model).
   confidence:
-    model: amazon.nova-lite-v1:0
+    model: us-gov.anthropic.claude-haiku-5-5
     # Self-healing escalation model (escalation_enabled defaults to true in
-    # base-confidence.yaml) — used when Nova Lite leaves rows unscored after
-    # hitting its output cap. The system default (us.anthropic.claude-sonnet-5:1m)
-    # is invalid in GovCloud.
-    escalation_model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    # base-confidence.yaml) — used when the confidence model leaves rows unscored
+    # after hitting its output cap. The system default
+    # (us.anthropic.claude-sonnet-5:1m) is invalid in GovCloud.
+    escalation_model: us-gov.anthropic.claude-haiku-5-5
   # Schema-validation re-extraction model, used when
   # extraction.validation.fail_action is escalate. The system default
   # (us.anthropic.claude-sonnet-5:1m) is not available in GovCloud.
   validation:
-    escalation_model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    escalation_model: us-gov.anthropic.claude-haiku-5-5
 summarization:
-  model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+  model: us-gov.anthropic.claude-haiku-5-5
 chat:
-  # GovCloud: Claude Sonnet 4.5 is only invokable via the us-gov. cross-region
-  # inference profile (bare anthropic.claude-sonnet-4-5-* returns
-  # ValidationException: on-demand throughput isn't supported). Verified live
-  # against us-gov-west-1 with Converse (incl. tool use) on 2026-07-17. Note
-  # prompt caching (cachePoint) does NOT work through this inference profile
-  # (0 cache tokens on a repeated identical prompt) — treat GovCloud Claude
-  # calls as always cache-miss for cost estimation.
-  model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+  # GovCloud: Claude models are invoked through the us-gov. cross-region
+  # inference profile; the bare anthropic.* id does not support on-demand
+  # throughput in GovCloud.
+  model: us-gov.anthropic.claude-haiku-5-5
 evaluation:
   # The actual model field consumed by the LLM-based semantic comparator is
   # evaluation.llm_method.model (see idp_common/evaluation/service.py) — a
@@ -84,21 +79,21 @@ evaluation:
   # nothing. Verified live: system default (us.amazon.nova-2-lite-v1:0) is
   # invalid in GovCloud (ValidationException).
   llm_method:
-    model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
-    # Claude Sonnet 4.5's maximum output, which this preset's evaluation has
-    # always requested. The system default caps evaluation at 10000 for Nova 2
-    # Lite, which is not this preset's model. Written as a number rather than
+    model: us-gov.anthropic.claude-haiku-5-5
+    # Within Claude Haiku 5.5's 128000-token maximum output. The system default
+    # caps evaluation at 10000 for Nova 2 Lite, which is not this preset's
+    # model. Written as a number rather than
     # empty: an empty value is stored as null, which older releases reject when
     # a stack update rolls back.
     max_tokens: '64000'
 discovery:
   with_ground_truth:
-    model_id: amazon.nova-pro-v1:0
+    model_id: us-gov.anthropic.claude-haiku-5-5
   without_ground_truth:
-    model_id: amazon.nova-pro-v1:0
-  # Multi-page document splitting (Claude, text-only) — verified GovCloud-safe.
+    model_id: us-gov.anthropic.claude-haiku-5-5
+  # Multi-page document splitting (Claude, text-only).
   auto_split:
-    model_id: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model_id: us-gov.anthropic.claude-haiku-5-5
   # Multi-Doc Discovery clustering (src/lambda/multi_doc_discovery). Only
   # analysis_model_id (Claude, text) is fixed here — embedding_model_id has NO
   # working substitute: neither the system default (cohere.embed-v4) nor its
@@ -118,18 +113,18 @@ discovery:
   # (GOVCLOUD_UNAVAILABLE_MODEL_EXEMPT), and fails when the value changes so
   # the excuse is re-read.
   multi_document:
-    analysis_model_id: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    analysis_model_id: us-gov.anthropic.claude-haiku-5-5
   # Rule Discovery (extracting business rules from policy documents). The
   # system default (global.anthropic.claude-sonnet-4-6) doesn't exist as a
   # foundation model in the GovCloud catalog at all (ValidationException,
   # even without the global. prefix).
   rules:
-    model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model: us-gov.anthropic.claude-haiku-5-5
 agents:
   error_analyzer:
-    model_id: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model_id: us-gov.anthropic.claude-haiku-5-5
   chat_companion:
-    model_id: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model_id: us-gov.anthropic.claude-haiku-5-5
 
 classes:
   - $schema: https://json-schema.org/draft/2020-12/schema
@@ -1317,6 +1312,6 @@ rule_validation:
   # default to us.anthropic.claude-sonnet-4-6, which is not available in
   # GovCloud.
   fact_extraction:
-    model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model: us-gov.anthropic.claude-haiku-5-5
   rule_validation_orchestrator:
-    model: us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0
+    model: us-gov.anthropic.claude-haiku-5-5
