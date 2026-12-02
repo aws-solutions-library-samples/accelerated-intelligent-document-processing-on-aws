@@ -438,7 +438,7 @@ class TestActivateConfigVersion:
         mgr.activate_version.assert_called_once_with("bootstrap-paystub")
         assert out == {"config_version": "bootstrap-paystub", "activated": True}
 
-    def test_refuses_an_empty_name_without_touching_configuration(self):
+    def test_rejects_an_empty_name_without_touching_configuration(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 
         with patch(
@@ -446,8 +446,11 @@ class TestActivateConfigVersion:
         ) as manager:
             out = json.loads(bt.activate_config_version_impl(""))
         manager.assert_not_called()
-        assert out["activated"] is False
-        assert "required" in out["error"]
+        assert out == {
+            "activated": False,
+            "refused": False,
+            "error": "version_name is required",
+        }
 
     def test_reports_a_failed_activation_instead_of_raising(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
@@ -460,7 +463,11 @@ class TestActivateConfigVersion:
             return_value=mgr,
         ):
             out = json.loads(bt.activate_config_version_impl("missing"))
-        assert out == {"activated": False, "error": "version not found"}
+        assert out == {
+            "activated": False,
+            "refused": False,
+            "error": "version not found",
+        }
 
     @pytest.mark.parametrize(
         ("version", "listed"),
