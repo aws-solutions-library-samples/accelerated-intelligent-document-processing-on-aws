@@ -657,6 +657,24 @@
         }
       ]
     },
+    "deleteConfigAttributeMapping": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeValue",
+          "non_null": true,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteConfigPrefixMapping": {
       "args": [
         {
@@ -1572,6 +1590,9 @@
         }
       ]
     },
+    "listConfigAttributeMappings": {
+      "args": []
+    },
     "listConfigPrefixMappingHistory": {
       "args": [
         {
@@ -2057,6 +2078,45 @@
         }
       ]
     },
+    "putConfigAttributeMapping": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributeValue",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "configProfile",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "enabled",
+          "non_null": false,
+          "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "description",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "putConfigPrefixMapping": {
       "args": [
         {
@@ -2437,6 +2497,13 @@
           "name": "metadataRevision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "attributes",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

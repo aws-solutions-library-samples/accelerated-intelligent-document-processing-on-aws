@@ -10928,10 +10928,30 @@ Resources:
       AlarmActions:
         - !Ref AlertsTopic
 
+  # Attribute mappings (#1851) are read only for a document with attributes, and
+  # fail open the same way: the document is routed as if no attribute mapping
+  # existed. Its own metric, because the prefix-mapping window and this one are
+  # different reads with different blast radii.
+  AttributeMappingLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its configuration attribute mappings at ingest. Resolution FAILS OPEN by design: a document with attributes is routed as if no attribute mapping existed, so it may run under the profile its upload named, a prefix mapping's, or the active one instead of the one an attribute mapping assigns. The queue sender logs 'Could not read the configuration attribute mappings'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeMappingLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every lookup succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
   PrefixMappingUnresolvableAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. Fix or delete the mapping at Configuration > Prefix Mappings. Emitters log 'Stale prefix mapping for'; see docs/monitoring.md."
+      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. The mapping may be a prefix mapping or an attribute mapping; the logged reason names which, and both are on the Prefix Mappings page. Fix or delete the mapping there. Emitters log 'Stale prefix mapping for' in both cases; see docs/monitoring.md."
       MetricName: PrefixMappingUnresolvable
       Namespace: !Ref AWS::StackName
       Statistic: Sum
@@ -12237,6 +12257,15 @@ Resources:
                         "stat": "Sum",
                         "label": "Mapping set unreadable — fell open",
                         "color": "#d13212"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute mappings unreadable — fell open",
+                        "color": "#8c564b"
                       }
                     ]
                   ],

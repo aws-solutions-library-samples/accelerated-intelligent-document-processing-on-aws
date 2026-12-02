@@ -140,6 +140,26 @@ def test_every_call_site_injects_every_seam(rel):
         )
 
 
+#: The document's attributes and the attribute mappings (#1851). Not seams, but the
+#: same argument applies: a call site that omits them answers a different question
+#: from ingest, and the one that matters most is the scope check, which covers an
+#: attribute-mapped profile only where the resolver is told about it.
+ATTRIBUTE_INPUTS = ("attributes", "attribute_mappings")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rel", sorted(CALL_SITES))
+def test_every_call_site_passes_the_attribute_inputs(rel):
+    for call in _resolve_calls(REPO_ROOT / rel):
+        supplied = {kw.arg for kw in call.keywords if kw.arg}
+        missing = [name for name in ATTRIBUTE_INPUTS if name not in supplied]
+        assert not missing, (
+            f"{rel}:{call.lineno} resolves a configuration assignment without "
+            f"{missing}, so an attribute mapping that ingest applies is invisible "
+            "to it — including to its scope check."
+        )
+
+
 #: Whether each call site hands the resolver a caller scope, and why.
 #:
 #: `allowed_profiles` is deliberately NOT in SEAMS: two of the five must omit it.

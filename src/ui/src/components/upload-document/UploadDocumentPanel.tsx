@@ -451,14 +451,19 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     setAssignment(null);
     let cancelled = false;
     const timer = setTimeout(async () => {
-      const result = await previewAssignment(probeKey, selectedVersion?.value, selectedRevision);
+      // The attributes the upload will carry, so the preview applies the
+      // attribute mappings ingest will apply (#1851). Text that is not a JSON
+      // object is previewed as no attributes; the upload refuses it anyway.
+      const attributesJson = attributesArgument(attributesText);
+      const attributes = attributesJson ? (JSON.parse(attributesJson) as Record<string, unknown>) : null;
+      const result = await previewAssignment(probeKey, selectedVersion?.value, selectedRevision, attributes);
       if (!cancelled) setAssignment(result);
     }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [probeKey, selectedVersion?.value, selectedRevision, previewAssignment]);
+  }, [probeKey, selectedVersion?.value, selectedRevision, attributesText, previewAssignment]);
 
   // Load the bundled sample manifest the first time the user switches to it.
   useEffect(() => {
@@ -763,8 +768,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       );
     }
 
-    // Everything below this point describes a mapping, so there has to be one.
-    if (!assignment.mappingPrefix) return null;
+    // Everything below this point describes a mapping, so there has to be one: a
+    // prefix mapping, or an attribute mapping that decided with no prefix mapping.
+    if (!assignment.mappingPrefix && assignment.source !== 'attribute-mapping') return null;
     if (assignment.conflict) {
       const mappingWins = assignment.source === 'prefix-mapping';
       return (
