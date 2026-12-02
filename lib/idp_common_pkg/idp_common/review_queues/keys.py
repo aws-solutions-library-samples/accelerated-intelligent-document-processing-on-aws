@@ -8,11 +8,20 @@ Base table (``PK`` / ``SK``):
 * ``DOC#<docKey>`` / ``ITEM``: the queue item of a document's current cycle.
 * ``DOC#<docKey>`` / ``DRAFT#<cycleId>#<sectionId>``: a section draft.
 * ``DOC#<docKey>`` / ``H#<cycleId>#<ms>#<hex4>``: a history entry.
+* ``DOC#<docKey>`` / ``ANSWERS#<cycleId>``: the questionnaire answers saved for
+  the cycle's item (a draft). Not under ``DRAFT#``: that prefix lists section drafts.
+* ``DOC#<docKey>`` / ``RESULT#<cycleId>``: the item's submitted result, written
+  once. Kept when the document is reprocessed or the item is replaced; deleted with
+  the document (``purge_document``).
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
 * ``QDEF`` / ``Q#<queueId>``: a queue definition. Queues are system-wide: any
   configuration profile routes to one by id.
 * ``QDEFGONE`` / ``Q#<queueId>``: the last ``Version`` of a deleted queue
   definition, so a queue re-created under the same id continues from it.
+* ``QNR#<queueId>`` / ``V#<version:06d>``: one saved version of a queue's
+  questionnaire, written once and kept when the queue is deleted, so every result
+  stays readable and a re-created queue continues the numbering. Not under
+  ``QDEF``, whose every row is read as a queue definition.
 * ``QREG`` / ``Q#<queueId>``: the queue registry (with a member snapshot).
 * ``QUEUE#<queueId>`` / ``ANNOUNCE``: the "items waiting" debounce.
 * ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
@@ -57,6 +66,10 @@ ITEM_SK = "ITEM"
 COUNTER_SK = "COUNTER"
 QDEF_PK = "QDEF"
 QDEF_RETIRED_PK = "QDEFGONE"
+QUESTIONNAIRE_PK_PREFIX = "QNR#"
+QUESTIONNAIRE_SK_PREFIX = "V#"
+ANSWERS_SK_PREFIX = "ANSWERS#"
+RESULT_SK_PREFIX = "RESULT#"
 REGISTRY_PK = "QREG"
 TSDOC_OWNER_PREFIX = "RT#"
 TSDOC_SWEEP_PK = "TS"
@@ -100,6 +113,25 @@ def history_prefix(cycle_id: str) -> str:
 
 def history_sk(cycle_id: str, ms: int, hex4: Optional[str] = None) -> str:
     return f"{history_prefix(cycle_id)}{ms:013d}#{hex4 or secrets.token_hex(2)}"
+
+
+def answers_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{ANSWERS_SK_PREFIX}{cycle_id}"}
+
+
+def result_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{RESULT_SK_PREFIX}{cycle_id}"}
+
+
+def questionnaire_pk(queue: str) -> str:
+    return f"{QUESTIONNAIRE_PK_PREFIX}{queue}"
+
+
+def questionnaire_key(queue: str, version: int) -> dict[str, str]:
+    return {
+        "PK": questionnaire_pk(queue),
+        "SK": f"{QUESTIONNAIRE_SK_PREFIX}{int(version):06d}",
+    }
 
 
 def owner_pk(reviewer_key: str) -> str:

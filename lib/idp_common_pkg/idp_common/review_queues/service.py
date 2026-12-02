@@ -42,6 +42,7 @@ from .api_models import (
     CreateQueueArgs,
     ListQueuesArgs,
     MyReviewQueues,
+    ReviewAnswersDraftView,
     ReviewCompletionPlanView,
     ReviewDraftView,
     ReviewerLoad,
@@ -83,6 +84,15 @@ from .models import (
     QueueRef,
     ReviewItemRecord,
     UserInfo,
+    presentation,
+)
+from .questionnaire import (
+    Questionnaire,
+    check_answers,
+    check_answers_size,
+    check_key_stability,
+    spec_from_input,
+    with_checklist,
 )
 from .queue_defs import (
     DEFAULT_QUEUE_ID,
@@ -90,6 +100,15 @@ from .queue_defs import (
     QUEUE_ID_PATTERN,
     QueueDefinition,
     display_name,
+)
+from .results import (
+    CHANNELS,
+    DEFAULT_CHANNEL,
+    build_result,
+    current_refs,
+    document_part,
+    resolve_results,
+    result_json,
 )
 from .statuses import (
     LIVE_ITEM_STATES,
@@ -200,6 +219,31 @@ def _resume_after(
     if part > fpart:
         return f"{fms:013d}#"
     return f"{fms:013d}#{fh}"
+
+
+def _presentation_of(record: ReviewItemRecord) -> tuple[Any, ...]:
+    return (
+        record.queue,
+        record.questionnaire_version,
+        record.extracted_data_mode,
+        record.document_pages_mode,
+    )
+
+
+def _same_presentation(read: ReviewItemRecord, current: ReviewItemRecord) -> None:
+    """Refuse a disposition decided from a read the item has since moved on from.
+
+    Whether answers are required, what the result names and whether corrections
+    are applied were decided from the item as first read; a move that changed
+    any of them before the write refuses it.
+    """
+    if _presentation_of(current) != _presentation_of(read):
+        raise ReviewConflict("INVALID_STATE", "the item changed; reload it")
+
+
+def _json(value: Any) -> str:
+    """Compact JSON for an ``AWSJSON`` field."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def utc_now() -> datetime:
@@ -456,6 +500,42 @@ class ReviewQueueService:
         if not caller.is_admin:
             logger.warning("Rejecting review-queue supervisor operation: ROLE")
             raise ReviewAccessDenied("ROLE", "only Admins can do this")
+
+    @staticmethod
+    def _require_person(caller: CallerContext) -> None:
+        """Refuse a result from anything but a signed-in user.
+
+        A direct invoke (the SDK and the CLI) runs as ``iam:direct-invoke`` with no
+        email, and a service credential carries no email claim; both are refused.
+        """
+        if not caller.email or caller.reviewer_key.startswith("iam:"):
+            logger.warning("Rejecting a questionnaire answer: PERSON_REQUIRED")
+            raise ReviewAccessDenied(
+                "PERSON_REQUIRED", "only a signed-in person can answer a questionnaire"
+            )
+
+    def _questionnaire_of(self, record: ReviewItemRecord) -> Optional[Questionnaire]:
+        """The questionnaire version the item answers, or ``None`` when it has none.
+
+        A version the item names but whose row cannot be found refuses the call
+        (``QUESTIONNAIRE_UNAVAILABLE``) rather than reading as no questionnaire,
+        which would let the item be completed without its answers.
+        """
+        if not record.questionnaire_version:
+            return None
+        questionnaire = self.directory.queue_defs.get_questionnaire(
+            record.queue, record.questionnaire_version
+        )
+        if questionnaire is None:
+            logger.error(
+                "event=review_questionnaire_missing version=%d",
+                record.questionnaire_version,
+            )
+            raise ReviewValidationError(
+                "QUESTIONNAIRE_UNAVAILABLE",
+                "the questionnaire version this item answers can't be read",
+            )
+        return questionnaire
 
     def _rq(self, profile: str):
         """The system-wide queue definitions (``QueuesView``); never ``None``."""
@@ -893,6 +973,16 @@ class ReviewQueueService:
         can_claim, blocked = self._claimability(
             caller, record, my_count, rq.max_claims_per_reviewer
         )
+        questionnaire = self._questionnaire_of(record)
+        answers = (
+            self.store.get_answers(object_key, record.cycle_id)
+            if questionnaire is not None
+            else None
+        )
+        # Read whatever the item records: a release that predates results may
+        # have rewritten the item without its ResultOutcome while the row stays.
+        result = self.store.get_result(object_key, record.cycle_id)
+        earlier = self._earlier_results(document, record)
         return ReviewItemDetail(
             item=item_view(
                 record, caller, queue_name=definition.name if definition else None
@@ -912,7 +1002,71 @@ class ReviewQueueService:
             machine_output_manifest_uri=record.machine_manifest_uri,
             can_claim=can_claim,
             claim_blocked_reason=blocked,
+            questionnaire=questionnaire.to_json() if questionnaire else None,
+            extracted_data=record.extracted_data_mode,
+            document_pages=record.document_pages_mode,
+            answers=_json(answers["answers"]) if answers else None,
+            answers_revision=answers["revision"] if answers else None,
+            answers_updated_at=answers["updated_at"] if answers else None,
+            answers_updated_by=answers["updated_by"] if answers else None,
+            result=_json(result) if result else None,
+            earlier_results=_json(earlier) if earlier else None,
         )
+
+    def _earlier_results(
+        self, document: Any, record: ReviewItemRecord
+    ) -> list[dict[str, Any]]:
+        """What earlier items of the document's current processing recorded.
+
+        Each earlier result, oldest first, with the notes people left in that
+        item's history (on a skip, a completion, a rejection or a send-back),
+        so an approval queue shows what the data-check queue answered. The item's
+        own cycle is left out: its history is shown with it already.
+        """
+        refs = [
+            ref
+            for ref in (getattr(document, "review_results", None) or [])
+            if ref.get("cycle_id") != record.cycle_id
+        ]
+        earlier = []
+        for result in resolve_results(refs, self.store.get_result, record.doc_key):
+            notes = [
+                {
+                    "at": h.at,
+                    "event": h.event,
+                    "actor": h.actor,
+                    "note": str(h.details.get("note")),
+                }
+                for h in self.store.list_history(record.doc_key, result["cycle_id"])
+                if h.details.get("note")
+            ]
+            earlier.append({"result": result, "notes": notes})
+        return earlier
+
+    def document_results(
+        self, caller: CallerContext, object_key: str
+    ) -> list[dict[str, Any]]:
+        """The review results of a document's current processing, oldest first.
+
+        Admin only (and a direct invoke). Read from the document's references; a
+        result saved moments ago, whose item is still finalizing and whose run has
+        not yet recorded its reference, is included from the item itself.
+        """
+        self._require_admin(caller)
+        document = self.document_loader(object_key) if self.document_loader else None
+        record = self.store.get_item(object_key)
+        refs = current_refs(
+            getattr(document, "review_results", None) or [],
+            {
+                "State": record.state,
+                "ResultOutcome": record.result_outcome,
+                "Queue": record.queue,
+                "CycleId": record.cycle_id,
+            }
+            if record is not None
+            else None,
+        )
+        return resolve_results(refs, self.store.get_result, object_key)
 
     def _claimability(
         self, caller: CallerContext, record: ReviewItemRecord, my_count: int, cap: int
@@ -1181,6 +1335,14 @@ class ReviewQueueService:
         base_revision: Optional[int],
     ) -> ReviewDraftView:
         old = self._owned_live(caller, object_key, cycle_id)
+        if not old.corrections_allowed:
+            # The queue shows the extracted data read-only or not at all: the
+            # service refuses the correction, not only the screen.
+            logger.warning("Rejecting a correction: CORRECTIONS_NOT_ALLOWED")
+            raise ReviewValidationError(
+                "CORRECTIONS_NOT_ALLOWED",
+                "this queue's extracted data is view only or hidden",
+            )
         if section_id not in old.sections:
             raise ReviewValidationError("BAD_ARGUMENT", "the section isn't in review")
         if not isinstance(data, dict):
@@ -1280,6 +1442,214 @@ class ReviewQueueService:
             changed_field_count=len(diff),
         )
 
+    def save_answers(
+        self,
+        caller: CallerContext,
+        object_key: str,
+        cycle_id: str,
+        answers: Any,
+        base_revision: Optional[int],
+    ) -> ReviewAnswersDraftView:
+        """Save the holder's questionnaire answers as a draft.
+
+        For the item's holder, as a signed-in person, under the same lease rules as
+        a section draft: saving extends the lease, and the draft is kept, by item
+        and cycle, when the item is skipped, reassigned or released. Answers are
+        checked as they are saved (types, choice keys, ranges, lengths; required
+        answers are not enforced until Submit), and the answer of a question its
+        Show when condition hides is cleared. The values are never logged; the
+        history records that answers were saved, once per claim.
+        """
+        old = self._owned_live(caller, object_key, cycle_id)
+        self._require_person(caller)
+        questionnaire = self._questionnaire_of(old)
+        if questionnaire is None:
+            raise ReviewValidationError(
+                "NO_QUESTIONNAIRE", "this item has no questionnaire"
+            )
+        normalised = check_answers(questionnaire, answers, mode="draft")
+        body = _json(normalised)
+        # The bound the result applies, so the person learns it while typing.
+        check_answers_size(normalised)
+        current = self.store.get_answers(object_key, cycle_id)
+        current_rev = current["revision"] if current else 0
+        if base_revision is not None and base_revision != current_rev:
+            raise ReviewConflict(
+                "STALE_ANSWERS", "newer answers were saved; reload them"
+            )
+        _, now_ms, now_iso = self._now()
+        new = old.model_copy(deep=True)
+        minutes = old.lease_minutes or self._rq(old.profile).lease_minutes
+        new.lease_expires_at_ms = now_ms + minutes * 60_000
+        new.lease_warned_for_ms = None
+        new.sweep_at_ms = new.lease_expires_at_ms - warning_lead_ms(minutes)
+        new.has_draft = True
+        new.draft_updated_at = now_iso
+        new.draft_updated_by = caller.email
+        logged = current["logged_for_claim_ms"] if current else None
+        extra: list[dict[str, Any]] = []
+        if logged != old.claimed_at_ms:
+            logged = old.claimed_at_ms
+            extra.extend(
+                self._history(
+                    new,
+                    "answers_saved",
+                    caller.email,
+                    {"questionnaire_version": questionnaire.version},
+                    now_ms,
+                    now_iso,
+                )
+            )
+        extra.insert(
+            0,
+            self.store.answers_txn_item(
+                object_key,
+                cycle_id,
+                answers_json=body,
+                revision=current_rev + 1,
+                expected_revision=current_rev if current else None,
+                questionnaire_version=questionnaire.version,
+                updated_by=caller.email,
+                updated_at=now_iso,
+                logged_for_claim_ms=logged,
+                expires_after=old.expires_after,
+            ),
+        )
+        condition, values = self._lease_condition(caller.reviewer_key, now_ms)
+        try:
+            self._write(old, new, condition=condition, values=values, extra_txn=extra)
+        except DynamoDBTransactionCanceledError as exc:
+            if exc.reason_code(1) == "ConditionalCheckFailed":
+                raise ReviewConflict(
+                    "STALE_ANSWERS", "newer answers were saved; reload them"
+                ) from None
+            self._raise_lease_failure(object_key, caller.reviewer_key)
+        return ReviewAnswersDraftView(
+            revision=current_rev + 1,
+            updated_at=now_iso,
+            lease_expires_at=iso_from_ms(new.lease_expires_at_ms),
+            answers=body,
+        )
+
+    def _result_txn(
+        self,
+        caller: CallerContext,
+        record: ReviewItemRecord,
+        *,
+        answers: Any,
+        channel: Optional[str],
+        outcome: str,
+        document: Any = _UNREAD,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """The transact item that saves the item's result, and history details.
+
+        For an item with a questionnaire: refused unless the caller holds the item
+        and is a signed-in person. ``answers`` left out are the saved draft. On
+        Submit (``complete``) every rule is checked; a Reject records what was
+        answered without enforcing required answers. An item with no
+        questionnaire saves no result, and refuses answers.
+        """
+        questionnaire = self._questionnaire_of(record)
+        if questionnaire is None:
+            if answers:
+                raise ReviewValidationError(
+                    "NO_QUESTIONNAIRE", "this item has no questionnaire"
+                )
+            return [], {}
+        if record.owner_key != caller.reviewer_key:
+            logger.warning("Rejecting a questionnaire answer: NOT_LEASE_HOLDER")
+            raise ReviewAccessDenied(
+                "NOT_LEASE_HOLDER",
+                "only the person the item is assigned to answers its questionnaire",
+            )
+        self._require_person(caller)
+        via = channel or DEFAULT_CHANNEL
+        if via not in CHANNELS:
+            raise ReviewValidationError("BAD_ARGUMENT", "channel must be web_ui or api")
+        guards: list[dict[str, Any]] = []
+        if answers is None:
+            draft = self.store.get_answers(record.doc_key, record.cycle_id)
+            answers = draft["answers"] if draft else {}
+            # The draft read is the one submitted: an autosave landing between
+            # this read and the write cancels the write instead of being lost.
+            guards.append(
+                self.store.answers_check_txn_item(
+                    record.doc_key,
+                    record.cycle_id,
+                    draft["revision"] if draft else None,
+                )
+            )
+        checked = check_answers(
+            questionnaire,
+            answers,
+            mode="submit" if outcome == "complete" else "reject",
+        )
+        _, _, now_iso = self._now()
+        if document is _UNREAD:
+            document = self._document(record.doc_key)
+        content = [
+            document_part(
+                s3=self.s3,
+                doc_key=record.doc_key,
+                document=document,
+                section_ids=record.sections,
+                extracted_data=record.extracted_data_mode,
+                input_bucket=os.environ.get("INPUT_BUCKET"),
+            )
+        ]
+        result = build_result(
+            queue=record.queue,
+            cycle_id=record.cycle_id,
+            content=content,
+            questionnaire=questionnaire,
+            outcome="complete" if outcome == "complete" else "rejected",
+            user=caller.email,
+            via=via,
+            submitted_at=now_iso,
+            answers=checked,
+        )
+        txn = self.store.result_txn_item(
+            record.doc_key,
+            record.cycle_id,
+            result_json=result_json(result),
+            queue=record.queue,
+            outcome=result["outcome"],
+            submitted_at=now_iso,
+            expires_after=record.expires_after,
+        )
+        return [txn, *guards], {
+            "questionnaire_version": questionnaire.version,
+            "via": via,
+        }
+
+    def get_result(
+        self, caller: CallerContext, object_key: str, cycle_id: str
+    ) -> Optional[dict[str, Any]]:
+        """An item's result, by document and cycle; ``None`` when it has none.
+
+        Admin only (and a direct invoke, which runs as one): results are read by
+        integrators, and the item's own screen gets its result with the item.
+        """
+        self._require_admin(caller)
+        if not keys.CYCLE_ID_RE.match(cycle_id or ""):
+            raise ReviewValidationError("BAD_ARGUMENT", "cycleId is not valid")
+        return self.store.get_result(object_key, cycle_id)
+
+    def get_questionnaire_version(
+        self, caller: CallerContext, queue_id: str, version: int
+    ) -> Questionnaire:
+        """A saved version of a queue's questionnaire (Admin)."""
+        self._require_admin(caller)
+        queue_id = (queue_id or "").strip().lower()
+        if not _QUEUE_ID_RE.match(queue_id) or version < 1:
+            raise ReviewValidationError("BAD_ARGUMENT", "no such questionnaire version")
+        found = self.directory.queue_defs.get_questionnaire(queue_id, version)
+        if found is None:
+            raise ReviewItemNotFound(
+                "QUESTIONNAIRE_NOT_FOUND", "no such questionnaire version"
+            )
+        return found
+
     # -------------------------------------------------------- dispositions
 
     def _disposable(
@@ -1327,6 +1697,7 @@ class ReviewQueueService:
         note: Optional[str] = None,
         reason: Optional[str] = None,
         details: Optional[Mapping[str, Any]] = None,
+        extra_txn: Sequence[dict[str, Any]] = (),
     ) -> ReviewItemView:
         """Move the item to FINALIZING and send its finalize message.
 
@@ -1347,6 +1718,7 @@ class ReviewQueueService:
                 **({"reason": reason} if reason else {}),
                 **({"note": note} if note else {}),
             },
+            extra_txn=extra_txn,
         )
         return view
 
@@ -1379,6 +1751,7 @@ class ReviewQueueService:
         apply: Callable[[ReviewItemRecord], None],
         access: str,
         details: Mapping[str, Any],
+        extra_txn: Sequence[dict[str, Any]] = (),
     ) -> tuple[ReviewItemView, bool]:
         """Move the item to FINALIZING; return its view and whether the finalize
         message was sent.
@@ -1417,6 +1790,8 @@ class ReviewQueueService:
         extra = (
             [self.store.counter_txn_item(owner, -1, now_iso=now_iso)] if owner else []
         )
+        # The item's result, written once in the same transaction as FINALIZING.
+        extra.extend(extra_txn)
         extra.extend(
             self._history(
                 new,
@@ -1509,6 +1884,16 @@ class ReviewQueueService:
             raise ReviewValidationError("BAD_ARGUMENT", "the note is too long")
 
         def apply(r: ReviewItemRecord) -> None:
+            if r.questionnaire_version and not caller.is_admin:
+                # A questionnaire queue is a gate: skipping it would send the
+                # document on with no answers. Only an Admin may, as with Remove,
+                # and the skip records no result.
+                logger.warning("Rejecting skip of a questionnaire item: ROLE")
+                raise ReviewAccessDenied(
+                    "QUESTIONNAIRE_REQUIRED",
+                    "this item's questionnaire must be answered; only an Admin can "
+                    "skip it",
+                )
             r.complete_note = note
             r.skip_job_id = job_id
 
@@ -1563,7 +1948,18 @@ class ReviewQueueService:
         cycle_id: str,
         checklist: Optional[Sequence[bool]] = None,
         note: Optional[str] = None,
+        *,
+        answers: Any = None,
+        channel: Optional[str] = None,
     ) -> ReviewItemView:
+        """Complete (Submit) the item.
+
+        With a questionnaire, the answers (``answers``, or the saved draft when
+        left out) are checked against the item's version and saved as its result
+        in the same write: a required answer missing, or any other check failing,
+        refuses the call with ``ANSWERS_INVALID``. In a View-only or Hidden queue no
+        correction is applied.
+        """
         record = self._load(object_key)
         # Access first: a caller who may not work this item learns nothing about its
         # queue's checklist from the argument check below.
@@ -1578,6 +1974,19 @@ class ReviewQueueService:
         # or copied for a caller who cannot complete the item.
         self._check_disposable(caller, record, cycle_id)
         document = self._document(object_key)
+        result_txn, result_details = self._result_txn(
+            caller,
+            record,
+            answers=answers,
+            channel=channel,
+            outcome="complete",
+            document=document,
+        )
+        if not record.corrections_allowed:
+            # Corrections are refused in this queue, so none is applied: a draft
+            # saved while the item was in an Edit queue (before a move) is dropped.
+            for draft in self.store.list_drafts(object_key, record.cycle_id):
+                self.store.delete_draft(object_key, record.cycle_id, draft.section_id)
         decision = self._restart_for(record, document)
         if decision.start == EXTRACTION:
             # Before the write: once the item is FINALIZING the run may start,
@@ -1590,6 +1999,9 @@ class ReviewQueueService:
             r.complete_note = note
             r.restart_step = decision.start
             r.restart_sections = list(decision.sections)
+            _same_presentation(record, r)
+            if result_txn:
+                r.result_outcome = "complete"
 
         return self._finalize(
             caller,
@@ -1603,7 +2015,9 @@ class ReviewQueueService:
                 "restart_sections": list(decision.sections)[
                     :MAX_HISTORY_RESTART_SECTIONS
                 ],
+                **result_details,
             },
+            extra_txn=result_txn,
         )
 
     # ----------------------------------------- the run after a completed review
@@ -1775,7 +2189,16 @@ class ReviewQueueService:
         cycle_id: str,
         reason: str,
         note: Optional[str] = None,
+        *,
+        answers: Any = None,
+        channel: Optional[str] = None,
     ) -> ReviewItemView:
+        """Reject the item: the document ends as ``REJECTED``, as it always has.
+
+        With a questionnaire, the answers given (``answers``, or the saved draft)
+        are recorded as the result with ``outcome: "rejected"``; they are checked,
+        but required answers are not enforced.
+        """
         if not reason or not reason.strip():
             raise ReviewValidationError("REASON_REQUIRED", "choose a reject reason")
         record = self._load(object_key)
@@ -1789,10 +2212,17 @@ class ReviewQueueService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the reason isn't in this queue's list"
             )
+        self._check_disposable(caller, record, cycle_id)
+        result_txn, result_details = self._result_txn(
+            caller, record, answers=answers, channel=channel, outcome="rejected"
+        )
 
         def apply(r: ReviewItemRecord) -> None:
             r.reject_reason = reason
             r.reject_note = note
+            _same_presentation(record, r)
+            if result_txn:
+                r.result_outcome = "rejected"
 
         return self._finalize(
             caller,
@@ -1802,6 +2232,8 @@ class ReviewQueueService:
             apply=apply,
             note=note,
             reason=reason,
+            details=result_details,
+            extra_txn=result_txn,
         )
 
     def remove(
@@ -2040,6 +2472,9 @@ class ReviewQueueService:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the item is already in that queue"
             )
+        # Fixed from the target as stored now, not from the cached listing: an
+        # Admin's change to its questionnaire must apply to the items moved after.
+        target = self.directory.queue_defs.read_current(target.id) or target
         _, now_ms, now_iso = self._now()
         new = old.model_copy(deep=True)
         former_key, former_email = (
@@ -2049,11 +2484,17 @@ class ReviewQueueService:
         self._release_fields(new)
         new.queue = target.id
         new.priority = target.priority
+        # The item answers the target queue's questionnaire and shows what that
+        # queue shows. Answers saved for the old queue's questions are discarded
+        # (keeping them across a move is a later increment).
+        for name, value in presentation(target).items():
+            setattr(new, name, value)
         extra = (
             [self.store.counter_txn_item(former_key, -1, now_iso=now_iso)]
             if former_key
             else []
         )
+        extra.append({"Delete": {"Key": keys.answers_key(object_key, old.cycle_id)}})
         extra.extend(
             self._history(
                 new,
@@ -2116,14 +2557,102 @@ class ReviewQueueService:
             fields["enabled"] = args.enabled
         elif existing is not None:
             fields["enabled"] = existing.enabled
+        # Kept when an update leaves them out, so a client written before these
+        # settings existed changes nothing it does not know about.
+        for name in ("extracted_data", "document_pages"):
+            value = getattr(args, name)
+            if value is not None:
+                fields[name] = value
+            elif existing is not None:
+                fields[name] = getattr(existing, name)
         return QueueDefinition.model_validate(fields)
+
+    def _with_questionnaire(
+        self,
+        definition: QueueDefinition,
+        submitted: Any,
+        existing: Optional[QueueDefinition],
+    ) -> tuple[QueueDefinition, bool]:
+        """The definition with its questionnaire, and whether that is a new version.
+
+        Left out (``submitted`` is ``None``), the stored questionnaire is kept. A
+        submitted one that differs from the stored version is saved as the next
+        version: one more than any version ever saved under the queue's id. The
+        first questionnaire of a queue that had a checklist gets its items as
+        optional yes/no questions ``check_1``, ``check_2``, …, and from then on the
+        queue has no checklist: a checklist sent with a queue that has a
+        questionnaire is refused.
+        """
+        current = existing.questionnaire if existing is not None else None
+        if submitted is None:
+            if current is None:
+                return definition, False
+            if definition.checklist:
+                raise ReviewValidationError(
+                    "BAD_ARGUMENT",
+                    "this queue has a questionnaire, which replaces its checklist",
+                )
+            return (
+                definition.model_copy(update={"questionnaire": current}),
+                False,
+            )
+        spec = spec_from_input(submitted)
+        if current is None:
+            checklist = definition.checklist or (
+                existing.checklist if existing is not None else []
+            )
+            spec = with_checklist(spec, checklist)
+            if not spec.questions:
+                # Nothing asked and nothing to carry over: no version to save.
+                return definition, False
+        elif definition.checklist:
+            raise ReviewValidationError(
+                "BAD_ARGUMENT",
+                "this queue has a questionnaire, which replaces its checklist",
+            )
+        elif spec.same_questions(current):
+            return (
+                definition.model_copy(
+                    update={"questionnaire": current, "checklist": []}
+                ),
+                False,
+            )
+        defs = self.directory.queue_defs
+        earlier = defs.list_questionnaires(definition.id)
+        check_key_stability(spec, [*earlier, *([current] if current else [])])
+        version = (
+            max(
+                defs.latest_questionnaire_version(definition.id),
+                current.version if current is not None else 0,
+                *(q.version for q in earlier),
+            )
+            + 1
+        )
+        questionnaire = Questionnaire(
+            id=definition.id, version=version, questions=list(spec.questions)
+        )
+        return (
+            definition.model_copy(
+                update={"questionnaire": questionnaire, "checklist": []}
+            ),
+            True,
+        )
 
     def create_queue(
         self, caller: CallerContext, args: CreateQueueArgs
     ) -> QueueDefinition:
         """Create a queue (Admin). Refused when the id is taken (``QUEUE_EXISTS``)."""
         self._require_admin(caller)
-        return self.directory.queue_defs.put(self._definition(args), create=True)
+        definition, new_version = self._with_questionnaire(
+            self._definition(args), args.questionnaire, None
+        )
+        return self.directory.queue_defs.put(
+            definition,
+            create=True,
+            # Named only when a version is saved: a queue with no questionnaire is
+            # written by exactly the call it always was.
+            **({"new_questionnaire": True} if new_version else {}),
+        )
 
     def update_queue(
         self, caller: CallerContext, args: UpdateQueueArgs
@@ -2146,11 +2675,18 @@ class ReviewQueueService:
         # current; get() as well, which seeds the Default queue if it was never
         # listed.
         existing = defs.read_current(queue_id) or defs.get(queue_id)
-        definition = self._definition(args, existing)
+        definition, new_version = self._with_questionnaire(
+            self._definition(args, existing), args.questionnaire, existing
+        )
         expected = args.version
         if expected is None and existing is not None:
             expected = existing.version
-        return defs.put(definition, create=False, expected_version=expected)
+        return defs.put(
+            definition,
+            create=False,
+            expected_version=expected,
+            **({"new_questionnaire": True} if new_version else {}),
+        )
 
     def list_queues(
         self, caller: CallerContext, args: ListQueuesArgs

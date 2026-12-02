@@ -55,7 +55,7 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **Source:**
   [amazon-agi/RealKIE-FCC-Verified](https://huggingface.co/datasets/amazon-agi/RealKIE-FCC-Verified):
   invoices for broadcast advertising, from US Federal Communications Commission filings.
-- **Size:** 75 invoices. The benchmark uses the first 20, which hold 81 pages.
+- **Size:** 75 invoices. Most benchmarks use the first 20, which hold 81 pages; the comparison of agentic and single-pass extraction uses all 75.
 - **Ground truth:** values for the header fields (agency, advertiser, gross total, payment
   terms, agency commission, net amount due) and a list of line items. The accelerator's
   evaluation scores them as weighted accuracy.
@@ -74,9 +74,9 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **Ground truth:** the document class of every page and the page range of every section.
 - **Measures:** page classification, section boundaries, and document class confidence.
 - **How far it carries:** the packets carry no field values, so the dataset measures
-  splitting and classification but not extraction. No document class appears twice in a
-  packet, so the dataset does not test runs of same-class documents, such as several pay
-  stubs in a row.
+  splitting and classification but not extraction. A document class can appear more than
+  once in a packet but never twice in a row, so the dataset does not test runs of
+  same-class documents, such as several pay stubs in a row.
 - **In Test Studio:** [DocSplit-Poly-Seq](../test-studio.md#docsplit-poly-seq).
 
 ## OmniAI-OCR-Benchmark

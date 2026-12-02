@@ -122,9 +122,10 @@ You now have a working pipeline.
 **Ongoing, at your own pace.**
 
 Process real documents and look at the results. Each record shows the extracted values next
-to the page they came from. The accelerator sends results with low confidence to review and
-reports every rule a document fails. When a field keeps coming back wrong, make its
-description more precise, or try another model, and run the documents again.
+to the page they came from. You can send results to a person for review, for example those
+with low confidence, and the accelerator reports every rule a document fails. When a field
+keeps coming back wrong, make its description more precise, or try another model, and run
+the documents again.
 
 You don't have to do the experimenting yourself. The
 [Auto Optimizer](extensions/auto-optimizer.md) is an agent that tries changes to prompts,
@@ -150,9 +151,11 @@ Where to look first depends on your documents:
   [Confidence Assessment](idp-fundamentals/confidence-assessment.md).
 - **Business rules:** see [Rule Validation](idp-fundamentals/rule-validation.md).
 
-[Configuration guidance](benchmarking/config-guidance.md) has the measured trade-offs for
-each option, and [Configuration Best Practices](idp-configuration-best-practices.md) covers
-prompt and schema design.
+[Benchmarks by Problem Set](benchmark-guidance/index.md) has the measured trade-offs for
+each option and a recommended setup to start from.
+[Configuration guidance](benchmarking/config-guidance.md) has more on each option, and
+[Configuration Best Practices](idp-configuration-best-practices.md) covers prompt and schema
+design.
 
 ## Step 5: Go to production
 

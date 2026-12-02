@@ -1,0 +1,8 @@
+mutation SaveReviewAnswers($objectKey: String!, $cycleId: String!, $answers: AWSJSON!, $baseRevision: Int) {
+  saveReviewAnswers(objectKey: $objectKey, cycleId: $cycleId, answers: $answers, baseRevision: $baseRevision) {
+    revision
+    updatedAt
+    leaseExpiresAt
+    answers
+  }
+}
