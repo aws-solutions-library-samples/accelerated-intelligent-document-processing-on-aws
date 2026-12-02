@@ -18,7 +18,7 @@
 // The service enforces View only, Hidden and the answers' checks; this is display.
 import React from 'react';
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
-import { Alert, Container, Header, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Box, Container, Header, SpaceBetween } from '@cloudscape-design/components';
 
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import { describeApiError, extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
@@ -49,6 +49,9 @@ const messages = defineMessages<{
   staleAnswers: NoMessageValues;
   viewOnlyQueue: NoMessageValues;
   documentHeader: NoMessageValues;
+  fixAnswers: { readonly questions: string };
+  answersNotSaved: NoMessageValues;
+  nothingShown: NoMessageValues;
 }>({
   submit: {
     id: 'editScreen.productionItem.submit',
@@ -101,6 +104,24 @@ const messages = defineMessages<{
     defaultMessage: 'Document',
     description: "Heading of the document viewer of a review item's edit page when the queue hides the extracted data.",
   },
+  fixAnswers: {
+    id: 'editScreen.productionItem.fixAnswers',
+    defaultMessage: 'Correct these answers before submitting: {questions}',
+    description:
+      "Error on a review item's edit page when Submit is pressed with answers that are not valid (too long, out of range). {questions} lists the questions.",
+  },
+  answersNotSaved: {
+    id: 'editScreen.productionItem.answersNotSaved',
+    defaultMessage: 'Your latest answers could not be saved',
+    description:
+      "Why Skip failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back.",
+  },
+  nothingShown: {
+    id: 'editScreen.productionItem.nothingShown',
+    defaultMessage: 'This queue shows no document pages, and this item has no questions to answer. The reasons it was queued are above.',
+    description:
+      "Shown in the work area of a review item's edit page when its queue shows no document pages and the item has no questionnaire or results.",
+  },
 });
 
 export interface ProductionQuestionnaireView {
@@ -121,8 +142,13 @@ export interface ProductionQuestionnaireView {
   content: React.ReactNode;
   /** Before Submit: the required questions unanswered, worded; null when it may go ahead. */
   precheck: () => string | null;
-  /** The answers to submit, or undefined when the item asks nothing. Waits for a save in flight. */
+  /**
+   * The answers to submit, or undefined when the item asks nothing. Waits for a save in
+   * flight, and throws when that found newer answers: the person has not seen them.
+   */
   submission: () => Promise<Record<string, unknown> | undefined>;
+  /** Before Skip: the answers are saved, or it throws and the item is not given back. */
+  keep: () => Promise<void>;
   /** A refusal of the answers, worded and marked on the panel; any other error as it is. */
   refusal: (err: unknown) => unknown;
 }
@@ -132,11 +158,13 @@ interface ViewArgs {
   answers: ReviewAnswers;
   /** The person may answer now. */
   canEdit: boolean;
+  /** An action is running: the answers can't change meanwhile. */
+  busy: boolean;
   objectKey: string;
   intl: IntlShape;
 }
 
-export const productionQuestionnaireView = ({ detail, answers, canEdit, objectKey, intl }: ViewArgs): ProductionQuestionnaireView => {
+export const productionQuestionnaireView = ({ detail, answers, canEdit, busy, objectKey, intl }: ViewArgs): ProductionQuestionnaireView => {
   const extractedData = extractedDataMode(detail.extractedData);
   const documentPages = documentPagesMode(detail.documentPages);
   const { questionnaire } = answers;
@@ -152,6 +180,7 @@ export const productionQuestionnaireView = ({ detail, answers, canEdit, objectKe
       questionnaire={questionnaire}
       answers={result ? result.answers : answers.answers}
       onAnswer={answering ? answers.setAnswer : undefined}
+      disabled={busy}
       showErrors={answers.showErrors}
       refused={answers.refused}
       saveState={answers.saveState}
@@ -183,6 +212,10 @@ export const productionQuestionnaireView = ({ detail, answers, canEdit, objectKe
       <Container header={<Header variant="h2">{intl.formatMessage(messages.documentHeader)}</Header>}>
         <FileViewer objectKey={objectKey} />
       </Container>
+    ) : documentPages === 'not_shown' && !aside ? (
+      <Container>
+        <Box color="text-body-secondary">{intl.formatMessage(messages.nothingShown)}</Box>
+      </Container>
     ) : null;
 
   return {
@@ -197,13 +230,23 @@ export const productionQuestionnaireView = ({ detail, answers, canEdit, objectKe
     content,
     precheck: () => {
       if (!questionnaire || !answering) return null;
-      const missing = answers.check();
-      return missing.length ? intl.formatMessage(messages.answerFirst, { questions: intl.formatList(missing.map((q) => q.label)) }) : null;
+      const { missing, invalid } = answers.check();
+      const said = [
+        missing.length && intl.formatMessage(messages.answerFirst, { questions: intl.formatList(missing.map((q) => q.label)) }),
+        invalid.length && intl.formatMessage(messages.fixAnswers, { questions: intl.formatList(invalid.map((q) => q.label)) }),
+      ].filter((x): x is string => !!x);
+      return said.length ? said.join(' ') : null;
     },
     submission: async () => {
       if (!questionnaire) return undefined;
-      await answers.flush();
+      if ((await answers.flush()) === 'stale') throw new EditPageError({ descriptor: messages.staleAnswers });
       return answers.current();
+    },
+    keep: async () => {
+      if (!questionnaire) return;
+      const outcome = await answers.flush();
+      if (outcome === 'stale') throw new EditPageError({ descriptor: messages.staleAnswers });
+      if (outcome === 'failed') throw new EditPageError({ descriptor: messages.answersNotSaved });
     },
     refusal: (err) => {
       if (reviewErrorCode(err) !== 'ANSWERS_INVALID') return err;

@@ -505,6 +505,8 @@ describe('finishing a review', () => {
     completionButton('Complete review').click();
 
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    // An item with no questionnaire submits no answers.
+    expect(complete.mock.calls[0]).toEqual([undefined]);
     await waitFor(() => expect(exit).toHaveBeenCalled());
     // Not being able to read the summary is not a failure of the review.
     expect(setErrorMessage).not.toHaveBeenCalled();

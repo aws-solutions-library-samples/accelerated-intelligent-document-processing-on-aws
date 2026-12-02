@@ -15,7 +15,8 @@ import { Box, Container, ExpandableSection, Header, KeyValuePairs, SpaceBetween 
 
 import { useFormatters } from '../../i18n/format';
 import { AnswerText } from './QuestionnairePanel';
-import type { AnswerValue, EarlierResult, ReviewResult } from './questionnaire';
+import { eventText } from '../review-queues/ReviewHistoryModal';
+import type { AnswerValue, EarlierResult, ResultNote, ReviewResult } from './questionnaire';
 
 const messages = defineMessages<{
   resultHeader: NoMessageValues;
@@ -152,7 +153,8 @@ const messages = defineMessages<{
   note: {
     id: 'questionnaire.result.note',
     defaultMessage: '{actor} ({event}): {note}',
-    description: 'One note left on an earlier review item. {actor} is who left it, {event} what they did (as recorded), {note} the note.',
+    description:
+      "One note left on an earlier review item. {actor} is who left it, {event} what they did (the review history's name for the event, such as Released), {note} the note.",
   },
 });
 
@@ -232,6 +234,17 @@ export const SubmittedResult = ({ result }: { result: ReviewResult }): React.JSX
   );
 };
 
+/** Each note with a key unique in its list, even for two notes alike. */
+const keyedNotes = (notes: ResultNote[]): { key: string; note: ResultNote }[] => {
+  const seen = new Map<string, number>();
+  return notes.map((note) => {
+    const base = `${note.at}:${note.event}:${note.actor}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { key: `${base}:${n}`, note };
+  });
+};
+
 /** An answer of an earlier result, by its key: a choice answer shows the label the result recorded. */
 const recordedAnswer = (result: ReviewResult, key: string, value: AnswerValue): AnswerValue => {
   const label = result.labels[key];
@@ -280,10 +293,14 @@ export const EarlierResults = ({ entries }: { entries: EarlierResult[] }): React
                   <Box variant="h4">
                     <FormattedMessage {...messages.notes} />
                   </Box>
-                  {notes.map((n) => (
-                    <Box key={`${n.at}:${n.event}:${n.actor}`} variant="p">
+                  {keyedNotes(notes).map(({ key, note: n }) => (
+                    <Box key={key} variant="p">
                       <span style={{ whiteSpace: 'pre-wrap' }}>
-                        {intl.formatMessage(messages.note, { actor: n.actor ?? '', event: n.event ?? '', note: n.note ?? '' })}
+                        {intl.formatMessage(messages.note, {
+                          actor: n.actor ?? '',
+                          event: n.event ? eventText(intl, n.event) : '',
+                          note: n.note ?? '',
+                        })}
                       </span>
                     </Box>
                   ))}

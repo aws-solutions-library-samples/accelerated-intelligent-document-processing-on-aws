@@ -98,6 +98,8 @@ export type AnswersInput = Record<string, unknown>;
 /**
  * Complete a held item. With a questionnaire, `answers` are checked and saved as its
  * result (omitted, the saved draft is); a refusal is ANSWERS_INVALID naming the questions.
+ * The channel is declared only with answers: an API from before questionnaires refuses
+ * an argument it does not know, so an item that asks nothing sends what it always sent.
  */
 export const completeItem = async (
   item: ItemRef,
@@ -106,7 +108,12 @@ export const completeItem = async (
   const { checklist, note, answers } = options;
   const r = await client.graphql({
     query: completeReviewItemMutation,
-    variables: { ...ref(item), checklist, note, answers: answers ? JSON.stringify(answers) : undefined, channel: WEB_UI_CHANNEL },
+    variables: {
+      ...ref(item),
+      checklist,
+      note,
+      ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
+    },
   });
   return required(r.data?.completeReviewItem, 'completeReviewItem');
 };
@@ -148,12 +155,13 @@ export const releaseItem = async (item: ItemRef, reason: string, note?: string):
  * Reject: the review ends and the document is rejected. The item's holder may, and an
  * Admin on an item someone holds. `reason` comes from the queue's reject list; it and
  * `note` go into the item's history. With a questionnaire, `answers` are recorded in the
- * result (outcome rejected) without requiring the required ones.
+ * result (outcome rejected) without requiring the required ones, and the channel is
+ * declared with them (see completeItem).
  */
 export const rejectItem = async (item: ItemRef, reason: string, note?: string, answers?: AnswersInput): Promise<ReviewItem> => {
   const r = await client.graphql({
     query: rejectReviewItemMutation,
-    variables: { ...ref(item), reason, note, answers: answers ? JSON.stringify(answers) : undefined, channel: WEB_UI_CHANNEL },
+    variables: { ...ref(item), reason, note, ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}) },
   });
   return required(r.data?.rejectReviewItem, 'rejectReviewItem');
 };

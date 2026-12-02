@@ -601,7 +601,14 @@ export const useProductionItemEditModel = (
   const { dirty, saving } = session;
 
   const savingLatest = intl.formatMessage(messages.savingLatest);
-  const view = productionQuestionnaireView({ detail, answers, canEdit: canEdit && !terminal, objectKey, intl });
+  const view = productionQuestionnaireView({
+    detail,
+    answers,
+    canEdit: canEdit && !terminal,
+    busy: session.busy !== null,
+    objectKey,
+    intl,
+  });
   // The finishing button's name: Submit, or Process Changes.
   const processChanges = view.finishLabel ?? intl.formatMessage(sharedLabelMessages.processChanges);
   // The fields can be corrected in this queue (Edit), on a page that shows them.
@@ -781,9 +788,10 @@ export const useProductionItemEditModel = (
           </Box>
         ),
         run: async (reason, note) => {
-          // Skip keeps the answers as a draft: what was typed last is saved first.
-          await answers.flush();
+          // Skip keeps the answers as a draft: what was typed last is saved first, or nothing is skipped.
+          await view.keep();
           await releaseItem(item, reason, note);
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(editScreenSharedMessages.returnedToQueue, { name }), workItemId };
         },
       },
@@ -801,6 +809,7 @@ export const useProductionItemEditModel = (
           if (!(await ensureAssigned())) throw new AssignedElsewhere();
           // The answers given so far are recorded with the rejection; required ones are not enforced.
           await rejectItem(item, reason, note, await view.submission());
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.rejected, { name }), workItemId };
         },
       },
@@ -809,8 +818,8 @@ export const useProductionItemEditModel = (
         // It also decides where the run starts: nothing but the note is sent.
         run: async (note) => {
           // A send-back discards the answers with the corrections.
-          answers.discard();
           await sendBackItem(item, note);
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.sentBack, { name }), workItemId };
         },
       },
@@ -829,6 +838,7 @@ export const useProductionItemEditModel = (
           } catch (err) {
             throw view.refusal(err);
           }
+          answers.settled();
           return {
             to: leavePath(queuePath),
             message: intl.formatMessage(messages.processing, { name }),

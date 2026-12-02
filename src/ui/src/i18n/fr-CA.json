@@ -7279,6 +7279,10 @@
     "message": "Répondez aux questions obligatoires avant de soumettre : {questions}",
     "sourceHash": "0687a5229078cb95"
   },
+  "editScreen.productionItem.answersNotSaved": {
+    "message": "Vos dernières réponses n’ont pas pu être enregistrées",
+    "sourceHash": "400c35b9427de711"
+  },
   "editScreen.productionItem.answersRefused": {
     "message": "Ces réponses n’ont pas été acceptées : {questions}",
     "sourceHash": "48c679f1e8bd9c73"
@@ -7334,6 +7338,10 @@
   "editScreen.productionItem.finished.withdrawn": {
     "message": "Cette révision est terminée : l’élément est retiré et ne peut plus être modifié.",
     "sourceHash": "f568be6b2752fb1c"
+  },
+  "editScreen.productionItem.fixAnswers": {
+    "message": "Corrigez ces réponses avant de soumettre : {questions}",
+    "sourceHash": "6f3c4252ddbb30a4"
   },
   "editScreen.productionItem.holdingNotice": {
     "message": "Cet élément est en cours de préparation pour la révision. Il pourra être modifié une fois arrivé dans sa file d’attente.",
@@ -7394,6 +7402,10 @@
   "editScreen.productionItem.notAssignedYet": {
     "message": "Pas encore attribué. Si vous le modifiez ou choisissez {processChanges}, il vous sera attribué.",
     "sourceHash": "99e4415b9e11b694"
+  },
+  "editScreen.productionItem.nothingShown": {
+    "message": "Cette file d’attente n’affiche pas les pages du document, et cet élément n’a aucune question à laquelle répondre. Les raisons de sa mise en file d’attente figurent ci-dessus.",
+    "sourceHash": "2b6bdd03ab60115e"
   },
   "editScreen.productionItem.primaryHint": {
     "message": "Terminez la révision : complétez-la avec vos corrections ou renvoyez le document pour qu’il soit traité de nouveau.",
@@ -9920,7 +9932,7 @@
     "sourceHash": "baaddf70fb5d432b"
   },
   "questionnaire.editor.displayNote": {
-    "message": "Masquées et Non affichées changent ce que l’élément présente. Ce n’est pas un contrôle d’accès : le rôle d’une personne détermine toujours ce qu’elle peut ouvrir ailleurs.",
+    "message": "« Masquées » et « Non affichées » changent ce que l’élément présente. Ce n’est pas un contrôle d’accès : le rôle d’une personne détermine toujours ce qu’elle peut ouvrir ailleurs.",
     "sourceHash": "12c9255564743c4e"
   },
   "questionnaire.editor.edit": {
@@ -10144,7 +10156,7 @@
     "sourceHash": "8ff970f870bf2dd5"
   },
   "questionnaire.form.noSources": {
-    "message": "Seule une question Oui / Non ou Choix précédente peut déterminer quand celle-ci est affichée.",
+    "message": "Seule une question « Oui / Non » ou « Choix » précédente peut déterminer quand celle-ci est affichée.",
     "sourceHash": "d821b0c60d6732d3"
   },
   "questionnaire.form.operator": {
@@ -10164,7 +10176,7 @@
     "sourceHash": "4850b174b713d88c"
   },
   "questionnaire.form.requiredText": {
-    "message": "La question doit recevoir une réponse avant Soumettre. Une question masquée par Afficher si n’est jamais obligatoire.",
+    "message": "La question doit recevoir une réponse avant « Soumettre ». Une question masquée par « Afficher si » n’est jamais obligatoire.",
     "sourceHash": "0934df9b08983419"
   },
   "questionnaire.form.show": {
@@ -10176,7 +10188,7 @@
     "sourceHash": "de9f057a471cdb8d"
   },
   "questionnaire.form.showWhen": {
-    "message": "Seulement si",
+    "message": "Afficher si",
     "sourceHash": "3ddcbfe612b2f8d3"
   },
   "questionnaire.form.source": {
@@ -10238,6 +10250,10 @@
   "questionnaire.panel.clear": {
     "message": "Effacer la réponse à {label}",
     "sourceHash": "84a4c584810c07ef"
+  },
+  "questionnaire.panel.datePlaceholder": {
+    "message": "AAAA/MM/JJ",
+    "sourceHash": "347d4684107e08e2"
   },
   "questionnaire.panel.failed": {
     "message": "Non enregistré",
@@ -10364,7 +10380,7 @@
     "sourceHash": "d5a2f87f982d915d"
   },
   "questionnaire.problem.showWhenEarlier": {
-    "message": "Afficher si doit lire une question Oui / Non ou Choix précédente. Choisissez-en une autre, ou déplacez cette question vers le bas.",
+    "message": "« Afficher si » doit porter sur une question « Oui / Non » ou « Choix » précédente. Choisissez-en une autre, ou déplacez cette question vers le bas.",
     "sourceHash": "ff99209a0614826a"
   },
   "questionnaire.problem.showWhenValue": {
@@ -11720,11 +11736,11 @@
     "sourceHash": "cc921aaa05754257"
   },
   "reviewQueues.queueSettings.finishQuestion": {
-    "message": "Ajoutez ou annulez d’abord la question que vous modifiez, dans l’onglet Questionnaire.",
+    "message": "Ajoutez ou annulez d’abord la question que vous modifiez, dans l’onglet « Questionnaire ».",
     "sourceHash": "f7f481da3346517c"
   },
   "reviewQueues.queueSettings.fixQuestions": {
-    "message": "Corrigez d’abord les questions signalées dans l’onglet Questionnaire.",
+    "message": "Corrigez d’abord les questions signalées dans l’onglet « Questionnaire ».",
     "sourceHash": "92f480649b785360"
   },
   "reviewQueues.queueSettings.goneQueue": {

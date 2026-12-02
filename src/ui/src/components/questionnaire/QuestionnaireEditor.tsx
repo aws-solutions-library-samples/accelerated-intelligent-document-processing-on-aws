@@ -14,7 +14,8 @@ import { Alert, Box, Button, FormField, Header, SpaceBetween, StatusIndicator, T
 
 import { MAX_QUESTIONS, type DocumentPagesMode, type ExtractedDataMode } from './questionnaire';
 import { blankQuestion, draftProblems, moved, type DraftQuestion } from './questionnaire-draft';
-import QuestionForm, { operatorMessages, problemMessages, questionTypeMessages, yesNoMessages } from './QuestionForm';
+import { yesNoMessages } from './answer-messages';
+import QuestionForm, { operatorMessages, problemMessages, questionTypeMessages } from './QuestionForm';
 
 type Max = { readonly max: number };
 

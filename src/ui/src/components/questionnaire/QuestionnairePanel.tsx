@@ -39,7 +39,7 @@ import {
   type Question,
   type Questionnaire,
 } from './questionnaire';
-import { yesNoMessages } from './QuestionForm';
+import { yesNoMessages } from './answer-messages';
 
 export type PanelSaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'failed';
 
@@ -62,6 +62,7 @@ const messages = defineMessages<{
   clear: { readonly label: string };
   openCalendar: NoMessageValues;
   openCalendarSelected: { readonly selectedDate: string };
+  datePlaceholder: NoMessageValues;
 }>({
   header: {
     id: 'questionnaire.panel.header',
@@ -153,6 +154,11 @@ const messages = defineMessages<{
     defaultMessage: 'Choose a date, selected date is {selectedDate}',
     description: 'Screen-reader name of the calendar button of a Date question with a date chosen. {selectedDate} is that date.',
   },
+  datePlaceholder: {
+    id: 'questionnaire.panel.datePlaceholder',
+    defaultMessage: 'YYYY/MM/DD',
+    description: 'Placeholder of the date box of a Date question: the order of year, month and day to type, as letters.',
+  },
 });
 
 const problemMessages = defineMessages<Record<AnswerProblem, NoMessageValues>>({
@@ -212,11 +218,16 @@ export const AnswerText = ({ question, value }: { question?: Question; value: An
 const NumberAnswer = ({
   value,
   onChange,
+  onTextInvalid,
   invalid,
+  disabled,
 }: {
   value: AnswerValue | undefined;
   onChange: (v: number | null) => void;
+  /** The text typed is not a number: the answer is then empty. */
+  onTextInvalid: (bad: boolean) => void;
   invalid: boolean;
+  disabled: boolean;
 }) => {
   const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
   useEffect(() => {
@@ -225,14 +236,20 @@ const NumberAnswer = ({
   }, [value]);
   return (
     <Input
-      type="number"
+      // Text, not a number field: a browser's number field reports what it can't read as
+      // empty, so "-" would silently clear the answer; read here, it is named instead.
       inputMode="decimal"
       value={text}
       invalid={invalid}
+      disabled={disabled}
       onChange={({ detail }) => {
         setText(detail.value);
-        if (!detail.value.trim()) onChange(null);
-        else if (Number.isFinite(Number(detail.value))) onChange(Number(detail.value));
+        const blank = !detail.value.trim();
+        const n = Number(detail.value);
+        const bad = !blank && !Number.isFinite(n);
+        onTextInvalid(bad);
+        // Text that is not a number answers nothing: the last number typed is not kept.
+        onChange(blank || bad ? null : n);
       }}
     />
   );
@@ -252,6 +269,8 @@ interface QuestionnairePanelProps {
   saveError?: string | null;
   /** Shown above the questions (a notice). */
   notice?: React.ReactNode;
+  /** The controls are shown but can't be used: an action is running. */
+  disabled?: boolean;
 }
 
 const QuestionnairePanel = ({
@@ -263,8 +282,11 @@ const QuestionnairePanel = ({
   saveState = 'idle',
   saveError = null,
   notice,
+  disabled = false,
 }: QuestionnairePanelProps): React.JSX.Element => {
   const intl = useIntl();
+  // Number questions whose box holds text that is not a number.
+  const [badNumbers, setBadNumbers] = useState<ReadonlySet<string>>(new Set());
   const { formatNumber } = useFormatters();
   const visible = visibleKeys(questionnaire, answers);
   const editable = !!onAnswer;
@@ -292,6 +314,7 @@ const QuestionnairePanel = ({
     const value = answers[q.key];
     if (refused[q.key]) return intl.formatMessage(messages.refused, { reason: refused[q.key] });
     if (!editable) return undefined;
+    if (badNumbers.has(q.key)) return intl.formatMessage(problemMessages.notANumber);
     const problem = answerProblem(q, value);
     if (problem) return intl.formatMessage(problemMessages[problem]);
     if (showErrors && q.required && isUnanswered(value)) return intl.formatMessage(messages.answerRequired);
@@ -323,6 +346,7 @@ const QuestionnairePanel = ({
           <RadioGroup
             direction="horizontal"
             value={typeof value === 'boolean' ? String(value) : null}
+            readOnly={disabled}
             onChange={({ detail }) => set(detail.value === 'true')}
             items={[
               { value: 'true', label: intl.formatMessage(yesNoMessages.yes) },
@@ -338,6 +362,7 @@ const QuestionnairePanel = ({
             options={options}
             placeholder={intl.formatMessage(messages.choose)}
             invalid={invalid}
+            disabled={disabled}
             onChange={({ detail }) => set(detail.selectedOption.value ?? null)}
           />
         );
@@ -351,6 +376,7 @@ const QuestionnairePanel = ({
               <Checkbox
                 key={c.key}
                 checked={chosen.includes(c.key)}
+                disabled={disabled}
                 onChange={({ detail }) => {
                   const next = detail.checked ? [...chosen, c.key] : chosen.filter((k) => k !== c.key);
                   set(order.filter((k) => next.includes(k)));
@@ -368,19 +394,42 @@ const QuestionnairePanel = ({
             value={typeof value === 'string' ? value : ''}
             rows={3}
             invalid={invalid}
+            disabled={disabled}
             onChange={({ detail }) => set(detail.value)}
           />
         ) : (
-          <Input value={typeof value === 'string' ? value : ''} invalid={invalid} onChange={({ detail }) => set(detail.value)} />
+          <Input
+            value={typeof value === 'string' ? value : ''}
+            invalid={invalid}
+            disabled={disabled}
+            onChange={({ detail }) => set(detail.value)}
+          />
         );
       case 'number':
-        return <NumberAnswer value={value} invalid={invalid} onChange={set} />;
+        return (
+          <NumberAnswer
+            value={value}
+            invalid={invalid}
+            disabled={disabled}
+            onChange={set}
+            onTextInvalid={(bad) =>
+              setBadNumbers((was) => {
+                if (was.has(q.key) === bad) return was;
+                const next = new Set(was);
+                if (bad) next.add(q.key);
+                else next.delete(q.key);
+                return next;
+              })
+            }
+          />
+        );
       case 'date':
         return (
           <DatePicker
             value={typeof value === 'string' ? value : ''}
-            placeholder="YYYY/MM/DD"
+            placeholder={intl.formatMessage(messages.datePlaceholder)}
             invalid={invalid}
+            disabled={disabled}
             openCalendarAriaLabel={(selectedDate) =>
               selectedDate ? intl.formatMessage(messages.openCalendarSelected, { selectedDate }) : intl.formatMessage(messages.openCalendar)
             }
@@ -394,7 +443,7 @@ const QuestionnairePanel = ({
 
   // Yes / No and Choice can't be emptied through their control: an optional one offers Clear.
   const clearable = (q: Question) =>
-    editable && !q.required && (q.type === 'yes_no' || q.type === 'choice') && !isUnanswered(answers[q.key]);
+    editable && !disabled && !q.required && (q.type === 'yes_no' || q.type === 'choice') && !isUnanswered(answers[q.key]);
 
   return (
     <Container

@@ -137,6 +137,24 @@ describe('answering', () => {
   });
 });
 
+describe('a number box', () => {
+  it('answers nothing, and says so, for text that is not a number', () => {
+    const onAnswer = vi.fn();
+    render(<Answering onAnswer={onAnswer} initial={{ amount: 12 }} />, { wrapper: English });
+    fieldNamed('Amount')!.findControl()!.findInput()!.setInputValue('-');
+    expect(onAnswer).toHaveBeenLastCalledWith('amount', null);
+    expect(fieldNamed('Amount')!.findError()!.getElement().textContent).toBe('Enter a number.');
+  });
+});
+
+describe('while an action runs', () => {
+  it('shows the controls disabled', () => {
+    render(<QuestionnairePanel questionnaire={QUESTIONNAIRE} answers={{}} onAnswer={vi.fn()} disabled />, { wrapper: English });
+    expect(fieldNamed('Note for the customer')!.findControl()!.findTextarea()!.findNativeTextarea().getElement().disabled).toBe(true);
+    expect(fieldNamed('Amount')!.findControl()!.findInput()!.isDisabled()).toBe(true);
+  });
+});
+
 describe('read-only', () => {
   it('shows labels and answers as plain text, never as markup', () => {
     const hostile: Questionnaire = {

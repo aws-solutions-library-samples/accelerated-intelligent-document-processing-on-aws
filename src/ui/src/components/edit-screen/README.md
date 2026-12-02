@@ -138,8 +138,14 @@ The panel, earlier results and a submitted item's result go in `EditReady.aside`
 `EditBar.primaryLabel` (Submit), and `EditProcess.precheck` holds it, naming the
 required questions unanswered, before anything is saved or asked. The answers live in
 `use-review-answers.ts`: cleared when a Show when hides their question, autosaved with
-`saveReviewAnswers` and the revision they were edited from, flushed before Skip, Reject
-and Submit, and dropped by Send back. The panel, the editor of a queue's questions and
+`saveReviewAnswers` and the revision they were edited from, and flushed before Skip,
+Reject and Submit. A flush that finds newer answers (`STALE_ANSWERS`) stops Submit and
+Reject, so nothing the person has not seen is sent, and a failed one stops Skip. The
+panel is disabled while an action runs, and once the review has ended (`settled`)
+nothing more is saved. Answers and channel are sent only for an item with a
+questionnaire, and the queue dialog sends the questionnaire settings only when they
+changed, so an API from before questionnaires, which refuses arguments it does not know,
+keeps working. The panel, the editor of a queue's questions and
 the rules both apply (`visibleKeys`, `unansweredRequired`, `keyFromLabel`) are in
 `../questionnaire/`.
 

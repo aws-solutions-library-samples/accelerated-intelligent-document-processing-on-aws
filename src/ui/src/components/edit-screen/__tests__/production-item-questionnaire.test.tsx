@@ -27,6 +27,10 @@ import type { ReviewItem, ReviewItemDetail } from '../../../graphql/generated/op
 const server: { detail: ReviewItemDetail | null } = { detail: null };
 const complete = vi.fn();
 const rejectItem = vi.fn();
+const releaseItem = vi.fn();
+const sendBackItem = vi.fn();
+/** The calls that reach the server, in order. */
+const order: string[] = [];
 const saveAnswers = vi.fn();
 const getReviewCompletionPlan = vi.fn();
 const setErrorMessage = vi.fn();
@@ -77,10 +81,10 @@ vi.mock('../../review-queues/ReviewTaskContext', () => ({ default: () => <div da
 vi.mock('../../review-queues/review-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../review-queues/review-api')>()),
   claimItem: vi.fn(),
-  releaseItem: vi.fn(),
+  releaseItem: (...a: unknown[]) => releaseItem(...a),
   takeOverItem: vi.fn(),
   rejectItem: (...a: unknown[]) => rejectItem(...a),
-  sendBackItem: vi.fn(),
+  sendBackItem: (...a: unknown[]) => sendBackItem(...a),
   saveAnswers: (...a: unknown[]) => saveAnswers(...a),
 }));
 vi.mock('../../run-plan/run-plan-api', () => ({ getReviewCompletionPlan: (...a: unknown[]) => getReviewCompletionPlan(...a) }));
@@ -186,14 +190,23 @@ const errorAlerts = () =>
 
 beforeEach(() => {
   document.body.innerHTML = '';
-  for (const f of [complete, rejectItem, saveAnswers, getReviewCompletionPlan, setErrorMessage, exit]) f.mockReset();
+  for (const f of [complete, rejectItem, releaseItem, sendBackItem, saveAnswers, getReviewCompletionPlan, setErrorMessage, exit])
+    f.mockReset();
+  order.length = 0;
+  releaseItem.mockImplementation(async () => {
+    order.push('releaseReviewItem');
+  });
+  sendBackItem.mockResolvedValue(undefined);
   complete.mockResolvedValue(undefined);
   rejectItem.mockResolvedValue(undefined);
-  saveAnswers.mockImplementation(async (_i, answers, base) => ({
-    revision: (base ?? 0) + 1,
-    updatedAt: 'now',
-    answers: JSON.stringify(answers),
-  }));
+  saveAnswers.mockImplementation(async (_i, answers, base) => {
+    order.push('saveReviewAnswers');
+    return {
+      revision: (base ?? 0) + 1,
+      updatedAt: 'now',
+      answers: JSON.stringify(answers),
+    };
+  });
   getReviewCompletionPlan.mockResolvedValue({ complete: null, sendBack: null });
   server.detail = detailFor();
 });
@@ -352,10 +365,13 @@ describe('what the item shows', () => {
               outcome: 'complete',
               submitted_by: { user: 'bob@example.com', kind: 'person', via: 'api' },
               submitted_at: '2026-11-11T09:00:00Z',
-              answers: { data_ok: true },
+              answers: { data_ok: true, data_note: '<img src=x onerror="alert(1)">' },
               labels: {},
             },
-            notes: [{ at: '2026-11-11T08:59:00Z', event: 'SKIPPED', actor: 'carl@example.com', note: 'Needs a specialist' }],
+            notes: [
+              { at: '2026-11-11T08:59:00Z', event: 'released', actor: 'carl@example.com', note: 'Needs a specialist' },
+              { at: '2026-11-11T08:59:30Z', event: 'released', actor: 'dee@example.com', note: '<b>bold</b> **not bold**' },
+            ],
           },
         ]),
       },
@@ -371,7 +387,129 @@ describe('what the item shows', () => {
     expect(field('Note for the customer')!.findControl()!.getElement().textContent).toBe('<b>Rivera-Chan</b>');
     expect(document.body.querySelector('b')).toBeNull();
     expect(text).toContain('Earlier result (1)');
-    expect(text).toContain('carl@example.com (SKIPPED): Needs a specialist');
+    // The note's event is named as the review history names it, and notes and answers are plain text.
+    expect(text).toContain('carl@example.com (Skipped): Needs a specialist');
+    expect(text).toContain('dee@example.com (Skipped): <b>bold</b> **not bold**');
+    expect(text).toContain('<img src=x onerror="alert(1)">');
+    expect(document.body.querySelector('img, strong')).toBeNull();
     expect(page().findAllRadioGroups()).toHaveLength(0);
+  });
+
+  it('Document pages Not shown with nothing to ask: says so', () => {
+    server.detail = detailFor({ documentPages: 'not_shown', questionnaire: null });
+    renderScreen();
+    expect(document.body.textContent).toContain('This queue shows no document pages, and this item has no questions to answer.');
+  });
+});
+
+/** Press a button of the open dialog. */
+const dialogButton = (text: string) =>
+  page()
+    .findAllModals()
+    .find((m) => m.isVisible())!
+    .findFooter()!
+    .findAllButtons()
+    .find((b) => b.getElement().textContent === text)!;
+const answerYes = () => act(() => field('Approve this name change?')!.findControl()!.findRadioGroup()!.findInputByValue('true')!.click());
+
+describe('the end of a review', () => {
+  it('does not submit when the last save found newer answers: they are shown, and nothing is sent', async () => {
+    saveAnswers.mockRejectedValueOnce({ errors: [{ message: 'STALE_ANSWERS: newer answers were saved; reload them' }] });
+    renderScreen();
+    answerYes();
+    // Reloading brings someone else's answers.
+    server.detail = detailFor({ answers: JSON.stringify({ approve_change: false }), answersRevision: 4 });
+    fireEvent.click(barButton('Submit')!.getElement());
+    await waitFor(() => expect(completion()).toBeDefined());
+    act(() => dialogButton('Complete review').click());
+    await waitFor(() =>
+      expect(setErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Newer answers to this questionnaire were saved')),
+    );
+    expect(complete).not.toHaveBeenCalled();
+    expect(field('Approve this name change?')!.findControl()!.findRadioGroup()!.findInputByValue('false')!.getElement().checked).toBe(true);
+  });
+
+  it('does not let an answer change while Submit runs, and saves nothing after it', async () => {
+    let finish: () => void = () => undefined;
+    complete.mockImplementation(() => new Promise<void>((r) => (finish = r)));
+    server.detail = detailFor({ answers: JSON.stringify({ approve_change: true }), answersRevision: 1 });
+    const { unmount } = renderScreen();
+    fireEvent.click(barButton('Submit')!.getElement());
+    await waitFor(() => expect(completion()).toBeDefined());
+    act(() => dialogButton('Complete review').click());
+    await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    expect(field('Note for the customer')!.findControl()!.findInput()!.isDisabled()).toBe(true);
+    await act(async () => finish());
+    await waitFor(() => expect(exit).toHaveBeenCalled());
+    unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saveAnswers).not.toHaveBeenCalled();
+  });
+
+  it('Skip saves the answers first, and gives the item back only once they are saved', async () => {
+    renderScreen();
+    answerYes();
+    fireEvent.click(barButton('Skip')!.getElement());
+    const modal = await waitFor(
+      () =>
+        page()
+          .findAllModals()
+          .find((m) => m.isVisible())!,
+    );
+    act(() => modal.findContent().findSelect()!.openDropdown());
+    act(() => modal.findContent().findSelect()!.selectOptionByValue('Out of time'));
+    act(() => dialogButton('Skip').click());
+    await waitFor(() => expect(releaseItem).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(['saveReviewAnswers', 'releaseReviewItem']);
+  });
+
+  it('Skip stops, saying so, when the answers could not be saved', async () => {
+    saveAnswers.mockRejectedValueOnce(new Error('network down'));
+    renderScreen();
+    answerYes();
+    fireEvent.click(barButton('Skip')!.getElement());
+    const modal = await waitFor(
+      () =>
+        page()
+          .findAllModals()
+          .find((m) => m.isVisible())!,
+    );
+    act(() => modal.findContent().findSelect()!.openDropdown());
+    act(() => modal.findContent().findSelect()!.selectOptionByValue('Out of time'));
+    act(() => dialogButton('Skip').click());
+    await waitFor(() => expect(setErrorMessage).toHaveBeenCalledWith('Failed to skip the item: Your latest answers could not be saved'));
+    expect(releaseItem).not.toHaveBeenCalled();
+  });
+
+  it('Send back discards the answers: nothing typed is saved', async () => {
+    const { unmount } = renderScreen();
+    answerYes();
+    fireEvent.click(barButton('Submit')!.getElement());
+    await waitFor(() => expect(completion()).toBeDefined());
+    act(() => completion()!.findContent().findRadioGroup()!.findInputByValue('send-back')!.click());
+    act(() => dialogButton('Send back').click());
+    await waitFor(() => expect(sendBackItem).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(exit).toHaveBeenCalled());
+    unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saveAnswers).not.toHaveBeenCalled();
+  });
+
+  it('words answers that are not valid apart from required ones left unanswered', async () => {
+    server.detail = detailFor({
+      questionnaire: JSON.stringify({
+        ...QUESTIONNAIRE,
+        questions: [...QUESTIONNAIRE.questions, { key: 'amount', label: 'Amount', type: 'number', maximum: 10 }],
+      }),
+      answers: JSON.stringify({ amount: 50 }),
+      answersRevision: 1,
+    });
+    renderScreen();
+    fireEvent.click(barButton('Submit')!.getElement());
+    await waitFor(() =>
+      expect(errorAlerts()).toContain(
+        'Answer the required questions before submitting: Approve this name change? Correct these answers before submitting: Amount',
+      ),
+    );
   });
 });

@@ -102,6 +102,14 @@ describe('how many policy rules a document failed', () => {
 });
 
 describe('completeItem', () => {
+  it('without answers, sends exactly what it sent before questionnaires', async () => {
+    graphql.mockResolvedValue({ data: { completeReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
+
+    await completeItem(ITEM);
+
+    expect(JSON.parse(JSON.stringify(sent().variables))).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1' });
+  });
+
   it('declares the web UI channel, and sends the answers as JSON', async () => {
     graphql.mockResolvedValue({ data: { completeReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
 
@@ -128,15 +136,28 @@ describe('saveAnswers', () => {
 });
 
 describe('rejectItem', () => {
-  it('sends the item, the reason, the note and the web UI channel, and returns the item', async () => {
+  it('sends the item, the reason and the note, and returns the item', async () => {
     graphql.mockResolvedValue({ data: { rejectReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
 
     const item = await rejectItem(ITEM, 'Illegible', 'page 2');
 
     expect(sent().query).toBe(rejectReviewItem);
-    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reason: 'Illegible', note: 'page 2', channel: 'web_ui' });
-    expect(sent().variables).not.toHaveProperty('answers', expect.anything());
+    // Exactly what it sent before questionnaires: an older API refuses an argument it does not know.
+    expect(JSON.parse(JSON.stringify(sent().variables))).toEqual({
+      objectKey: 'in/w2.pdf',
+      cycleId: 'c1',
+      reason: 'Illegible',
+      note: 'page 2',
+    });
     expect(item).toMatchObject({ state: 'FINALIZING' });
+  });
+
+  it('with answers, sends them and declares the web UI channel', async () => {
+    graphql.mockResolvedValue({ data: { rejectReviewItem: { objectKey: 'in/w2.pdf' } } });
+
+    await rejectItem(ITEM, 'Illegible', undefined, { approve_change: false });
+
+    expect(sent().variables).toMatchObject({ answers: '{"approve_change":false}', channel: 'web_ui' });
   });
 
   it('fails when the server returns nothing', async () => {

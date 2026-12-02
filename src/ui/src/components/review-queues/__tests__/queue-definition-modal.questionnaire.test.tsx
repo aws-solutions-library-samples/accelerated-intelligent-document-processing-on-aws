@@ -154,7 +154,28 @@ describe('the Questionnaire tab', () => {
     save();
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(sentQuestionnaire()).toBeUndefined();
-    expect(updateReviewQueue.mock.calls[0][0]).toMatchObject({ extractedData: 'edit', documentPages: 'shown' });
+    // None of the questionnaire settings is sent: an API from before questionnaires refuses
+    // an argument it does not know, and an update keeps what is stored when they are left out.
+    const sent = JSON.parse(JSON.stringify(updateReviewQueue.mock.calls[0][0]));
+    expect(Object.keys(sent).filter((k) => ['questionnaire', 'extractedData', 'documentPages'].includes(k))).toEqual([]);
+  });
+
+  it('sends one content setting once it is changed, and not the other', async () => {
+    const onSaved = open(queue({ extractedData: 'view_only' }));
+    showTab('questionnaire');
+    act(() => field('Document pages').findControl()!.findTiles()!.findInputByValue('not_shown')!.click());
+    save();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const sent = updateReviewQueue.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.documentPages).toBe('not_shown');
+    expect(sent).not.toHaveProperty('extractedData');
+  });
+
+  it('sends the checklist empty once the queue has a questionnaire', async () => {
+    const onSaved = open(queue({ checklist: ['Left over'] }));
+    save();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(updateReviewQueue.mock.calls[0][0]).toMatchObject({ checklist: [] });
   });
 
   it("can't change a saved question's key or type", () => {

@@ -33,6 +33,14 @@ const logger = new ConsoleLogger('ReviewAnswers');
 
 export type AnswersSaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'failed';
 
+/**
+ * How waiting for the answers to be saved ended: saved; `stale`, newer answers were found
+ * and are now on screen (so what the person saw is not what is saved, and nothing that
+ * sends answers should go ahead); or `failed`, the save failed, with the reason in
+ * `saveError` and the answers left as typed.
+ */
+export type FlushOutcome = 'saved' | 'stale' | 'failed';
+
 export interface ReviewAnswers {
   /** The item's questionnaire version, when it asks anything. */
   questionnaire: Questionnaire | null;
@@ -49,12 +57,15 @@ export interface ReviewAnswers {
   /** The service's reasons for the answers it refused, by question key. */
   refused: Record<string, string>;
   setRefused: (refused: Record<string, string>) => void;
-  /** The questions Submit can't go ahead without: required and unanswered, or answered out of range. Marks them. */
-  check: () => Question[];
-  /** Wait for any answers not yet saved to be saved. */
-  flush: () => Promise<void>;
-  /** Drop answers not yet saved: the review ended in a way that discards them (Send back). */
-  discard: () => void;
+  /** The questions Submit can't go ahead without, required and unanswered, and answered but not valid. Marks them. */
+  check: () => { missing: Question[]; invalid: Question[] };
+  /** Wait for any answers not yet saved to be saved, and say how that ended. */
+  flush: () => Promise<FlushOutcome>;
+  /**
+   * The review ended (completed, rejected, skipped or sent back): nothing more is saved,
+   * whatever is pending, since the item is no longer held.
+   */
+  settled: () => void;
   /** The answers as they are now, including an edit made since the last render. */
   current: () => Answers;
 }
@@ -82,8 +93,12 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   const editSeq = useRef(0);
   const savedSeq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inFlight = useRef<Promise<void> | null>(null);
+  const inFlight = useRef<Promise<FlushOutcome> | null>(null);
   const itemRef = useRef<ReviewItem | null>(detail?.item ?? null);
+  // Bumped on a new cycle: a save started for the old one is then ignored.
+  const epoch = useRef(0);
+  // The review ended here: no further save.
+  const ended = useRef(false);
   const cycle = `${detail?.item.objectKey ?? ''}#${detail?.item.cycleId ?? ''}`;
 
   const adopt = useCallback((next: Answers, revision: number) => {
@@ -97,6 +112,12 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     itemRef.current = detail?.item ?? null;
   }, [detail?.item]);
   useEffect(() => {
+    // A save waiting for the old cycle would be sent for this one (and could assign it).
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    inFlight.current = null;
+    epoch.current += 1;
+    ended.current = false;
     editSeq.current = 0;
     savedSeq.current = 0;
     setShowErrors(false);
@@ -111,17 +132,21 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     if (revision > revisionRef.current && editSeq.current === savedSeq.current) adopt(parseAnswers(detail?.answers), revision);
   }, [detail?.answersRevision]);
 
-  const save = useCallback(async (): Promise<void> => {
+  const save = useCallback(async (): Promise<FlushOutcome> => {
     const item = itemRef.current;
-    if (!item || !questionnaire) return;
+    if (!item || !questionnaire || ended.current) return 'saved';
     const seq = editSeq.current;
+    const started = epoch.current;
+    const current = () => started === epoch.current && !ended.current;
     setSaveState('saving');
     try {
       if (!(await ensureAssigned())) {
-        setSaveState('failed');
-        return;
+        if (current()) setSaveState('failed');
+        return 'failed';
       }
+      if (!current()) return 'saved';
       const draft = await saveAnswers(item, answersRef.current, revisionRef.current);
+      if (!current()) return 'saved';
       revisionRef.current = draft.revision;
       savedSeq.current = Math.max(savedSeq.current, seq);
       // The service clears what a condition hides, as this page already did; take its copy
@@ -129,23 +154,33 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
       if (editSeq.current === seq) adopt(parseAnswers(draft.answers), draft.revision);
       setSaveError(null);
       setSaveState(editSeq.current === seq ? 'saved' : 'pending');
+      return 'saved';
     } catch (err) {
+      if (!current()) return 'saved';
       if (reviewErrorCode(err) === 'STALE_ANSWERS') {
         const fresh = await reload();
-        savedSeq.current = editSeq.current;
-        adopt(parseAnswers(fresh?.answers), fresh?.answersRevision ?? revisionRef.current);
+        if (!current()) return 'stale';
         setStale(true);
+        if (!fresh) {
+          // The newer answers could not be read: keep what is on screen, and say it is not saved.
+          setSaveError(err);
+          setSaveState('failed');
+          return 'stale';
+        }
+        savedSeq.current = editSeq.current;
+        adopt(parseAnswers(fresh.answers), fresh.answersRevision ?? revisionRef.current);
         setSaveState('saved');
-        return;
+        return 'stale';
       }
       logger.error('saveReviewAnswers failed');
       setSaveError(err);
       setSaveState('failed');
+      return 'failed';
     }
   }, [questionnaire, ensureAssigned, reload, adopt]);
 
   /** Run a save after any in flight, so saves go one at a time and in order. */
-  const queueSave = useCallback((): Promise<void> => {
+  const queueSave = useCallback((): Promise<FlushOutcome> => {
     const run = (inFlight.current ?? Promise.resolve()).then(save);
     const tracked = run.finally(() => {
       if (inFlight.current === tracked) inFlight.current = null;
@@ -154,18 +189,20 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     return tracked;
   }, [save]);
 
-  const flush = useCallback(async (): Promise<void> => {
+  const flush = useCallback(async (): Promise<FlushOutcome> => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
-    if (editSeq.current !== savedSeq.current) await queueSave();
-    else if (inFlight.current) await inFlight.current;
+    if (ended.current) return 'saved';
+    if (editSeq.current !== savedSeq.current) return queueSave();
+    if (inFlight.current) return inFlight.current;
+    return 'saved';
   }, [queueSave]);
 
   const setAnswer = useCallback(
     (key: string, value: AnswerValue) => {
-      if (!questionnaire) return;
+      if (!questionnaire || ended.current) return;
       const next = withHiddenCleared(questionnaire, { ...answersRef.current, [key]: value });
       answersRef.current = next;
       editSeq.current += 1;
@@ -195,19 +232,20 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     [],
   );
 
-  const check = useCallback((): Question[] => {
-    if (!questionnaire) return [];
+  const check = useCallback((): { missing: Question[]; invalid: Question[] } => {
+    if (!questionnaire) return { missing: [], invalid: [] };
     setShowErrors(true);
     const current = answersRef.current;
     const missing = unansweredRequired(questionnaire, current);
     const invalid = questionnaire.questions.filter((q) => !missing.includes(q) && answerProblem(q, current[q.key]) !== null);
-    return [...missing, ...invalid];
+    return { missing, invalid };
   }, [questionnaire]);
 
   const clearStale = useCallback(() => setStale(false), []);
-  const discard = useCallback(() => {
+  const settled = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
+    ended.current = true;
     savedSeq.current = editSeq.current;
   }, []);
   const current = useCallback(() => answersRef.current, []);
@@ -225,7 +263,7 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     setRefused,
     check,
     flush,
-    discard,
+    settled,
     current,
   };
 };

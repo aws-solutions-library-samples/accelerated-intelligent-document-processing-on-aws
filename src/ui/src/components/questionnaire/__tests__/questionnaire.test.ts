@@ -167,5 +167,10 @@ describe('reading what the API sends', () => {
       { key: 'amount', reason: 'above its maximum' },
     ]);
     expect(refusedAnswers('STALE_ANSWERS: newer answers were saved')).toEqual([]);
+    // A reason may hold parentheses of its own.
+    expect(refusedAnswers('ANSWERS_INVALID: the answers are not valid: due (not a date (YYYY-MM-DD)), amount (required)')).toEqual([
+      { key: 'due', reason: 'not a date (YYYY-MM-DD)' },
+      { key: 'amount', reason: 'required' },
+    ]);
   });
 });

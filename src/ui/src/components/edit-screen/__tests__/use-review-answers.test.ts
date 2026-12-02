@@ -6,8 +6,12 @@
  * that makes a Show when condition fail clears the hidden question's answer at once,
  * and the autosave sends the cleared answers with the revision they were edited from; a
  * STALE_ANSWERS refusal reloads the item and takes its answers; an Admin's first save on
- * an unassigned item assigns it first, and saves nothing when someone else got it; and
- * `check` names the visible required questions left unanswered.
+ * an unassigned item assigns it first, and saves nothing when someone else got it;
+ * `check` names the visible required questions left unanswered. And the races around
+ * the end of a review: a flush that found newer answers says so (Submit must not send
+ * answers nobody saw), a reload that fails keeps the answers on screen, nothing is saved
+ * once the review has ended, a save pending for one cycle is never sent for the next,
+ * and a poll that brings newer answers shows them.
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -106,7 +110,7 @@ describe('answering', () => {
     const { result } = mount(detailWith({ approve_change: false }, 1));
     let missing: { label: string }[] = [];
     act(() => {
-      missing = result.current.check();
+      ({ missing } = result.current.check());
     });
     expect(missing.map((q) => q.label)).toEqual(['Why not?']);
     expect(result.current.showErrors).toBe(true);
@@ -119,5 +123,63 @@ describe('answering', () => {
     await act(() => result.current.flush());
     expect(saveAnswers).toHaveBeenCalledTimes(1);
     expect(result.current.current()).toEqual({ approve_change: true });
+  });
+
+  it('reports a flush that found newer answers as stale, with the newer answers on screen', async () => {
+    saveAnswers.mockRejectedValueOnce({ errors: [{ message: 'STALE_ANSWERS: newer answers were saved; reload them' }] });
+    reload.mockResolvedValue(detailWith({ approve_change: false, decline_reason: 'name_mismatch' }, 9));
+    const { result } = renderHook(() => useReviewAnswers({ detail: detailWith({}, 0), ensureAssigned, reload, autosaveMs: 60_000 }));
+    act(() => result.current.setAnswer('approve_change', true));
+    let outcome = '';
+    await act(async () => {
+      outcome = await result.current.flush();
+    });
+    expect(outcome).toBe('stale');
+    expect(result.current.current()).toEqual({ approve_change: false, decline_reason: 'name_mismatch' });
+  });
+
+  it('keeps the answers on screen, and says they are not saved, when the reload after a stale save fails', async () => {
+    saveAnswers.mockRejectedValueOnce({ errors: [{ message: 'STALE_ANSWERS: x' }] });
+    reload.mockResolvedValue(null);
+    const { result } = mount(detailWith({ approve_change: true }, 3));
+    act(() => result.current.setAnswer('approve_change', false));
+    await waitFor(() => expect(result.current.stale).toBe(true));
+    expect(result.current.answers).toEqual({ approve_change: false });
+    expect(result.current.saveState).toBe('failed');
+  });
+
+  it('saves nothing once the review has ended, though an answer changed after the last save', async () => {
+    const { result, unmount } = renderHook(() =>
+      useReviewAnswers({ detail: detailWith({}, 2), ensureAssigned, reload, autosaveMs: 60_000 }),
+    );
+    act(() => result.current.setAnswer('approve_change', true));
+    await act(() => result.current.flush());
+    expect(saveAnswers).toHaveBeenCalledTimes(1);
+    act(() => result.current.setAnswer('approve_change', false));
+    act(() => result.current.settled());
+    act(() => result.current.setAnswer('approve_change', true));
+    unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saveAnswers).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends a save pending for one cycle as a save of the next', async () => {
+    let detail = detailWith({ approve_change: true }, 3);
+    const { result, rerender } = renderHook(() => useReviewAnswers({ detail, ensureAssigned, reload, autosaveMs: 30 }));
+    act(() => result.current.setAnswer('approve_change', false));
+    detail = { ...detailWith({}, 0), item: { objectKey: 'in/w2.pdf', cycleId: 'c2', state: 'OPEN', isMine: false } } as never;
+    rerender();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(saveAnswers).not.toHaveBeenCalled();
+    expect(ensureAssigned).not.toHaveBeenCalled();
+    expect(result.current.answers).toEqual({});
+  });
+
+  it('shows newer answers a poll brings, when nothing here is unsaved', () => {
+    let detail = detailWith({ approve_change: true }, 3);
+    const { result, rerender } = renderHook(() => useReviewAnswers({ detail, ensureAssigned, reload, autosaveMs: 30 }));
+    detail = detailWith({ approve_change: false, decline_reason: 'name_mismatch' }, 4);
+    rerender();
+    expect(result.current.answers).toEqual({ approve_change: false, decline_reason: 'name_mismatch' });
   });
 });

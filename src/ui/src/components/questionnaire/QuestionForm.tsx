@@ -47,6 +47,7 @@ import {
   type DraftProblem,
   type DraftQuestion,
 } from './questionnaire-draft';
+import { yesNoMessages } from './answer-messages';
 
 type Max = { readonly max: number };
 
@@ -101,12 +102,6 @@ export const operatorMessages = defineMessages<Record<ShowWhenOperator, NoMessag
     defaultMessage: 'is one of',
     description: 'Show when operator: the earlier answer is one of the values chosen.',
   },
-});
-
-/** Yes and No, as the values of a yes/no question. */
-export const yesNoMessages = defineMessages<{ yes: NoMessageValues; no: NoMessageValues }>({
-  yes: { id: 'questionnaire.answer.yes', defaultMessage: 'Yes', description: 'The Yes answer of a yes/no question.' },
-  no: { id: 'questionnaire.answer.no', defaultMessage: 'No', description: 'The No answer of a yes/no question.' },
 });
 
 /** What each problem of a question says. */

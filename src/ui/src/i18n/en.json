@@ -7279,6 +7279,10 @@
     "defaultMessage": "Answer the required questions before submitting: {questions}",
     "description": "Error on a review item's edit page when Submit is pressed with required questions unanswered. {questions} lists them."
   },
+  "editScreen.productionItem.answersNotSaved": {
+    "defaultMessage": "Your latest answers could not be saved",
+    "description": "Why Skip failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back."
+  },
   "editScreen.productionItem.answersRefused": {
     "defaultMessage": "These answers were not accepted: {questions}",
     "description": "Why Submit failed on a review item's edit page: the server refused answers. {questions} lists each question with the server's reason, in English."
@@ -7334,6 +7338,10 @@
   "editScreen.productionItem.finished.withdrawn": {
     "defaultMessage": "This review is finished: the item is withdrawn and can no longer be edited.",
     "description": "Read-only notice at the top of a review queue item's edit page once the item was withdrawn from review."
+  },
+  "editScreen.productionItem.fixAnswers": {
+    "defaultMessage": "Correct these answers before submitting: {questions}",
+    "description": "Error on a review item's edit page when Submit is pressed with answers that are not valid (too long, out of range). {questions} lists the questions."
   },
   "editScreen.productionItem.holdingNotice": {
     "defaultMessage": "This item is being prepared for review. It can be edited once it reaches its queue.",
@@ -7394,6 +7402,10 @@
   "editScreen.productionItem.notAssignedYet": {
     "defaultMessage": "Not assigned yet. Editing it, or choosing {processChanges}, assigns it to you.",
     "description": "Notice at the top of an unassigned review queue item's edit page for an Admin. {processChanges} is the name of the page's action, Process Changes."
+  },
+  "editScreen.productionItem.nothingShown": {
+    "defaultMessage": "This queue shows no document pages, and this item has no questions to answer. The reasons it was queued are above.",
+    "description": "Shown in the work area of a review item's edit page when its queue shows no document pages and the item has no questionnaire or results."
   },
   "editScreen.productionItem.primaryHint": {
     "defaultMessage": "Finish the review: complete it with your corrections, or send the document back to be processed again.",
@@ -10239,6 +10251,10 @@
     "defaultMessage": "Clear the answer to {label}",
     "description": "Screen-reader name of the button that removes the answer of an optional question. {label} is the question."
   },
+  "questionnaire.panel.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of the date box of a Date question: the order of year, month and day to type, as letters."
+  },
   "questionnaire.panel.failed": {
     "defaultMessage": "Not saved",
     "description": "Status of the Questionnaire panel when its answers could not be saved. The reason is shown below."
@@ -10417,7 +10433,7 @@
   },
   "questionnaire.result.note": {
     "defaultMessage": "{actor} ({event}): {note}",
-    "description": "One note left on an earlier review item. {actor} is who left it, {event} what they did (as recorded), {note} the note."
+    "description": "One note left on an earlier review item. {actor} is who left it, {event} what they did (the review history's name for the event, such as Released), {note} the note."
   },
   "questionnaire.result.notes": {
     "defaultMessage": "Notes",

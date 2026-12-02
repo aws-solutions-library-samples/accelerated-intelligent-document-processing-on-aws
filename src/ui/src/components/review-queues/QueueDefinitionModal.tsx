@@ -499,6 +499,11 @@ const QueueDefinitionModal = ({
   // queue's items show.
   const [questions, setQuestions] = useState<DraftQuestion[]>([]);
   const [filledSignature, setFilledSignature] = useState('');
+  // The two content settings as the form was filled: each is sent only once changed.
+  const [filled, setFilled] = useState<{ extractedData: ExtractedDataMode; documentPages: DocumentPagesMode }>({
+    extractedData: 'edit',
+    documentPages: 'shown',
+  });
   const [extractedData, setExtractedData] = useState<ExtractedDataMode>('edit');
   const [documentPages, setDocumentPages] = useState<DocumentPagesMode>('shown');
   const [questionOpen, setQuestionOpen] = useState(false);
@@ -519,8 +524,10 @@ const QueueDefinitionModal = ({
     const drafts = draftFromQuestionnaire(parseQuestionnaire(from?.questionnaire), from?.checklist ?? []);
     setQuestions(drafts);
     setFilledSignature(draftSignature(drafts));
-    setExtractedData(extractedDataMode(from?.extractedData));
-    setDocumentPages(documentPagesMode(from?.documentPages));
+    const content = { extractedData: extractedDataMode(from?.extractedData), documentPages: documentPagesMode(from?.documentPages) };
+    setFilled(content);
+    setExtractedData(content.extractedData);
+    setDocumentPages(content.documentPages);
     setQuestionOpen(false);
     setTab('general');
     setFormError(null);
@@ -643,10 +650,13 @@ const QueueDefinitionModal = ({
       eligibleAnnotators: eligible.map((o) => o.value as string),
       // Replaced by the questionnaire once one is saved; until then sent back as it is.
       checklist: savedQuestionnaire ? [] : checklist,
-      // Sent only when changed, so opening the dialog never turns a checklist into questions.
-      questionnaire: draftSignature(questions) !== filledSignature ? JSON.stringify(toQuestionnaireInput(questions)) : undefined,
-      extractedData,
-      documentPages,
+      // The questionnaire settings are sent only when changed (an update keeps what is stored
+      // when they are left out), so opening the dialog never turns a checklist into
+      // questions, and an API from before questionnaires, which refuses arguments it does
+      // not know, still saves a queue whose questionnaire settings nobody touched.
+      ...(draftSignature(questions) !== filledSignature ? { questionnaire: JSON.stringify(toQuestionnaireInput(questions)) } : {}),
+      ...(extractedData !== filled.extractedData ? { extractedData } : {}),
+      ...(documentPages !== filled.documentPages ? { documentPages } : {}),
       // Not edited here: an existing queue keeps its list; a new one gets the defaults.
       rejectReasons: base?.rejectReasons ?? undefined,
       skipReasons: skipReasons.length > 0 ? skipReasons : undefined,
