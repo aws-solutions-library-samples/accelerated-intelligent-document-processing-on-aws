@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **The web UI in Korean.** The language menu offers **한국어** beside English and French (Canada), a browser whose first language is Korean opens in Korean, and dates, times and amounts follow the language (`2026년 10월 30일`, `오후 5:40`, `US$1,234.50`). Every entry of the UI's message catalog is translated (3,303 of 3,303); the 3,966 strings in 125 source files that are not yet in the catalog stay English in Korean as in French, and so do exports, agent replies and document data. Two choices are Korean decisions rather than gaps: `Job`/`Jobs` and `Task`/`Tasks` stay English so the two concepts stay apart, and a button, menu or tab named inside help text keeps its English name so the help names a control the user can find. The sign-in form uses Amplify UI's Korean dictionary with corrections, and Korean text wraps at word boundaries. The translation tools (`make ui-i18n-todo`, `ui-i18n-ingest`, `ui-i18n-review`, `ui-i18n-revise`) take `LOCALE=ko` with their own Korean rules and glossary (`src/ui/src/i18n/glossary.ko.csv`), and `make ai-ux-translation-review LOCALE=ko` reviews the Korean screens. See [Interface language](docs/web-ui.md#interface-language) and the [i18n README](src/ui/src/i18n/README.md).
+
 ## [0.6.16]
 
 ### Added

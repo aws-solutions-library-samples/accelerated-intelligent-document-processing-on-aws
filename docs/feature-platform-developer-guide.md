@@ -293,8 +293,7 @@ misconfigured or unsubscribed stack. It is not revenue protection.
 ### Optional: follow the web UI's language
 
 The host passes the web UI's language as `FeatureContext.locale`, a BCP 47 tag:
-`en`, `fr-CA` once French is enabled on the stack, or `en-XA` on test builds
-with the pseudo-locale. It is always one of the languages the stack offers,
+`en`, `fr-CA`, `ko`, or `en-XA` on test builds with the pseudo-locale. It is always one of the languages the stack offers,
 resolved by the host from the user's choice and the browser, never read from
 the URL. When the user switches language, the host re-renders your component
 with the new value; it does not remount it, so your component keeps its state.
@@ -322,6 +321,7 @@ To translate your own text:
 const messages: Record<string, { title: string; refresh: string }> = {
   en: { title: 'My Feature', refresh: 'Refresh' },
   'fr-CA': { title: 'Ma fonctionnalité', refresh: 'Actualiser' },
+  ko: { title: '내 기능', refresh: '새로 고침' },
 };
 
 const App: React.FC<FeatureContext> = ({ locale = 'en' }) => {
