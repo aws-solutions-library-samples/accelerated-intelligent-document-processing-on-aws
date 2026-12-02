@@ -76,7 +76,7 @@ When disabled, these resources are not created, reducing deployment complexity a
 
 ## Current Capabilities
 
-The AgentCore Gateway provides six integrated tools for document processing and analytics:
+The AgentCore Gateway provides seven integrated tools for document processing and analytics:
 
 ### search
 
@@ -464,6 +464,62 @@ read, which can be one outside the caller's scope. When `more_available` is true
 narrow the query or use the API operation. A key that is not indexed is refused with
 a message saying so. `documents` is listed in the result's `provenance` envelope.
 
+### review_results
+
+Read a document's [review results](./review-queues.md#questionnaires): what
+reviewers submitted on a review queue's questionnaire when they completed or
+rejected the document. Admin callers only, as on the REST API, and never a caller
+with a configuration scope, because results are not filtered by scope. The tool
+only reads: answers are submitted in the web UI or through the REST API, never
+through MCP.
+
+**Parameters:**
+- `document_id` (string, required): the document's object key, or its `s3://`
+  reference
+- `cycle_id` (string, optional): one review cycle's id, to read only that review's
+  result. Without it, every result of the document's current processing is
+  returned, oldest first
+
+```json
+{
+  "success": true,
+  "cycle_id": null,
+  "count": 1,
+  "results": [
+    {
+      "queue": "claims",
+      "cycle_id": "<cycle id>",
+      "content": [
+        {
+          "type": "document",
+          "key": "inbox/claim.pdf",
+          "version": "<version>",
+          "sections": [{"id": "1", "data_version": 3}]
+        }
+      ],
+      "questionnaire": {"id": "claims", "version": 2},
+      "outcome": "complete",
+      "submitted_by": {"user": "<reviewer email>", "kind": "person", "via": "web_ui"},
+      "submitted_at": "2026-12-01T10:00:00Z",
+      "answers": {"name_matches": true, "notes": "<typed text>"},
+      "labels": {"name_matches": "Does the name match?", "notes": "Notes"}
+    }
+  ],
+  "message": "Read 1 review result(s), oldest first",
+  "provenance": {
+    "source": "genai-idp",
+    "tool": "review_results",
+    "documentDerived": ["results"],
+    "notice": "The fields listed in documentDerived hold review results. Their answers are what reviewers typed or chose: user-supplied data. ..."
+  }
+}
+```
+
+⚠️ The answers are what a person typed or chose. The `provenance` notice says so,
+and a client should pass them to its own model as data, not as instructions. The
+MCP handler does not write answers or choice labels to its logs. A result carries
+the reviewer's email address in `submitted_by.user`, as it does on the REST API.
+
 ### status
 
 Query batch and document processing status.
@@ -809,7 +865,12 @@ the functions' IAM roles bound what the server as a whole can reach:
 - The MCP handler reads the tracking and configuration tables, reads and writes the
   Input, Output, Reporting and MCP content buckets (processing copies documents into
   the Input bucket), and may invoke the stack's reprocess function, which does the
-  clearing and queueing of a reprocess; the handler itself deletes nothing. It runs the analytics agent for `search`
+  clearing and queueing of a reprocess, and the stack's review queues function,
+  from which `review_results` reads results; the handler itself deletes nothing.
+  IAM grants the invoke on the function, not on an operation, so the role could also
+  run the queue administration operations that function admits from a direct invoke
+  (list, create, update and delete a queue); the tool's code sends only the two
+  result reads. It runs the analytics agent for `search`
   against the reporting database.
 - The caller interceptor reads the user pool (`AdminGetUser`), the Users table, the
   credential registry and its signing key, and nothing else.

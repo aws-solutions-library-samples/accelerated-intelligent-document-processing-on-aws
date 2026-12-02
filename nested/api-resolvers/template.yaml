@@ -5181,7 +5181,8 @@ Outputs:
     Description: ARN of the Reprocess Document Resolver Lambda function
     Value: !GetAtt ReprocessDocumentResolverFunction.Arn
 
-  # Invoked directly by the SDK and the CLI for review queue administration.
+  # Invoked directly by the SDK and the CLI for review queue administration and
+  # result reads, and by the MCP handler's review_results tool for result reads.
   ReviewQueuesResolverFunctionArn:
     Description: ARN of the Review Queues Resolver Lambda function
     Value: !GetAtt ReviewQueuesResolverFunction.Arn

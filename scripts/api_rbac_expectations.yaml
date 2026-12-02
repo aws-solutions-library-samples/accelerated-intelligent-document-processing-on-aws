@@ -2446,6 +2446,19 @@ mcp_tools:
       allowed_config_versions, so a document outside the scope, or with no profile
       recorded, is left out. It returns no resume token, because a position names
       the last document read, which can be one outside the scope.
+  review_results:
+    groups: [Admin]
+    write: false
+    unscoped_only: true
+    equivalent_op: listDocumentReviewResults
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/review_results.py
+    note: >-
+      Reads a document's review results, or one review cycle's (#1980), from the
+      review queues resolver by direct invoke, which the resolver runs as a system
+      Admin. Admin only, as listDocumentReviewResults and getReviewResult are on
+      REST, and unscoped-only because results are filtered by scope on no route.
+      It only reads: the resolver refuses saveReviewAnswers, completeReviewItem and
+      rejectReviewItem from a direct invoke.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

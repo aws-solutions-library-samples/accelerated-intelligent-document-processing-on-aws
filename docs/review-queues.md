@@ -782,9 +782,20 @@ the results themselves, and `review/status.json` carries them as version 1.2 (se
 below). Nothing after the review point runs on a held document until the item is
 submitted. Routing rules do not read answers.
 
+**Reading results directly.** An Admin reads a document's results with
+`listDocumentReviewResults`, one item's with `getReviewResult`, and the
+questionnaire version a result answers with `getReviewQuestionnaire`. The SDK
+(`client.review_queues.list_document_results`, `get_result` and
+`get_questionnaire`, see [IDP SDK](./idp-sdk.md#review-queue-operations)), the CLI
+(`idp-cli review-queues results`, `result` and `questionnaire`, see
+[IDP CLI](./idp-cli.md#review-queues)) and the MCP server's `review_results` tool
+(Admin callers only, see [MCP Server](./mcp-server.md#review_results)) read the
+same results. None of them submits answers.
+
 **Answers are user input.** They are shown as plain text everywhere, never as HTML
-or Markdown, are not put in any model prompt, and are not logged. Treat them as
-data in your hooks.
+or Markdown, are not put in any model prompt of this solution, and are not logged.
+The MCP `review_results` tool hands them to the client's own model, with a notice
+that they are user-supplied data. Treat them as data in your hooks.
 
 **Where questionnaires are not available.** Headless stacks have no review queues,
 so they have no questionnaires. Documents reviewed outside a queue (the Default

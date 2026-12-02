@@ -2630,6 +2630,9 @@ Resources:
           # The reprocess tool asks this function to process documents again; it
           # holds no reprocess logic of its own.
           REPROCESS_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+          # The review_results tool reads review results from this function
+          # (getReviewResult, listDocumentReviewResults); it holds no copy of them.
+          REVIEW_QUEUES_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReviewQueuesResolverFunctionArn
           STRANDS_LOG_LEVEL: !Ref LogLevel
           AGENT_TABLE: !Ref AgentTable
           APPSYNC_API_URL: ""
@@ -2852,13 +2855,16 @@ Resources:
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
-              # The agents call the document lookup (LOOKUP_FUNCTION_NAME) and the
+              # The agents call the document lookup (LOOKUP_FUNCTION_NAME), the
               # reprocess tool calls the reprocess resolver
-              # (REPROCESS_FUNCTION_ARN), so the grant names those two rather than
-              # every function in the stack.
+              # (REPROCESS_FUNCTION_ARN) and the review_results tool reads results
+              # from the review queues resolver (REVIEW_QUEUES_FUNCTION_ARN), so
+              # the grant names those three rather than every function in the
+              # stack.
               Resource:
                 - !GetAtt LookupFunction.Arn
                 - !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+                - !GetAtt APIRESOLVERSTACK.Outputs.ReviewQueuesResolverFunctionArn
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -3022,7 +3028,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-12-01-lookup-documents"
+      ToolSchemaVersion: "2026-12-02-review-results"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
