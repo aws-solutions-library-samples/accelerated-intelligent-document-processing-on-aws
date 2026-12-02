@@ -27,6 +27,16 @@ The claims are held in a :class:`contextvars.ContextVar`. Strands runs a tool in
 worker thread with a copy of the invoking context, and an orchestrator's sub-agents
 run inside the orchestrator's tool calls, so every tool of a turn reads the value
 set for that turn and nothing set for another.
+
+Two callers are recorded differently. The MCP ``search`` tool's caller is resolved by
+the gateway interceptor, which signs the groups and scope it resolved, so that tool
+records both with ``caller_scope(claims, config_scope=...)`` instead of having the
+scope looked up a second time. And the SDK's chat runs in the operator's own
+process with the operator's own AWS credentials, which can already read everything
+the tools read; it records that with :func:`operator_scope`, under which no per-user
+limit applies. Nothing that serves a signed-in user may use :func:`operator_scope`,
+and ``tests/unit/agents/analytics/test_query_scope.py`` fails if anything outside
+``lib/idp_sdk`` does.
 """
 
 from __future__ import annotations
@@ -35,15 +45,34 @@ import logging
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from idp_common import document_scope, testrun_documents
+from idp_common.config_scope import normalize_scope
 
 logger = logging.getLogger(__name__)
 
-_CALLER_CLAIMS: ContextVar[Optional[Mapping[str, Any]]] = ContextVar(
-    "idp_agent_caller_claims", default=None
+#: ``config_scope`` not given: the scope is looked up from the claims when needed.
+_LOOK_UP = object()
+
+
+@dataclass(frozen=True)
+class _RecordedCaller:
+    claims: Mapping[str, Any]
+    config_scope: Any = _LOOK_UP
+    operator: bool = False
+
+
+_CALLER: ContextVar[Optional[_RecordedCaller]] = ContextVar(
+    "idp_agent_caller", default=None
 )
+
+#: The tracking-table index whose hash key is ``ItemType``, and the two values of it
+#: that are Test Studio's: a run's own record, and a document a run submitted.
+TYPE_DATE_INDEX = "TypeDateIndex"
+TEST_RUN_ITEM_TYPE = "testrun"
+TEST_DOCUMENT_ITEM_TYPE = "test-document"
 
 # Per-container cache of resolved scopes, as the resolvers keep; only successful
 # lookups are stored (see config_scope.resolve_allowed_config_versions).
@@ -65,25 +94,63 @@ def caller_claims_from_identity(identity: Any) -> Optional[Mapping[str, Any]]:
 
 
 @contextmanager
-def caller_scope(claims: Optional[Mapping[str, Any]]) -> Iterator[None]:
-    """Record ``claims`` as the caller of every agent tool run inside the block."""
-    token = _CALLER_CLAIMS.set(dict(claims) if claims is not None else None)
+def caller_scope(
+    claims: Optional[Mapping[str, Any]], *, config_scope: Any = _LOOK_UP
+) -> Iterator[None]:
+    """Record ``claims`` as the caller of every agent tool run inside the block.
+
+    ``config_scope`` is the caller's already-resolved profile scope (``None`` for
+    unrestricted), for a transport that resolved and verified it itself; without
+    it the scope is looked up from the claims, failing closed.
+    """
+    record = _RecordedCaller(dict(claims), config_scope) if claims is not None else None
+    token = _CALLER.set(record)
     try:
         yield
     finally:
-        _CALLER_CLAIMS.reset(token)
+        _CALLER.reset(token)
 
 
-def current_claims() -> Mapping[str, Any]:
-    """The recorded caller's claims, or a refusal when no caller was recorded."""
-    claims = _CALLER_CLAIMS.get()
-    if claims is None:
+@contextmanager
+def operator_scope() -> Iterator[None]:
+    """Record that the tools of this block run for the operator of this process.
+
+    For the SDK only, whose chat runs with the operator's own AWS credentials: the
+    tools read nothing those credentials could not, so no per-user limit applies.
+    Never for a turn that answers a signed-in user.
+    """
+    token = _CALLER.set(
+        _RecordedCaller({}, config_scope=None, operator=True)  # unrestricted
+    )
+    try:
+        yield
+    finally:
+        _CALLER.reset(token)
+
+
+def _recorded() -> _RecordedCaller:
+    record = _CALLER.get()
+    if record is None:
         logger.warning(
             "Denied an agent tool call: the turn carries no verified caller, so "
             "no per-user limit can be applied to it."
         )
         raise PermissionError(document_scope.REFUSAL)
-    return claims
+    return record
+
+
+def current_claims() -> Mapping[str, Any]:
+    """The recorded caller's claims, or a refusal when no caller was recorded."""
+    return _recorded().claims
+
+
+def _current_config_scope(record: _RecordedCaller) -> Optional[List[str]]:
+    if record.operator:
+        return None
+    if record.config_scope is not _LOOK_UP:
+        # Read as config_scope reads a stored scope: empty is unrestricted.
+        return normalize_scope(record.config_scope)
+    return caller_config_scope(record.claims)
 
 
 def _dynamodb():
@@ -117,8 +184,11 @@ def authorize_document(object_key: str, item: Any = document_scope.ABSENT) -> No
     no Test Studio group. ``item`` is the document's tracking row when the tool has
     already read it (``None`` for no row), so it is not read twice.
     """
-    claims = current_claims()
-    scope = caller_config_scope(claims)
+    record = _recorded()
+    if record.operator:
+        return
+    claims = record.claims
+    scope = _current_config_scope(record)
     if scope is not None:
         if item is document_scope.ABSENT:
             document_scope.assert_document_in_scope(
@@ -145,8 +215,10 @@ def authorize_stack_wide_read(operation: str) -> None:
     is for the groups that have Test Studio and is refused to any caller with a
     configuration scope.
     """
-    claims = current_claims()
-    groups = document_scope.caller_groups(claims)
+    record = _recorded()
+    if record.operator:
+        return
+    groups = document_scope.caller_groups(record.claims)
     if not any(group in STACK_WIDE_READ_GROUPS for group in groups):
         logger.warning(
             "Denied %s: it reads across every document of the stack, which needs "
@@ -158,12 +230,103 @@ def authorize_stack_wide_read(operation: str) -> None:
             f"Unauthorized: {operation} reads across every document and is "
             f"available to the {', '.join(STACK_WIDE_READ_GROUPS)} groups only."
         )
-    document_scope.refuse_if_scoped(caller_config_scope(claims), operation=operation)
+    document_scope.refuse_if_scoped(_current_config_scope(record), operation=operation)
 
 
 def authorize_profile(config_version: Optional[str]) -> None:
     """Refuse unless the recorded caller's scope allows the profile named."""
-    claims = current_claims()
+    record = _recorded()
     document_scope.assert_profile_in_scope(
-        caller_config_scope(claims), config_version, what="configuration"
+        _current_config_scope(record), config_version, what="configuration"
     )
+
+
+@dataclass(frozen=True)
+class ReportingLimits:
+    """What the recorded caller may read of the reporting database.
+
+    ``config_scope`` is the caller's ``allowedConfigVersions`` (``None`` for
+    unrestricted). ``hide_test_runs`` is true for a caller holding none of the
+    groups that have Test Studio, whose queries must leave out the rows of the
+    documents Test Studio runs submitted.
+    """
+
+    config_scope: Optional[List[str]]
+    hide_test_runs: bool
+
+    @property
+    def unrestricted(self) -> bool:
+        return self.config_scope is None and not self.hide_test_runs
+
+
+def reporting_limits() -> ReportingLimits:
+    """The recorded caller's limits on the reporting database, or a refusal.
+
+    Refuses, as every ``authorize_*`` function does, when no caller was recorded or
+    the caller's scope cannot be resolved.
+    """
+    record = _recorded()
+    if record.operator:
+        return ReportingLimits(config_scope=None, hide_test_runs=False)
+    scope = _current_config_scope(record)
+    groups = document_scope.caller_groups(record.claims)
+    return ReportingLimits(
+        config_scope=None if scope is None else list(scope),
+        hide_test_runs=not testrun_documents.may_read_test_run_documents(groups),
+    )
+
+
+def _item_type_keys(table: Any, item_type: str) -> List[str]:
+    """Every ``PK`` the tracking table's ``TypeDateIndex`` holds under ``item_type``.
+
+    A read failure propagates: the caller refuses the query, because reading a
+    failure as "no such rows" would show what it exists to hide.
+    """
+    from boto3.dynamodb.conditions import Key
+
+    kwargs: Dict[str, Any] = {
+        "IndexName": TYPE_DATE_INDEX,
+        "KeyConditionExpression": Key("ItemType").eq(item_type),
+        "ProjectionExpression": "PK",
+    }
+    keys: List[str] = []
+    while True:
+        response = table.query(**kwargs)
+        keys.extend(str(item.get("PK") or "") for item in response.get("Items", []))
+        last = response.get("LastEvaluatedKey")
+        if not last:
+            return keys
+        kwargs["ExclusiveStartKey"] = last
+
+
+def studio_run_submissions() -> Tuple[List[str], List[str]]:
+    """The Test Studio runs of this stack, and the documents they submitted.
+
+    Returns ``(run_ids, document_keys)``: every run with a ``testrun#<id>`` record,
+    and every document tracked as a test-run document whose key is not under one of
+    those runs' prefixes. A document under ``<run_id>/`` is recognised by the run
+    id, which is the form ``testrun_documents.is_test_run_document`` reads from a
+    key; the keys list covers a document the row markers alone identify.
+    """
+    table = _tracking_table()
+    run_ids = sorted(
+        {
+            pk[len(testrun_documents.TEST_RUN_PK_PREFIX) :]
+            for pk in _item_type_keys(table, TEST_RUN_ITEM_TYPE)
+            if pk.startswith(testrun_documents.TEST_RUN_PK_PREFIX)
+        }
+        - {""}
+    )
+    runs = set(run_ids)
+    keys = sorted(
+        {
+            key
+            for key in (
+                pk[len(document_scope.DOCUMENT_PK_PREFIX) :]
+                for pk in _item_type_keys(table, TEST_DOCUMENT_ITEM_TYPE)
+                if pk.startswith(document_scope.DOCUMENT_PK_PREFIX)
+            )
+            if key and testrun_documents.candidate_run_id(key) not in runs
+        }
+    )
+    return run_ids, keys

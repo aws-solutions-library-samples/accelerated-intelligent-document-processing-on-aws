@@ -2832,6 +2832,15 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
                 - !GetAtt ConfigurationTable.Arn
                 - !GetAtt AgentTable.Arn
             # The lookup_documents tool (#1851): query the attribute lookup index
@@ -13141,6 +13150,15 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -14363,6 +14381,15 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources

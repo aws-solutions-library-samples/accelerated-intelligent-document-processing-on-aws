@@ -2720,6 +2720,8 @@ Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — th
 
 The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
 
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
 ```python
 reply = client.chat.send_message("How many documents failed today?")
 follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)

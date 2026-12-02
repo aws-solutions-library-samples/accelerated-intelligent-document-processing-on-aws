@@ -467,6 +467,23 @@ data are bounded in code rather than by the prompt:
   inline functions, table functions, session statements) anywhere outside string
   literals, quoted identifiers and comments. A refused query returns
   `{"success": False, "state": "NOT_RUN", "error": ...}` and is not sent.
+- **`run_athena_query` returns only the caller's rows.** After that check,
+  `analytics/query_scope.py` applies the limits `caller_context.reporting_limits()`
+  gives for the turn. For a caller with a configuration-profile scope, or without
+  Test Studio, it parses the statement with sqlglot's `athena` dialect, accepts only
+  one `SELECT` query, resolves each table reference lexically (a `WITH` name is not
+  a table), and replaces each reporting table with
+  `(SELECT * FROM <table> WHERE <limit>) AS <alias>`. The limit keeps rows whose
+  profile column the scope allows and, for a caller without Test Studio, drops rows
+  whose document a Test Studio run submitted (`caller_context.studio_run_submissions`,
+  read from the tracking table's `TypeDateIndex`). The statement sent is the one
+  sqlglot generates from the rewritten tree, parsed once more to check that every
+  table reference carries its limit. `REPORTING_TABLES` names each table and its
+  profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
+  `document_sections_*` tables; a table not listed, a table with no column for a
+  limit the caller needs, and a statement the rewrite cannot read are refused, and
+  nothing runs. An unrestricted caller's statement is sent as written. The result
+  reports the agent's own query, not the rewritten one.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -488,7 +505,8 @@ data are bounded in code rather than by the prompt:
   text checked is the text that runs.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
-refused statement corpus), `test_code_interpreter_tools.py` and
+refused statement corpus), `test_query_scope.py` (each query form run in SQLite
+against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py` and
 `test_sandbox_code_checks.py`. The repository gate
 `scripts/tests/test_tool_resource_arguments.py` requires a Strands tool parameter that
 names a resource (`query`, `*_uri`, `*_key`, `path`, ...) to be passed to a registered
@@ -516,6 +534,16 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
   `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
   Author or Annotator, and no configuration scope.
 - **`authorize_profile(version)`** holds a named profile to the caller's scope.
+- **`reporting_limits()`** returns the caller's scope and whether Test Studio rows
+  are hidden from them, for the Analytics agent's Athena tool.
+
+Two callers are recorded differently. The MCP `search` tool records the caller the
+gateway interceptor verified with `caller_scope(claims, config_scope=...)`, passing
+the scope the interceptor resolved and signed. The SDK's chat records
+`operator_scope()`: it runs with the operator's own AWS credentials, which can read
+everything the tools read, so no per-user limit applies. Nothing that serves a
+signed-in user uses `operator_scope`, and `test_query_scope.py` fails if anything
+outside `lib/idp_sdk` does.
 
 Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
 caller recorded each refuses. The Error Analyzer's tools call them before any AWS

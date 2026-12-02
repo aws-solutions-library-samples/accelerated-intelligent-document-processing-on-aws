@@ -190,13 +190,23 @@ class ChatProcessor:
         )
 
     async def _collect_response(self, prompt: str) -> str:
-        """Stream and collect the full response text."""
+        """Stream and collect the full response text.
+
+        The agents' tools run with this process's own AWS credentials, which can
+        already read everything those tools read, so the turn is recorded as the
+        operator's (``caller_context.operator_scope``): no per-user limit applies,
+        and a tool that refuses a turn with no recorded caller runs. Recorded
+        inside the coroutine, so it holds whichever loop ``run_async`` uses.
+        """
+        from idp_common.agents.common.caller_context import operator_scope
+
         full_text = ""
-        async for event in self._orchestrator.stream_async(prompt):
-            if "data" in event:
-                full_text += event["data"]
-            elif "result" in event:
-                break
+        with operator_scope():
+            async for event in self._orchestrator.stream_async(prompt):
+                if "data" in event:
+                    full_text += event["data"]
+                elif "result" in event:
+                    break
 
         return re.sub(
             r"<thinking>.*?</thinking>", "", full_text, flags=re.DOTALL
