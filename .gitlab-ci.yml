@@ -1342,7 +1342,7 @@ load_probe:
 #
 #   govcloud_deploy   (manual button)  IAM pre-stack + `idp-cli deploy --govcloud`
 #   govcloud_test     (after deploy)   structural checks + one sample document
-#   govcloud_teardown (always)         delete the stack named in the state file
+#   govcloud_teardown (after test)     delete the stack named in the state file
 #
 # The stack name travels in transform-deploy-state.json, an artifact the deploy
 # job writes BEFORE creating anything, so the teardown job can reap a half-made
@@ -1390,11 +1390,13 @@ load_probe:
   interruptible: false
   variables:
     AWS_DEFAULT_REGION: us-gov-west-1
-    # botocore prefers AWS_REGION over AWS_DEFAULT_REGION; pin both.
     AWS_REGION: us-gov-west-1
     AWS_CREDS_TARGET_ROLE: $GOVCLOUD_CI_ROLE_ARN
     GOVCLOUD_STATE_FILE: transform-deploy-state.json
   before_script:
+    # Project variables can override the YAML defaults. Pin both region
+    # variables in the job shell so the AWS CLI and boto3 use GovCloud.
+    - export AWS_DEFAULT_REGION=us-gov-west-1 AWS_REGION=us-gov-west-1
     # Refuse to run anywhere but GovCloud. Without the gov: tag this job would
     # run on the commercial runners, on whatever credentials those vend.
     - apt-get update -y
@@ -1443,6 +1445,8 @@ govcloud_test:
   <<: *govcloud_job
   timeout: 45m
   needs: [govcloud_deploy]
+  # An unsuccessful validation is still visible and must reach teardown.
+  allow_failure: true
   rules:
     - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
       when: never
@@ -1462,16 +1466,15 @@ govcloud_test:
 govcloud_teardown:
   <<: *govcloud_job
   timeout: 45m
-  # Both, so this waits for the test to finish with the stack; the state file
-  # comes from govcloud_deploy's artifacts.
+  # The default on_success waits for the optional manual deploy to be played.
+  # Both upstream jobs allow failure so cleanup still runs after a failed test.
+  # The state file comes from the deploy job's artifacts.
   needs: [govcloud_deploy, govcloud_test]
   rules:
     - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
       when: never
     - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
-      when: always
     - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
-      when: always
     - when: never
   script:
     # No state file means the deploy job never started: nothing to delete.
