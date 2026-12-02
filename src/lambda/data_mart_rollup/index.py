@@ -60,6 +60,15 @@ _STACK_NAME_TAG = (
     else "aws:cloudformation:stack-name"
 )
 
+# ⚠️ A Feature Platform extension installs as its own CLOUDFORMATION stack even
+# beside a Terraform deployment, so its resources always carry the CFN-native
+# key regardless of what the host uses. Feature discovery and the query for a
+# feature's Lambdas therefore pin this key rather than following
+# ``_STACK_NAME_TAG`` — on Terraform those are different keys, and following the
+# host's would match no feature resource at all, leaving every extension's cost
+# unreported on the deployment type a large share of customers run.
+_CFN_STACK_NAME_TAG = "aws:cloudformation:stack-name"
+
 # The tag a Feature Platform resource carries to declare which feature it
 # belongs to (``'idp:feature-id': !Ref FeatureId``). An existing convention
 # rather than a new one: it is already trusted for authorization in
@@ -221,6 +230,11 @@ _stack_tree_cache: Optional[List[str]] = None
 # rather than from a pattern match on its name. Cleared by ``handler`` with the
 # other per-invocation caches.
 _resource_tags_cache: Dict[str, Dict[str, str]] = {}
+
+# The feature stacks inside ``_stack_tree_cache``. Held separately because they
+# are queried under a different tag key than the host's own stacks on a
+# Terraform deployment — see ``_CFN_STACK_NAME_TAG``.
+_feature_stack_cache: Optional[List[str]] = None
 _data_plane_arn_cache: Optional[List[str]] = None
 
 # Per-invocation cache of the ``document_sections_*`` table list. Both
@@ -258,7 +272,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # editing pricing.yaml must see the change on the next rollup, not
     # after the container recycles.
     global _bedrock_pricing_map, _bedrock_pricing_unavailable
-    global _stack_tree_cache, _data_plane_arn_cache
+    global _stack_tree_cache, _data_plane_arn_cache, _feature_stack_cache
     global _document_sections_tables_cache
     global _MIGRATION_NONCE
     _lambda_memory_cache.clear()
@@ -296,6 +310,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     _stack_tree_cache = None
     _data_plane_arn_cache = None
     _document_sections_tables_cache = None
+    _feature_stack_cache = None
     _resource_tags_cache.clear()
 
     mode = event.get("mode", "hourly")
@@ -3188,7 +3203,7 @@ def _cached_stack_tree() -> List[str]:
     single rollup runs, so doing it twice was pure duplicate API load.
     ``handler`` clears the cache so a stack update between fires is picked up.
     """
-    global _stack_tree_cache
+    global _stack_tree_cache, _feature_stack_cache
     if _stack_tree_cache is None:
         nested = _enumerate_stack_tree(STACK_NAME)
         # ⚠️ Plus the feature stacks, which the BFS above cannot reach: an
@@ -3197,6 +3212,7 @@ def _cached_stack_tree() -> List[str]:
         # the feature reads as costing nothing. See _feature_stack_names.
         features = _feature_stack_names(STACK_NAME)
         nested_set = set(nested)
+        _feature_stack_cache = [s for s in features if s not in nested_set]
         _stack_tree_cache = nested + [s for s in features if s not in nested_set]
         logger.info(
             f"Stack tree from root {STACK_NAME!r}: "
@@ -3204,6 +3220,35 @@ def _cached_stack_tree() -> List[str]:
             f"({len(nested)} nested, {len(features)} feature)"
         )
     return _stack_tree_cache
+
+
+def _stack_tag_queries() -> List[Tuple[str, List[str]]]:
+    """``(tag key, stack names)`` pairs covering the whole tree.
+
+    ⚠️ One query cannot cover both key spaces. The host's own stacks are tagged
+    ``_STACK_NAME_TAG`` — ``idp:stack-name`` on a Terraform deployment — while a
+    Feature Platform extension is always a CloudFormation stack and so carries
+    ``aws:cloudformation:stack-name``. Querying only the host's key there
+    matches no feature resource, which left every extension's cost unreported on
+    Terraform.
+
+    On a CloudFormation deployment the two keys are identical and the pairs
+    collapse to one, so that path keeps making a single query.
+    """
+    tree = _cached_stack_tree()
+    features = list(_feature_stack_cache or [])
+    feature_set = set(features)
+    host = [s for s in tree if s not in feature_set]
+
+    if _STACK_NAME_TAG == _CFN_STACK_NAME_TAG:
+        return [(_STACK_NAME_TAG, host + features)] if (host or features) else []
+
+    queries: List[Tuple[str, List[str]]] = []
+    if host:
+        queries.append((_STACK_NAME_TAG, host))
+    if features:
+        queries.append((_CFN_STACK_NAME_TAG, features))
+    return queries
 
 
 def _cached_data_plane_arns() -> List[str]:
@@ -3216,12 +3261,10 @@ def _cached_data_plane_arns() -> List[str]:
     """
     global _data_plane_arn_cache
     if _data_plane_arn_cache is None:
-        _data_plane_arn_cache = _get_resources_by_tag(
-            {
-                _STACK_NAME_TAG: _cached_stack_tree(),
-                "idp:plane": ["data"],
-            }
-        )
+        arns: List[str] = []
+        for tag_key, names in _stack_tag_queries():
+            arns.extend(_get_resources_by_tag({tag_key: names, "idp:plane": ["data"]}))
+        _data_plane_arn_cache = arns
     return _data_plane_arn_cache
 
 
@@ -3247,9 +3290,9 @@ def _discover_control_plane_lambdas() -> List[str]:
         logger.warning("STACK_NAME env var not set; cannot discover Lambdas")
         return []
 
-    stack_tree = _cached_stack_tree()
-
-    all_idp = _get_resources_by_tag({_STACK_NAME_TAG: stack_tree})
+    all_idp: List[str] = []
+    for tag_key, names in _stack_tag_queries():
+        all_idp.extend(_get_resources_by_tag({tag_key: names}))
     # Scope the data-plane query to the SAME tree — a shared account with
     # multiple IDP stacks would otherwise cross-contaminate.
     data_plane = set(_cached_data_plane_arns())
@@ -3437,7 +3480,7 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
             kwargs: Dict[str, Any] = {
                 # Key only — the API has no value-prefix filter, so the match
                 # is done below.
-                "TagFilters": [{"Key": _STACK_NAME_TAG}],
+                "TagFilters": [{"Key": _CFN_STACK_NAME_TAG}],
                 "ResourceTypeFilters": ["lambda:function"],
             }
             if next_page:
@@ -3445,7 +3488,10 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
             response = tagging_client.get_resources(**kwargs)
             for mapping in response.get("ResourceTagMappingList", []):
                 for tag in mapping.get("Tags", []):
-                    if tag.get("Key") != _STACK_NAME_TAG:
+                    # Same key the query asked for — a feature stack is always
+                    # CloudFormation-tagged, so this must not follow the host's
+                    # key, which differs on a Terraform deployment.
+                    if tag.get("Key") != _CFN_STACK_NAME_TAG:
                         continue
                     value = tag.get("Value") or ""
                     if value.startswith(prefix):

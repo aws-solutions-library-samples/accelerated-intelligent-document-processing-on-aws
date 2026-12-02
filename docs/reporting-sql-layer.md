@@ -848,11 +848,3 @@ up; they aren't a commitment to ship in any particular window.
   Lambda; an extension author need not register with the reporting
   pipeline. One installed with `--stack-name` is not found, because the
   stack name is the only signal the rollup's grants can reach.
-- **Price a feature's Lambdas on a Terraform deployment.** There,
-  `_STACK_NAME_TAG` is `idp:stack-name`, while an extension installs as
-  its own *CloudFormation* stack beside the Terraform deployment (see
-  [Differences from CloudFormation](./terraform.md#differences-from-cloudformation-and-current-limitations))
-  and so its Lambdas carry `aws:cloudformation:stack-name` instead. The
-  feature-stack query matches nothing, and the Lambdas are not
-  discovered, so neither the stack-name walk nor the `idp:feature-id`
-  attribution reaches them.

@@ -1335,13 +1335,11 @@ A Terraform deployment runs the same functions with the same configuration as a
 CloudFormation deployment of the same version, but these things differ:
 
 - The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
-  install as their own CloudFormation stacks, beside the Terraform deployment. One
-  consequence is that an extension's Lambdas are absent from control-plane cost: the
-  rollup scopes its discovery to the `idp:stack-name` tag the Terraform module applies,
-  while a CloudFormation-installed extension's Lambdas carry
-  `aws:cloudformation:stack-name`, so they are never found and their compute, Bedrock
-  and Athena spend is not reported. The extension itself works; only its cost
-  reporting is affected.
+  install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is
+  still reported: the rollup queries feature stacks under
+  `aws:cloudformation:stack-name`, which such a stack carries whatever the host
+  deployment is, alongside the `idp:stack-name` query for the deployment's own
+  functions.
 - A headless or GovCloud module is published only by a publish that also produced
   that template variant (`idp-cli publish --terraform --headless --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that

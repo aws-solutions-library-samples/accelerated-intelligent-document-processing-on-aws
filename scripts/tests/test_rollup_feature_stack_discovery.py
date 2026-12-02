@@ -498,3 +498,113 @@ class TestDiscoveryRetainsTags:
             rollup._get_resources_by_tag({rollup._STACK_NAME_TAG: ["s"]})
         assert rollup._resource_tags_cache[arn] == {}
         rollup._resource_tags_cache.clear()
+
+
+@pytest.mark.unit
+class TestTerraformDeployment:
+    """A feature's Lambdas must be found on a Terraform deployment too.
+
+    ⚠️ Two key spaces. A Terraform deployment tags its own functions
+    ``idp:stack-name``, because CloudFormation's key is reserved — but a Feature
+    Platform extension installs as its own CloudFormation stack even beside
+    that deployment, so its resources carry ``aws:cloudformation:stack-name``.
+    Following the host's key for feature discovery matched nothing there, which
+    left every extension's cost unreported on the deployment type a large share
+    of customers run.
+    """
+
+    @staticmethod
+    def _tf_module() -> Any:
+        """Load the rollup as a Terraform deployment configures it."""
+        import importlib.util
+        import os as _os
+
+        spec = importlib.util.spec_from_file_location("dmr_tf", ROLLUP)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        with (
+            patch.dict(
+                _os.environ,
+                {
+                    "REPORTING_DATABASE": "d",
+                    "REPORTING_BUCKET": "b",
+                    "STACK_NAME": "tfidp",
+                    "ATHENA_WORKGROUP": "primary",
+                    "IDP_TF_RESOURCE_DIRECTORY": "/tmp/tf",
+                },
+            ),
+            patch("boto3.client"),
+        ):
+            spec.loader.exec_module(module)
+        return module
+
+    def test_the_two_keys_differ_under_terraform(self) -> None:
+        m = self._tf_module()
+        assert m._STACK_NAME_TAG == "idp:stack-name"
+        assert m._CFN_STACK_NAME_TAG == "aws:cloudformation:stack-name"
+
+    def test_feature_discovery_queries_the_cloudformation_key(self) -> None:
+        """The feature stack is CFN-tagged whatever the host is."""
+        m = self._tf_module()
+        client = MagicMock()
+        client.get_resources.return_value = {
+            "ResourceTagMappingList": [
+                {
+                    "ResourceARN": "arn:aws:lambda:us-east-1:1:function:f",
+                    "Tags": [
+                        {
+                            "Key": "aws:cloudformation:stack-name",
+                            "Value": "tfidp-feature-idp-monitor",
+                        }
+                    ],
+                }
+            ]
+        }
+        with patch.object(m, "tagging_client", client):
+            assert m._feature_stack_names("tfidp") == ["tfidp-feature-idp-monitor"]
+
+        key = client.get_resources.call_args.kwargs["TagFilters"][0]["Key"]
+        assert key == "aws:cloudformation:stack-name", (
+            f"feature discovery queried {key!r}; on Terraform that matches no "
+            "feature resource, so the extension stays unpriced"
+        )
+
+    def test_both_key_spaces_are_queried_for_arns(self) -> None:
+        """Host stacks under the host's key, feature stacks under the CFN key."""
+        m = self._tf_module()
+        m._stack_tree_cache = ["tfidp", "tfidp-PATTERNSTACK"]
+        m._feature_stack_cache = ["tfidp-feature-idp-monitor"]
+        try:
+            queries = m._stack_tag_queries()
+        finally:
+            m._stack_tree_cache = None
+            m._feature_stack_cache = None
+
+        assert queries == [
+            ("idp:stack-name", ["tfidp", "tfidp-PATTERNSTACK"]),
+            ("aws:cloudformation:stack-name", ["tfidp-feature-idp-monitor"]),
+        ]
+
+    def test_cloudformation_still_makes_a_single_query(self, rollup: Any) -> None:
+        """Non-vacuity: the common path must not pay for a second call.
+
+        Both keys are the same string there, so the pairs collapse to one.
+        """
+        rollup._stack_tree_cache = ["idp-dev-qs1", "idp-dev-qs1-NESTED"]
+        rollup._feature_stack_cache = ["idp-dev-qs1-feature-idp-monitor"]
+        try:
+            queries = rollup._stack_tag_queries()
+        finally:
+            rollup._stack_tree_cache = None
+            rollup._feature_stack_cache = None
+
+        assert queries == [
+            (
+                "aws:cloudformation:stack-name",
+                [
+                    "idp-dev-qs1",
+                    "idp-dev-qs1-NESTED",
+                    "idp-dev-qs1-feature-idp-monitor",
+                ],
+            )
+        ]
