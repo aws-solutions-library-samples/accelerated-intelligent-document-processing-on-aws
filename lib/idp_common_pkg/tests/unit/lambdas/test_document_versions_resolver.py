@@ -359,12 +359,15 @@ class TestCompare:
         monkeypatch.setattr(
             mod,
             "_load_section_results",
-            lambda ok, run, rid: {
-                "Invoice": {
-                    "class": "Invoice",
-                    "result": results[rid]["inference_result"],
-                }
-            },
+            lambda ok, run, rid: (
+                {
+                    "Invoice": {
+                        "class": "Invoice",
+                        "result": results[rid]["inference_result"],
+                    }
+                },
+                [],
+            ),
         )
 
         out = mod.handler(
@@ -386,7 +389,10 @@ class TestCompare:
         monkeypatch.setattr(
             mod,
             "_load_section_results",
-            lambda ok, r, rid: {"Invoice": {"class": "Invoice", "result": {"a": 1}}},
+            lambda ok, r, rid: (
+                {"Invoice": {"class": "Invoice", "result": {"a": 1}}},
+                [],
+            ),
         )
         out = mod.handler(
             _event("compareDocumentVersions", objectKey="k", runIdA="r1", runIdB="r2"),
@@ -702,3 +708,90 @@ class TestAttributeLookup:
         assert out == {"keys": ["account_id"]}
         with pytest.raises(PermissionError):
             stack.handler(self._ev("listIndexedAttributeKeys", st.SCOPED_EMAIL), None)
+
+
+@pytest.mark.unit
+class TestAPastRunIsReadOnlyFromItsPinnedVersions:
+    """A past run's section result is the object version its manifest pins. A
+    section the manifest does not pin is reported unavailable for that run; the
+    current object at the key is never read in its place, because it holds
+    whatever was written last."""
+
+    RUN = {
+        "SK": "run#r",
+        "Sections": [
+            {
+                "Id": "1",
+                "Class": "Invoice",
+                "OutputJSONUri": "s3://out-bucket/k/sections/1/result.json",
+            }
+        ],
+    }
+
+    def _bucket(self):
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="out-bucket")
+        s3.put_bucket_versioning(
+            Bucket="out-bucket", VersioningConfiguration={"Status": "Enabled"}
+        )
+        first = s3.put_object(
+            Bucket="out-bucket",
+            Key="k/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "1"}}).encode(),
+        )["VersionId"]
+        s3.put_object(
+            Bucket="out-bucket",
+            Key="k/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "rewritten"}}).encode(),
+        )
+        return s3, first
+
+    def test_an_unpinned_section_is_unavailable_and_the_current_object_unread(
+        self, mod, monkeypatch
+    ):
+        with mock_aws():
+            s3, _first = self._bucket()
+            mod.s3_client = s3
+            monkeypatch.setattr(mod, "load_run_manifest", lambda *a, **k: {"files": []})
+            results, unavailable = mod._load_section_results("k", self.RUN, "r")
+        assert results == {}
+        assert unavailable == [{"id": "1", "class": "Invoice"}]
+
+    def test_a_pinned_section_reads_its_own_version(self, mod, monkeypatch):
+        with mock_aws():
+            s3, first = self._bucket()
+            mod.s3_client = s3
+            monkeypatch.setattr(
+                mod,
+                "load_run_manifest",
+                lambda *a, **k: {
+                    "files": [{"key": "k/sections/1/result.json", "version_id": first}]
+                },
+            )
+            results, unavailable = mod._load_section_results("k", self.RUN, "r")
+        assert results["1"]["result"] == {"total": "1"}
+        assert unavailable == []
+
+    def test_compare_leaves_out_a_section_either_run_cannot_account_for(
+        self, mod, monkeypatch
+    ):
+        mod.document_service = MagicMock()
+        mod.document_service.get_document_run.return_value = self.RUN
+        answers = {
+            "rA": ({"1": {"class": "Invoice", "result": {"total": "1"}}}, []),
+            "rB": ({}, [{"id": "1", "class": "Invoice"}]),
+        }
+        monkeypatch.setattr(
+            mod, "_load_section_results", lambda ok, run, rid: answers[rid]
+        )
+        out = json.loads(
+            mod.handler(
+                _event(
+                    "compareDocumentVersions", objectKey="k", runIdA="rA", runIdB="rB"
+                ),
+                None,
+            )
+        )
+        assert out["sections"] == []
+        assert out["identical"] is False
+        assert out["unavailableSections"]["b"] == [{"id": "1", "class": "Invoice"}]

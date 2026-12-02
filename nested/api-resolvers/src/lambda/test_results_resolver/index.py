@@ -251,25 +251,17 @@ def _assert_runs_in_scope(scope, test_run_ids):
     """Refuse unless every run's configuration profile is in ``scope``.
 
     A run is scoped by the profile it ran under, the same axis a document is: its
-    results are that profile's extraction output on the test set's documents. A
-    run with no record is refused with the same message as an out-of-scope one,
-    so the refusal does not say whether the id exists. No read for an
-    unrestricted caller.
+    results are that profile's extraction output on the test set's documents. The
+    rule is ``document_scope.assert_test_runs_in_scope``, shared with the abort and
+    delete operations; no read for an unrestricted caller.
     """
     if scope is None:
         return
-    table = dynamodb.Table(os.environ["TRACKING_TABLE"])  # type: ignore[attr-defined]
-    for test_run_id in test_run_ids:
-        item = table.get_item(
-            Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
-            ProjectionExpression="PK, ConfigVersion",
-        ).get("Item")
-        if not item:
-            logger.warning("Denied a test-run read: no such run for a scoped caller")
-            raise PermissionError(document_scope.REFUSAL)
-        document_scope.assert_profile_in_scope(
-            scope, item.get("ConfigVersion"), what="test-run"
-        )
+    document_scope.assert_test_runs_in_scope(
+        scope,
+        test_run_ids,
+        tracking_table=dynamodb.Table(os.environ["TRACKING_TABLE"]),  # type: ignore[attr-defined]
+    )
 
 
 def _caller_groups(event):
@@ -2368,6 +2360,60 @@ def _execute_athena_query(query, database):
         return []
 
 
+# The most bytes of document ids one Athena statement may carry in its `IN (...)`
+# list. Athena refuses a query string over 262,144 bytes; this leaves room for the
+# rest of the statement. A run whose member list is longer is queried in several
+# statements whose partial aggregates are combined (see `_member_id_chunks`).
+_MEMBER_ID_LIST_MAX_BYTES = 200_000
+
+
+def _test_run_member_document_ids(test_run_id):
+    """The object keys of the documents this run submitted, from its own record.
+
+    A run's results are read from its documents and nothing else. The documents are
+    the ones the run's ``Files`` list names, each at ``<test_run_id>/<file>``: that
+    list is written by the test runner and the copier, never by an upload, so a
+    document someone else stored under the run's folder (or under any key that
+    merely starts with the run id) is not one of them. Matching ``document_id`` by
+    key prefix instead let such a document's usage and evaluation be folded into
+    the run's reported figures.
+
+    A read failure propagates, so the caller records nothing rather than figures
+    computed over an unknown set of documents.
+    """
+    table = dynamodb.Table(os.environ["TRACKING_TABLE"])  # type: ignore[attr-defined]
+    item = (
+        table.get_item(
+            Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
+            ProjectionExpression="Files",
+            ConsistentRead=True,
+        ).get("Item")
+        or {}
+    )
+    files = item.get("Files") or []
+    return sorted({f"{test_run_id}/{name}" for name in files if name})
+
+
+def _member_id_chunks(document_ids):
+    """``document_ids`` as SQL ``IN`` lists, each inside the statement size budget.
+
+    Every id is escaped with ``_sql_literal`` (the complete escape for a Trino
+    single-quoted literal). Returns ``[]`` for no ids: a run with no documents has
+    nothing to report, and ``IN ()`` is not valid SQL.
+    """
+    chunks, current, size = [], [], 0
+    for document_id in document_ids:
+        literal = f"'{_sql_literal(document_id, 'document_id')}'"
+        if current and size + len(literal) + 2 > _MEMBER_ID_LIST_MAX_BYTES:
+            chunks.append(", ".join(current))
+            current, size = [], 0
+        current.append(literal)
+        size += len(literal) + 2
+    if current:
+        chunks.append(", ".join(current))
+    return chunks
+
+
 def _get_evaluation_metrics_from_athena(test_run_id):
     """Get split classification metrics and confidence from Athena"""
     database = os.environ.get("ATHENA_DATABASE")
@@ -2381,64 +2427,72 @@ def _get_evaluation_metrics_from_athena(test_run_id):
     like_prefix = _sql_like_prefix(test_run_id, "test_run_id")
     _validate_sql_input(database, "database")
 
-    # Get only split classification metrics from Athena
-    # Other metrics (accuracy, precision, recall, etc.) come from Stickler aggregation
-    query = f"""
-    SELECT
-        SUM(CAST(total_pages AS INT)) as total_pages,
-        SUM(CAST(total_splits AS INT)) as total_splits,
-        SUM(CAST(correctly_classified_pages AS INT)) as correctly_classified_pages,
-        SUM(CAST(correctly_split_without_order AS INT)) as correctly_split_without_order,
-        SUM(CAST(correctly_split_with_order AS INT)) as correctly_split_with_order
-    FROM "{database}"."document_evaluations"
-    WHERE document_id LIKE '{like_prefix}%' ESCAPE '{_LIKE_ESCAPE}'
-    """  # nosec B608 - escaped by _sql_like_prefix() / _validate_sql_input()
-
-    results = _execute_athena_query(query, database)
-
-    if not results or not results[0]:
+    # Only the run's own documents (see _test_run_member_document_ids). The LIKE
+    # is kept as a cheap pre-filter; the IN list is what decides membership.
+    chunks = _member_id_chunks(_test_run_member_document_ids(test_run_id))
+    if not chunks:
         return {}
 
-    result = results[0]
+    # Get only split classification metrics from Athena
+    # Other metrics (accuracy, precision, recall, etc.) come from Stickler aggregation
+    totals = {
+        "total_pages": 0,
+        "total_splits": 0,
+        "correctly_classified_pages": 0,
+        "correctly_split_without_order": 0,
+        "correctly_split_with_order": 0,
+    }
+    confidence_sum = 0.0
+    confidence_count = 0
+    found = False
+    for members in chunks:
+        query = f"""
+        SELECT
+            SUM(CAST(total_pages AS INT)) as total_pages,
+            SUM(CAST(total_splits AS INT)) as total_splits,
+            SUM(CAST(correctly_classified_pages AS INT)) as correctly_classified_pages,
+            SUM(CAST(correctly_split_without_order AS INT)) as correctly_split_without_order,
+            SUM(CAST(correctly_split_with_order AS INT)) as correctly_split_with_order
+        FROM "{database}"."document_evaluations"
+        WHERE document_id LIKE '{like_prefix}/%' ESCAPE '{_LIKE_ESCAPE}'
+          AND document_id IN ({members})
+        """  # nosec B608 - escaped by _sql_like_prefix() / _sql_literal() / _validate_sql_input()
 
-    # Get confidence data from attribute_evaluations table
-    confidence_query = f"""
-    SELECT AVG(CAST(confidence AS DOUBLE)) as avg_confidence
-    FROM "{database}"."attribute_evaluations"
-    WHERE document_id LIKE '{like_prefix}%' ESCAPE '{_LIKE_ESCAPE}'
-      AND confidence IS NOT NULL AND confidence != ''
-    """  # nosec B608 - escaped by _sql_like_prefix() / _validate_sql_input()
+        results = _execute_athena_query(query, database)
+        if not results or not results[0]:
+            continue
+        found = True
+        # Athena returns None for SUM() on empty result sets, so default to 0
+        for name in totals:
+            value = results[0].get(name)
+            totals[name] += value if value is not None else 0
 
-    confidence_results = _execute_athena_query(confidence_query, database)
-    avg_confidence = (
-        confidence_results[0]["avg_confidence"]
-        if confidence_results and confidence_results[0]["avg_confidence"] is not None
-        else None
-    )
+        # Confidence from attribute_evaluations. SUM and COUNT rather than AVG, so
+        # the averages of several chunks combine exactly.
+        confidence_query = f"""
+        SELECT SUM(CAST(confidence AS DOUBLE)) as confidence_sum,
+               COUNT(CAST(confidence AS DOUBLE)) as confidence_count
+        FROM "{database}"."attribute_evaluations"
+        WHERE document_id LIKE '{like_prefix}/%' ESCAPE '{_LIKE_ESCAPE}'
+          AND document_id IN ({members})
+          AND confidence IS NOT NULL AND confidence != ''
+        """  # nosec B608 - escaped by _sql_like_prefix() / _sql_literal() / _validate_sql_input()
 
-    # Calculate split accuracies from summed counts
-    # Athena returns None for SUM() on empty result sets, so default to 0
-    total_pages = (
-        result.get("total_pages") if result.get("total_pages") is not None else 0
-    )
-    total_splits = (
-        result.get("total_splits") if result.get("total_splits") is not None else 0
-    )
-    correctly_classified_pages = (
-        result.get("correctly_classified_pages")
-        if result.get("correctly_classified_pages") is not None
-        else 0
-    )
-    correctly_split_without_order = (
-        result.get("correctly_split_without_order")
-        if result.get("correctly_split_without_order") is not None
-        else 0
-    )
-    correctly_split_with_order = (
-        result.get("correctly_split_with_order")
-        if result.get("correctly_split_with_order") is not None
-        else 0
-    )
+        confidence_results = _execute_athena_query(confidence_query, database)
+        if confidence_results and confidence_results[0]:
+            row = confidence_results[0]
+            if row.get("confidence_sum") is not None and row.get("confidence_count"):
+                confidence_sum += float(row["confidence_sum"])
+                confidence_count += int(row["confidence_count"])
+
+    if not found:
+        return {}
+    avg_confidence = confidence_sum / confidence_count if confidence_count else None
+    total_pages = totals["total_pages"]
+    total_splits = totals["total_splits"]
+    correctly_classified_pages = totals["correctly_classified_pages"]
+    correctly_split_without_order = totals["correctly_split_without_order"]
+    correctly_split_with_order = totals["correctly_split_with_order"]
 
     page_level_accuracy = (
         correctly_classified_pages / total_pages if total_pages > 0 else None
@@ -2630,38 +2684,56 @@ def _get_cost_data_from_athena(test_run_id, completed_at=None):
         completed_at = _lookup_test_run_completed_at(test_run_id)
     date_filter = _cost_query_date_filter(test_run_id, completed_at)
 
-    query = f"""
-    SELECT
-        context,
-        service_api,
-        unit,
-        SUM(CAST(value AS DOUBLE)) as total_value,
-        AVG(CAST(unit_cost AS DOUBLE)) as unit_cost,
-        SUM(CAST(estimated_cost AS DOUBLE)) as total_estimated_cost
-    FROM "{database}"."metering"
-    WHERE document_id LIKE '{like_prefix}/%' ESCAPE '{_LIKE_ESCAPE}'
-    {date_filter}
-    GROUP BY context, service_api, unit
-    """  # nosec B608 - escaped by _sql_like_prefix() / _validate_sql_input()
+    # Only the run's own documents (see _test_run_member_document_ids): a usage
+    # record whose document merely sits under the run's folder is not the run's.
+    chunks = _member_id_chunks(_test_run_member_document_ids(test_run_id))
 
-    results = _execute_athena_query(query, database)
+    # Partial aggregates per (context, service_api, unit), combined across chunks.
+    # unit_cost is averaged from its SUM and COUNT so several chunks combine into
+    # exactly the AVG one statement would have returned.
+    groups = {}
+    for members in chunks:
+        query = f"""
+        SELECT
+            context,
+            service_api,
+            unit,
+            SUM(CAST(value AS DOUBLE)) as total_value,
+            SUM(CAST(unit_cost AS DOUBLE)) as unit_cost_sum,
+            COUNT(CAST(unit_cost AS DOUBLE)) as unit_cost_count,
+            SUM(CAST(estimated_cost AS DOUBLE)) as total_estimated_cost
+        FROM "{database}"."metering"
+        WHERE document_id LIKE '{like_prefix}/%' ESCAPE '{_LIKE_ESCAPE}'
+          AND document_id IN ({members})
+        {date_filter}
+        GROUP BY context, service_api, unit
+        """  # nosec B608 - escaped by _sql_like_prefix() / _sql_literal() / _validate_sql_input()
 
-    if not results:
+        for row in _execute_athena_query(query, database) or []:
+            entry = groups.setdefault(
+                (row["context"], row["service_api"], row["unit"]),
+                {"value": None, "unit_cost_sum": 0.0, "unit_cost_count": 0, "cost": 0},
+            )
+            if row.get("total_value") is not None:
+                entry["value"] = (entry["value"] or 0) + row["total_value"]
+            if row.get("unit_cost_sum") is not None and row.get("unit_cost_count"):
+                entry["unit_cost_sum"] += float(row["unit_cost_sum"])
+                entry["unit_cost_count"] += int(row["unit_cost_count"])
+            if row.get("total_estimated_cost") is not None:
+                entry["cost"] += row["total_estimated_cost"]
+
+    if not groups:
         return {"total_cost": 0, "cost_breakdown": {}}
 
     cost_breakdown = {}
     total_cost = 0
 
-    for result in results:
-        context = result["context"]
-        service_api = result["service_api"]
-        unit = result["unit"]
-        total_value = result["total_value"]
-        unit_cost = result["unit_cost"]
-        estimated_cost = (
-            result["total_estimated_cost"]
-            if result["total_estimated_cost"] is not None
-            else 0
+    for (context, service_api, unit), entry in groups.items():
+        estimated_cost = entry["cost"]
+        unit_cost = (
+            entry["unit_cost_sum"] / entry["unit_cost_count"]
+            if entry["unit_cost_count"]
+            else None
         )
 
         if context not in cost_breakdown:
@@ -2670,7 +2742,7 @@ def _get_cost_data_from_athena(test_run_id, completed_at=None):
         key = f"{service_api}_{unit}"
         cost_breakdown[context][key] = {
             "unit": unit,
-            "value": total_value,
+            "value": entry["value"],
             "unit_cost": unit_cost,
             "estimated_cost": estimated_cost,
         }
