@@ -2308,3 +2308,94 @@ class TestUnexpectedFailureText:
         assert result == {"ok": False, "reason": "document_not_found"}
         stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
         assert stored[1]["content"] == "This document was not found."
+
+
+class TestProcessorModelChoice:
+    """The processor holds a turn to the models the chat panel offers.
+
+    The REST resolver and the streaming route refuse an unoffered ``modelId``
+    with a 400 before the turn starts; this is the same rule where the work
+    happens, for an invocation that reaches the processor another way.
+    """
+
+    def _run(self, model_id, *, offered, configured="us.amazon.nova-lite-v1:0"):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"},
+                ],
+            }
+        }
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["ok"]))
+        }
+        publishes: list[dict] = []
+        _install_capture_sink(index, publishes)
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(index, "load_offered_chat_models", return_value=offered),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": configured,
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/x.pdf",
+                    "modelId": model_id,
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                None,
+            )
+        return result, bedrock, publishes
+
+    @pytest.mark.unit
+    def test_an_unoffered_model_is_refused_and_bedrock_is_not_called(self):
+        result, bedrock, publishes = self._run(
+            "qwen.qwen3-vl-235b-a22b", offered=["us.amazon.nova-pro-v1:0"]
+        )
+        assert result == {"ok": False, "reason": "model_not_offered"}
+        bedrock.converse_stream.assert_not_called()
+        assert publishes[-1]["method"] == "assistant_error"
+
+    @pytest.mark.unit
+    def test_an_offered_model_is_the_one_invoked(self):
+        result, bedrock, _ = self._run(
+            "us.amazon.nova-pro-v1:0", offered=["us.amazon.nova-pro-v1:0"]
+        )
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert (
+            bedrock.converse_stream.call_args.kwargs["modelId"]
+            == "us.amazon.nova-pro-v1:0"
+        )
+
+    @pytest.mark.unit
+    def test_the_profiles_own_model_is_accepted_when_not_in_the_enum(self):
+        result, bedrock, _ = self._run(
+            "custom.model-v1", offered=[], configured="custom.model-v1"
+        )
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert bedrock.converse_stream.call_args.kwargs["modelId"] == "custom.model-v1"

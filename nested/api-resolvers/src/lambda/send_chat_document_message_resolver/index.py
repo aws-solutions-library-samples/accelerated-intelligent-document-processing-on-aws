@@ -15,6 +15,11 @@ Two call paths hit this resolver:
    the message through so the AppSync subscription fan-out delivers it to the
    UI. The resolver does not invoke the processor again.
 
+Model choice:
+  * ``modelId`` must be one of the chat models the configuration schema offers,
+    or the document's configured chat model; any other is refused with a 400
+    before the processor is invoked (``idp_common.chat_models``).
+
 RBAC:
   * All authenticated Cognito users can reach the mutation (schema-level
     ``@aws_cognito_user_pools @aws_iam``).
@@ -45,6 +50,8 @@ import boto3
 from botocore.exceptions import ClientError
 from chat_session_owner import claim_chat_session, has_stored_messages
 
+from idp_common.chat_models import check_requested_chat_model_for_document
+
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
@@ -58,6 +65,9 @@ OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
 MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE", "")
 PROCESSOR_FUNCTION_ARN = os.environ.get("CHAT_DOCUMENT_PROCESSOR_FUNCTION_ARN", "")
 DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "1"))
+# Read to find a document's configuration profile, whose chat model is one of
+# the models a turn may name (idp_common.chat_models).
+TRACKING_TABLE = os.environ.get("TRACKING_TABLE_NAME", "")
 
 # Methods that are published *by the processor*. When we see these, we should
 # pass the message through for fan-out to subscribers but NOT invoke the
@@ -267,6 +277,15 @@ def handler(event, _context):  # noqa: ANN001
 
     # RBAC: ensure only the session's owner may continue the session.
     _check_session_ownership(session_id, event)
+
+    # Only a model the chat panel offers: the schema's chat models or the
+    # document's configured one. A ValueError here is the dispatcher's 400; the
+    # processor applies the same check again before it calls Bedrock.
+    check_requested_chat_model_for_document(
+        ui_model_id,
+        s3_uri,
+        tracking_table=lambda: _dynamodb.Table(TRACKING_TABLE),
+    )
 
     # Fire-and-forget invoke of the processor.
     if not PROCESSOR_FUNCTION_ARN:

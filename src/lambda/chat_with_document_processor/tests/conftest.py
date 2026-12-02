@@ -51,6 +51,21 @@ _scope_mod = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(_scope_mod)
 sys.modules["idp_common.config_scope"] = _scope_mod
 
+# chat_models is loaded for REAL too: it decides which model a turn may run on,
+# and a stub would pass the model-choice tests whatever the rule did. Its one
+# idp_common import, retired_models, is stdlib-only and loaded the same way. Only
+# the schema read (load_offered_chat_models) touches DynamoDB, and the tests that
+# reach it patch it on the processor module.
+_lib = Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common"
+for _name, _path in (
+    ("idp_common.config.retired_models", _lib / "config/retired_models.py"),
+    ("idp_common.chat_models", _lib / "chat_models.py"),
+):
+    _spec = importlib.util.spec_from_file_location(_name, _path)
+    _mod = importlib.util.module_from_spec(_spec)
+    sys.modules[_name] = _mod
+    _spec.loader.exec_module(_mod)
+
 # log_sanitizer is loaded for REAL for the same two reasons: it is stdlib-only, and
 # a MagicMock would not survive the handler's `json.dumps` of the redacted event.
 # The processor redacts what it logs because that event carries the user's prompt

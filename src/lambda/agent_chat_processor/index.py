@@ -22,6 +22,10 @@ import botocore.exceptions
 from idp_common.api_adapter import caller_safe_error_message, caller_safe_error_summary
 from idp_common.agents.analytics import get_analytics_config
 from idp_common.config_scope import unscoped_is_denied
+from idp_common.agents.common.caller_context import (
+    caller_claims_from_identity,
+    caller_scope,
+)
 from idp_common.agents.common.chat_text import visible_chat_text
 from idp_common.agents.common.config import configure_logging
 from idp_common.agents.factory import agent_factory
@@ -1264,6 +1268,19 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
 
 
 def handler(event, context):
+    """Run one agent chat turn on behalf of the caller the transport verified.
+
+    The caller's claims are recorded for the whole turn (``caller_scope``), so the
+    agents' tools answer within that user's authority: the document, log and trace
+    reads apply the same configuration-profile scope and Test Studio rule as the
+    REST API operations returning the same data. An event with no ``identity``
+    records no caller, and those tools then refuse.
+    """
+    with caller_scope(caller_claims_from_identity(event.get("identity"))):
+        return _handle_turn(event, context)
+
+
+def _handle_turn(event, context):
     """
     Process agent chat messages with streaming.
     
