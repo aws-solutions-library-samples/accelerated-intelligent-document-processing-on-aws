@@ -534,7 +534,7 @@ lists:
 | `timestamp` | When the run was queued, ISO 8601 UTC |
 | `user` | Who asked (`ReprocessOrigin.actor`); left out when not known |
 | `requestedVia` | How the request arrived (`ReprocessOrigin.requested_via`): `api` (the REST API the web UI calls), `mcp` or `direct_invoke` (the SDK and the CLI) |
-| `runKind` | The origin's kind (`ReprocessOrigin.kind`). In practice `reprocess` or `restart_failed`: a send-back acts on a review that is still live, which is not a finished one |
+| `runKind` | The origin's kind (`ReprocessOrigin.kind`). In practice `reprocess`, `restart_failed` or `saved_edits`: a send-back acts on a review that is still live, which is not a finished one |
 | `startStep` | The step the run starts at |
 | `supersededStatus` | The review's `HITLStatus` |
 | `supersededReviewBy`, `supersededCycleId`, `supersededQueue` | Who finished it and, for a queue review, its cycle and queue, when the row has them |
@@ -550,6 +550,16 @@ entry (`append_review_history`) before the row is written for the run. The recor
 is part of the run: when the review record cannot be read or the entry cannot be
 written, the document is `FAILED` and nothing is queued, and the read comes before
 the purge and the withdrawal so that such a failure changes nothing.
+
+`superseded_review_entry(record, document, *, actor, requested_via, run_kind,
+start)` builds the entry, and is the one builder of its shape. The service calls
+it with its origin's fields. The `processChanges` resolver
+(`nested/api-resolvers/src/lambda/process_changes_resolver`) calls it too, with
+`run_kind` `saved_edits` and `requested_via` `api`, when an Admin saves edits to a
+document whose review has finished. It records the entry whichever step the run
+starts at, because the saved edits themselves change the reviewed result. It reads
+the review record before it writes anything, and appends the entry before the run is
+queued, so a failed append queues nothing.
 
 `options(object_keys, *, version=None, revision=None, allowed_versions=None)`
 reads only. For each document it returns `objectKey`, `mode`, `defaultStep`
