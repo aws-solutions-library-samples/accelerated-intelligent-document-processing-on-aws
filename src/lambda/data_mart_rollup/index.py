@@ -61,10 +61,18 @@ _STACK_NAME_TAG = (
 )
 
 # The tag a Feature Platform resource carries to declare which feature it
-# belongs to. Already applied by the in-repo feature templates
-# (``'idp:feature-id': !Ref FeatureId``) and already trusted for authorization
-# in ``template.yaml``, so this reads an existing convention rather than
-# inventing one.
+# belongs to (``'idp:feature-id': !Ref FeatureId``). An existing convention
+# rather than a new one: it is already trusted for authorization in
+# ``template.yaml``.
+#
+# ⚠️ Applied PER RESOURCE, and sparsely. The bundled templates set it on the
+# Lambdas the host must reach by tag — a pipeline hook, a bootstrap processor —
+# because that is what its IAM condition needs; none sets it in
+# ``Globals.Function``, and the two templates a new extension starts from
+# (``feature-template``, ``sample-feature``) set it on no Lambda at all. So an
+# extension is attributed for each Lambda whose template carries the tag, and
+# its remaining Lambdas keep their name-derived label or ``other-control``.
+# Tagging a whole extension is a one-line change in its own template, not here.
 _FEATURE_ID_TAG = "idp:feature-id"
 
 # ``GetResources`` rejects a TagFilter carrying more than this many Values.
@@ -73,11 +81,16 @@ _MAX_TAG_FILTER_VALUES = 25
 # AWS error codes a discovery call should RE-RAISE rather than degrade on, so
 # Lambda's async retry replays the rollup after a back-off.
 #
-# ⚠️ Shared deliberately. Every discovery path that swallows one of these
-# writes a successful but incomplete hour, and the partition-exists check then
-# stops any later pass re-filling it — so the under-count is permanent for that
-# hour. Keeping one list means a path added later cannot quietly disagree with
-# the others about what is retryable; two of them already did.
+# ⚠️ Shared by every DISCOVERY path, so one cannot quietly disagree with
+# another about what is retryable. It matters because a discovery path that
+# swallows one of these writes a successful but incomplete hour, and the
+# partition-exists check then stops any later pass re-filling it — the
+# under-count is permanent for that hour.
+#
+# ``_RETRYABLE_POLL_CODES`` keeps its own, different set on purpose: the Athena
+# poll retries in place with backoff against a deadline rather than re-raising,
+# so it is tolerating a transient answer mid-query rather than deciding whether
+# to abandon an hour.
 _RETRYABLE_AWS_ERROR_CODES = (
     "Throttling",
     "ThrottlingException",

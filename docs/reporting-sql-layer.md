@@ -356,7 +356,7 @@ Every hour, for the sealed hour N-1:
 | `version-check` | Version-check resolver | Every UI page load |
 | `multi-doc-discovery` | Multi-doc discovery orchestration | Admin batch tool |
 | `rollup-lambda` | The rollup Lambda itself | EventBridge cron |
-| `feature:<id>` | Every Lambda of one Feature Platform extension, from the `idp:feature-id` tag its template applies | Whatever that extension does |
+| `feature:<id>` | Each Lambda of a Feature Platform extension that carries the `idp:feature-id` tag its template applies | Whatever that extension does |
 | `other-control` | Fallback for Lambdas that don't match a category | — |
 
 **Data-plane component labels** — round-24 UI polish. Data-plane rows
@@ -453,7 +453,16 @@ tag is defined or maintained.
 same `GetResources` response that discovers the Lambda. A tagged
 resource is attributed to `feature:<id>`; an untagged one falls through
 to `_COMPONENT_RULES` and then to `other-control`, so attribution
-degrades rather than failing. This is the same declared-tag model as
+degrades rather than failing.
+
+⚠️ The tag is applied per resource and the bundled extensions apply it
+sparsely — to the Lambdas the host must reach by tag, such as a pipeline
+hook or a bootstrap processor, since that is what its IAM condition
+needs. None sets it in `Globals.Function`, and the two templates a new
+extension starts from set it on no Lambda. So installing a bundled
+extension prices all of its compute, but reports only its tagged
+Lambdas under `feature:<id>`. Attributing a whole extension is a
+one-line `Globals.Function` tag in that extension's template. This is the same declared-tag model as
 `idp:plane=data` and for the same reason: `_COMPONENT_RULES` matches
 the function *name*, which a feature chooses, so a feature that names
 its Lambdas its own way is silently misattributed — the IDP Monitor's
