@@ -2454,11 +2454,10 @@ mcp_tools:
     enforced_in: src/lambda/agentcore_mcp_handler/tools/review_results.py
     note: >-
       Reads a document's review results, or one review cycle's (#1980), from the
-      review queues resolver by direct invoke, which the resolver runs as a system
-      Admin. Admin only, as listDocumentReviewResults and getReviewResult are on
-      REST, and unscoped-only because results are filtered by scope on no route.
-      It only reads: the resolver refuses saveReviewAnswers, completeReviewItem and
-      rejectReviewItem from a direct invoke.
+      tracking row and the review queue table, with a GetItem the role's IAM
+      condition limits to result data. Admin only, as listDocumentReviewResults and
+      getReviewResult are on REST, and unscoped-only because results are filtered
+      by scope on no route. It only reads and invokes no function.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

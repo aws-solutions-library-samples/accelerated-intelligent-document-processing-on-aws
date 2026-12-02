@@ -471,7 +471,10 @@ reviewers submitted on a review queue's questionnaire when they completed or
 rejected the document. Admin callers only, as on the REST API, and never a caller
 with a configuration scope, because results are not filtered by scope. The tool
 only reads: answers are submitted in the web UI or through the REST API, never
-through MCP.
+through MCP. Answers are user input, and the tool's results say so. The solution's
+own models never receive them; if you add this stack's MCP server to Agent Chat as
+an external MCP server, they would, so do not give Agent Chat an Admin credential
+for it.
 
 **Parameters:**
 - `document_id` (string, required): the document's object key, or its `s3://`
@@ -865,13 +868,14 @@ the functions' IAM roles bound what the server as a whole can reach:
 - The MCP handler reads the tracking and configuration tables, reads and writes the
   Input, Output, Reporting and MCP content buckets (processing copies documents into
   the Input bucket), and may invoke the stack's reprocess function, which does the
-  clearing and queueing of a reprocess, and the stack's review queues function,
-  from which `review_results` reads results; the handler itself deletes nothing.
-  IAM grants the invoke on the function, not on an operation, so the role could also
-  run the queue administration operations that function admits from a direct invoke
-  (list, create, update and delete a queue); the tool's code sends only the two
-  result reads. It runs the analytics agent for `search`
-  against the reporting database.
+  clearing and queueing of a reprocess; the handler itself deletes nothing. For
+  `review_results` it reads the review queue table directly, with `GetItem` only,
+  and IAM limits that read to document partitions and to the attributes that hold a
+  result and the item's state, so the role cannot read an answers draft, a section
+  draft or a review history note, and cannot write the table. It does not invoke the
+  review queues function: a direct invoke of that function can also answer and
+  administer reviews. It runs the analytics agent for `search` against the
+  reporting database.
 - The caller interceptor reads the user pool (`AdminGetUser`), the Users table, the
   credential registry and its signing key, and nothing else.
 - The credential manager creates and deletes the MCP credentials' app clients and

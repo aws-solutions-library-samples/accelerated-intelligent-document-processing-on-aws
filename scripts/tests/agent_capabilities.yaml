@@ -1090,14 +1090,17 @@ entries:
     surfaces: [mcp:review_results]
     note: >-
       Return a document's review results, or one review cycle's, to an MCP caller
-      (#1980). The tool invokes the review queues resolver with no identity, which the
-      resolver runs as a system Admin over every document, so authorize_tool admits
-      Admin callers only and refuses any caller with a configuration scope before
-      the invoke: what an Admin can read on REST, nothing more. It only reads; the
-      resolver refuses answering, completing and rejecting from a direct invoke. The
-      answers are user input: the provenance envelope names results and its notice
-      says they are user-supplied data, and the handler redacts answers and labels
-      from its log lines.
+      (#1980). The tool reads the tracking row and the review queue table itself, over
+      every document, so authorize_tool admits Admin callers only and refuses any
+      caller with a configuration scope before any read: what an Admin can read on
+      REST, nothing more. The role's credentials reach no more than the tool uses:
+      GetItem on the review table, conditioned to DOC# partitions and to the result
+      and item-state attributes, so no answers draft, section draft or history note,
+      and no write; it does not invoke the review queues resolver, whose direct
+      invoke can answer and administer reviews. The answers are user input: the
+      provenance envelope names results and its notice says they are user-supplied
+      data, and the handler redacts answers, labels and the reviewer from its log
+      lines.
     roles: [AgentCoreMCPHandlerFunction]
     reads: [review_results]
     inputs: [mcp_tool_arguments]
@@ -1109,7 +1112,9 @@ entries:
     test:
       - *mcp_signature_test
       - *mcp_unverified_test
-      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_a_scoped_caller_is_refused_before_any_invoke
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_a_scoped_caller_is_refused_before_any_read
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_every_read_stays_inside_what_the_role_allows
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_the_template_grants_exactly_those_attributes
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_the_handler_refuses_a_non_admin_before_the_tool
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_a_result_leaves_with_a_notice_that_answers_are_user_supplied
       - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_review_results.py::test_answers_are_not_logged

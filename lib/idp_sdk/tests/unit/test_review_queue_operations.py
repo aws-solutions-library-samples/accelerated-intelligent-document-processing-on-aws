@@ -671,3 +671,29 @@ def test_the_sdk_offers_no_way_to_answer_complete_or_reject():
         "list_document_results",
         "get_questionnaire",
     }
+
+
+def test_a_stack_from_before_the_reads_says_which_release_it_needs(monkeypatch):
+    """A 0.6.16 resolver refuses the new fields as unsupported (#1980)."""
+    from idp_sdk import IDPClient
+    from idp_sdk._core import resolver_invoke
+    from idp_sdk.exceptions import IDPValidationError
+
+    def refuse(stack, region, output, field, arguments):
+        raise resolver_invoke.ResolverFunctionError(
+            field, "ValueError", "BAD_ARGUMENT: unsupported field"
+        )
+
+    monkeypatch.setattr(resolver_invoke, "invoke_api_resolver", refuse)
+    client = IDPClient(stack_name="old-stack", region="us-east-1")
+    for call in (
+        lambda: client.review_queues.get_result("a.pdf", "0" * 21),
+        lambda: client.review_queues.list_document_results("a.pdf"),
+        lambda: client.review_queues.get_questionnaire("cc", 1),
+    ):
+        try:
+            call()
+        except IDPValidationError as e:
+            assert "0.6.17" in str(e)
+        else:
+            raise AssertionError("not refused")

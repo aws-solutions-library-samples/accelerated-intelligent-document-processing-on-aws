@@ -212,6 +212,30 @@ def resolve_results(
     return results
 
 
+def current_refs(
+    refs: Sequence[Mapping[str, Any]], item: Optional[Mapping[str, Any]]
+) -> list[dict[str, str]]:
+    """The result references of a document's current processing, oldest first.
+
+    ``refs`` are the document's own; ``item`` is its queue item as stored
+    (``State``, ``ResultOutcome``, ``Queue``, ``CycleId``), or ``None``. A result
+    saved moments ago, whose item is still finalizing and whose run has not yet
+    recorded its reference, is included from the item. Once the run has finished
+    the document's references are the record, so a reprocess, which clears them,
+    never brings an old result back.
+    """
+    out = [result_ref(r["queue"], r["cycle_id"]) for r in refs]
+    if (
+        item
+        and item.get("State") == "FINALIZING"
+        and item.get("ResultOutcome")
+        and item.get("CycleId")
+        and not any(r["cycle_id"] == item["CycleId"] for r in out)
+    ):
+        out.append(result_ref(item.get("Queue") or "", item["CycleId"]))
+    return out
+
+
 def document_results(document: Any, store: Any) -> list[dict[str, Any]]:
     """The results ``document`` references, read from ``store``; ``[]`` for none."""
     refs = getattr(document, "review_results", None) or []

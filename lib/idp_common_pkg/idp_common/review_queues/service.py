@@ -105,6 +105,7 @@ from .results import (
     CHANNELS,
     DEFAULT_CHANNEL,
     build_result,
+    current_refs,
     document_part,
     resolve_results,
     result_json,
@@ -1053,18 +1054,18 @@ class ReviewQueueService:
         """
         self._require_admin(caller)
         document = self.document_loader(object_key) if self.document_loader else None
-        refs = list(getattr(document, "review_results", None) or [])
         record = self.store.get_item(object_key)
-        # Only while the item is finalizing: once its run has finished the
-        # document's references are the record, and a reprocess, which clears
-        # them, must not bring an old result back.
-        if (
-            record is not None
-            and record.state == FINALIZING
-            and record.result_outcome
-            and not any(r.get("cycle_id") == record.cycle_id for r in refs)
-        ):
-            refs.append({"queue": record.queue, "cycle_id": record.cycle_id})
+        refs = current_refs(
+            getattr(document, "review_results", None) or [],
+            {
+                "State": record.state,
+                "ResultOutcome": record.result_outcome,
+                "Queue": record.queue,
+                "CycleId": record.cycle_id,
+            }
+            if record is not None
+            else None,
+        )
         return resolve_results(refs, self.store.get_result, object_key)
 
     def _claimability(

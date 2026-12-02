@@ -2,17 +2,16 @@
 # SPDX-License-Identifier: MIT-0
 """The MCP ``review_results`` tool reads review results for an Admin, and only reads.
 
-The tool invokes the stack's review queues resolver with no identity, which the
-resolver runs as a system Admin, so who may call it is decided before the invoke:
-Admin only, as the REST operations are, and never a scoped caller. The Lambda
-client is a fake recording each invoke and answering as the resolver does (the
-fields are AWSJSON, so the answer is JSON text). The handler half checks that a
+The tool reads the tracking and review tables itself, with projections the
+handler role's IAM condition allows, and never invokes the review queues resolver
+(a direct invoke of which can also answer and administer reviews). Who may call it
+is decided before any read: Admin only, as the REST operations are, and never a
+scoped caller. The tables are a fake recording each read and its projection. The handler half checks that a
 result leaves with a notice saying the answers are user-supplied data, and that no
 answer reaches a log line.
 """
 
 import importlib
-import io
 import json
 import os
 import sys
@@ -32,7 +31,6 @@ HANDLER_DIR = os.path.abspath(
 )
 KEY = b"k" * 32
 REQUEST = "req-1"
-FUNCTION_ARN = "arn:aws:lambda:us-east-1:111122223333:function:review-queues"
 
 RESULT = {
     "queue": "claims",
@@ -40,10 +38,14 @@ RESULT = {
     "content": [{"type": "document", "key": "inbox/a.pdf", "version": "v1"}],
     "questionnaire": {"id": "claims", "version": 2},
     "outcome": "complete",
-    "submitted_by": {"user": "r@example.com", "kind": "person", "via": "web_ui"},
+    "submitted_by": {
+        "user": "REVIEWER-SENTINEL@example.com",
+        "kind": "person",
+        "via": "web_ui",
+    },
     "submitted_at": "2026-12-01T10:00:00Z",
     "answers": {"note": "ANSWER-SENTINEL-77"},
-    "labels": {"note": "Notes"},
+    "labels": {"note": "LABEL-SENTINEL-31"},
 }
 
 
@@ -74,35 +76,84 @@ def caller(roles=("Admin",), scope=None):
     )
 
 
-class FakeResolver:
-    """The review queues resolver behind ``Invoke``."""
+#: What the role's IAM condition lets the tool read from the review table.
+IAM_ALLOWED_ATTRIBUTES = {
+    "PK",
+    "SK",
+    "ResultJson",
+    "State",
+    "ResultOutcome",
+    "CycleId",
+    "Queue",
+}
+
+
+class FakeTables:
+    """The tracking and review tables behind ``Table(...).get_item``.
+
+    Records every read with its projection, so a test can assert the tool asks
+    only for what the role's IAM condition allows.
+    """
 
     def __init__(self):
-        self.events = []
-        self.function_names = []
-        self.answer = None
-        self.error = None
+        self.rows = {}
+        self.reads = []
+        self.fail = False
 
-    def invoke(self, FunctionName, InvocationType, Payload):
-        assert InvocationType == "RequestResponse"
-        self.function_names.append(FunctionName)
-        self.events.append(json.loads(Payload))
-        if self.error is not None:
-            body = {"errorType": self.error[0], "errorMessage": self.error[1]}
-            return {
-                "FunctionError": "Unhandled",
-                "Payload": io.BytesIO(json.dumps(body).encode()),
-            }
-        return {"Payload": io.BytesIO(json.dumps(self.answer).encode())}
+    def put(self, table, key, item):
+        self.rows[(table, key["PK"], key["SK"])] = item
+
+    def Table(self, name):  # noqa: N802 - boto3's spelling
+        tables = self
+
+        class _Table:
+            def get_item(self, Key, ProjectionExpression, ConsistentRead, **kw):
+                tables.reads.append(
+                    (name, Key["PK"], Key["SK"], ProjectionExpression, kw)
+                )
+                if tables.fail:
+                    raise RuntimeError("AccessDeniedException")
+                item = tables.rows.get((name, Key["PK"], Key["SK"]))
+                return {"Item": item} if item else {}
+
+        return _Table()
+
+
+def _projected(read):
+    """The attribute names a read projects, with #names resolved."""
+    _, _, _, projection, kw = read
+    names = kw.get("ExpressionAttributeNames") or {}
+    return {names.get(p.strip(), p.strip()) for p in projection.split(",")}
 
 
 @pytest.fixture
-def resolver(monkeypatch):
+def tables(monkeypatch):
     module = importlib.import_module("tools.review_results")
-    fake = FakeResolver()
-    monkeypatch.setattr(module, "_lambda", lambda: fake)
-    monkeypatch.setenv("REVIEW_QUEUES_FUNCTION_ARN", FUNCTION_ARN)
+    fake = FakeTables()
+    monkeypatch.setattr(module, "_resource", lambda: fake)
+    monkeypatch.setenv("HITL_TABLE_NAME", "hitl")
+    monkeypatch.setenv("TRACKING_TABLE_NAME", "tracking")
     return fake
+
+
+def _store(tables, cycle="c-1", result=RESULT, ref=True, item=None):
+    if ref:
+        tables.put(
+            "tracking",
+            {"PK": "doc#inbox/a.pdf", "SK": "none"},
+            {"ReviewResults": [{"Queue": "claims", "CycleId": cycle}]},
+        )
+    if result is not None:
+        tables.put(
+            "hitl",
+            {"PK": "DOC#inbox/a.pdf", "SK": f"RESULT#{cycle}"},
+            {"ResultJson": json.dumps(result)},
+        )
+    if item is not None:
+        tables.put("hitl", {"PK": "DOC#inbox/a.pdf", "SK": "ITEM"}, item)
+
+
+CYCLE = "1764583200000a3f9c2e1"
 
 
 def tool():
@@ -112,121 +163,178 @@ def tool():
 # --- the tool -------------------------------------------------------------------
 
 
-def test_a_documents_results_are_read_from_the_resolver_with_no_identity(resolver):
-    resolver.answer = json.dumps([RESULT])
+def test_a_documents_results_are_read_oldest_first(tables):
+    _store(tables, cycle=CYCLE)
 
     out = tool().execute(document_id="inbox/a.pdf", caller=caller())
 
-    assert resolver.function_names == [FUNCTION_ARN]
-    [event] = resolver.events
-    assert event == {
-        "info": {"fieldName": "listDocumentReviewResults"},
-        "arguments": {"objectKey": "inbox/a.pdf"},
-    }
     assert out["success"] is True
     assert (out["count"], out["results"]) == (1, [RESULT])
 
 
-def test_a_cycle_id_reads_that_reviews_result(resolver):
-    resolver.answer = json.dumps(RESULT)
+def test_every_read_stays_inside_what_the_role_allows(tables):
+    """The IAM condition admits document partitions and these attributes only, so
+    a projection naming anything else would be refused in a deployed stack."""
+    _store(tables, cycle=CYCLE, item={"State": "COMPLETE"})
 
-    out = tool().execute(document_id="inbox/a.pdf", cycle_id="c-1", caller=caller())
+    tool().execute(document_id="inbox/a.pdf", caller=caller())
+    tool().execute(document_id="inbox/a.pdf", cycle_id=CYCLE, caller=caller())
 
-    [event] = resolver.events
-    assert event["info"] == {"fieldName": "getReviewResult"}
-    assert event["arguments"] == {"objectKey": "inbox/a.pdf", "cycleId": "c-1"}
+    hitl_reads = [r for r in tables.reads if r[0] == "hitl"]
+    assert hitl_reads, "the probe read nothing"
+    for read in hitl_reads:
+        assert read[1].startswith("DOC#")
+        assert _projected(read) <= IAM_ALLOWED_ATTRIBUTES, read
+
+
+def test_the_template_grants_exactly_those_attributes():
+    template = open(
+        os.path.join(HANDLER_DIR, "../../../template.yaml"), encoding="utf-8"
+    ).read()
+    start = template.index("The review_results tool (#1980) reads review results")
+    block = template[start : start + 2000]
+    granted = {
+        line.strip()[2:]
+        for line in block.split("dynamodb:Attributes:")[1]
+        .split("StringEqualsIfExists")[0]
+        .splitlines()
+        if line.strip().startswith("- ")
+    }
+    assert granted == IAM_ALLOWED_ATTRIBUTES
+    assert '"DOC#*"' in block and "SPECIFIC_ATTRIBUTES" in block
+    # The tool no longer invokes the review queues resolver, whose direct invoke
+    # can also answer and administer reviews.
+    assert "REVIEW_QUEUES_FUNCTION_ARN" not in template
+
+
+def test_a_cycle_id_reads_that_reviews_result(tables):
+    _store(tables, cycle=CYCLE)
+
+    out = tool().execute(document_id="inbox/a.pdf", cycle_id=CYCLE, caller=caller())
+
     assert out["results"] == [RESULT]
+    assert [r[2] for r in tables.reads] == [f"RESULT#{CYCLE}"]
 
 
-def test_a_cycle_that_saved_no_result_is_an_empty_answer(resolver):
-    resolver.answer = None
-
-    out = tool().execute(document_id="inbox/a.pdf", cycle_id="c-1", caller=caller())
+def test_a_cycle_that_saved_no_result_is_an_empty_answer(tables):
+    out = tool().execute(document_id="inbox/a.pdf", cycle_id=CYCLE, caller=caller())
 
     assert out["success"] is True
     assert (out["count"], out["results"]) == (0, [])
     assert "saved no result" in out["message"]
 
 
-def test_an_s3_reference_is_read_as_its_object_key(resolver):
-    resolver.answer = json.dumps([])
+def test_a_finalizing_items_result_is_included_before_its_run_records_it(tables):
+    _store(
+        tables,
+        cycle=CYCLE,
+        ref=False,
+        item={
+            "State": "FINALIZING",
+            "ResultOutcome": "complete",
+            "CycleId": CYCLE,
+            "Queue": "claims",
+        },
+    )
 
+    out = tool().execute(document_id="inbox/a.pdf", caller=caller())
+
+    assert out["results"] == [RESULT]
+
+
+def test_a_reprocessed_document_lists_nothing(tables):
+    _store(
+        tables,
+        cycle=CYCLE,
+        ref=False,
+        item={"State": "COMPLETE", "ResultOutcome": "complete", "CycleId": CYCLE},
+    )
+
+    out = tool().execute(document_id="inbox/a.pdf", caller=caller())
+
+    assert out["results"] == []
+
+
+def test_an_s3_reference_is_read_as_its_object_key(tables):
     tool().execute(document_id="s3://output-bucket/inbox/a.pdf/", caller=caller())
 
-    assert resolver.events[0]["arguments"] == {"objectKey": "inbox/a.pdf"}
+    assert tables.reads[0][1] == "doc#inbox/a.pdf"
 
 
 @pytest.mark.parametrize("roles", [("Author",), ("Reviewer",), ("Viewer",)])
-def test_a_caller_who_is_not_an_admin_is_refused_before_any_invoke(resolver, roles):
+def test_a_caller_who_is_not_an_admin_is_refused_before_any_read(tables, roles):
     out = tool().execute(document_id="inbox/a.pdf", caller=caller(roles=roles))
 
     assert out["success"] is False and "Unauthorized" in out["message"]
-    assert resolver.events == []
+    assert tables.reads == []
 
 
-def test_a_scoped_caller_is_refused_before_any_invoke(resolver):
+def test_a_scoped_caller_is_refused_before_any_read(tables):
     """Results are not filtered by configuration scope on any route."""
     scoped = caller(roles=("Admin", "Author"), scope=["acme-*"])
 
     out = tool().execute(document_id="inbox/a.pdf", caller=scoped)
 
     assert out["success"] is False and "configuration scope" in out["message"]
-    assert resolver.events == []
+    assert tables.reads == []
 
 
-def test_no_caller_is_refused(resolver):
+def test_no_caller_is_refused(tables):
     out = tool().execute(document_id="inbox/a.pdf")
 
     assert out["success"] is False and "Unauthorized" in out["error"]
-    assert resolver.events == []
+    assert tables.reads == []
 
 
 @pytest.mark.parametrize("document_id", [None, "", "   ", 7, "s3://bucket-only"])
-def test_a_missing_or_unreadable_document_id_is_refused_before_any_invoke(
-    resolver, document_id
+def test_a_missing_or_unreadable_document_id_is_refused_before_any_read(
+    tables, document_id
 ):
     out = tool().execute(document_id=document_id, caller=caller())
 
     assert out["success"] is False
-    assert resolver.events == []
+    assert tables.reads == []
 
 
-def test_a_refusal_from_the_resolver_is_reported(resolver):
-    resolver.error = ("ValueError", "BAD_ARGUMENT: cycleId is not valid")
+@pytest.mark.parametrize("cycle_id", ["x", "../RESULT#y", "1" * 22, 7])
+def test_a_malformed_cycle_id_is_refused_before_any_read(tables, cycle_id):
+    out = tool().execute(document_id="inbox/a.pdf", cycle_id=cycle_id, caller=caller())
 
-    out = tool().execute(document_id="inbox/a.pdf", cycle_id="x", caller=caller())
+    assert out["success"] is False
+    assert tables.reads == []
+
+
+def test_a_read_that_fails_is_reported_without_detail(tables):
+    tables.fail = True
+
+    out = tool().execute(document_id="inbox/a.pdf", caller=caller())
 
     assert out == {
         "success": False,
         "error": "review_results_failed",
-        "message": "BAD_ARGUMENT: cycleId is not valid",
+        "message": "The review results could not be read.",
     }
 
 
-def test_an_answer_that_is_not_a_list_is_a_failure(resolver):
-    resolver.answer = json.dumps({"not": "a list"})
-
-    out = tool().execute(document_id="inbox/a.pdf", caller=caller())
-
-    assert out["success"] is False
-
-
-def test_the_tool_only_reads():
-    """The resolver refuses answering, completing and rejecting from a direct
-    invoke; the tool names only the two reads."""
+def test_the_tool_never_invokes_a_function_or_writes():
+    """It reads two tables with GetItem and nothing else."""
     source = open(os.path.join(HANDLER_DIR, "tools", "review_results.py")).read()
-    fields = {
-        field
-        for field in (
-            "saveReviewAnswers",
-            "completeReviewItem",
-            "rejectReviewItem",
-            "getReviewResult",
-            "listDocumentReviewResults",
-        )
-        if f'"{field}"' in source
-    }
-    assert fields == {"getReviewResult", "listDocumentReviewResults"}
+    code = "\n".join(
+        line for line in source.splitlines() if not line.lstrip().startswith("#")
+    )
+    for forbidden in (
+        'client("lambda"',
+        ".invoke(",
+        "put_item",
+        "update_item",
+        "delete_item",
+        "transact_write",
+        "saveReviewAnswers",
+        "completeReviewItem",
+        "rejectReviewItem",
+    ):
+        assert forbidden not in code, forbidden
+    assert ".get_item(" in code
 
 
 def test_the_policy_is_admin_only_read_only_and_unscoped_only():
@@ -301,6 +409,8 @@ def test_answers_are_not_logged(handler, caplog):
     out = _call(index)
 
     assert out["statusCode"] == 200
-    assert "ANSWER-SENTINEL-77" in out["body"]
+    for sentinel in ("ANSWER-SENTINEL-77", "LABEL-SENTINEL-31", "REVIEWER-SENTINEL"):
+        assert sentinel in out["body"], sentinel
     assert "Result:" in caplog.text
-    assert "ANSWER-SENTINEL-77" not in caplog.text
+    for sentinel in ("ANSWER-SENTINEL-77", "LABEL-SENTINEL-31", "REVIEWER-SENTINEL"):
+        assert sentinel not in caplog.text, sentinel

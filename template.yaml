@@ -2630,9 +2630,9 @@ Resources:
           # The reprocess tool asks this function to process documents again; it
           # holds no reprocess logic of its own.
           REPROCESS_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
-          # The review_results tool reads review results from this function
-          # (getReviewResult, listDocumentReviewResults); it holds no copy of them.
-          REVIEW_QUEUES_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReviewQueuesResolverFunctionArn
+          # The review_results tool reads review results from the review queue
+          # table, read-only and limited by IAM to result data (see the role).
+          HITL_TABLE_NAME: !Ref HITLTable
           STRANDS_LOG_LEVEL: !Ref LogLevel
           AGENT_TABLE: !Ref AgentTable
           APPSYNC_API_URL: ""
@@ -2855,16 +2855,38 @@ Resources:
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
-              # The agents call the document lookup (LOOKUP_FUNCTION_NAME), the
+              # The agents call the document lookup (LOOKUP_FUNCTION_NAME) and the
               # reprocess tool calls the reprocess resolver
-              # (REPROCESS_FUNCTION_ARN) and the review_results tool reads results
-              # from the review queues resolver (REVIEW_QUEUES_FUNCTION_ARN), so
-              # the grant names those three rather than every function in the
-              # stack.
+              # (REPROCESS_FUNCTION_ARN), so the grant names those two rather than
+              # every function in the stack.
               Resource:
                 - !GetAtt LookupFunction.Arn
                 - !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
-                - !GetAtt APIRESOLVERSTACK.Outputs.ReviewQueuesResolverFunctionArn
+            # The review_results tool (#1980) reads review results itself rather
+            # than invoking the review queues resolver, whose direct invoke could
+            # also answer and administer reviews. GetItem only, on document
+            # partitions only, and only the attributes that hold a result and the
+            # item's state: never an answers draft, a section draft or a history
+            # note, which carry other attributes. Select keeps a request without a
+            # projection (all attributes) out.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - "DOC#*"
+                ForAllValues:StringEquals:
+                  dynamodb:Attributes:
+                    - PK
+                    - SK
+                    - ResultJson
+                    - State
+                    - ResultOutcome
+                    - CycleId
+                    - Queue
+                StringEqualsIfExists:
+                  dynamodb:Select: SPECIFIC_ATTRIBUTES
             - Effect: Allow
               Action:
                 - states:DescribeExecution

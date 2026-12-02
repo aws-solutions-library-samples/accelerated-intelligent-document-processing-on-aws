@@ -34,6 +34,13 @@ _ERRORS = {
 }
 
 
+#: Resolver fields that a stack deployed from a release before 0.6.17 refuses as
+#: unsupported: the message then names the release rather than the field.
+_ADDED_IN_0617 = frozenset(
+    {"getReviewResult", "listDocumentReviewResults", "getReviewQuestionnaire"}
+)
+
+
 class ReviewQueueOperation:
     """Administration of the production review queues (``client.review_queues``)."""
 
@@ -55,6 +62,11 @@ class ReviewQueueOperation:
             error = _ERRORS.get(e.error_type)
             if error is None:
                 raise
+            if field in _ADDED_IN_0617 and "unsupported field" in e.error_message:
+                raise IDPValidationError(
+                    f"{field} needs a stack deployed from release 0.6.17 or later; "
+                    "update the stack to read questionnaire results"
+                ) from e
             raise error(e.error_message) from e
 
     @staticmethod

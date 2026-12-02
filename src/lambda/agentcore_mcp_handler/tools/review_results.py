@@ -3,17 +3,19 @@
 
 """Review results tool: what reviewers submitted on a queue's questionnaire.
 
-The tool holds no result logic. It checks who is asking, then invokes the stack's
-review queues resolver, the one place results are read, with
-``listDocumentReviewResults`` (every result of the document's current processing)
-or ``getReviewResult`` (one review cycle's). The invoke carries no identity, which
-the resolver runs as a system Admin, so the tool is admitted only to Admins
-(``mcp_access.MCP_TOOL_POLICY``), as the REST operations are.
+It checks who is asking (Admins only, as the REST operations,
+``mcp_access.MCP_TOOL_POLICY``), then reads the results itself, read-only: the
+document's result references from its tracking row and each result's row from
+the review queue table. Which references are current is decided by
+``idp_common.review_queues.results.current_refs``, the rule the service uses.
 
-It only reads. Nothing here, or anywhere in the MCP server, answers a
-questionnaire, completes or rejects an item; people do that in the web UI or
-through the REST API, and the resolver refuses those operations from a direct
-invoke.
+It reads rather than invoking the review queues resolver because a direct invoke
+of that resolver can also answer, complete and administer reviews. The handler's
+role may only ``GetItem`` document partitions of the review table, and only the
+attributes this module projects, so it cannot read an answers draft, a section
+draft or a history note, and it writes nothing. Nothing here, or anywhere in the
+MCP server, answers a questionnaire, completes or rejects an item; people do that
+in the web UI or through the REST API.
 
 A result's answers are what a person typed or chose. They are returned as data
 under ``results``, which the handler's provenance envelope names, with a notice
@@ -23,9 +25,11 @@ that says so; this module never logs them.
 import json
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from idp_common import mcp_access
+from idp_common.review_queues import keys
+from idp_common.review_queues.results import current_refs
 
 from .base import NO_CALLER, IDPTool, document_id_from_ref
 
@@ -37,46 +41,71 @@ TOOL_NAME = "review_results"
 #: The longest object key the resolver accepts.
 MAX_OBJECT_KEY = 1024
 
+#: The attributes this tool reads. The role's IAM condition allows exactly these
+#: (with the keys); a projection naming anything else is refused by DynamoDB.
+RESULT_PROJECTION = "ResultJson"
+ITEM_PROJECTION = "#s, ResultOutcome, CycleId, Queue"
+
 # Created on first use and kept for the life of the container.
-_lambda_client: Any = None
+_dynamodb: Any = None
 
 
-def _lambda() -> Any:
-    global _lambda_client
-    if _lambda_client is None:
+def _resource() -> Any:
+    global _dynamodb
+    if _dynamodb is None:
         import boto3
 
-        _lambda_client = boto3.client(
-            "lambda", region_name=os.environ.get("AWS_REGION")
-        )
-    return _lambda_client
+        _dynamodb = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION"))
+    return _dynamodb
 
 
-class ReviewResultFunctionError(Exception):
-    """The review queues resolver raised; carries its class name and message."""
+def _get(table_name: str, key: Dict[str, str], projection: str, names=None) -> Any:
+    kwargs: Dict[str, Any] = {
+        "Key": key,
+        "ProjectionExpression": projection,
+        "ConsistentRead": True,
+    }
+    if names:
+        kwargs["ExpressionAttributeNames"] = names
+    return _resource().Table(table_name).get_item(**kwargs).get("Item")
 
-    def __init__(self, error_type: str, message: str):
-        super().__init__(message)
-        self.error_type = error_type
 
-
-def _invoke(field: str, arguments: Dict[str, Any]) -> Any:
-    """One read from the review queues resolver, by direct invoke (no identity)."""
-    response = _lambda().invoke(
-        FunctionName=os.environ["REVIEW_QUEUES_FUNCTION_ARN"],
-        InvocationType="RequestResponse",
-        Payload=json.dumps({"info": {"fieldName": field}, "arguments": arguments}),
+def _result(object_key: str, cycle_id: str) -> Optional[Dict[str, Any]]:
+    item = _get(
+        os.environ["HITL_TABLE_NAME"],
+        keys.result_key(object_key, cycle_id),
+        RESULT_PROJECTION,
     )
-    body = response["Payload"].read()
-    answer = json.loads(body) if body else None
-    if response.get("FunctionError"):
-        error = answer if isinstance(answer, dict) else {}
-        raise ReviewResultFunctionError(
-            str(error.get("errorType") or "Error"),
-            str(error.get("errorMessage") or "the review queues function failed"),
-        )
-    # The fields are AWSJSON: the resolver returns them as JSON text.
-    return json.loads(answer) if isinstance(answer, str) else answer
+    text = (item or {}).get("ResultJson")
+    return json.loads(text) if text else None
+
+
+def _document_results(object_key: str) -> List[Dict[str, Any]]:
+    """The results of the document's current processing, oldest first."""
+    row = _get(
+        os.environ["TRACKING_TABLE_NAME"],
+        {"PK": f"doc#{object_key}", "SK": "none"},
+        "ReviewResults",
+    )
+    refs = [
+        {"queue": str(r.get("Queue")), "cycle_id": str(r.get("CycleId"))}
+        for r in ((row or {}).get("ReviewResults") or [])
+        if isinstance(r, dict) and r.get("CycleId")
+    ]
+    item = _get(
+        os.environ["HITL_TABLE_NAME"],
+        keys.item_key(object_key),
+        ITEM_PROJECTION,
+        names={"#s": "State"},
+    )
+    results = []
+    for ref in current_refs(refs, item):
+        result = _result(object_key, ref["cycle_id"])
+        if result is None:
+            logger.warning("Review results: a referenced result is missing")
+            continue
+        results.append(result)
+    return results
 
 
 def _refusal(message: str) -> Dict[str, Any]:
@@ -117,29 +146,18 @@ class ReviewResultsTool(IDPTool):
         if not object_key or len(object_key) > MAX_OBJECT_KEY:
             return _refusal("document_id is not a document's object key.")
 
+        if cycle_id and not keys.CYCLE_ID_RE.match(cycle_id):
+            return _refusal("cycle_id, when given, must be a review cycle id.")
         try:
             if cycle_id:
-                result = _invoke(
-                    "getReviewResult", {"objectKey": object_key, "cycleId": cycle_id}
-                )
+                result = _result(object_key, cycle_id)
                 results = [] if result is None else [result]
             else:
-                results = (
-                    _invoke("listDocumentReviewResults", {"objectKey": object_key})
-                    or []
-                )
-        except ReviewResultFunctionError as e:
-            # The resolver's refusals name a code (BAD_ARGUMENT, ROLE, ...) and no
-            # answer, so its message is safe to return.
-            logger.warning(f"Review results refused: {e.error_type}")
-            return _refusal(str(e))
+                results = _document_results(object_key)
         except Exception as e:  # noqa: BLE001 - reported to the client as a failure
             logger.error(f"Review results could not be read: {type(e).__name__}")
             return _refusal("The review results could not be read.")
 
-        if not isinstance(results, list):
-            logger.error("Review results: the resolver returned no list")
-            return _refusal("The review results could not be read.")
         # Counts only: answers are never logged.
         logger.info(f"Review results read: count={len(results)}")
         return {
