@@ -1414,6 +1414,8 @@ load_probe:
 
 govcloud_deploy:
   <<: *govcloud_job
+  # Match the Lambda build runtime used by the commercial CodeBuild job.
+  image: public.ecr.aws/docker/library/python:3.12-bookworm
   # Serialise GovCloud deploys: two runs in one account contend for the shared
   # permissions boundary and the account's IAM mutating-call rate.
   resource_group: govcloud_deploy
@@ -1424,6 +1426,10 @@ govcloud_deploy:
   timeout: 75m
   rules: *govcloud_rules_manual
   script:
+    # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
+    # on the matching Python runtime to resolve Lambda dependencies.
+    - python3.12 -m ensurepip --upgrade
+    - python3.12 -m pip --version
     # publish --from-code builds the web UI (Node) and the templates (SAM).
     # SAM is pinned to the version the measured GovCloud run used, in its own
     # tool environment so it cannot move a locked dependency.
