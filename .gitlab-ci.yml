@@ -1354,6 +1354,9 @@ load_probe:
 #     role ARN. Not committed: it embeds an account id, and
 #     scripts/check_account_ids.py fails on one in this public repository. With
 #     it unset these jobs are not created at all.
+#   - With a project-level commercial AWS_CREDS_TARGET_ROLE, add a second
+#     AWS_CREDS_TARGET_ROLE scoped to the govcloud environment with the same
+#     GovCloud ARN. Project variables take precedence over job variables.
 #   - That role's trust policy must allow the GovCloud runner fleet's jump role
 #     with `aws:PrincipalTag/GitLab:Group` AND `GitLab:Project` conditions
 #     (`GitLab:User` too, to limit it to named people), and both sts:AssumeRole
@@ -1378,6 +1381,9 @@ load_probe:
 
 .govcloud_job: &govcloud_job
   stage: integration_tests
+  environment:
+    name: govcloud
+    action: access
   # x86: the CI image and the AWS CLI installer below are both x86_64.
   tags: ["gov:amd64"]
   # A cancelled deploy or teardown leaves a stack behind; never auto-cancel.
