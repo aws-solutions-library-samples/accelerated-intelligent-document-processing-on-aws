@@ -461,8 +461,10 @@ def test_required_arg_count_is_stable(spec):
     getReviewCompletionPlan (objectKey, cycleId) the 161st,
     getProcessChangesPlan (objectKey) the 162nd, selectActiveTenant (tenantId)
     the 163rd, and lookupDocumentsByAttribute (key, value) the 164th;
-    listIndexedAttributeKeys takes none)."""
+    listIndexedAttributeKeys takes none; putConfigAttributeMapping (attributeKey,
+    attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
+    attributeValue) 165-166; listConfigAttributeMappings takes none)."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 164
+    assert len(required) == 166

@@ -180,10 +180,6 @@
     "src/lambda/agentcore_mcp_handler/tools/batch_reprocess.py": {
       "F541": 1
     },
-    "src/lambda/agentcore_mcp_handler/tools/batch_run.py": {
-      "F541": 1,
-      "I001": 1
-    },
     "src/lambda/agentcore_mcp_handler/tools/batch_status.py": {
       "F541": 1
     },
@@ -475,8 +471,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 70,
-    "lintFindings": 170,
+    "lintDebtFiles": 69,
+    "lintFindings": 168,
     "formatDebtFiles": 147
   }
 }

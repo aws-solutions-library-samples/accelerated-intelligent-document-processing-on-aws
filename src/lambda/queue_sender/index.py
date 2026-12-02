@@ -39,6 +39,7 @@ from aws_xray_sdk.core import patch_all, xray_recorder
 from botocore.exceptions import ClientError
 
 from idp_common.attribute_lookup import IndexedKeysStore
+from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     SOURCE_REJECTED,
@@ -584,6 +585,24 @@ def resolve_configuration(document, object_key):
         _emit("PrefixMappingLookupFailed")
         _record_lookup_failure(document, _error_kind(e))
 
+    # Attribute mappings (#1851) are read only for a document that has attributes,
+    # so one without them costs exactly the reads it always did. Failing open, for
+    # the reason the prefix mappings do: the document is then routed as if no
+    # attribute mapping existed. It publishes its own metric,
+    # `AttributeMappingLookupFailed`, alarmed by AttributeMappingLookupFailedAlarm.
+    attribute_mappings = []
+    if document.attributes:
+        try:
+            attribute_mappings = AttributeMappingStore(table).list()
+        except Exception as e:  # noqa: BLE001 - see above
+            logger.error(
+                "Could not read the configuration attribute mappings for %s (%s); "
+                "routing it as if there were none",
+                object_key,
+                type(e).__name__,
+            )
+            _emit("AttributeMappingLookupFailed")
+
     manager = _config_manager(config_table_name)
 
     def profile_exists(profile):
@@ -622,6 +641,8 @@ def resolve_configuration(document, object_key):
         active_profile=manager.resolve_active_version,
         published_revision=manager.resolve_published_revision,
         profile_exists=profile_exists,
+        attributes=document.attributes,
+        attribute_mappings=attribute_mappings,
     )
 
     if document.submission_source and not is_internal_producer(
@@ -644,6 +665,8 @@ def resolve_configuration(document, object_key):
         # metric, so the alarm that names a stale mapping keeps firing for it and
         # `PrefixMappingRejected` keeps meaning a conflict refusal.
         _emit("PrefixMappingUnresolvable")
+        # The marker string stays the same for an attribute mapping, because the
+        # alarm sends an operator looking for it; the reason names which kind.
         logger.warning("Stale prefix mapping for %s: %s", object_key, assignment.reason)
     if assignment.rejected:
         if not assignment.unresolvable:

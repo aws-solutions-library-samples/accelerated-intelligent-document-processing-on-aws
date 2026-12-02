@@ -315,6 +315,9 @@ SOURCE_ACTIVE_PROFILE = "active-profile"
 SOURCE_DOCUMENT_PIN = "document-pin"
 SOURCE_EXPLICIT_REQUEST = "explicit-request"
 SOURCE_INTERNAL_PRODUCER = "internal-producer"
+# The profile was claimed by a configuration attribute mapping (#1851): see
+# idp_common.config.attribute_mappings for how that claim is weighed.
+SOURCE_ATTRIBUTE_MAPPING = "attribute-mapping"
 SOURCE_REJECTED = "rejected"
 
 # The exact ``submission-source`` values this repository's own producers write. Only
@@ -350,17 +353,22 @@ def history_key(seq: int) -> Dict[str, str]:
 
 
 def describe_changes(
-    before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]
+    before: Sequence[Mapping[str, Any]],
+    after: Sequence[Mapping[str, Any]],
+    *,
+    identity: Callable[[Mapping[str, Any]], str] = lambda e: e["prefix"],
 ) -> List[Dict[str, Any]]:
-    """Every entry that differs between two normalized entry lists, by prefix.
+    """Every entry that differs between two normalized entry lists, by identity.
 
-    One element per changed prefix, with ``action`` and the entry ``before`` and
-    ``after`` (``None`` for the side on which it does not exist). Derived from the
-    two lists rather than told by the caller, so a mutation cannot record one thing
-    and write another.
+    One element per changed entry (its identity under ``prefix``, the prefix for a
+    prefix mapping), with ``action`` and the entry ``before`` and ``after``
+    (``None`` for the side on which it does not exist). Derived from the two lists
+    rather than told by the caller, so a mutation cannot record one thing and write
+    another. ``identity`` is the entry's key: the prefix here, and the attribute key
+    and value for ``attribute_mappings``.
     """
-    old = {e["prefix"]: dict(e) for e in before}
-    new = {e["prefix"]: dict(e) for e in after}
+    old = {identity(e): dict(e) for e in before}
+    new = {identity(e): dict(e) for e in after}
     changes = []
     for prefix in sorted(set(old) | set(new)):
         was, now = old.get(prefix), new.get(prefix)
@@ -379,8 +387,12 @@ def describe_changes(
     return changes
 
 
-def normalize_history_record(item: Mapping[str, Any]) -> Dict[str, Any]:
+def normalize_history_record(
+    item: Mapping[str, Any],
+    normalize: Optional[Callable[[Mapping[str, Any]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """One stored history record at its declared types (``Decimal`` → ``int``)."""
+    normalize_entry_ = normalize or normalize_entry
     return {
         "seq": coerce_int(item.get("Seq")),
         "timestamp": item.get("Timestamp"),
@@ -389,8 +401,8 @@ def normalize_history_record(item: Mapping[str, Any]) -> Dict[str, Any]:
             {
                 "prefix": str(c.get("prefix") or ""),
                 "action": str(c.get("action") or ""),
-                "before": normalize_entry(c["before"]) if c.get("before") else None,
-                "after": normalize_entry(c["after"]) if c.get("after") else None,
+                "before": normalize_entry_(c["before"]) if c.get("before") else None,
+                "after": normalize_entry_(c["after"]) if c.get("after") else None,
             }
             for c in item.get("Changes") or []
         ],
@@ -650,6 +662,8 @@ class ConfigAssignment:
     scope_denied: bool = False
     unresolvable: bool = False
     reason: str = ""
+    #: The attribute key whose mapping claimed the profile, when one did.
+    mapping_attribute: Optional[str] = None
 
 
 def _resolve_revision(
@@ -687,6 +701,8 @@ def resolve_config_assignment(
     published_revision: Optional[Callable[[str], Optional[int]]] = None,
     profile_exists: Optional[Callable[[str], bool]] = None,
     allowed_profiles: Optional[Sequence[str]] = None,
+    attributes: Optional[Mapping[str, Any]] = None,
+    attribute_mappings: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> ConfigAssignment:
     """Decide the Configuration Profile and revision for one object.
 
@@ -715,6 +731,13 @@ def resolve_config_assignment(
        default) ignores the metadata, ``metadata`` honours it, ``reject`` fails the
        document rather than guessing.
 
+    ``attributes`` and ``attribute_mappings`` are the document's caller-supplied
+    attributes and the configuration attribute mappings (#1851). When the metadata
+    names no profile, the attribute mappings the attributes match make the claim
+    the metadata would have made, and rules 2-5 then apply to it unchanged: see
+    :mod:`idp_common.config.attribute_mappings`. With either one absent, nothing
+    here changes.
+
     A matched mapping whose profile ``profile_exists`` says is absent **refuses the
     document** (``rejected`` and ``unresolvable`` both set), whatever the metadata
     says: see "Failing open" in the module docstring for why that is not the
@@ -735,6 +758,8 @@ def resolve_config_assignment(
         active_profile=active_profile,
         published_revision=published_revision,
         profile_exists=profile_exists,
+        attributes=attributes,
+        attribute_mappings=attribute_mappings,
     )
 
     # Scope is applied in exactly one place, over whatever was decided. Checking it
@@ -792,12 +817,24 @@ def resolve_config_assignment(
         # fail-closed reading and costs a legitimate caller nothing: they are
         # naming a configuration they are not entitled to either way.
         requested = None if internal else metadata_profile
+        # Every profile an attribute mapping would claim for this document, for the
+        # same reason as `requested`: it is a claim this answer could disclose, or
+        # that a fail-open ingest could apply.
+        claimed = (
+            []
+            if internal or metadata_profile
+            else [
+                m["configProfile"]
+                for m in _attribute_matches(attributes, attribute_mappings)
+            ]
+        )
         checked = [
             p
             for p in (
                 assignment.profile,
                 matched["configProfile"] if matched else None,
                 requested,
+                *claimed,
             )
             if p
         ]
@@ -844,6 +881,18 @@ def resolve_config_assignment(
     return assignment
 
 
+def _attribute_matches(
+    attributes: Optional[Mapping[str, Any]],
+    attribute_mappings: Optional[Sequence[Mapping[str, Any]]],
+) -> List[Dict[str, Any]]:
+    """The attribute mappings a document's attributes match (none without both)."""
+    if not attributes or not attribute_mappings:
+        return []
+    from idp_common.config.attribute_mappings import find_matches
+
+    return find_matches(attributes, attribute_mappings)
+
+
 def _decide(
     object_key: str,
     *,
@@ -854,6 +903,8 @@ def _decide(
     active_profile: Optional[Callable[[], Optional[str]]],
     published_revision: Optional[Callable[[str], Optional[int]]],
     profile_exists: Optional[Callable[[str], bool]],
+    attributes: Optional[Mapping[str, Any]] = None,
+    attribute_mappings: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> ConfigAssignment:
     """The precedence rules, with no scope applied. See the caller."""
     entries = list(mappings or [])
@@ -897,9 +948,13 @@ def _decide(
             revision=coerce_int(metadata_revision)
             if metadata_revision is not None
             else None,
-            source=SOURCE_METADATA,
+            source=SOURCE_ATTRIBUTE_MAPPING if claim_attribute else SOURCE_METADATA,
+            mapping_attribute=claim_attribute,
             reason=reason,
         )
+
+    # Set below when an attribute mapping, not the upload metadata, makes the claim.
+    claim_attribute: Optional[str] = None
 
     # (1) This deployment's own producers route themselves -- named ones only. An
     # unrecognised value is an upload that set the key itself, so it is mapped.
@@ -939,13 +994,77 @@ def _decide(
             ),
         )
 
+    # Attribute mappings (#1851) make the producer's claim when the upload metadata
+    # names no profile. From here on the claim is weighed exactly as metadata is.
+    if not metadata_profile and attribute_mappings:
+        attribute_matches = _attribute_matches(attributes, attribute_mappings)
+        if attribute_matches:
+            keys = ", ".join(
+                sorted({repr(m["attributeKey"]) for m in attribute_matches})
+            )
+            if (
+                len(
+                    {
+                        (m["configProfile"], m["configRevision"])
+                        for m in attribute_matches
+                    }
+                )
+                > 1
+            ):
+                return ConfigAssignment(
+                    source=SOURCE_REJECTED,
+                    rejected=True,
+                    conflict=True,
+                    reason=(
+                        f"Refused: this document's attributes ({keys}) match "
+                        f"configuration attribute mappings that name different "
+                        f"profiles, so none of them can be chosen. Change the "
+                        f"mappings so that a document matches one profile, then "
+                        f"submit the document again."
+                    ),
+                )
+            chosen = attribute_matches[0]
+            if profile_exists is not None:
+                try:
+                    claimed_exists = profile_exists(chosen["configProfile"])
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        f"Could not confirm profile {chosen['configProfile']!r} "
+                        f"exists: {e}"
+                    )
+                    claimed_exists = True
+                if not claimed_exists:
+                    return ConfigAssignment(
+                        source=SOURCE_REJECTED,
+                        rejected=True,
+                        unresolvable=True,
+                        mapping_attribute=chosen["attributeKey"],
+                        reason=(
+                            f"Refused: this document's attribute "
+                            f"{chosen['attributeKey']!r} matches an attribute "
+                            f"mapping to Configuration Profile "
+                            f"{chosen['configProfile']!r}, but that profile does "
+                            f"not exist. Recreate the profile, or change or delete "
+                            f"the mapping, then submit the document again."
+                        ),
+                    )
+            metadata_profile = chosen["configProfile"]
+            metadata_revision = chosen["configRevision"]
+            claim_attribute = chosen["attributeKey"]
+
+    claimant = (
+        f"the attribute mapping on {claim_attribute!r}"
+        if claim_attribute
+        else "the upload"
+    )
+
     match = find_match(object_key, entries)
 
     # (2) Nothing matched — today's behaviour, unchanged.
     if match is None:
         if metadata_profile:
             return _from_metadata(
-                f"No prefix mapping matched; the upload named profile "
+                f"No prefix mapping matched; {claimant} named profile "
                 f"{metadata_profile!r}."
             )
         return _active()
@@ -1023,7 +1142,7 @@ def _decide(
             # that upload asked for the published body and the mapping says otherwise.
             assignment = _from_mapping(
                 False,
-                f"Prefix mapping {prefix!r} and the upload both specify profile "
+                f"Prefix mapping {prefix!r} and {claimant} both specify profile "
                 f"{mapped_profile!r}"
                 + (f" r{mapped_revision}." if mapped_revision is not None else "."),
             )
@@ -1038,8 +1157,12 @@ def _decide(
                     f"Refused: this object was uploaded to {prefix!r}, which is "
                     f"mapped to Configuration Profile {mapped_profile!r}"
                     + (f" r{mapped_revision}" if mapped_revision is not None else "")
-                    + f", but it carries conflicting upload metadata naming "
-                    f"{metadata_profile!r}"
+                    + (
+                        f", but {claimant} names "
+                        if claim_attribute
+                        else ", but it carries conflicting upload metadata naming "
+                    )
+                    + f"{metadata_profile!r}"
                     # The EFFECTIVE revision, not the raw one. Agreement above is
                     # judged on the effective revision, so when the profiles match
                     # the revisions must be what differ -- and interpolating a raw
@@ -1070,7 +1193,8 @@ def _decide(
                 revision=coerce_int(metadata_revision)
                 if metadata_revision is not None
                 else None,
-                source=SOURCE_METADATA,
+                source=SOURCE_ATTRIBUTE_MAPPING if claim_attribute else SOURCE_METADATA,
+                mapping_attribute=claim_attribute,
                 # The prefix is recorded even though the mapping lost, because "a
                 # mapping was consulted and deferred" is a different fact from "no
                 # mapping matched", and only the first explains a surprising profile.
@@ -1079,7 +1203,11 @@ def _decide(
                 reason=(
                     f"Prefix mapping {prefix!r} assigns profile {mapped_profile!r}, "
                     f"but it is configured to defer to upload metadata, so the "
-                    f"upload's profile {metadata_profile!r} was used."
+                    + (
+                        f"profile {metadata_profile!r} named by {claimant} was used."
+                        if claim_attribute
+                        else f"upload's profile {metadata_profile!r} was used."
+                    )
                 ),
             )
         else:
@@ -1087,8 +1215,12 @@ def _decide(
                 True,
                 f"Prefix mapping {prefix!r} assigned profile {mapped_profile!r}"
                 + (f" r{mapped_revision}" if mapped_revision is not None else "")
-                + f"; the upload's own profile {metadata_profile!r} was ignored "
-                f"because the mapping takes precedence.",
+                + (
+                    f"; the profile {metadata_profile!r} named by {claimant} was "
+                    if claim_attribute
+                    else f"; the upload's own profile {metadata_profile!r} was "
+                )
+                + "ignored because the mapping takes precedence.",
             )
 
     return assignment
@@ -1108,14 +1240,42 @@ class PrefixMappingStore:
     stack's routing table and reports success.
     """
 
+    #: Where the store lives in the Configuration table, and what it holds. A
+    #: subclass (``attribute_mappings.AttributeMappingStore``) overrides these to
+    #: keep a second kind of mapping in an item and a change log of its own, with
+    #: the same concurrency, history and bounds.
+    INDEX_KEY = PREFIX_MAP_INDEX_KEY
+    ENTRIES_ATTRIBUTE = MAPPINGS_ATTRIBUTE
+    HISTORY_HEAD = HISTORY_HEAD_KEY
+    HISTORY_PREFIX = HISTORY_KEY_PREFIX
+    MAX_ENTRIES = MAX_MAPPINGS
+    KIND = "configuration prefix mappings"
+
     def __init__(self, table: Any):
         self.table = table
 
-    # ----- plumbing --------------------------------------------------------
+    # ----- what an entry is (overridden by a subclass) ----------------------
 
     @staticmethod
-    def index_key() -> Dict[str, str]:
-        return {"Configuration": PREFIX_MAP_INDEX_KEY}
+    def _normalize(entry: Mapping[str, Any]) -> Dict[str, Any]:
+        return normalize_entry(entry)
+
+    @staticmethod
+    def _sort(entries: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+        return sort_entries(entries)
+
+    @staticmethod
+    def _identity(entry: Mapping[str, Any]) -> str:
+        return entry["prefix"]
+
+    def _history_key(self, seq: int) -> Dict[str, str]:
+        return {"Configuration": f"{self.HISTORY_PREFIX}{int(seq):012d}"}
+
+    # ----- plumbing --------------------------------------------------------
+
+    @classmethod
+    def index_key(cls) -> Dict[str, str]:
+        return {"Configuration": cls.INDEX_KEY}
 
     def _read_item(self, *, consistent: bool) -> Dict[str, Any]:
         """The aggregate item, or ``{}`` when it has never been written.
@@ -1143,7 +1303,7 @@ class PrefixMappingStore:
         a read failure — see :meth:`_read_item`.
         """
         item = self._read_item(consistent=consistent)
-        return sort_entries(item.get(MAPPINGS_ATTRIBUTE) or [])
+        return self._sort(item.get(self.ENTRIES_ATTRIBUTE) or [])
 
     def get(self, prefix: str) -> Optional[Dict[str, Any]]:
         """One mapping by its prefix, which is its identity."""
@@ -1174,32 +1334,36 @@ class PrefixMappingStore:
         """
         for attempt in (1, 2):
             item = self._read_item(consistent=True)
-            entries = [normalize_entry(e) for e in item.get(MAPPINGS_ATTRIBUTE) or []]
+            entries = [
+                self._normalize(e) for e in item.get(self.ENTRIES_ATTRIBUTE) or []
+            ]
             seq = coerce_int(item.get(SEQ_ATTRIBUTE))
             updated = mutate(entries)
             if updated is None:
                 return
-            if len(updated) > MAX_MAPPINGS:
+            if len(updated) > self.MAX_ENTRIES:
                 raise ValueError(
-                    f"This deployment allows at most {MAX_MAPPINGS} configuration "
-                    f"prefix mappings and this change would make {len(updated)}. "
+                    f"This deployment allows at most {self.MAX_ENTRIES} {self.KIND} "
+                    f"and this change would make {len(updated)}. "
                     f"Delete one before adding another."
                 )
             head = (
                 self.table.get_item(
-                    Key={"Configuration": HISTORY_HEAD_KEY}, ConsistentRead=True
+                    Key={"Configuration": self.HISTORY_HEAD}, ConsistentRead=True
                 ).get("Item")
                 or {}
             )
             last = coerce_int(head.get(HISTORY_SEQ_ATTRIBUTE))
             now = _now()
             record = {
-                **history_key(last + 1),
+                **self._history_key(last + 1),
                 "Seq": last + 1,
                 "Timestamp": now,
                 "Actor": _truncate_bytes(actor or "system", _MAX_ACTOR_LEN),
                 "Changes": describe_changes(
-                    entries, [normalize_entry(e) for e in updated]
+                    entries,
+                    [self._normalize(e) for e in updated],
+                    identity=self._identity,
                 ),
             }
             table_name = self.table.name
@@ -1211,7 +1375,7 @@ class PrefixMappingStore:
                                 "TableName": table_name,
                                 "Key": self.index_key(),
                                 "UpdateExpression": (
-                                    f"SET {MAPPINGS_ATTRIBUTE} = :m, UpdatedAt = :ts, "
+                                    f"SET {self.ENTRIES_ATTRIBUTE} = :m, UpdatedAt = :ts, "
                                     f"{SEQ_ATTRIBUTE} = :next"
                                 ),
                                 "ConditionExpression": (
@@ -1229,7 +1393,7 @@ class PrefixMappingStore:
                         {
                             "Update": {
                                 "TableName": table_name,
-                                "Key": {"Configuration": HISTORY_HEAD_KEY},
+                                "Key": {"Configuration": self.HISTORY_HEAD},
                                 "UpdateExpression": f"SET {HISTORY_SEQ_ATTRIBUTE} = :n",
                                 "ConditionExpression": (
                                     f"attribute_not_exists({HISTORY_SEQ_ATTRIBUTE}) OR "
@@ -1288,7 +1452,7 @@ class PrefixMappingStore:
                         f"The configuration prefix mapping change log already holds "
                         f"record {last + 1}, which its head item says is the next "
                         f"one to write, so the head item "
-                        f"({HISTORY_HEAD_KEY}) has been altered outside this "
+                        f"({self.HISTORY_HEAD}) has been altered outside this "
                         f"solution. No change was saved. Restore the head's "
                         f"{HISTORY_SEQ_ATTRIBUTE} to the highest record number."
                     ) from e
@@ -1323,7 +1487,7 @@ class PrefixMappingStore:
         limit = max(1, min(int(limit or DEFAULT_HISTORY_PAGE), MAX_HISTORY_PAGE))
         head = (
             self.table.get_item(
-                Key={"Configuration": HISTORY_HEAD_KEY}, ConsistentRead=True
+                Key={"Configuration": self.HISTORY_HEAD}, ConsistentRead=True
             ).get("Item")
             or {}
         )
@@ -1337,7 +1501,7 @@ class PrefixMappingStore:
         table_name = self.table.name
         while cursor >= 1 and len(entries) < limit and examined < MAX_HISTORY_EXAMINED:
             low = max(1, cursor - _BATCH_GET_LIMIT + 1)
-            keys = [history_key(n) for n in range(cursor, low - 1, -1)]
+            keys = [self._history_key(n) for n in range(cursor, low - 1, -1)]
             found: List[Dict[str, Any]] = []
             request: Dict[str, Any] = {
                 table_name: {"Keys": keys, "ConsistentRead": True}
@@ -1354,7 +1518,7 @@ class PrefixMappingStore:
                     "DynamoDB left keys unprocessed after retrying"
                 )
             records = sorted(
-                (normalize_history_record(r) for r in found),
+                (normalize_history_record(r, self._normalize) for r in found),
                 key=lambda r: r["seq"],
                 reverse=True,
             )
