@@ -704,7 +704,8 @@ describe('the actions', () => {
       .click();
     await waitFor(() => expect(rejectItem).toHaveBeenCalledTimes(1));
     expect(rejectItem.mock.calls[0][0]).toMatchObject({ objectKey: 'in/w2.pdf', cycleId: 'c1' });
-    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Wrong document', 'a W-4, not a W-2']);
+    // An item with no questionnaire sends no answers.
+    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Wrong document', 'a W-4, not a W-2', undefined]);
     // The holder already has the item: nothing is claimed.
     expect(claimItem).not.toHaveBeenCalled();
     await waitFor(() => expect(exit).toHaveBeenCalledWith(expect.objectContaining({ message: 'w2.pdf was rejected.' })));

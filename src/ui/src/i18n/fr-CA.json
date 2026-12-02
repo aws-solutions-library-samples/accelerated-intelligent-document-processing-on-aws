@@ -7251,6 +7251,10 @@
     "message": "enregistrer votre brouillon",
     "sourceHash": "86afe915b36d1bd7"
   },
+  "editScreen.productionItem.action.saveAnswers": {
+    "message": "enregistrer vos réponses",
+    "sourceHash": "17e09db3ceed269a"
+  },
   "editScreen.productionItem.action.saveGrouping": {
     "message": "enregistrer le regroupement de pages",
     "sourceHash": "26a23cb3c5b30e4b"
@@ -7263,9 +7267,21 @@
     "message": "ignorer l’élément",
     "sourceHash": "1abcb8c8ac5370f3"
   },
+  "editScreen.productionItem.action.submit": {
+    "message": "soumettre la révision",
+    "sourceHash": "6f0e8d2d30c0221e"
+  },
   "editScreen.productionItem.action.takeOver": {
     "message": "prendre en charge l’élément",
     "sourceHash": "a9d65c5747eb6e0d"
+  },
+  "editScreen.productionItem.answerFirst": {
+    "message": "Répondez aux questions obligatoires avant de soumettre : {questions}",
+    "sourceHash": "0687a5229078cb95"
+  },
+  "editScreen.productionItem.answersRefused": {
+    "message": "Ces réponses n’ont pas été acceptées : {questions}",
+    "sourceHash": "48c679f1e8bd9c73"
   },
   "editScreen.productionItem.assignedElsewhere": {
     "message": "Cet élément vient d’être attribué à quelqu’un d’autre",
@@ -7290,6 +7306,10 @@
   "editScreen.productionItem.claimToRegroup": {
     "message": "Réclamez d’abord cet objet pour changer son regroupement de pages",
     "sourceHash": "2e03038fc355caf6"
+  },
+  "editScreen.productionItem.documentHeader": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
   },
   "editScreen.productionItem.finalizeFailedNotice": {
     "message": "L’application des corrections de cette révision a échoué; elle ne peut donc plus être modifiée ici. Un administrateur peut la consulter dans Gestion des révisions.",
@@ -7423,9 +7443,21 @@
     "message": "Ignorer cet élément",
     "sourceHash": "beb1f1ac024a0e35"
   },
+  "editScreen.productionItem.staleAnswers": {
+    "message": "Des réponses plus récentes à ce questionnaire ont été enregistrées, peut-être dans un autre onglet; elles ont donc été rechargées. Vérifiez-les avant de soumettre.",
+    "sourceHash": "6662e337edd791b3"
+  },
   "editScreen.productionItem.staleDraft": {
     "message": "Quelqu’un a sauvegardé un brouillon plus récent de cette section. Il a été rechargé; réappliquez votre dernière modification.",
     "sourceHash": "5055baca8df789b0"
+  },
+  "editScreen.productionItem.submit": {
+    "message": "Soumettre",
+    "sourceHash": "155f816c0407310c"
+  },
+  "editScreen.productionItem.submitHint": {
+    "message": "Terminez la révision : soumettez-la avec vos réponses ou renvoyez le document pour qu’il soit traité de nouveau.",
+    "sourceHash": "68e0dec2ad58410e"
   },
   "editScreen.productionItem.takeOver": {
     "message": "Prendre le relais",
@@ -7450,6 +7482,10 @@
   "editScreen.productionItem.viewOnlyClaim": {
     "message": "Consultation seulement. Réclamez cet élément pour y travailler; il vous est alors attribué et apparaît dans Accueil › Tâches.",
     "sourceHash": "796c65cb7ffb2df1"
+  },
+  "editScreen.productionItem.viewOnlyQueue": {
+    "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, ignorez l’élément ou rejetez le document, et indiquez la raison.",
+    "sourceHash": "88bfe4bbdaf8ae21"
   },
   "editScreen.reviewActivity.job": {
     "message": "Travail {jobId}",
@@ -9835,6 +9871,634 @@
     "message": "Cette unité a déjà son prix par défaut.",
     "sourceHash": "19f33ef11cbca172"
   },
+  "questionnaire.answer.no": {
+    "message": "Non",
+    "sourceHash": "1ea442a134b2a184"
+  },
+  "questionnaire.answer.yes": {
+    "message": "Oui",
+    "sourceHash": "85a39ab345d672ff"
+  },
+  "questionnaire.editor.addQuestion": {
+    "message": "Ajouter une question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.editor.always": {
+    "message": "Toujours",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.editor.checklistNote": {
+    "message": "Les éléments de la liste de vérification de cette file d’attente sont présentés comme des questions oui/non check_1, check_2, etc. Le premier enregistrement du questionnaire en fait des questions et remplace la liste de vérification.",
+    "sourceHash": "1e6f7d4060175de6"
+  },
+  "questionnaire.editor.choiceCount": {
+    "message": "{count, plural, one {# choix} other {# choix}}",
+    "sourceHash": "4acb54394dc3c398"
+  },
+  "questionnaire.editor.column.actions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "questionnaire.editor.column.key": {
+    "message": "Clé",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.editor.column.question": {
+    "message": "Question",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.editor.column.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.column.shown": {
+    "message": "Affichée",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.column.type": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.editor.displayNote": {
+    "message": "Masquées et Non affichées changent ce que l’élément présente. Ce n’est pas un contrôle d’accès : le rôle d’une personne détermine toujours ce qu’elle peut ouvrir ailleurs.",
+    "sourceHash": "12c9255564743c4e"
+  },
+  "questionnaire.editor.edit": {
+    "message": "Modifier",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "questionnaire.editor.editDescription": {
+    "message": "Voir et corriger chaque champ. Valeur par défaut.",
+    "sourceHash": "1f7b4cd163b2aff0"
+  },
+  "questionnaire.editor.editQuestion": {
+    "message": "Modifier {label}",
+    "sourceHash": "b8e282e0beb8d825"
+  },
+  "questionnaire.editor.empty": {
+    "message": "Aucune question. Ajoutez-en une pour la poser sur chaque élément de cette file d’attente; sans question, les éléments de la file n’en posent aucune.",
+    "sourceHash": "a7d91761a9156ab8"
+  },
+  "questionnaire.editor.extractedDescription": {
+    "message": "Ce que la personne qui traite un élément peut faire des champs extraits du document.",
+    "sourceHash": "1159f94e5d910cef"
+  },
+  "questionnaire.editor.extractedLabel": {
+    "message": "Données extraites",
+    "sourceHash": "3db3f112cddf1050"
+  },
+  "questionnaire.editor.hidden": {
+    "message": "Masquées",
+    "sourceHash": "7e6fefff0f0aeb6c"
+  },
+  "questionnaire.editor.hiddenDescription": {
+    "message": "Voir uniquement le document et les questions. Les corrections et le regroupement des pages sont refusés.",
+    "sourceHash": "22b98d3c265af7e4"
+  },
+  "questionnaire.editor.moveDown": {
+    "message": "Déplacer {label} vers le bas",
+    "sourceHash": "b2722e0bb5972562"
+  },
+  "questionnaire.editor.moveUp": {
+    "message": "Déplacer {label} vers le haut",
+    "sourceHash": "fd8c7294bc77ccc8"
+  },
+  "questionnaire.editor.notSaved": {
+    "message": "Pas encore enregistré",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.editor.notShown": {
+    "message": "Non affichées",
+    "sourceHash": "a08f0f94673a9902"
+  },
+  "questionnaire.editor.notShownDescription": {
+    "message": "L’élément présente les questions et les raisons de sa mise en file d’attente, et rien du document.",
+    "sourceHash": "488f6d52e66eee61"
+  },
+  "questionnaire.editor.optional": {
+    "message": "Facultative",
+    "sourceHash": "59be71333c960fd0"
+  },
+  "questionnaire.editor.pagesDescription": {
+    "message": "Si un élément présente les pages du document, pour les questions qui n’ont pas besoin du document.",
+    "sourceHash": "7033a471033271d6"
+  },
+  "questionnaire.editor.pagesLabel": {
+    "message": "Pages du document",
+    "sourceHash": "d21f7add8ca81006"
+  },
+  "questionnaire.editor.problemsHeader": {
+    "message": "Corrigez les questions signalées ci-dessous avant d’enregistrer.",
+    "sourceHash": "d920df39625f322f"
+  },
+  "questionnaire.editor.questionLimit": {
+    "message": "Un questionnaire compte au plus {max, number} questions",
+    "sourceHash": "6628ec61f8ad0a31"
+  },
+  "questionnaire.editor.questionsDescription": {
+    "message": "Posées sur chaque élément de cette file d’attente. Les réponses sont transmises aux étapes qui suivent la révision, par clé.",
+    "sourceHash": "ac75fca1525b88a6"
+  },
+  "questionnaire.editor.questionsHeader": {
+    "message": "Questions",
+    "sourceHash": "9a72221a27476f3e"
+  },
+  "questionnaire.editor.removeChecklist": {
+    "message": "Un élément de la liste de vérification devient une question au premier enregistrement. Supprimez-le après l’enregistrement.",
+    "sourceHash": "62a3a34ec3cf76b1"
+  },
+  "questionnaire.editor.removeQuestion": {
+    "message": "Supprimer {label}",
+    "sourceHash": "57ce3c2ced60637f"
+  },
+  "questionnaire.editor.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.shown": {
+    "message": "Affichées",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.shownDescription": {
+    "message": "Les pages sont affichées à côté des questions. Valeur par défaut.",
+    "sourceHash": "6ae1e7b727a725ff"
+  },
+  "questionnaire.editor.shownWhen": {
+    "message": "Si {question} {operator} {values}",
+    "sourceHash": "f6ea9d65dd19ac2b"
+  },
+  "questionnaire.editor.textLimit": {
+    "message": "Jusqu’à {count, number} caractères",
+    "sourceHash": "8c43f12d31a92fdd"
+  },
+  "questionnaire.editor.untitled": {
+    "message": "(sans titre)",
+    "sourceHash": "3bc7cc17b7e16697"
+  },
+  "questionnaire.editor.version": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.editor.versionNote": {
+    "message": "L’enregistrement d’une modification crée une nouvelle version. Elle s’applique aux éléments mis en file d’attente après l’enregistrement; les éléments déjà en file d’attente conservent la version avec laquelle ils y ont été mis.",
+    "sourceHash": "f5a4194c337e2a1f"
+  },
+  "questionnaire.editor.viewOnly": {
+    "message": "Consultation seulement",
+    "sourceHash": "9b4c6c8590e918ed"
+  },
+  "questionnaire.editor.viewOnlyDescription": {
+    "message": "Voir les champs sans les modifier, pour les approbations. Les corrections et le regroupement des pages sont refusés.",
+    "sourceHash": "2c9ada8643ee77c1"
+  },
+  "questionnaire.form.add": {
+    "message": "Ajouter la question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.addChoice": {
+    "message": "Ajouter un choix",
+    "sourceHash": "a1827a12bb439024"
+  },
+  "questionnaire.form.addTitle": {
+    "message": "Ajouter une question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "questionnaire.form.choiceKey": {
+    "message": "Clé du choix {n, number}",
+    "sourceHash": "34c45dbe51fe2ed7"
+  },
+  "questionnaire.form.choiceLabel": {
+    "message": "Choix {n, number}",
+    "sourceHash": "df6b6869c3f7e1ae"
+  },
+  "questionnaire.form.choiceLimit": {
+    "message": "Une question compte au plus {max, number} choix",
+    "sourceHash": "4f997fa71814ce60"
+  },
+  "questionnaire.form.choices": {
+    "message": "Choix",
+    "sourceHash": "2f75b64ac9163e81"
+  },
+  "questionnaire.form.choicesConstraint": {
+    "message": "Jusqu’à {max, number} choix. Chacun a une clé, générée à partir de son texte, que contient la réponse; elle peut être modifiée jusqu’à l’enregistrement du questionnaire.",
+    "sourceHash": "c800ec9cffecf691"
+  },
+  "questionnaire.form.editTitle": {
+    "message": "Modifier la question",
+    "sourceHash": "3696c7108ec30024"
+  },
+  "questionnaire.form.help": {
+    "message": "Texte d’aide (facultatif)",
+    "sourceHash": "93608461d0d5d658"
+  },
+  "questionnaire.form.helpConstraint": {
+    "message": "Affiché sous la question. Jusqu’à {max, number} caractères.",
+    "sourceHash": "124a33607c4d1a6c"
+  },
+  "questionnaire.form.key": {
+    "message": "Clé",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.form.keyChecklist": {
+    "message": "Un des éléments de la liste de vérification de la file d’attente : sa clé est fixe.",
+    "sourceHash": "f73da98c9ebd80ed"
+  },
+  "questionnaire.form.keyDescription": {
+    "message": "Les étapes qui suivent la révision lisent la réponse par cette clé. Générée à partir de la question; elle peut être modifiée jusqu’à l’enregistrement du questionnaire.",
+    "sourceHash": "2d94c03df642baab"
+  },
+  "questionnaire.form.keyLocked": {
+    "message": "Cette question est enregistrée, sa clé est donc fixe.",
+    "sourceHash": "01e81087a886ea3c"
+  },
+  "questionnaire.form.label": {
+    "message": "Question",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.form.labelConstraint": {
+    "message": "Jusqu’à {max, number} caractères.",
+    "sourceHash": "3f776901a64221bd"
+  },
+  "questionnaire.form.maxLength": {
+    "message": "Réponse la plus longue (caractères)",
+    "sourceHash": "ef74670cd8091c2e"
+  },
+  "questionnaire.form.maxLengthConstraint": {
+    "message": "De 1 à {max, number}. Vide : {max, number}.",
+    "sourceHash": "5883b2374d4ebb3a"
+  },
+  "questionnaire.form.maximum": {
+    "message": "Maximum (facultatif)",
+    "sourceHash": "33982c34b4f5a766"
+  },
+  "questionnaire.form.minimum": {
+    "message": "Minimum (facultatif)",
+    "sourceHash": "6411ed43c14ab405"
+  },
+  "questionnaire.form.multiline": {
+    "message": "Plusieurs lignes",
+    "sourceHash": "8ff970f870bf2dd5"
+  },
+  "questionnaire.form.noSources": {
+    "message": "Seule une question Oui / Non ou Choix précédente peut déterminer quand celle-ci est affichée.",
+    "sourceHash": "d821b0c60d6732d3"
+  },
+  "questionnaire.form.operator": {
+    "message": "Condition",
+    "sourceHash": "39b36d38d6eb03c8"
+  },
+  "questionnaire.form.rangeConstraint": {
+    "message": "Une réponse hors de cette plage est refusée.",
+    "sourceHash": "bbc52db6e33ccf4f"
+  },
+  "questionnaire.form.removeChoice": {
+    "message": "Supprimer le choix {n, number}",
+    "sourceHash": "a8f2a008e35e62f7"
+  },
+  "questionnaire.form.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.form.requiredText": {
+    "message": "La question doit recevoir une réponse avant Soumettre. Une question masquée par Afficher si n’est jamais obligatoire.",
+    "sourceHash": "0934df9b08983419"
+  },
+  "questionnaire.form.show": {
+    "message": "Afficher",
+    "sourceHash": "0df6f1cad36c49da"
+  },
+  "questionnaire.form.showAlways": {
+    "message": "Toujours",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.form.showWhen": {
+    "message": "Seulement si",
+    "sourceHash": "3ddcbfe612b2f8d3"
+  },
+  "questionnaire.form.source": {
+    "message": "Question précédente",
+    "sourceHash": "50d034718d266ec2"
+  },
+  "questionnaire.form.type": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.form.typeLocked": {
+    "message": "Une question enregistrée conserve son type. Pour poser un autre type de question, ajoutez une nouvelle question.",
+    "sourceHash": "e3776bd21e439ba5"
+  },
+  "questionnaire.form.update": {
+    "message": "Mettre à jour la question",
+    "sourceHash": "91753e7e07795ce3"
+  },
+  "questionnaire.form.value": {
+    "message": "Réponse",
+    "sourceHash": "b2a3aa602762a782"
+  },
+  "questionnaire.form.valuePlaceholder": {
+    "message": "Choisissez une réponse",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.operator.is": {
+    "message": "est",
+    "sourceHash": "fa51fd49abf67705"
+  },
+  "questionnaire.operator.isNot": {
+    "message": "n’est pas",
+    "sourceHash": "e1bf1560b1c24336"
+  },
+  "questionnaire.operator.isOneOf": {
+    "message": "est l’un de",
+    "sourceHash": "4b1120d9c84d33b9"
+  },
+  "questionnaire.panel.answerRequired": {
+    "message": "Répondez à cette question.",
+    "sourceHash": "96993407206bebfc"
+  },
+  "questionnaire.panel.atLeast": {
+    "message": "{min} ou plus.",
+    "sourceHash": "37e20a60bb8967f5"
+  },
+  "questionnaire.panel.atMost": {
+    "message": "{max} ou moins.",
+    "sourceHash": "9f9267ba57283121"
+  },
+  "questionnaire.panel.characters": {
+    "message": "{count, number} / {max, number} caractères",
+    "sourceHash": "409c632042235446"
+  },
+  "questionnaire.panel.choose": {
+    "message": "Choisissez une réponse",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.panel.clear": {
+    "message": "Effacer la réponse à {label}",
+    "sourceHash": "84a4c584810c07ef"
+  },
+  "questionnaire.panel.failed": {
+    "message": "Non enregistré",
+    "sourceHash": "22b3467c1ba90e48"
+  },
+  "questionnaire.panel.header": {
+    "message": "Questionnaire",
+    "sourceHash": "eba9e2c82b451da6"
+  },
+  "questionnaire.panel.noAnswer": {
+    "message": "Aucune réponse",
+    "sourceHash": "7e49c68db30e39dc"
+  },
+  "questionnaire.panel.openCalendar": {
+    "message": "Choisir une date",
+    "sourceHash": "cfd9ae53103441b0"
+  },
+  "questionnaire.panel.openCalendarSelected": {
+    "message": "Choisir une date, la date sélectionnée est {selectedDate}",
+    "sourceHash": "d8a3973f8b397d10"
+  },
+  "questionnaire.panel.pending": {
+    "message": "Pas encore enregistré",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.panel.problem.aboveMaximum": {
+    "message": "Le nombre est supérieur au maximum.",
+    "sourceHash": "cf3ce3bb542d3aa9"
+  },
+  "questionnaire.panel.problem.belowMinimum": {
+    "message": "Le nombre est inférieur au minimum.",
+    "sourceHash": "1b000725891cbd51"
+  },
+  "questionnaire.panel.problem.notADate": {
+    "message": "Entrez une date.",
+    "sourceHash": "ca2dd53d71429621"
+  },
+  "questionnaire.panel.problem.notANumber": {
+    "message": "Entrez un nombre.",
+    "sourceHash": "7b2968fb595b02f1"
+  },
+  "questionnaire.panel.problem.tooLong": {
+    "message": "La réponse est trop longue.",
+    "sourceHash": "7222fd7c45fbdde5"
+  },
+  "questionnaire.panel.range": {
+    "message": "De {min} à {max}.",
+    "sourceHash": "135157610c3c392a"
+  },
+  "questionnaire.panel.refused": {
+    "message": "Non acceptée : {reason}",
+    "sourceHash": "d42d833ba542a2be"
+  },
+  "questionnaire.panel.required": {
+    "message": "(obligatoire)",
+    "sourceHash": "89db19f651b18285"
+  },
+  "questionnaire.panel.saved": {
+    "message": "Enregistré au fur et à mesure",
+    "sourceHash": "6287c63b8610979d"
+  },
+  "questionnaire.panel.saving": {
+    "message": "Enregistrement…",
+    "sourceHash": "23e39291d6135814"
+  },
+  "questionnaire.panel.version": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.problem.choiceKeyRule": {
+    "message": "Chaque clé de choix : lettres minuscules, chiffres et « _ », commençant par une lettre (jusqu’à 40 caractères).",
+    "sourceHash": "87857ce7818793c4"
+  },
+  "questionnaire.problem.choiceKeyTaken": {
+    "message": "Deux choix ont la même clé.",
+    "sourceHash": "ba53f9402d44fe05"
+  },
+  "questionnaire.problem.choiceLabelRequired": {
+    "message": "Remplissez chaque choix.",
+    "sourceHash": "ddc454e834f5ae11"
+  },
+  "questionnaire.problem.choiceLabelTooLong": {
+    "message": "Limitez chaque choix à 200 caractères.",
+    "sourceHash": "88f9c97e079c4791"
+  },
+  "questionnaire.problem.choicesRequired": {
+    "message": "Ajoutez au moins un choix.",
+    "sourceHash": "e4a4c891a5cf0236"
+  },
+  "questionnaire.problem.helpTooLong": {
+    "message": "Limitez le texte d’aide à 500 caractères.",
+    "sourceHash": "0fbcb65fb0c7f4f2"
+  },
+  "questionnaire.problem.keyRule": {
+    "message": "Lettres minuscules, chiffres et « _ », commençant par une lettre (jusqu’à 40 caractères).",
+    "sourceHash": "5990e5ed2d24c333"
+  },
+  "questionnaire.problem.keyTaken": {
+    "message": "Une autre question a cette clé.",
+    "sourceHash": "fb58be6f2f63b959"
+  },
+  "questionnaire.problem.labelRequired": {
+    "message": "Entrez la question.",
+    "sourceHash": "f1568b8a3073f84f"
+  },
+  "questionnaire.problem.labelTooLong": {
+    "message": "Limitez la question à 200 caractères.",
+    "sourceHash": "2b8d9bbb3cf33f24"
+  },
+  "questionnaire.problem.maxLengthRange": {
+    "message": "Entrez un nombre entier de 1 à 2 000, ou laissez le champ vide.",
+    "sourceHash": "bd38eec34e571332"
+  },
+  "questionnaire.problem.maximumNumber": {
+    "message": "Entrez un nombre, ou laissez le champ vide.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.minimumNumber": {
+    "message": "Entrez un nombre, ou laissez le champ vide.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.rangeOrder": {
+    "message": "Le minimum est supérieur au maximum.",
+    "sourceHash": "d5a2f87f982d915d"
+  },
+  "questionnaire.problem.showWhenEarlier": {
+    "message": "Afficher si doit lire une question Oui / Non ou Choix précédente. Choisissez-en une autre, ou déplacez cette question vers le bas.",
+    "sourceHash": "ff99209a0614826a"
+  },
+  "questionnaire.problem.showWhenValue": {
+    "message": "Choisissez la réponse dont elle dépend (« est » et « n’est pas » n’en prennent qu’une).",
+    "sourceHash": "69b7d18f45ce7cfc"
+  },
+  "questionnaire.problem.tooManyChoices": {
+    "message": "Limitez-vous à 20 choix.",
+    "sourceHash": "528213e588ea4220"
+  },
+  "questionnaire.result.answers": {
+    "message": "Réponses",
+    "sourceHash": "4ad0a0a6ae56d6bc"
+  },
+  "questionnaire.result.complete": {
+    "message": "Terminée",
+    "sourceHash": "143b270a32602d41"
+  },
+  "questionnaire.result.content": {
+    "message": "Ce que l’élément présentait",
+    "sourceHash": "77e00e4ccd0f8b95"
+  },
+  "questionnaire.result.documentVersion": {
+    "message": "{key}, version {version}",
+    "sourceHash": "3837822c825bdb6f"
+  },
+  "questionnaire.result.earlierDescription": {
+    "message": "Ce qui a été consigné sur les éléments de révision antérieurs de ce document depuis son dernier traitement, du plus ancien au plus récent.",
+    "sourceHash": "fb8b2e8654da1ce7"
+  },
+  "questionnaire.result.earlierHeader": {
+    "message": "{count, plural, one {Résultat antérieur (#)} other {Résultats antérieurs (#)}}",
+    "sourceHash": "f335520a10a42d7c"
+  },
+  "questionnaire.result.earlierItem": {
+    "message": "{queue} : {outcome}",
+    "sourceHash": "e5ea79b2a778ede3"
+  },
+  "questionnaire.result.header": {
+    "message": "Résultat soumis",
+    "sourceHash": "a5352946a2fa293e"
+  },
+  "questionnaire.result.noAnswers": {
+    "message": "Aucune réponse consignée.",
+    "sourceHash": "4a5be8afb7284b1e"
+  },
+  "questionnaire.result.noVersion": {
+    "message": "non consignée",
+    "sourceHash": "ea80f83bbd64e8ff"
+  },
+  "questionnaire.result.note": {
+    "message": "{actor} ({event}) : {note}",
+    "sourceHash": "af8d772dd154f99b"
+  },
+  "questionnaire.result.notes": {
+    "message": "Notes",
+    "sourceHash": "8a7525b1492fb848"
+  },
+  "questionnaire.result.outcome": {
+    "message": "Issue",
+    "sourceHash": "4e80abb5b14656d4"
+  },
+  "questionnaire.result.questionnaireVersion": {
+    "message": "Version du questionnaire",
+    "sourceHash": "de5c86f2ae79f439"
+  },
+  "questionnaire.result.rejected": {
+    "message": "Rejetée",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "questionnaire.result.sectionVersion": {
+    "message": "Section {id} : version des données extraites {version}",
+    "sourceHash": "376c031a7c3f6cd7"
+  },
+  "questionnaire.result.sectionsTruncated": {
+    "message": "Plus de sections ont été présentées que le résultat n’en énumère.",
+    "sourceHash": "c8c1c614a2f70cc3"
+  },
+  "questionnaire.result.submittedAt": {
+    "message": "Soumis",
+    "sourceHash": "64900440a8c9a5ed"
+  },
+  "questionnaire.result.submittedBy": {
+    "message": "Soumis par",
+    "sourceHash": "1c84cbb4698b4c11"
+  },
+  "questionnaire.result.versionValue": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.result.via": {
+    "message": "Par",
+    "sourceHash": "afc6abac44c4184c"
+  },
+  "questionnaire.result.viaApi": {
+    "message": "API",
+    "sourceHash": "c8e5998f6a3955c2"
+  },
+  "questionnaire.result.viaCli": {
+    "message": "CLI",
+    "sourceHash": "e759793341ff3757"
+  },
+  "questionnaire.result.viaSdk": {
+    "message": "SDK",
+    "sourceHash": "95ed80a9188ddc42"
+  },
+  "questionnaire.result.viaWebUi": {
+    "message": "Interface Web",
+    "sourceHash": "aadbcf9e94b123ed"
+  },
+  "questionnaire.type.choice": {
+    "message": "Choix",
+    "sourceHash": "efa0389ac6fce142"
+  },
+  "questionnaire.type.date": {
+    "message": "Date",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "questionnaire.type.multiChoice": {
+    "message": "Choix multiple",
+    "sourceHash": "79fefc32357d38fa"
+  },
+  "questionnaire.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "questionnaire.type.text": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "questionnaire.type.yesNo": {
+    "message": "Oui / Non",
+    "sourceHash": "c00e6554e94dc663"
+  },
   "reviewBulk.bulkResultsModal.close": {
     "message": "Fermer",
     "sourceHash": "7d9eb7acb13e2462"
@@ -11055,6 +11719,14 @@
     "message": "par exemple {example}",
     "sourceHash": "cc921aaa05754257"
   },
+  "reviewQueues.queueSettings.finishQuestion": {
+    "message": "Ajoutez ou annulez d’abord la question que vous modifiez, dans l’onglet Questionnaire.",
+    "sourceHash": "f7f481da3346517c"
+  },
+  "reviewQueues.queueSettings.fixQuestions": {
+    "message": "Corrigez d’abord les questions signalées dans l’onglet Questionnaire.",
+    "sourceHash": "92f480649b785360"
+  },
   "reviewQueues.queueSettings.goneQueue": {
     "message": "Cette file d’attente n’existe plus. Elle a peut-être été supprimée. Fermez cette boîte de dialogue.",
     "sourceHash": "9db0dc8dff3ef3fb"
@@ -11111,6 +11783,10 @@
     "message": "Entrez un nombre entier.",
     "sourceHash": "b0a800d6ab5e582d"
   },
+  "reviewQueues.queueSettings.questionnaireRefused": {
+    "message": "Le questionnaire n’a pas été enregistré : {reason}",
+    "sourceHash": "9f487d223cc7a335"
+  },
   "reviewQueues.queueSettings.reasonRequired": {
     "message": "Entrez au moins une raison.",
     "sourceHash": "743ed5769274a93a"
@@ -11146,6 +11822,14 @@
   "reviewQueues.queueSettings.skipReasons.label": {
     "message": "Raisons de l’abandon",
     "sourceHash": "f988944924f8bb85"
+  },
+  "reviewQueues.queueSettings.tab.general": {
+    "message": "Général",
+    "sourceHash": "c910d474dcd724bf"
+  },
+  "reviewQueues.queueSettings.tab.questionnaire": {
+    "message": "Questionnaire",
+    "sourceHash": "eba9e2c82b451da6"
   },
   "reviewQueues.queueSettings.testSetNote": {
     "message": "Cette file d’attente du Studio de test est le jeu de tests {name}; ses documents proviennent du jeu.",

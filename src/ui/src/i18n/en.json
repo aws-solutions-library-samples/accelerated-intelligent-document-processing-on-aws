@@ -7251,6 +7251,10 @@
     "defaultMessage": "save your draft",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when a draft of a review queue item's section could not be saved."
   },
+  "editScreen.productionItem.action.saveAnswers": {
+    "defaultMessage": "save your answers",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when the questionnaire answers of a review item could not be saved."
+  },
   "editScreen.productionItem.action.saveGrouping": {
     "defaultMessage": "save the page grouping",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Edit Page Grouping could not save the page grouping of a review queue item's document."
@@ -7263,9 +7267,21 @@
     "defaultMessage": "skip the item",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Skip failed on a review queue item's edit page."
   },
+  "editScreen.productionItem.action.submit": {
+    "defaultMessage": "submit the review",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Submit failed on a review item's edit page."
+  },
   "editScreen.productionItem.action.takeOver": {
     "defaultMessage": "take over the item",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Take over failed on a review queue item's edit page."
+  },
+  "editScreen.productionItem.answerFirst": {
+    "defaultMessage": "Answer the required questions before submitting: {questions}",
+    "description": "Error on a review item's edit page when Submit is pressed with required questions unanswered. {questions} lists them."
+  },
+  "editScreen.productionItem.answersRefused": {
+    "defaultMessage": "These answers were not accepted: {questions}",
+    "description": "Why Submit failed on a review item's edit page: the server refused answers. {questions} lists each question with the server's reason, in English."
   },
   "editScreen.productionItem.assignedElsewhere": {
     "defaultMessage": "This item was just assigned to someone else",
@@ -7290,6 +7306,10 @@
   "editScreen.productionItem.claimToRegroup": {
     "defaultMessage": "Claim this item first to change its page grouping",
     "description": "Why Edit Page Grouping is unavailable to an Annotator on an unassigned review queue item's edit page: only the item's holder may change its page grouping."
+  },
+  "editScreen.productionItem.documentHeader": {
+    "defaultMessage": "Document",
+    "description": "Heading of the document viewer of a review item's edit page when the queue hides the extracted data."
   },
   "editScreen.productionItem.finalizeFailedNotice": {
     "defaultMessage": "Applying this review's corrections failed, so it can no longer be edited here. An Admin can see it in Review Management.",
@@ -7423,9 +7443,21 @@
     "defaultMessage": "Skip this item",
     "description": "Title of the dialog that Skip opens on a review queue item's edit page, which asks why the item is skipped."
   },
+  "editScreen.productionItem.staleAnswers": {
+    "defaultMessage": "Newer answers to this questionnaire were saved, perhaps in another tab, so they have been reloaded. Check them before you submit.",
+    "description": "Notice in a review item's Questionnaire panel when saving found newer answers, which the page then reloaded."
+  },
   "editScreen.productionItem.staleDraft": {
     "defaultMessage": "Someone saved a newer draft of this section. It has been reloaded; reapply your last change.",
     "description": "Error on a review queue item's edit page when a save found a newer draft of the open section, which the page then reloaded."
+  },
+  "editScreen.productionItem.submit": {
+    "defaultMessage": "Submit",
+    "description": "The finishing button of a review item's edit page when the item has a questionnaire or its extracted data can't be edited (it reads Process Changes otherwise). It asks how the review ends."
+  },
+  "editScreen.productionItem.submitHint": {
+    "defaultMessage": "Finish the review: submit it with your answers, or send the document back to be processed again.",
+    "description": "Hint of Submit in the action bar of a review item's edit page. Submit opens a dialog that offers those two endings."
   },
   "editScreen.productionItem.takeOver": {
     "defaultMessage": "Take over",
@@ -7450,6 +7482,10 @@
   "editScreen.productionItem.viewOnlyClaim": {
     "defaultMessage": "View only. Claim this item to work on it; it is then assigned to you and shows in Home › Tasks.",
     "description": "Read-only notice at the top of an unassigned review queue item's edit page, beside its Claim button. Home › Tasks is the page that lists the user's work, named by its breadcrumb trail."
+  },
+  "editScreen.productionItem.viewOnlyQueue": {
+    "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, skip the item or reject the document, and give the reason.",
+    "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
   },
   "editScreen.reviewActivity.job": {
     "defaultMessage": "Job {jobId}",
@@ -9835,6 +9871,634 @@
     "defaultMessage": "This unit already has its default price.",
     "description": "Tooltip on the disabled Restore default price button of a pricing row whose price equals the default."
   },
+  "questionnaire.answer.no": {
+    "defaultMessage": "No",
+    "description": "The No answer of a yes/no question."
+  },
+  "questionnaire.answer.yes": {
+    "defaultMessage": "Yes",
+    "description": "The Yes answer of a yes/no question."
+  },
+  "questionnaire.editor.addQuestion": {
+    "defaultMessage": "Add question",
+    "description": "Button that opens the question editor for a new question."
+  },
+  "questionnaire.editor.always": {
+    "defaultMessage": "Always",
+    "description": "Shown column: the question has no Show when condition."
+  },
+  "questionnaire.editor.checklistNote": {
+    "defaultMessage": "This queue's checklist items are shown as yes/no questions check_1, check_2 and so on. The first save of the questionnaire makes them questions and replaces the checklist.",
+    "description": "Note on the questionnaire of a queue that has a checklist and has never saved a questionnaire. check_1 and check_2 are keys: keep them as they are."
+  },
+  "questionnaire.editor.choiceCount": {
+    "defaultMessage": "{count, plural, one {# choice} other {# choices}}",
+    "description": "Under a choice question in the list of questions. {count} is how many choices it has."
+  },
+  "questionnaire.editor.column.actions": {
+    "defaultMessage": "Actions",
+    "description": "Column of the list of questions: move, edit, remove."
+  },
+  "questionnaire.editor.column.key": {
+    "defaultMessage": "Key",
+    "description": "Column of the list of questions: the answer's key."
+  },
+  "questionnaire.editor.column.question": {
+    "defaultMessage": "Question",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.column.required": {
+    "defaultMessage": "Required",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.column.shown": {
+    "defaultMessage": "Shown",
+    "description": "Column of the list of questions: when the question is shown."
+  },
+  "questionnaire.editor.column.type": {
+    "defaultMessage": "Type",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.displayNote": {
+    "defaultMessage": "Hidden and Not shown change what the item displays. They aren't access control: a person's role still decides what they can open elsewhere.",
+    "description": "Note under the Extracted data and Document pages settings. Hidden and Not shown are the names of two of their options."
+  },
+  "questionnaire.editor.edit": {
+    "defaultMessage": "Edit",
+    "description": "Extracted data option: the fields can be corrected."
+  },
+  "questionnaire.editor.editDescription": {
+    "defaultMessage": "See and correct every field. The default.",
+    "description": "Description of the Edit option of the Extracted data setting."
+  },
+  "questionnaire.editor.editQuestion": {
+    "defaultMessage": "Edit {label}",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.empty": {
+    "defaultMessage": "No questions. Add one to ask it on every item of this queue; without any, the queue's items ask nothing.",
+    "description": "Shown in the list of questions when the questionnaire has none."
+  },
+  "questionnaire.editor.extractedDescription": {
+    "defaultMessage": "What the person working an item can do with the document's extracted fields.",
+    "description": "Description of the Extracted data setting."
+  },
+  "questionnaire.editor.extractedLabel": {
+    "defaultMessage": "Extracted data",
+    "description": "Label of the Queue Settings setting for what the person working an item can do with the document's extracted fields."
+  },
+  "questionnaire.editor.hidden": {
+    "defaultMessage": "Hidden",
+    "description": "Extracted data option: the fields are not shown."
+  },
+  "questionnaire.editor.hiddenDescription": {
+    "defaultMessage": "See the document and the questions only. Corrections and page regrouping are refused.",
+    "description": "Description of the Hidden option of the Extracted data setting."
+  },
+  "questionnaire.editor.moveDown": {
+    "defaultMessage": "Move {label} down",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.moveUp": {
+    "defaultMessage": "Move {label} up",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.notSaved": {
+    "defaultMessage": "Not saved yet",
+    "description": "Beside the Questions heading when the queue has never saved a questionnaire."
+  },
+  "questionnaire.editor.notShown": {
+    "defaultMessage": "Not shown",
+    "description": "Document pages option: the pages are not shown."
+  },
+  "questionnaire.editor.notShownDescription": {
+    "defaultMessage": "The item shows the questions and the reasons it was queued, and nothing of the document.",
+    "description": "Description of the Not shown option of the Document pages setting."
+  },
+  "questionnaire.editor.optional": {
+    "defaultMessage": "Optional",
+    "description": "Required column: the question may be left unanswered."
+  },
+  "questionnaire.editor.pagesDescription": {
+    "defaultMessage": "Whether an item shows the document's pages, for questions that don't need the document.",
+    "description": "Description of the Document pages setting."
+  },
+  "questionnaire.editor.pagesLabel": {
+    "defaultMessage": "Document pages",
+    "description": "Label of the Queue Settings setting for whether an item shows the document's pages."
+  },
+  "questionnaire.editor.problemsHeader": {
+    "defaultMessage": "Fix the questions marked below before saving.",
+    "description": "Error above the list of questions when one of them would be refused."
+  },
+  "questionnaire.editor.questionLimit": {
+    "defaultMessage": "A questionnaire has at most {max, number} questions",
+    "description": "Why Add question is unavailable. {max} is how many questions a questionnaire may have."
+  },
+  "questionnaire.editor.questionsDescription": {
+    "defaultMessage": "Asked on every item of this queue. The answers are passed to the steps after the review, by key.",
+    "description": "Description under the Questions heading of a queue's questionnaire."
+  },
+  "questionnaire.editor.questionsHeader": {
+    "defaultMessage": "Questions",
+    "description": "Heading of the list of a queue questionnaire's questions, in the Queue Settings dialog."
+  },
+  "questionnaire.editor.removeChecklist": {
+    "defaultMessage": "A checklist item becomes a question on the first save. Remove it after saving.",
+    "description": "Why Remove is unavailable on a question made from one of the queue's checklist items."
+  },
+  "questionnaire.editor.removeQuestion": {
+    "defaultMessage": "Remove {label}",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.required": {
+    "defaultMessage": "Required",
+    "description": "Required column: the question must be answered."
+  },
+  "questionnaire.editor.shown": {
+    "defaultMessage": "Shown",
+    "description": "Document pages option: the pages are shown."
+  },
+  "questionnaire.editor.shownDescription": {
+    "defaultMessage": "The pages are shown beside the questions. The default.",
+    "description": "Description of the Shown option of the Document pages setting."
+  },
+  "questionnaire.editor.shownWhen": {
+    "defaultMessage": "When {question} {operator} {values}",
+    "description": "Shown column for a question with a Show when condition. {question} is the earlier question, {operator} is \"is\", \"is not\" or \"is one of\", and {values} the answers compared with."
+  },
+  "questionnaire.editor.textLimit": {
+    "defaultMessage": "Up to {count, number} characters",
+    "description": "Under a text question in the list of questions. {count} is the longest answer allowed."
+  },
+  "questionnaire.editor.untitled": {
+    "defaultMessage": "(untitled)",
+    "description": "Shown in the list of questions for a question with no text yet."
+  },
+  "questionnaire.editor.version": {
+    "defaultMessage": "Version {version, number}",
+    "description": "The questionnaire's current saved version, beside the Questions heading. {version} is its number."
+  },
+  "questionnaire.editor.versionNote": {
+    "defaultMessage": "Saving a change makes a new version. It applies to items queued after the save; items already queued keep the version they were queued with.",
+    "description": "Note under a queue questionnaire's questions."
+  },
+  "questionnaire.editor.viewOnly": {
+    "defaultMessage": "View only",
+    "description": "Extracted data option: the fields are shown but cannot be changed."
+  },
+  "questionnaire.editor.viewOnlyDescription": {
+    "defaultMessage": "See the fields but don't change them, for approvals. Corrections and page regrouping are refused.",
+    "description": "Description of the View only option of the Extracted data setting."
+  },
+  "questionnaire.form.add": {
+    "defaultMessage": "Add question",
+    "description": "Button that adds the question being edited to the questionnaire."
+  },
+  "questionnaire.form.addChoice": {
+    "defaultMessage": "Add choice",
+    "description": "Button that adds a choice to a choice question."
+  },
+  "questionnaire.form.addTitle": {
+    "defaultMessage": "Add question",
+    "description": "Heading of the question editor when it adds a question to a queue questionnaire."
+  },
+  "questionnaire.form.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the question editor without keeping its changes."
+  },
+  "questionnaire.form.choiceKey": {
+    "defaultMessage": "Key of choice {n, number}",
+    "description": "Screen-reader name of the key field of one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.choiceLabel": {
+    "defaultMessage": "Choice {n, number}",
+    "description": "Screen-reader name of the text field of one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.choiceLimit": {
+    "defaultMessage": "A question has at most {max, number} choices",
+    "description": "Why Add choice is unavailable. {max} is how many choices a question may have."
+  },
+  "questionnaire.form.choices": {
+    "defaultMessage": "Choices",
+    "description": "Label of the question editor's list of choices."
+  },
+  "questionnaire.form.choicesConstraint": {
+    "defaultMessage": "Up to {max, number} choices. Each has a key, generated from its text, that the answer holds; it can be changed until the questionnaire is saved.",
+    "description": "Text under the Choices of a choice question. {max} is how many choices a question may have."
+  },
+  "questionnaire.form.editTitle": {
+    "defaultMessage": "Edit question",
+    "description": "Heading of the question editor when it edits a question of a queue questionnaire."
+  },
+  "questionnaire.form.help": {
+    "defaultMessage": "Help text (optional)",
+    "description": "Label of the question editor's field for help text shown under the question."
+  },
+  "questionnaire.form.helpConstraint": {
+    "defaultMessage": "Shown under the question. Up to {max, number} characters.",
+    "description": "Text under the Help text field. {max} is the longest help text allowed."
+  },
+  "questionnaire.form.key": {
+    "defaultMessage": "Key",
+    "description": "Label of the question editor's field for the question's key."
+  },
+  "questionnaire.form.keyChecklist": {
+    "defaultMessage": "One of the queue's checklist items: its key is fixed.",
+    "description": "Text under the Key field of a question made from one of the queue's checklist items (keys check_1, check_2, ...)."
+  },
+  "questionnaire.form.keyDescription": {
+    "defaultMessage": "The steps after the review read the answer by this key. Generated from the question; it can be changed until the questionnaire is saved.",
+    "description": "Description of the Key field of the question editor."
+  },
+  "questionnaire.form.keyLocked": {
+    "defaultMessage": "This question is saved, so its key is fixed.",
+    "description": "Text under the Key field of a question already saved in a questionnaire version."
+  },
+  "questionnaire.form.label": {
+    "defaultMessage": "Question",
+    "description": "Label of the question editor's field for the question as the person answering reads it."
+  },
+  "questionnaire.form.labelConstraint": {
+    "defaultMessage": "Up to {max, number} characters.",
+    "description": "Text under the Question field. {max} is the longest question allowed."
+  },
+  "questionnaire.form.maxLength": {
+    "defaultMessage": "Longest answer (characters)",
+    "description": "Label of a text question's field for the longest answer allowed."
+  },
+  "questionnaire.form.maxLengthConstraint": {
+    "defaultMessage": "From 1 to {max, number}. Empty: {max, number}.",
+    "description": "Text under the Longest answer field. {max} is the longest text answer the service accepts."
+  },
+  "questionnaire.form.maximum": {
+    "defaultMessage": "Maximum (optional)",
+    "description": "Label of a number question's largest answer."
+  },
+  "questionnaire.form.minimum": {
+    "defaultMessage": "Minimum (optional)",
+    "description": "Label of a number question's smallest answer."
+  },
+  "questionnaire.form.multiline": {
+    "defaultMessage": "Several lines",
+    "description": "Checkbox of a text question: the answer is typed in a box of several lines rather than one."
+  },
+  "questionnaire.form.noSources": {
+    "defaultMessage": "Only an earlier Yes / No or Choice question can decide when this one is shown.",
+    "description": "Text under the Show field when no earlier question can be used in a condition."
+  },
+  "questionnaire.form.operator": {
+    "defaultMessage": "Condition",
+    "description": "Label of the Show when operator (is, is not, is one of)."
+  },
+  "questionnaire.form.rangeConstraint": {
+    "defaultMessage": "An answer outside the range is refused.",
+    "description": "Text under the Minimum and Maximum fields of a number question."
+  },
+  "questionnaire.form.removeChoice": {
+    "defaultMessage": "Remove choice {n, number}",
+    "description": "Screen-reader name of the button that removes one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.required": {
+    "defaultMessage": "Required",
+    "description": "Label of the question editor's checkbox that makes an answer required."
+  },
+  "questionnaire.form.requiredText": {
+    "defaultMessage": "The question must be answered before Submit. A question hidden by Show when is never required.",
+    "description": "Text beside the Required checkbox. Submit is the name of the button that finishes a review."
+  },
+  "questionnaire.form.show": {
+    "defaultMessage": "Show",
+    "description": "Label of the question editor's choice between always showing the question and showing it only when an earlier answer says so."
+  },
+  "questionnaire.form.showAlways": {
+    "defaultMessage": "Always",
+    "description": "Option of the Show field: the question is always shown."
+  },
+  "questionnaire.form.showWhen": {
+    "defaultMessage": "Only when",
+    "description": "Option of the Show field: the question is shown only when an earlier answer meets a condition."
+  },
+  "questionnaire.form.source": {
+    "defaultMessage": "Earlier question",
+    "description": "Label of the question a Show when condition reads."
+  },
+  "questionnaire.form.type": {
+    "defaultMessage": "Type",
+    "description": "Label of the question editor's list of question types."
+  },
+  "questionnaire.form.typeLocked": {
+    "defaultMessage": "A saved question keeps its type. To ask another type, add a new question.",
+    "description": "Text under the Type field of a question already saved in a questionnaire version."
+  },
+  "questionnaire.form.update": {
+    "defaultMessage": "Update question",
+    "description": "Button that keeps the changes to the question being edited. The queue itself is saved with the dialog's Save."
+  },
+  "questionnaire.form.value": {
+    "defaultMessage": "Answer",
+    "description": "Label of the answer or answers a Show when condition compares with."
+  },
+  "questionnaire.form.valuePlaceholder": {
+    "defaultMessage": "Choose an answer",
+    "description": "Placeholder of the answer a Show when condition compares with, before one is chosen."
+  },
+  "questionnaire.operator.is": {
+    "defaultMessage": "is",
+    "description": "Show when operator: the earlier answer equals the value chosen. Shown in a list between the question and the value."
+  },
+  "questionnaire.operator.isNot": {
+    "defaultMessage": "is not",
+    "description": "Show when operator: the earlier answer is given and differs from the value chosen."
+  },
+  "questionnaire.operator.isOneOf": {
+    "defaultMessage": "is one of",
+    "description": "Show when operator: the earlier answer is one of the values chosen."
+  },
+  "questionnaire.panel.answerRequired": {
+    "defaultMessage": "Answer this question.",
+    "description": "Error under a required question left unanswered when Submit was pressed."
+  },
+  "questionnaire.panel.atLeast": {
+    "defaultMessage": "{min} or more.",
+    "description": "Under a number question: the smallest answer allowed."
+  },
+  "questionnaire.panel.atMost": {
+    "defaultMessage": "{max} or less.",
+    "description": "Under a number question: the largest answer allowed."
+  },
+  "questionnaire.panel.characters": {
+    "defaultMessage": "{count, number} / {max, number} characters",
+    "description": "Under a text answer: how many characters it has and the most it may have."
+  },
+  "questionnaire.panel.choose": {
+    "defaultMessage": "Choose an answer",
+    "description": "Placeholder of the list of a Choice question before an answer is chosen."
+  },
+  "questionnaire.panel.clear": {
+    "defaultMessage": "Clear the answer to {label}",
+    "description": "Screen-reader name of the button that removes the answer of an optional question. {label} is the question."
+  },
+  "questionnaire.panel.failed": {
+    "defaultMessage": "Not saved",
+    "description": "Status of the Questionnaire panel when its answers could not be saved. The reason is shown below."
+  },
+  "questionnaire.panel.header": {
+    "defaultMessage": "Questionnaire",
+    "description": "Heading of the panel of a review item's edit page that holds the questions the reviewer answers."
+  },
+  "questionnaire.panel.noAnswer": {
+    "defaultMessage": "No answer",
+    "description": "Shown in place of an answer in a read-only questionnaire when there is none."
+  },
+  "questionnaire.panel.openCalendar": {
+    "defaultMessage": "Choose a date",
+    "description": "Screen-reader name of the calendar button of a Date question."
+  },
+  "questionnaire.panel.openCalendarSelected": {
+    "defaultMessage": "Choose a date, selected date is {selectedDate}",
+    "description": "Screen-reader name of the calendar button of a Date question with a date chosen. {selectedDate} is that date."
+  },
+  "questionnaire.panel.pending": {
+    "defaultMessage": "Not saved yet",
+    "description": "Status of the Questionnaire panel when an answer has changed and its save is about to start."
+  },
+  "questionnaire.panel.problem.aboveMaximum": {
+    "defaultMessage": "The number is above the maximum.",
+    "description": "Error under a number answer larger than allowed."
+  },
+  "questionnaire.panel.problem.belowMinimum": {
+    "defaultMessage": "The number is below the minimum.",
+    "description": "Error under a number answer smaller than allowed."
+  },
+  "questionnaire.panel.problem.notADate": {
+    "defaultMessage": "Enter a date.",
+    "description": "Error under a date answer that is not a date."
+  },
+  "questionnaire.panel.problem.notANumber": {
+    "defaultMessage": "Enter a number.",
+    "description": "Error under a number answer that is not a number."
+  },
+  "questionnaire.panel.problem.tooLong": {
+    "defaultMessage": "The answer is too long.",
+    "description": "Error under a text answer longer than allowed."
+  },
+  "questionnaire.panel.range": {
+    "defaultMessage": "From {min} to {max}.",
+    "description": "Under a number question: the smallest and the largest answer allowed, as formatted numbers."
+  },
+  "questionnaire.panel.refused": {
+    "defaultMessage": "Not accepted: {reason}",
+    "description": "Error under a question whose answer the server refused. {reason} is the server's reason, in English, shown as it is."
+  },
+  "questionnaire.panel.required": {
+    "defaultMessage": "(required)",
+    "description": "After the text of a question that must be answered before Submit, in the Questionnaire panel."
+  },
+  "questionnaire.panel.saved": {
+    "defaultMessage": "Saved as you go",
+    "description": "Status of the Questionnaire panel once its answers are saved."
+  },
+  "questionnaire.panel.saving": {
+    "defaultMessage": "Saving…",
+    "description": "Status of the Questionnaire panel while its answers are being saved."
+  },
+  "questionnaire.panel.version": {
+    "defaultMessage": "Version {version, number}",
+    "description": "Under the Questionnaire heading: the questionnaire version the item was queued with. {version} is its number."
+  },
+  "questionnaire.problem.choiceKeyRule": {
+    "defaultMessage": "Each choice key: lowercase letters, digits and \"_\", starting with a letter (up to 40 characters).",
+    "description": "Error under the Choices of a choice question when a choice key breaks the rule. Keep the quoted character."
+  },
+  "questionnaire.problem.choiceKeyTaken": {
+    "defaultMessage": "Two choices have the same key.",
+    "description": "Error under the Choices of a choice question when two choice keys are the same."
+  },
+  "questionnaire.problem.choiceLabelRequired": {
+    "defaultMessage": "Enter every choice.",
+    "description": "Error under the Choices of a choice question when one of them is empty."
+  },
+  "questionnaire.problem.choiceLabelTooLong": {
+    "defaultMessage": "Keep each choice to 200 characters.",
+    "description": "Error under the Choices of a choice question when one of them is too long."
+  },
+  "questionnaire.problem.choicesRequired": {
+    "defaultMessage": "Add at least one choice.",
+    "description": "Error under the Choices of a choice question with none."
+  },
+  "questionnaire.problem.helpTooLong": {
+    "defaultMessage": "Keep the help text to 500 characters.",
+    "description": "Error under the Help text field of the question editor."
+  },
+  "questionnaire.problem.keyRule": {
+    "defaultMessage": "Lowercase letters, digits and \"_\", starting with a letter (up to 40 characters).",
+    "description": "Error under the Key field of the question editor. The quoted character is the only punctuation a key may hold: keep it."
+  },
+  "questionnaire.problem.keyTaken": {
+    "defaultMessage": "Another question has this key.",
+    "description": "Error under the Key field of the question editor when another question has the same key."
+  },
+  "questionnaire.problem.labelRequired": {
+    "defaultMessage": "Enter the question.",
+    "description": "Error under the Question field of the question editor when it is empty."
+  },
+  "questionnaire.problem.labelTooLong": {
+    "defaultMessage": "Keep the question to 200 characters.",
+    "description": "Error under the Question field of the question editor when it is too long."
+  },
+  "questionnaire.problem.maxLengthRange": {
+    "defaultMessage": "Enter a whole number from 1 to 2,000, or leave it empty.",
+    "description": "Error under the Longest answer field of a text question."
+  },
+  "questionnaire.problem.maximumNumber": {
+    "defaultMessage": "Enter a number, or leave it empty.",
+    "description": "Error under the Maximum field of a number question."
+  },
+  "questionnaire.problem.minimumNumber": {
+    "defaultMessage": "Enter a number, or leave it empty.",
+    "description": "Error under the Minimum field of a number question."
+  },
+  "questionnaire.problem.rangeOrder": {
+    "defaultMessage": "The minimum is larger than the maximum.",
+    "description": "Error under the Minimum and Maximum fields of a number question."
+  },
+  "questionnaire.problem.showWhenEarlier": {
+    "defaultMessage": "Show when must read an earlier Yes / No or Choice question. Choose another, or move this question down.",
+    "description": "Error on a question whose Show when condition reads a question that is no longer earlier, or no longer one of those types."
+  },
+  "questionnaire.problem.showWhenValue": {
+    "defaultMessage": "Choose the answer it depends on (\"is\" and \"is not\" take one).",
+    "description": "Error under the Show when condition of a question with no value chosen, or more than one for is and is not. Keep the quoted words."
+  },
+  "questionnaire.problem.tooManyChoices": {
+    "defaultMessage": "Keep it to 20 choices.",
+    "description": "Error under the Choices of a choice question with more than allowed."
+  },
+  "questionnaire.result.answers": {
+    "defaultMessage": "Answers",
+    "description": "Heading of the answers of an earlier review result."
+  },
+  "questionnaire.result.complete": {
+    "defaultMessage": "Complete",
+    "description": "Outcome of a review result: the review was completed."
+  },
+  "questionnaire.result.content": {
+    "defaultMessage": "What the item showed",
+    "description": "Label of the versions of the document and of its sections' extracted data that a review item showed."
+  },
+  "questionnaire.result.documentVersion": {
+    "defaultMessage": "{key}, version {version}",
+    "description": "The document a review item showed. {key} is its object key; {version} is the document's S3 version id."
+  },
+  "questionnaire.result.earlierDescription": {
+    "defaultMessage": "What was recorded on this document's earlier review items since it was last processed, oldest first.",
+    "description": "Description under the Earlier results heading."
+  },
+  "questionnaire.result.earlierHeader": {
+    "defaultMessage": "{count, plural, one {Earlier result (#)} other {Earlier results (#)}}",
+    "description": "Heading of the read-only results of the document's earlier review items. {count} is how many."
+  },
+  "questionnaire.result.earlierItem": {
+    "defaultMessage": "{queue}: {outcome}",
+    "description": "Heading of one earlier review result. {queue} is the id of the queue it was answered in; {outcome} is Complete or Rejected."
+  },
+  "questionnaire.result.header": {
+    "defaultMessage": "Submitted result",
+    "description": "Heading of the read-only summary of a submitted review item's result, on its edit page."
+  },
+  "questionnaire.result.noAnswers": {
+    "defaultMessage": "No answers recorded.",
+    "description": "Shown for an earlier review result that holds no answers."
+  },
+  "questionnaire.result.noVersion": {
+    "defaultMessage": "not recorded",
+    "description": "In place of a version id that a review result did not record."
+  },
+  "questionnaire.result.note": {
+    "defaultMessage": "{actor} ({event}): {note}",
+    "description": "One note left on an earlier review item. {actor} is who left it, {event} what they did (as recorded), {note} the note."
+  },
+  "questionnaire.result.notes": {
+    "defaultMessage": "Notes",
+    "description": "Heading of the notes people left on an earlier review item."
+  },
+  "questionnaire.result.outcome": {
+    "defaultMessage": "Outcome",
+    "description": "Label of a review result's outcome."
+  },
+  "questionnaire.result.questionnaireVersion": {
+    "defaultMessage": "Questionnaire version",
+    "description": "Label of the questionnaire version a review result answered."
+  },
+  "questionnaire.result.rejected": {
+    "defaultMessage": "Rejected",
+    "description": "Outcome of a review result: the document was rejected."
+  },
+  "questionnaire.result.sectionVersion": {
+    "defaultMessage": "Section {id}: extracted data version {version}",
+    "description": "A section a review item showed. {id} is the section id; {version} is the S3 version id of its extracted data."
+  },
+  "questionnaire.result.sectionsTruncated": {
+    "defaultMessage": "More sections were shown than the result lists.",
+    "description": "Under the sections of a review result that lists only some of them."
+  },
+  "questionnaire.result.submittedAt": {
+    "defaultMessage": "Submitted",
+    "description": "Label of the date and time a review result was submitted."
+  },
+  "questionnaire.result.submittedBy": {
+    "defaultMessage": "Submitted by",
+    "description": "Label of the user who submitted a review result."
+  },
+  "questionnaire.result.versionValue": {
+    "defaultMessage": "Version {version, number}",
+    "description": "A questionnaire version. {version} is its number."
+  },
+  "questionnaire.result.via": {
+    "defaultMessage": "Through",
+    "description": "Label of the channel a review result was submitted through."
+  },
+  "questionnaire.result.viaApi": {
+    "defaultMessage": "API",
+    "description": "Channel of a review result: the API."
+  },
+  "questionnaire.result.viaCli": {
+    "defaultMessage": "CLI",
+    "description": "Channel of a review result: the command-line interface."
+  },
+  "questionnaire.result.viaSdk": {
+    "defaultMessage": "SDK",
+    "description": "Channel of a review result: the SDK."
+  },
+  "questionnaire.result.viaWebUi": {
+    "defaultMessage": "Web UI",
+    "description": "Channel of a review result: the web UI."
+  },
+  "questionnaire.type.choice": {
+    "defaultMessage": "Choice",
+    "description": "Name of the question type answered by choosing one item of a list, in the questionnaire editor."
+  },
+  "questionnaire.type.date": {
+    "defaultMessage": "Date",
+    "description": "Name of the question type answered with a date, in the questionnaire editor."
+  },
+  "questionnaire.type.multiChoice": {
+    "defaultMessage": "Multiple choice",
+    "description": "Name of the question type answered by ticking any number of items of a list, in the questionnaire editor."
+  },
+  "questionnaire.type.number": {
+    "defaultMessage": "Number",
+    "description": "Name of the question type answered with a number, in the questionnaire editor."
+  },
+  "questionnaire.type.text": {
+    "defaultMessage": "Text",
+    "description": "Name of the question type answered with typed text, in the questionnaire editor."
+  },
+  "questionnaire.type.yesNo": {
+    "defaultMessage": "Yes / No",
+    "description": "Name of the question type answered with Yes or No, in the questionnaire editor of the Queue Settings dialog."
+  },
   "reviewBulk.bulkResultsModal.close": {
     "defaultMessage": "Close",
     "description": "Button that closes the results dialog of a bulk Skip All Reviews run or of Send to review."
@@ -11055,6 +11719,14 @@
     "defaultMessage": "e.g. {example}",
     "description": "Placeholder of the Queue id and Name fields: an example of what to type. {example} is the example: for the id, an id shown as it is, so it stays a valid id; for the name, the translated example name."
   },
+  "reviewQueues.queueSettings.finishQuestion": {
+    "defaultMessage": "Add or cancel the question you are editing first, on the Questionnaire tab.",
+    "description": "Error of the Queue Settings dialog when Save is pressed while a question is open in the question editor. Questionnaire is the name of a tab."
+  },
+  "reviewQueues.queueSettings.fixQuestions": {
+    "defaultMessage": "Fix the questions marked on the Questionnaire tab first.",
+    "description": "Error of the Queue Settings dialog when Save is pressed while a question would be refused. Questionnaire is the name of a tab."
+  },
   "reviewQueues.queueSettings.goneQueue": {
     "defaultMessage": "This queue no longer exists. It may have been deleted. Close this dialog.",
     "description": "Error in the Queue Settings dialog's changed-queue warning when Reload queue finds the queue gone."
@@ -11111,6 +11783,10 @@
     "defaultMessage": "Enter a whole number.",
     "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
   },
+  "reviewQueues.queueSettings.questionnaireRefused": {
+    "defaultMessage": "The questionnaire was not saved: {reason}",
+    "description": "Error of the Queue Settings dialog when the server refused the questionnaire. {reason} is the reason the server gave, in English, shown as it is."
+  },
   "reviewQueues.queueSettings.reasonRequired": {
     "defaultMessage": "Enter at least one reason.",
     "description": "Error under the Skip reasons field of the Queue Settings dialog when an existing queue would have none."
@@ -11146,6 +11822,14 @@
   "reviewQueues.queueSettings.skipReasons.label": {
     "defaultMessage": "Skip reasons",
     "description": "Label of the Queue Settings dialog's field for the reasons an Annotator can give when handing an item back."
+  },
+  "reviewQueues.queueSettings.tab.general": {
+    "defaultMessage": "General",
+    "description": "Tab of a production queue's Settings dialog with its name, priority, time limit, reasons and Annotators."
+  },
+  "reviewQueues.queueSettings.tab.questionnaire": {
+    "defaultMessage": "Questionnaire",
+    "description": "Tab of a production queue's Settings dialog with its questionnaire and what its items show."
   },
   "reviewQueues.queueSettings.testSetNote": {
     "defaultMessage": "This Test Studio queue is the test set {name}; its documents come from the set.",

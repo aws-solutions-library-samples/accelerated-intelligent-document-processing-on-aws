@@ -792,6 +792,46 @@ questionnaire version a result answers with `getReviewQuestionnaire`. The SDK
 (Admin callers only, see [MCP Server](./mcp-server.md#review_results)) read the
 same results. None of them submits answers.
 
+**In the web UI.** A production queue's **Settings** dialog has two tabs:
+**General** (the name, priority, time limit, reasons and Annotators) and
+**Questionnaire**. The Questionnaire tab holds the **Extracted data** and **Document
+pages** settings, then the questions in a table with their key, type, whether they
+are required and when they are shown, and the current version (*Version 3*, or *Not
+saved yet*). **Add question** opens the question editor; each row has **Move up**,
+**Move down**, **Edit** and **Remove**. The editor generates the key from the
+question as you type and lets you change it until the questionnaire is saved; a
+saved question's key and type are fixed, as is a saved choice's key. A queue whose
+checklist has never become a questionnaire shows its items as `check_1`, `check_2`,
+… on this tab; nothing changes until you edit the questionnaire and save, and an
+item made from the checklist can be removed only after that first save. The dialog
+saves a new version only when the questions changed, and shows the service's
+refusal (`BAD_QUESTIONNAIRE`) with its reason.
+
+On the edit page, an item whose queue has a questionnaire shows a **Questionnaire**
+panel beside the document, with the questionnaire's version. Yes / No is a pair of
+radio buttons, Choice a list, Multiple choice a set of checkboxes, Text a box with a
+character count, Number a box with its range and Date a date picker. A question its
+Show when hides disappears, and its answer is cleared at once. The panel says
+*Saved as you go* once your answers are saved. The finishing button reads **Submit**
+when the item has a questionnaire or its extracted data isn't **Edit**, and
+**Process Changes** otherwise; either opens **Finish the review**. **Submit** with a
+required question unanswered opens nothing: the page names the questions, and each
+says *Answer this question.*. **Reject** sends the answers given so far.
+
+- **View only**: the fields are shown read-only, with a notice saying so, and the
+  page has no **Save** and no **Edit Page Grouping**.
+- **Hidden**: the document is shown without its extracted data, and the bar has no
+  **Edit | View** switch and no **Processing Report**.
+- **Document pages Not shown**: the page shows the **Review Reason** and the
+  Questionnaire panel only.
+- **Earlier results** above the panel lists, read-only, what the document's earlier
+  items in its current processing recorded, with the notes left on them. An earlier
+  item may belong to another queue, so its answers are listed by key.
+- **A submitted item** shows **Submitted result** (the outcome, who submitted it,
+  through which channel and when, the questionnaire version, and the versions of the
+  document and of each section's extracted data it showed) and its answers,
+  read-only.
+
 **Answers are user input.** They are shown as plain text everywhere, never as HTML
 or Markdown, are not put in any model prompt of this solution, and are not logged.
 The MCP `review_results` tool hands them to the client's own model, with a notice

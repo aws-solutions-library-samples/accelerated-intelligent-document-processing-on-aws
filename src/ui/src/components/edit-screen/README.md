@@ -126,6 +126,23 @@ none: the server decides where the run starts, and
   `unavailableReason`) gives the bar its Policy Rule Validation Summary item, in the
   direct edit and the Production item; `EditScreen` opens it in `DocumentReportDialog`.
 
+## Questionnaires and what a queue shows
+
+A Production item's queue can have a questionnaire and can show less than the editor
+(its `extractedData` and `documentPages` settings). The model takes all of it from
+`production-item-questionnaire.tsx` (`productionQuestionnaireView`): View only keeps the
+editor read-only with no Save and no regrouping, Hidden puts the document in the
+editor's place (`EditReady.content`), and Not shown leaves the work area to the panel.
+The panel, earlier results and a submitted item's result go in `EditReady.aside`, which
+`EditScreen` lays out beside the editor. The finishing button's label is
+`EditBar.primaryLabel` (Submit), and `EditProcess.precheck` holds it, naming the
+required questions unanswered, before anything is saved or asked. The answers live in
+`use-review-answers.ts`: cleared when a Show when hides their question, autosaved with
+`saveReviewAnswers` and the revision they were edited from, flushed before Skip, Reject
+and Submit, and dropped by Send back. The panel, the editor of a queue's questions and
+the rules both apply (`visibleKeys`, `unansweredRequired`, `keyFromLabel`) are in
+`../questionnaire/`.
+
 ## The breadcrumbs
 
 `EditNavigation.trail` is the whole breadcrumb trail. Each mode builds it with
