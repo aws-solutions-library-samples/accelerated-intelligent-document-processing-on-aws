@@ -791,7 +791,7 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     ),
     (
         "components/review-queues/ReviewQueuePage.tsx::ReviewQueuePage",
-        "removeReviewItem",
+        "skipReviewItem",
         ("Annotator", "Reviewer"),
     ): (
         "Sent only from the supervisor dialogs (use-supervisor-actions.tsx), which "
