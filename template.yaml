@@ -6780,6 +6780,13 @@ Resources:
             - !Ref ReportingBucket
             - !Ref ReportingBucketName
           STACK_NAME: !Ref AWS::StackName
+          # Feature-stack discovery is a key-only tag query over every
+          # CloudFormation-created Lambda in the ACCOUNT, run once per rollup.
+          # With the feature platform off there can be no feature stack, so the
+          # answer is always empty — and in a shared account those pages are
+          # paid for every hour by every deployment, each page another chance of
+          # the throttle that now fails the hour. Skip the scan entirely.
+          FEATURE_PLATFORM_ENABLED: !If [IsFeaturePlatformEnabled, "true", "false"]
           # Rollup reads Bedrock per-token pricing from here — the same
           # source of truth as data-plane cost math — instead of a
           # hardcoded map that would drift as new models ship.

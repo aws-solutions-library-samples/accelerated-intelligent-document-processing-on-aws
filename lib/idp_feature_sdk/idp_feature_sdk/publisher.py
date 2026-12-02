@@ -693,7 +693,14 @@ class FeaturePublisher:
         # validation error in the CloudFormation console.
         parts = [
             f"templateURL={quote(template_url, safe='')}",
-            f"stackName={quote('idp-feature-' + manifest.featureId, safe='')}",
+            # ⚠️ Uses the same MAINSTACKNAME placeholder as the parameter below,
+            # so a substituted URL yields <host>-feature-<id> — the name the
+            # in-product resolver produces and the one the host's reporting
+            # rollup matches when it prices a feature's Lambdas. A literal
+            # ``idp-feature-<id>`` here installed a stack whose cost was
+            # silently unattributed, and would be claimed by a host stack
+            # literally named ``idp``.
+            f"stackName=MAINSTACKNAME-feature-{quote(manifest.featureId, safe='')}",
             "param_MainStackName=MAINSTACKNAME",
         ]
         for k, v in manifest.defaultParameters.items():
