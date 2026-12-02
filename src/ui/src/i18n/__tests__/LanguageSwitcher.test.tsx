@@ -98,6 +98,21 @@ describe('useLanguageSwitcherUtility', () => {
     ]);
   });
 
+  it('lists Korean under its own name once ko is enabled, and choosing it switches', () => {
+    const { result } = renderHook(() => useLanguageSwitcherUtility(), { wrapper: wrapper(['en', 'fr-CA', 'ko']) });
+    expect(LOCALE_DISPLAY_NAMES.ko).toBe('한국어');
+    expect(menu(result.current).items.map((item) => [item.id, item.text])).toEqual([
+      ['en', 'English'],
+      ['fr-CA', 'Français (Canada)'],
+      ['ko', '한국어'],
+    ]);
+    choose(menu(result.current), 'ko');
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ko');
+    expect(document.documentElement.lang).toBe('ko');
+    expect(menu(result.current).text).toBe('한국어');
+    expect(menu(result.current).ariaLabel).toBe('Language, currently 한국어');
+  });
+
   it('choosing an item calls setLocale: the choice persists, the dropdown and its check mark follow it', async () => {
     const { result } = renderHook(() => useLanguageSwitcherUtility(), { wrapper: wrapper(EN_FR) });
     choose(menu(result.current), 'fr-CA');
