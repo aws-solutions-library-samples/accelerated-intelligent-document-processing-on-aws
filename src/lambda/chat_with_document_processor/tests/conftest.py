@@ -64,6 +64,16 @@ _sanitizer_mod = importlib.util.module_from_spec(_sanitizer_spec)
 _sanitizer_spec.loader.exec_module(_sanitizer_mod)
 sys.modules["idp_common.utils.log_sanitizer"] = _sanitizer_mod
 
+# api_adapter is loaded for REAL: it is stdlib-only, and it decides what text an
+# unexpected failure reaches the caller with, which a MagicMock would hide.
+_adapter_spec = importlib.util.spec_from_file_location(
+    "idp_common.api_adapter",
+    Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common/api_adapter.py",
+)
+_adapter_mod = importlib.util.module_from_spec(_adapter_spec)
+_adapter_spec.loader.exec_module(_adapter_mod)
+sys.modules["idp_common.api_adapter"] = _adapter_mod
+
 # Stub idp_common.bedrock.client — used by the processor for the sampling-param
 # and reasoning-effort capability gates, and default_client (passed to the OpenAI
 # streaming generator).

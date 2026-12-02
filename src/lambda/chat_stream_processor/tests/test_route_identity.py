@@ -364,3 +364,26 @@ def test_document_chat_forwards_the_claims_its_scope_check_reads(env):
         "email": A["email"],
         "sub": A["sub"],
     }
+
+
+@pytest.mark.unit
+def test_a_processor_failure_reaches_the_stream_as_a_request_id(env, monkeypatch):
+    """An exception the processor raises names the role and the account; the frame
+    carries a generic message and the request id it is logged under instead."""
+
+    def _fail(_event, _context):
+        raise RuntimeError(
+            "User: arn:aws:sts::123456789012:assumed-role/ChatRole/fn is not "
+            "authorized to perform: bedrock:InvokeModelWithResponseStream"
+        )
+
+    monkeypatch.setattr(env.doc, "handler", _fail)
+    request = _Request(_as(A))
+    payload = env.app.DocumentChatRequest(prompt="hi", sessionId="s-e", s3Uri="k")
+    frames = _drain(_run(env.app.chat_document(request, payload)))
+
+    text = "".join(f if isinstance(f, str) else f.decode() for f in frames)
+    assert "assistant_error" in text
+    assert "An unexpected server error occurred. Request ID: " in text
+    assert "123456789012" not in text
+    assert "assumed-role" not in text

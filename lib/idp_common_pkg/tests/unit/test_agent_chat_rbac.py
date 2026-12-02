@@ -26,6 +26,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 _REPO_LAMBDA = os.path.join(
     os.path.dirname(__file__),
@@ -362,6 +363,18 @@ class _ReachedAgentWork(Exception):
     """Sentinel proving execution got past authorization into the real work."""
 
 
+def _assert_reached_agent_work(processor, result):
+    """The work ran, and its failure came back as the handler's 500 error return.
+
+    The return carries a generic message and a request id rather than the
+    exception's text, so reaching the work is read from the call itself.
+    """
+    assert processor.get_cached_boto3_session.called
+    assert result["statusCode"] == 500
+    assert result["body"].startswith("An unexpected server error occurred.")
+    assert "reached the agent work" not in result["body"]
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "groups",
@@ -427,7 +440,7 @@ def test_processor_allows_permitted_groups(agent_chat_processor, monkeypatch, gr
         "prompt": "hi",
     }
     result = agent_chat_processor.handler(event, None)
-    assert result["body"] == "reached the agent work"
+    _assert_reached_agent_work(agent_chat_processor, result)
 
 
 @pytest.mark.unit
@@ -446,7 +459,7 @@ def test_processor_accepts_a_single_group_claim_string(
         "prompt": "hi",
     }
     result = agent_chat_processor.handler(event, None)
-    assert result["body"] == "reached the agent work"
+    _assert_reached_agent_work(agent_chat_processor, result)
 
 
 @pytest.mark.unit
@@ -463,7 +476,7 @@ def test_processor_allows_identity_less_invocation(agent_chat_processor, monkeyp
         MagicMock(side_effect=_ReachedAgentWork("reached the agent work")),
     )
     result = agent_chat_processor.handler({"sessionId": "s1", "prompt": "hi"}, None)
-    assert result["body"] == "reached the agent work"
+    _assert_reached_agent_work(agent_chat_processor, result)
 
 
 @pytest.mark.unit
@@ -571,7 +584,8 @@ def test_processor_allows_quick_start_to_an_admin(agent_chat_processor, monkeypa
         "method": "quick_start",
         "callerSub": "u@example.com",
     }
-    assert agent_chat_processor.handler(event, None)["body"] == "reached the agent work"
+    result = agent_chat_processor.handler(event, None)
+    _assert_reached_agent_work(agent_chat_processor, result)
 
 
 @pytest.mark.unit
@@ -594,3 +608,32 @@ def test_processor_and_resolver_read_the_quick_start_flag_alike(
     assert (
         agent_chat_processor._quick_start_enabled() == resolver._quick_start_enabled()
     )
+
+
+_ROLE_TEXT = "User: arn:aws:sts::123456789012:assumed-role/ChatRole/fn"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": _ROLE_TEXT}},
+                "ConverseStream",
+            ),
+            "an AWS call returned AccessDeniedException",
+        ),
+        (
+            f"ThrottlingException: {_ROLE_TEXT}",
+            "an AWS call returned ThrottlingException",
+        ),
+        (RuntimeError(_ROLE_TEXT), "the details are in the server log"),
+        (_ROLE_TEXT, "the details are in the server log"),
+    ],
+)
+def test_chat_error_details_name_the_kind_of_error_not_its_text(
+    agent_chat_processor, error, expected
+):
+    """``technicalDetails`` is shown in the chat; the error's text is logged."""
+    assert agent_chat_processor._caller_error_details(error) == expected

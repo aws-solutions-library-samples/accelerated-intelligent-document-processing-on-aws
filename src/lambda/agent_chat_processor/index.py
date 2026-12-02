@@ -12,12 +12,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime
 
 import boto3
 import botocore.exceptions
+from idp_common.api_adapter import caller_safe_error_message, caller_safe_error_summary
 from idp_common.agents.analytics import get_analytics_config
 from idp_common.config_scope import unscoped_is_denied
 from idp_common.agents.common.chat_text import visible_chat_text
@@ -56,6 +58,29 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 # Sub-agent streaming is always enabled
+
+# An AWS error code named in an exception's text: ``ThrottlingException``,
+# ``AccessDeniedException``. The code says what kind of failure it was; the rest of
+# the text is what names the role, the account and the resource.
+_AWS_ERROR_CODE = re.compile(r"\b([A-Z][A-Za-z]*(?:Exception|Error))\b")
+
+
+def _caller_error_details(error) -> str:
+    """The ``technicalDetails`` a chat error frame may carry for ``error``.
+
+    An exception is described by :func:`caller_safe_error_summary`. A string (a
+    stop reason, a sub-agent's reported error) is described by the AWS error code
+    it names, or not at all. The full text is logged where the error is caught.
+    """
+    if isinstance(error, BaseException):
+        summary = caller_safe_error_summary(error)
+        if not summary.startswith("an unexpected "):
+            return summary
+        error = str(error)
+    match = _AWS_ERROR_CODE.search(str(error or ""))
+    if match:
+        return f"an AWS call returned {match.group(1)}"
+    return "the details are in the server log"
 
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE")
 _CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
@@ -696,7 +721,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                             "errorInfo": {
                                 "errorType": "service_unavailable",
                                 "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                "technicalDetails": error_str,
+                                "technicalDetails": _caller_error_details(error_str),
                                 "retryRecommended": True,
                                 "retryDelaySeconds": 30,
                                 "actionRecommendations": [
@@ -713,7 +738,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                         "errorInfo": {
                             "errorType": "agent_error",
                             "message": "An error occurred while processing your request.",
-                            "technicalDetails": error_str,
+                            "technicalDetails": _caller_error_details(error_str),
                             "retryRecommended": True,
                             "retryDelaySeconds": 10,
                             "actionRecommendations": [
@@ -840,7 +865,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                                 "errorInfo": {
                                     "errorType": "service_unavailable",
                                     "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                    "technicalDetails": error_message,
+                                    "technicalDetails": _caller_error_details(error_message),
                                     "actionRecommendations": [
                                         "Wait a moment and try your request again",
                                         "The service may be experiencing high demand"
@@ -854,7 +879,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                             "errorInfo": {
                                 "errorType": "service_unavailable",
                                 "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                "technicalDetails": error_message,
+                                "technicalDetails": _caller_error_details(error_message),
                                 "actionRecommendations": [
                                     "Wait a moment and try your request again",
                                     "The service may be experiencing high demand"
@@ -1171,7 +1196,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                     "errorInfo": {
                         "errorType": "service_error",
                         "message": "The AI service encountered an error. Please try again.",
-                        "technicalDetails": str(e),
+                        "technicalDetails": _caller_error_details(e),
                         "retryRecommended": True,
                         "retryDelaySeconds": 30,
                         "actionRecommendations": [
@@ -1183,7 +1208,9 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                     }
                 })
         else:
-            error_content = f"Service temporarily unavailable: {str(e)}"
+            error_content = "Service temporarily unavailable: " + caller_safe_error_message(
+                e, operation="agent chat"
+            )
         
         # Publish structured error message
         try:
@@ -1213,9 +1240,13 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                 })
             except Exception:
                 # Fall back to generic error
-                error_content = f"Error: {str(e)}"
+                error_content = "Error: " + caller_safe_error_message(
+                    e, operation="agent chat"
+                )
         else:
-            error_content = f"Error: {str(e)}"
+            error_content = "Error: " + caller_safe_error_message(
+                e, operation="agent chat"
+            )
         
         # Publish error message
         try:
@@ -1490,7 +1521,10 @@ def handler(event, context):
         }
         
     except Exception as e:
-        logger.error(f"Error in agent chat processor: {str(e)}")
+        # Logged in full under the request id; the caller is given only the id.
+        caller_message = caller_safe_error_message(
+            e, operation="agent chat", context=context
+        )
         
         # Try to publish error message to frontend
         try:
@@ -1504,7 +1538,7 @@ def handler(event, context):
                         publish_stream_update(
                             None,
                             session_id,
-                            f"Error: {str(e)}", 
+                            f"Error: {caller_message}",
                             "assistant_error", 
                             str(uuid.uuid4()), 
                             False
@@ -1517,5 +1551,5 @@ def handler(event, context):
         
         return {
             "statusCode": 500,
-            "body": str(e)
+            "body": caller_message
         }
