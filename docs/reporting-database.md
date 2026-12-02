@@ -21,6 +21,7 @@ The GenAI IDP Accelerator includes a comprehensive reporting database that captu
 - [Document Reviews Table](#document-reviews-table)
 - [Metering Table](#metering-table)
 - [Document Sections Tables](#document-sections-tables)
+  - [Table and Column Descriptions](#table-and-column-descriptions)
   - [Dynamic Section Tables](#dynamic-section-tables)
   - [Crawler Configuration](#crawler-configuration)
 - [Using the Reporting Database with Athena](#using-the-reporting-database-with-athena)
@@ -421,6 +422,22 @@ When a document is processed and a new section type (classification) is detected
 The table's columns accumulate across documents. A field that one document of a class has and the next does not stays a column, so queries written against it keep working; columns are never removed or renamed by processing. Glue stores column names in lowercase, and the comparison with a document's field names ignores case, so a document whose fields the table already has causes no table update. When a column's type in the table differs from the type the reporting step writes to the Parquet files (for example a `timestamp` column recorded as `string`), the next document of that class corrects the column's type in place. A new table likewise gets one column per name ignoring case, so two field names in one document that differ only by case become a single column. An update keeps the table-level parameters already on the table, such as those the document sections crawler records, and sets only the ones the reporting step manages (the Parquet classification and the partition projection settings).
 
 **Important:** Section type names are normalized to lowercase for consistency with case-sensitive S3 paths. For example, a section classified as "W2" will create a table named `document_sections_w2` with data stored in `document_sections/w2/`.
+
+### Table and Column Descriptions
+
+Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.
+
+- **Table description**: the document class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
+- **Attribute columns**: each `inference_result.*` column's comment is the attribute's `description` from the class schema, including attributes inside groups and attributes reached through `$ref`. A list attribute's comment starts with `JSON array.`, because the list is stored as one JSON string. An attribute with no description gets no comment.
+- **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info` and the review columns get fixed descriptions.
+
+Glue holds a comment on one line and up to 255 characters, so line breaks in a description become spaces and a longer description is shortened.
+
+Descriptions are **filled in, never rewritten**. The reporting step sets a column's comment only when the column has none, and replaces a table's description only when it is empty or is the generic text. Each document is reported with the configuration version that processed it, and two versions can describe the same attribute differently; rewriting on every difference would update the table, and archive a table version, every time documents of the two versions alternate. A description written in the catalog by hand is kept for the same reason. So editing a description in the configuration does not change a comment that is already there: remove the comment in Glue, and the next document of that class writes the current one.
+
+A table created by a release that did not write descriptions is backfilled by the next document of its class, in one table update.
+
+To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
 

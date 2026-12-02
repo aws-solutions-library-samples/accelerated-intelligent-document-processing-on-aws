@@ -24,6 +24,12 @@ from idp_common.reporting.pricing import (
     iter_metering_rows,
     unit_cost,
 )
+from idp_common.reporting.schema_columns import (
+    find_class_schema,
+    legacy_section_table_description,
+    section_column_comments,
+    section_table_description,
+)
 from idp_common.s3 import get_json_content
 from idp_common.utils import parse_s3_uri
 
@@ -249,24 +255,13 @@ class SaveReportingData:
         if not class_label:
             return None
 
-        from idp_common.config.schema_constants import (
-            ID_FIELD,
-            X_AWS_IDP_DOCUMENT_TYPE,
-        )
         from idp_common.schema.multi_instance import (
             is_multi_instance,
             unwrap_instances,
         )
 
-        flagged = False
-        for class_obj in self.config.classes or []:
-            if not isinstance(class_obj, dict):
-                continue
-            class_id = class_obj.get(ID_FIELD) or class_obj.get(X_AWS_IDP_DOCUMENT_TYPE)
-            if isinstance(class_id, str) and class_id.lower() == class_label.lower():
-                flagged = is_multi_instance(class_obj)
-                break
-        if not flagged:
+        class_obj = find_class_schema(self.config.classes, class_label)
+        if class_obj is None or not is_multi_instance(class_obj):
             return None
 
         records = unwrap_instances(extraction_data.get("inference_result"))
@@ -432,7 +427,9 @@ class SaveReportingData:
 
     @staticmethod
     def _merge_glue_columns(
-        existing_columns: List[Dict[str, Any]], new_columns: List[Dict[str, str]]
+        existing_columns: List[Dict[str, Any]],
+        new_columns: List[Dict[str, str]],
+        comments: Optional[Dict[str, str]] = None,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         """Merge a document's columns into a Glue table's existing columns.
 
@@ -450,9 +447,17 @@ class SaveReportingData:
         the type this code writes to the parquet files; an existing column
         that carries no type is left as it is.
 
+        ``comments`` fills the ``Comment`` of any column, existing or new, that
+        has none, keyed by lowercased column name. A column that already has a
+        comment keeps it. That is what stops two configuration versions whose
+        descriptions differ from rewriting the comment, and archiving a table
+        version, on alternate saves, and it keeps a comment written in the
+        catalog by hand.
+
         Args:
             existing_columns: ``StorageDescriptor.Columns`` from ``GetTable``.
             new_columns: Columns derived from the current document's schema.
+            comments: Column descriptions to fill in, by lowercased name.
 
         Returns:
             The merged column list and whether it differs from the existing one.
@@ -473,6 +478,11 @@ class SaveReportingData:
             current_type = current.get("Type")
             if current_type and current_type.lower() != col["Type"].lower():
                 current["Type"] = col["Type"]
+        if comments:
+            for col in merged:
+                comment = comments.get(col["Name"].lower())
+                if comment and not col.get("Comment"):
+                    col["Comment"] = comment
         # Decided on the result, not on the steps: two of the document's own
         # names that differ only in case can rewrite a type and then restore
         # it, which leaves the table as it was.
@@ -520,10 +530,16 @@ class SaveReportingData:
         # Convert schema to Glue columns
         columns = self._convert_schema_to_glue_columns(schema)
 
+        # What the configuration says the class and its attributes mean, so
+        # catalog consumers see descriptions and not only column names.
+        class_schema = find_class_schema(self.config.classes, section_type)
+        comments = section_column_comments(class_schema)
+        description = section_table_description(section_type, class_schema)
+
         # Table input for create/update
         table_input = {
             "Name": table_name,
-            "Description": f"Document sections table for type: {section_type}",
+            "Description": description,
             "StorageDescriptor": {
                 "Columns": columns,
                 "Location": f"s3://{self.reporting_bucket}/document_sections/{section_type_prefix}/",
@@ -562,12 +578,29 @@ class SaveReportingData:
                 .get("Columns", [])
             )
             merged_columns, columns_changed = self._merge_glue_columns(
-                existing_columns, columns
+                existing_columns, columns, comments
             )
             table_input["StorageDescriptor"]["Columns"] = merged_columns
             table_input["Parameters"] = self._merge_glue_table_parameters(
                 existing_table, table_input["Parameters"]
             )
+
+            # The description is filled, never rewritten: only a table with no
+            # description or the old generic one takes the class's. A rewrite
+            # would alternate between configuration versions, as comments would.
+            existing_description = existing_table.get("Table", {}).get(
+                "Description", ""
+            )
+            description_changed = (
+                existing_description
+                in (
+                    "",
+                    legacy_section_table_description(section_type),
+                )
+                and description != existing_description
+            )
+            if not description_changed:
+                table_input["Description"] = existing_description
 
             # Check if location has changed
             existing_location = (
@@ -581,9 +614,11 @@ class SaveReportingData:
             location_changed = existing_location != new_location
 
             # If there are new columns or location has changed, update the table
-            if columns_changed or location_changed:
+            if columns_changed or location_changed or description_changed:
                 if columns_changed:
                     logger.info(f"Updating Glue table {table_name} with new columns")
+                if description_changed:
+                    logger.info(f"Updating Glue table {table_name} description")
                 if location_changed:
                     logger.info(
                         f"Updating Glue table {table_name} with new location: {existing_location} -> {new_location}"
@@ -613,7 +648,7 @@ class SaveReportingData:
                 # Glue stores names lowercased, so collapse the document's own
                 # names that differ only in case, as an update would.
                 table_input["StorageDescriptor"]["Columns"] = self._merge_glue_columns(
-                    [], columns
+                    [], columns, comments
                 )[0]
                 try:
                     self.glue_client.create_table(
