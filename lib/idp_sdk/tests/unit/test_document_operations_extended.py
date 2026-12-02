@@ -702,6 +702,30 @@ class TestGetStatus:
             0,
         )
 
+    def test_an_unknown_review_result_reads_as_none(self):
+        """A review result this SDK does not know (a newer stack) is dropped
+        rather than failing the whole status."""
+        review = ReviewInfo.from_lookup(
+            {"status": "complete", "reviewResult": "escalated_elsewhere"}
+        )
+
+        assert review is not None
+        assert review.review_result is None
+
+    def test_a_failed_rule_whose_pages_are_not_a_list_has_no_pages(self):
+        review = ReviewInfo.from_lookup(
+            {
+                "status": "in_review",
+                "routedBy": {
+                    "policyFailures": [{"ruleId": "p.r", "pages": "3"}],
+                    "policyFailureCount": 1,
+                },
+            }
+        )
+
+        assert review is not None
+        assert [f.pages for f in review.policy_failures] == [[]]
+
     @pytest.mark.parametrize("review", [None, {}, {"queue": "claims"}])
     def test_a_document_without_a_review_status_has_no_review(
         self, aws_credentials, monkeypatch, review
