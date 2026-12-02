@@ -184,7 +184,7 @@ migration preserves parity as follows:
     reachable by any authenticated caller. They are the caller's own profile and
     chat session list, the published release number, the two fine-tuning job reads
     and the three feature-platform reads;
-    184 operations require a group, 29 of them via `ANY_GROUP`
+    184 operations require a group, 27 of them via `ANY_GROUP`
     ("any group the stack creates", so a self-registered caller in no group is
     refused). See [RBAC](./rbac.md) for the full breakdown.
     The `idp_common.api_adapter` passthrough for events that already carry their

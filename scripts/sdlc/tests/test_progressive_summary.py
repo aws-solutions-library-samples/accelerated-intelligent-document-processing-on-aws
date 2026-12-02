@@ -2,10 +2,10 @@
 
 A run once showed "No deployment summary found" in GitLab even though it
 finished: the ONLY S3 upload happened after the whole primary suite, and a slow
-Step 12 pushed that past the ~45-min monitor handoff. deploy_and_test_stack now
-takes a progress_cb it calls at each milestone (after the parallel pool drains,
-and after each sequential step) so a current snapshot is in S3 well before the
-handoff. These tests pin: the callback fires progressively, sequential-step
+Step 12 pushed that past the monitor handoff. deploy_and_test_stack now takes a
+progress_cb it calls after each parallel step's verdict, once the pool has
+drained, and after each sequential step, so a current snapshot is in S3 before
+the handoff. These tests pin: the callback fires progressively, sequential-step
 results accumulate between calls, and a callback exception never fails the
 suite.
 """
@@ -91,11 +91,17 @@ def test_progress_cb_fires_progressively(cbd, monkeypatch):
     result = cbd_deploy("idp-x", "a@b.com", "https://t", progress_cb=cb)
 
     assert result["success"] is True
-    # At least: once after parallel pool + once per sequential step (2) = 3.
-    assert len(snapshots) >= 3
-    # First snapshot (post-parallel): parallel steps passed, sequential still
-    # cancelled (not yet run).
-    first = snapshots[0]
+    # At least: once per parallel verdict (2), once after the pool drains and
+    # once per sequential step (2) = 5.
+    assert len(snapshots) >= 5
+    # The first snapshot with the whole pool done: parallel steps passed,
+    # sequential still cancelled (not yet run).
+    first = next(
+        snap
+        for snap in snapshots
+        if snap["Step 3: Default config"] != "cancelled"
+        and snap["Step 4: BDA mode"] != "cancelled"
+    )
     assert first["Step 3: Default config"] == "passed"
     assert first["Step 4: BDA mode"] == "passed"
     assert first["Step 11: test-compare"] == "cancelled"
@@ -133,7 +139,7 @@ def test_progress_cb_fires_after_parallel_failure(cbd, monkeypatch):
     assert result["success"] is False
     # The post-parallel snapshot was published, and so was one per sequential
     # step, because a parallel failure no longer stops the suite.
-    assert len(snapshots) >= 3
+    assert len(snapshots) >= 5
     statuses = snapshots[-1]
     assert "failed" in statuses.values()
 
@@ -495,3 +501,21 @@ def test_a_verdict_finished_at_the_deadline_is_kept(cbd, monkeypatch):
     assert rows["Step 3: Default"] == {"status": "failed", "error": "real"}
     assert rows["Step 4: BDA mode"]["status"] == "passed"
     assert "Step 3: Default failed: real" in result["error"]
+
+
+def test_each_parallel_verdict_is_published_as_it_lands(cbd, monkeypatch):
+    """A pool running toward its deadline can outlast the monitor's handoff, so
+    the summary must hold each finished step before the pool drains."""
+    _stub_suite(cbd, monkeypatch)
+    snapshots = []
+
+    def cb(step_results):
+        snapshots.append({k: v["status"] for k, v in step_results.items()})
+
+    cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t", progress_cb=cb)
+
+    pool = ("Step 3: Default config", "Step 4: BDA mode")
+    # One snapshot with exactly one pool step recorded, before the second lands.
+    assert any(
+        sum(snap[name] != "cancelled" for name in pool) == 1 for snap in snapshots
+    ), snapshots

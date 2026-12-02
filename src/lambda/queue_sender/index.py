@@ -805,7 +805,13 @@ def _send_to_queue(document, object_key, event_type=EVENT_DOCUMENT_QUEUED):
     return message_id
 
 
-def _purge_stale_outputs(output_bucket, object_key):
+#: The output subprefixes a re-upload under an existing key removes before the new
+#: document runs: what the previous document left that the new run would read or
+#: serve as its own. See ``_purge_stale_outputs``.
+REUPLOAD_PURGE_SUBPREFIXES = ("pages/", "summary/")
+
+
+def _purge_stale_outputs(output_bucket, object_key, input_bucket=None):
     """Remove output left behind by a previous upload of this same key.
 
     Without this, a re-upload that reuses an existing filename (e.g. replacing
@@ -814,12 +820,25 @@ def _purge_stale_outputs(output_bucket, object_key):
     document's OCR results, so classification/extraction would consume text
     from the OLD document and the UI would show stale extraction. Issue #719.
 
-    Scoped to `<key>/pages/` — that's the only subprefix
-    ``discover_existing_ocr_pages`` reads, so purging just pages/ fully
-    closes #719 while making it impossible for an upload of ``foo`` to
-    destroy a nested document at ``foo/bar.pdf/*`` (the reprocess resolver
-    keeps the broad ``<key>/*`` purge because its "start over" intent is
-    deliberate and the caller is an authenticated admin action).
+    Scoped to the subprefixes in ``REUPLOAD_PURGE_SUBPREFIXES`` rather than the
+    whole of ``<key>/`` (the reprocess resolver keeps the broad purge because its
+    "start over" intent is deliberate and the caller is an authenticated admin
+    action):
+
+    * ``pages/`` is the only subprefix ``discover_existing_ocr_pages`` reads, so
+      purging it closes #719.
+    * ``summary/`` holds ``summary.json``, ``summary.md`` and ``fulltext.txt``.
+      Summarization writes all three again when it runs, but a run that does not
+      summarize (summarization disabled in the new configuration, or failing)
+      would leave the previous document's files in place, and the chat
+      processor reads ``fulltext.txt`` as its cached copy of the document's text.
+      Nothing reads ``summary/`` other than through the tracking row's
+      ``SummaryReportUri``, which the new row does not carry, or through that
+      cache, which the chat processor rebuilds when it is missing.
+
+    The input bucket is passed so that a document stored beneath this one (an
+    upload at ``foo/summary/x.pdf`` or ``foo/pages/x.pdf`` beside one at
+    ``foo``) keeps its outputs, which also sit under ``foo/``.
 
     No-op on a fresh key. Preserves `<key>/runs/` (version-history manifests).
 
@@ -841,12 +860,17 @@ def _purge_stale_outputs(output_bucket, object_key):
     """
     try:
         deleted = delete_current_output_objects(
-            s3, output_bucket, object_key, subprefixes=("pages/",)
+            s3,
+            output_bucket,
+            object_key,
+            subprefixes=REUPLOAD_PURGE_SUBPREFIXES,
+            input_bucket=input_bucket or None,
         )
         if deleted:
             logger.info(
                 f"Purged {deleted} stale output objects for re-uploaded key "
-                f"s3://{output_bucket}/{object_key}/pages/"
+                f"s3://{output_bucket}/{object_key}/ "
+                f"({', '.join(REUPLOAD_PURGE_SUBPREFIXES)})"
             )
     except Exception as e:
         # Non-fatal: OCR will still run but may recover stale partial data,
@@ -985,7 +1009,9 @@ def handle_object_created(event):
             ),
         }
 
-    _purge_stale_outputs(output_bucket, object_key)
+    _purge_stale_outputs(
+        output_bucket, object_key, (detail.get("bucket") or {}).get("name")
+    )
 
     # Held at the gate, or queued immediately when scanning is off. The two
     # branches differ only here and in whether SQS is called below, which is what

@@ -807,9 +807,13 @@ discovery:
 **Accessing Discovery:**
 1. Navigate to the main application dashboard
 2. Click on the "Discovery" tab or panel
-3. Select a **Configuration Profile** to save discovered classes to, or click
-   **Create profile** to create one on the fly (the new profile inherits its
-   settings and existing document classes from a chosen source profile)
+3. Select a **Configuration Profile** to save discovered classes to, or, as an
+   Admin, click **Create profile** to create one on the fly (the new profile
+   inherits its settings and existing document classes from a chosen source
+   profile). An Author is offered only the profiles they may write: `default` and
+   stack-managed profiles can be changed by an Admin only, and only an Admin
+   creates a profile, so when no other profile exists the panel says so and an
+   Admin has to create one first
 4. Choose a **Save mode**:
    - **Add to existing schema** (default) — keeps the profile's existing document
      classes and adds/updates the discovered ones. A discovered class with the
@@ -832,6 +836,12 @@ discovery:
    - **Multi-Section Package** — define page ranges (manually or via ✨ Auto-detect) to discover multiple classes
 7. Click **"Start Discovery"** (or "Start Discovery (N sections)" for multi-section)
 8. Monitor progress in real-time in the Discovery Jobs table below
+
+Several discovery jobs can save into one profile at once, for example one per
+uploaded document or one per cluster of a multi-document run. They save one at a
+time: each holds the profile's discovery save lease while it writes, and a job
+that waits more than a minute for it fails and can be run again. See the
+[discovery module README](../lib/idp_common_pkg/idp_common/discovery/README.md#discovery-saves-into-one-profile-run-one-at-a-time).
 
 > **Note:** "Save mode" and "Create profile" apply to Single Document,
 > Multiple Documents (multi-doc clustering), and Policy Discovery alike. In

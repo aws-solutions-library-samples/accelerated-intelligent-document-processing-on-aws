@@ -304,11 +304,13 @@ tracking table in the document's own partition, `PK = doc#<key>`,
 - `delete_document_lookups(table, object_key)` is called by
   `delete_single_document`, whatever the index holds now.
 - `lookup_documents(table, key, value, *, indexed_keys, allowed_config_versions,
-  limit, exclusive_start_key)` is the shared answer behind the API operation, the
-  SDK and the MCP tool. It refuses a key that is not indexed
+  hide_test_run_documents, limit, exclusive_start_key)` is the shared answer behind
+  the API operation, the SDK and the MCP tool. It refuses a key that is not indexed
   (`AttributeNotIndexed`), re-reads each hit's document item, keeps it only when its
   stored attributes still hold the value and the caller's scope allows its profile,
-  and returns the raw `last_key`. A scoped caller's token must be sealed
+  leaves out a Test Studio run's document when `hide_test_run_documents` is set
+  (`idp_common.testrun_documents`; the API sets it for a caller without Test
+  Studio), and returns the raw `last_key`. A scoped caller's token must be sealed
   (`idp_common.page_tokens`); `encode_unsealed_token` is for the SDK only.
 - `IndexedKeysStore(configuration_table)` holds the stack-wide indexed keys in one
   item, `AttributeIndex#__settings`, which does not begin with `Config` and so is

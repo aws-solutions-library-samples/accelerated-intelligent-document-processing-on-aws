@@ -31,7 +31,7 @@ from typing import Any, Dict
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from idp_common import document_scope, page_tokens
+from idp_common import document_scope, page_tokens, testrun_documents
 from idp_common.api_arguments import (
     PAGE_CURSOR_REFUSAL,
     encode_page_token,
@@ -155,12 +155,15 @@ _ANY_AUTHENTICATED = object()
 _ANY_GROUP = object()
 _REQUIRED_GROUPS: Dict[str, Any] = {
     # document content, and the means of obtaining it, requires an assigned group
-    # (expectations: ANY_GROUP). The two date-partition lists are in that set
-    # because they return raw TrackingTable index rows carrying ObjectKey with no
-    # filtering, which is where a caller gets the keys the rest of the chain needs.
+    # (expectations: ANY_GROUP).
     "getDocument": _ANY_GROUP,
-    "listDocumentsDateHour": _ANY_GROUP,
-    "listDocumentsDateShard": _ANY_GROUP,
+    # The two date-partition lists return raw TrackingTable index rows carrying
+    # ObjectKey with no filtering, Test Studio runs' documents included, and the
+    # rows carry nothing to filter those on. So they are for the groups that have
+    # Test Studio (testrun_documents.TEST_STUDIO_GROUPS), as the expectations
+    # file declares.
+    "listDocumentsDateHour": set(testrun_documents.TEST_STUDIO_GROUPS),
+    "listDocumentsDateShard": set(testrun_documents.TEST_STUDIO_GROUPS),
     "listDiscoveryJobs": {"Admin", "Author"},
     "deleteDiscoveryJob": {"Admin", "Author"},
     "updateDiscoveryJobStatus": _IAM_ONLY,
@@ -305,6 +308,11 @@ def _get_document(event: Dict[str, Any]) -> Any:
     path's own scope check is there to bound. A scoped caller asking for a key no
     document has is refused with the same message as an out-of-scope one, rather
     than answered ``null``, so the answer does not say whether the key exists.
+
+    A document a Test Studio run submitted (``idp_common.testrun_documents``) is
+    refused, with the same message, to a caller who holds no group that has Test
+    Studio. The answer carries ``IsTestRunDocument`` for every caller it is served
+    to.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -315,7 +323,33 @@ def _get_document(event: Dict[str, Any]) -> Any:
         document_scope.assert_document_in_scope(
             object_key, scope, config_version_of=lambda _key: version
         )
+    # Decided for an absent row too, from the key alone: answering null for a
+    # missing key under a run's folder and refusing a present one would say which
+    # test-run documents exist.
+    is_test_run = testrun_documents.is_test_run_document(
+        object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
+    )
+    if is_test_run and not _may_read_test_runs(event):
+        logger.warning(
+            "Denied getDocument: the document was submitted by a Test Studio run, "
+            "and the caller has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
+    if item is None:
+        return None
+    # Computed rather than stored, so the web UI can tell a test-run document from
+    # an upload without repeating the rule (it hides Use As Evaluation Baseline,
+    # which copyToBaseline refuses for such a document).
+    item = dict(item)
+    item["IsTestRunDocument"] = is_test_run
     return _to_native(item)
+
+
+def _may_read_test_runs(event: Dict[str, Any]) -> bool:
+    """Whether the caller holds a group that has Test Studio (Admin, Author or
+    Annotator). A Viewer or Reviewer holding none of them is not shown test-run
+    documents."""
+    return testrun_documents.may_read_test_run_documents(_caller_groups(event))
 
 
 def _refuse_scoped_date_partition_read(field: str, event: Dict[str, Any]) -> None:

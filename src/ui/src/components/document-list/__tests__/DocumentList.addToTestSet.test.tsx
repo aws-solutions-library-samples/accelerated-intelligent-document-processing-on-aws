@@ -215,3 +215,21 @@ describe('DocumentList Add to test set', () => {
     expect(screen.queryByText(/Adding 1 document to test set/)).toBeNull();
   });
 });
+
+describe('DocumentList document source', () => {
+  // The Production / Test Studio control: offered to the roles that have Test Studio,
+  // since the API returns an empty Test Studio view to a Viewer or Reviewer.
+  const sourceControl = () => createWrapper().findSegmentedControl();
+
+  it('is offered to a role that has Test Studio', () => {
+    roleRef.current = { ...AUTHOR, hasTestStudio: true };
+    render(<DocumentList />, { wrapper: English });
+    expect(sourceControl()).not.toBeNull();
+  });
+
+  it('is not offered to a Viewer or Reviewer', () => {
+    roleRef.current = { ...AUTHOR, canWrite: false, hasTestStudio: false };
+    render(<DocumentList />, { wrapper: English });
+    expect(sourceControl()).toBeNull();
+  });
+});

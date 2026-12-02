@@ -13,6 +13,7 @@ import { InboxProvider } from '../contexts/inbox';
 import { ReviewWorkProvider } from '../contexts/review-work';
 import useParameterStore from '../hooks/use-parameter-store';
 import useAppContext from '../contexts/app';
+import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
 import useUserRole from '../hooks/use-user-role';
 
 import DocumentEditRoute from './DocumentEditRoute';
@@ -61,8 +62,9 @@ const messages = defineMessages<{ signOut: NoMessageValues }>({
   },
 });
 
-// Who opens Test Studio. A Reviewer works Production review queues only.
-const TEST_STUDIO_ROLES = ['Admin', 'Author', 'Annotator', 'Viewer'] as const;
+// Who opens Test Studio: the groups the API serves Test Studio and its run documents to.
+// A Reviewer works Production review queues only, and a Viewer is not shown Test Studio runs.
+const TEST_STUDIO_ROLES = TEST_STUDIO_GROUPS;
 
 interface AuthRoutesProps {
   redirectParam: string;

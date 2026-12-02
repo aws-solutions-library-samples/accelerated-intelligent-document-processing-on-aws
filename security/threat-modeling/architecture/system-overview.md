@@ -333,10 +333,10 @@ union is 194, which is exactly the number of entries in
 |---|---|
 | Admin only | 55 |
 | Admin + Author | 43 |
-| Any assigned group, whichever one (`ANY_GROUP`) | 29 |
+| Any assigned group, whichever one (`ANY_GROUP`) | 27 |
 | Admin + Author + Viewer | 17 |
 | Admin + Annotator + Reviewer | 16 |
-| Admin + Annotator + Author | 11 |
+| Admin + Annotator + Author | 13 |
 | Any authenticated user, group or no group (`ANY`) | 8 |
 | Admin + Reviewer | 10 |
 | Admin + Annotator | 1 |
@@ -359,7 +359,7 @@ test-set document with a review copy the resolver refuses an Author every write 
 the labels, so there only Admin and the assigned Annotator edit them.
 
 `ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
-group added there joins those 29 without an edit per operation; what they refuse is a
+group added there joins those 27 without an edit per operation; what they refuse is a
 caller an administrator has not placed in any group, which domain-scoped self-signup
 produces. Every document read is in that set, including the ones that return an object
 key, an `s3://` URI, a list of extracted attribute names or a model-written page

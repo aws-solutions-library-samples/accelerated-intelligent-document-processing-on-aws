@@ -476,16 +476,12 @@
     "listDocumentsDateHour": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listDocumentsDateShard": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listFinetuningJobs": "ANY",
     "listInboxMessages": [

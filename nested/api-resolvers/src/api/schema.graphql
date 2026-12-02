@@ -170,6 +170,11 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # accepted at intake (see docs/document-attributes.md). Written when the
   # document is created and absent when none were supplied. Render as text.
   DocumentAttributes: AWSJSON
+  # Whether a Test Studio run submitted the document (its TestSetId or
+  # SubmissionSource, or a key under a run's folder). Computed by getDocument, not
+  # stored; the document page hides Use As Evaluation Baseline for such a document,
+  # which copyToBaseline refuses.
+  IsTestRunDocument: Boolean
 }
 
 # An immutable record of one successful processing run of a document. Output
@@ -389,6 +394,11 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   updatedAt: AWSDateTime
   description: String
   managed: Boolean
+  # True when only an Admin may write this profile: `default` and stack-managed
+  # profiles. The rule the write routes enforce
+  # (ConfigurationManager.profile_write_refusal), reported so profile pickers can
+  # offer an Author only the profiles they may write.
+  adminOnlyWrite: Boolean
   bdaProjectArn: String
   bdaSyncStatus: String
   bdaLastSyncedAt: String
@@ -3173,13 +3183,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # and no filtering — a source of document keys, so an assigned group is required.
   # Neither is called by the web UI; the timeline pages through listDocuments.
   listDocumentsDateHour(date: AWSDate, hour: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsDateShard(date: AWSDate, shard: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsByDateRange(
     startDateTime: AWSDateTime!
     endDateTime: AWSDateTime!

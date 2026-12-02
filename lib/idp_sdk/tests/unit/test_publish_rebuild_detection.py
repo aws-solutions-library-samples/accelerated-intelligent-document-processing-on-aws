@@ -50,6 +50,7 @@ import json
 import os
 import shutil
 import subprocess
+import zipfile
 
 import pytest
 from rich.console import Console
@@ -144,6 +145,22 @@ def _write(root, rel_path, content="x\n"):
     path = root / rel_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    return path
+
+
+def _write_layer_zip(root, rel_path):
+    """Write a real layer zip carrying the first-party packages.
+
+    `_verify_layer_zips_exist` reads inside each archive, because a layer that
+    is present but carries no `idp_common` is unusable in exactly the way an
+    absent one is — so a text file named `.zip` now reads as "needs rebuild".
+    Seeding a real one is what lets a test say "this tree is fully current".
+    """
+    path = root / rel_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("python/idp_common/__init__.py", "# idp_common\n")
+        zf.writestr("python/idp_sdk/__init__.py", "# idp_sdk\n")
     return path
 
 
@@ -1060,7 +1077,7 @@ def test_smart_rebuild_detection_reports_nothing_when_the_tree_is_fully_current(
     monkeypatch.chdir(tmp_path)
     _build_repo_tree(tmp_path)
     for layer in ("base", "reporting", "agents", "multi_document_discovery"):
-        _write(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip", "zip\n")
+        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip")
     for component in _ALL_COMPONENTS - {"main", "lib"}:
         _write(tmp_path, f"{component}/.aws-sam/packaged.yaml", "Resources: {}\n")
 
@@ -1085,7 +1102,7 @@ def test_smart_rebuild_detection_backfills_components_whose_package_is_missing(
     monkeypatch.chdir(tmp_path)
     _build_repo_tree(tmp_path)
     for layer in ("base", "reporting", "agents", "multi_document_discovery"):
-        _write(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip", "zip\n")
+        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip")
     # Every component except bedrockkb has its packaged template.
     for component in _ALL_COMPONENTS - {"main", "lib", "nested/bedrockkb"}:
         _write(tmp_path, f"{component}/.aws-sam/packaged.yaml", "Resources: {}\n")

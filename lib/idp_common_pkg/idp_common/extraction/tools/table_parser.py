@@ -22,6 +22,8 @@ from typing import Any
 
 from strands import tool
 
+from idp_common.utils.ocr_markup import without_handwriting_markup
+
 logger = logging.getLogger(__name__)
 
 # Maximum number of parsed data rows to inline in a tool result's ``content``
@@ -793,6 +795,13 @@ def parse_markdown_tables(
         - warnings: list of warning strings
     """
     try:
+        # Parse the text as it reads with ocr.mark_handwriting off. Rows parsed
+        # here are mapped into extracted values without the model reading them
+        # (map_table_to_schema), so the legend's instruction not to copy the
+        # (HANDWRITING) marker never applies to them: a marked cell would reach
+        # the result as "42.00 (HANDWRITING)".
+        text = without_handwriting_markup(text)
+
         # Find all tables in the text (with lookahead tolerance for OCR artifacts)
         raw_tables = _find_tables_in_text(text, max_empty_line_gap=max_empty_line_gap)
 

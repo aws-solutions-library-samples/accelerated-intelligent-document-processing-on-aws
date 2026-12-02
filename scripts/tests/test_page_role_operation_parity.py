@@ -968,17 +968,6 @@ OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
         "refused to a Reviewer.",
         2316,
     ),
-    ("/test-studio/*", "Viewer"): (
-        "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but its test "
-        "set and test run lists are Admin and Author operations.",
-        2317,
-    ),
-    ("/test-studio/sets/:testSetId", "Viewer"): (
-        "The Test Studio route guard names Viewer (TEST_STUDIO_ROLES), but a test "
-        "set's page reads its versions and documents with Admin and Author "
-        "operations.",
-        2317,
-    ),
 }
 
 #: The case that motivated this gate, measured through the dialog that sends it. It

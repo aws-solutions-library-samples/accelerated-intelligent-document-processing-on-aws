@@ -296,13 +296,18 @@ class TestReuploadCleanup:
             return mock_purge, mock_s3
 
     def test_purges_stale_output_for_object_key(self):
-        """The purge is invoked with the S3 output bucket, object key, and is
-        SCOPED to ``pages/`` — that's the only subprefix OCR's retry-safe
-        recovery reads, and scoping there makes it impossible for an upload
-        of ``foo`` to nuke a nested document at ``foo/bar.pdf/*``."""
+        """The purge is invoked with the S3 output bucket and object key, SCOPED
+        to ``pages/`` (what OCR's retry-safe recovery reads) and ``summary/``
+        (the previous document's summary and the chat text cache), and given
+        the input bucket so a document nested beneath the key keeps its
+        outputs. ``TestReuploadPurgeAgainstS3`` runs the same call for real."""
         mock_purge, mock_s3 = self._run_handler("test1.pdf")
         mock_purge.assert_called_once_with(
-            mock_s3, "test-output-bucket", "test1.pdf", subprefixes=("pages/",)
+            mock_s3,
+            "test-output-bucket",
+            "test1.pdf",
+            subprefixes=("pages/", "summary/"),
+            input_bucket="test-input-bucket",
         )
 
     def test_purge_failure_does_not_block_processing(self):
@@ -694,7 +699,11 @@ class TestGateHoldsTheUpload:
             index.handler(make_event("doc.pdf"), None)
 
         mock_purge.assert_called_once_with(
-            mock_s3, "test-output-bucket", "doc.pdf", subprefixes=("pages/",)
+            mock_s3,
+            "test-output-bucket",
+            "doc.pdf",
+            subprefixes=("pages/", "summary/"),
+            input_bucket="test-input-bucket",
         )
 
 
@@ -4121,3 +4130,92 @@ class TestAVerdictForADocumentAbortedAtTheGate:
         assert response["duplicate"] is True
         mock_sqs.send_message.assert_not_called()
         assert mock_doc_service.update_document_status.call_count == 1
+
+
+@pytest.mark.unit
+class TestReuploadPurgeAgainstS3:
+    """The re-upload purge, run against a moto bucket with the real helper.
+
+    ``idp_common`` is a ``MagicMock`` in this suite, so the handler's
+    ``delete_current_output_objects`` is replaced here with the real function,
+    loaded by path (``document_versions`` is standard-library only). The other
+    purge tests assert the call; these assert what is left in the bucket.
+    """
+
+    INPUT = "test-input-bucket"
+    OUTPUT = "test-output-bucket"
+    KEY = "statement.pdf"
+
+    @pytest.fixture(autouse=True)
+    def buckets(self):
+        import importlib.util
+        from pathlib import Path
+
+        import boto3
+        from moto import mock_aws
+
+        root = next(
+            p
+            for p in Path(__file__).resolve().parents
+            if (p / "lib" / "idp_common_pkg").is_dir()
+        )
+        path = root / "lib/idp_common_pkg/idp_common/document_versions.py"
+        spec = importlib.util.spec_from_file_location("_real_document_versions", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.delete = module.delete_current_output_objects
+
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket=self.INPUT)
+            client.create_bucket(Bucket=self.OUTPUT)
+            self.s3 = client
+            yield
+
+    def _put(self, bucket, key, body=b"x"):
+        self.s3.put_object(Bucket=bucket, Key=key, Body=body)
+
+    def _keys(self):
+        listed = self.s3.list_objects_v2(Bucket=self.OUTPUT).get("Contents", [])
+        return sorted(obj["Key"] for obj in listed)
+
+    def _purge(self):
+        import index
+
+        with (
+            patch.object(index, "s3", self.s3),
+            patch.object(index, "delete_current_output_objects", self.delete),
+            patch.object(index, "_put_metric") as metric,
+        ):
+            index._purge_stale_outputs(self.OUTPUT, self.KEY, self.INPUT)
+        metric.assert_not_called()
+
+    def test_the_previous_documents_summary_and_pages_are_removed(self):
+        """An old ``summary/fulltext.txt`` would otherwise be served by the chat
+        processor as the new document's text."""
+        for name in ("summary.json", "summary.md", "fulltext.txt"):
+            self._put(self.OUTPUT, f"{self.KEY}/summary/{name}", b"old document")
+        self._put(self.OUTPUT, f"{self.KEY}/pages/1/rawText.json")
+        self._put(self.OUTPUT, f"{self.KEY}/runs/r1/manifest.json")
+
+        self._purge()
+
+        assert self._keys() == [f"{self.KEY}/runs/r1/manifest.json"]
+
+    def test_a_document_nested_beneath_the_key_keeps_its_outputs(self):
+        """An upload at ``statement.pdf/summary/notes.pdf`` writes its outputs
+        under ``statement.pdf/summary/notes.pdf/``, inside the prefix this purge
+        scans. The input bucket says it is another document."""
+        nested = f"{self.KEY}/summary/notes.pdf"
+        self._put(self.INPUT, nested)
+        self._put(self.OUTPUT, f"{nested}/pages/1/rawText.json")
+        self._put(self.OUTPUT, f"{nested}/summary/fulltext.txt")
+        self._put(self.OUTPUT, f"{self.KEY}/summary/fulltext.txt")
+
+        self._purge()
+
+        assert self._keys() == [
+            f"{nested}/pages/1/rawText.json",
+            f"{nested}/summary/fulltext.txt",
+        ]

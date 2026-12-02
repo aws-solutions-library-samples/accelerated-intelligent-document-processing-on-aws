@@ -267,14 +267,16 @@ classify your data. `scripts/api_rbac_expectations.yaml` is the declared source 
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
 194 operations. 184 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
-principals, rejecting every Cognito caller. 29 of those accept any assigned group
+principals, rejecting every Cognito caller. 27 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
 the full list of groups `template.yaml` creates, so what they refuse is a caller an
 administrator has not placed in any group. That set is every document read
 (`getDocument`, `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
-`listDocumentsDateHour`, `listDocumentsDateShard`, `listDocumentVersions`,
-`getDocumentVersion`, `compareDocumentVersions`, `getStepFunctionExecution`,
-`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`, `queryKnowledgeBase`), the chat transcript read
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`getStepFunctionExecution`, `getFileContents`, `getFilePresignedUrl`,
+`getFilePresignedUrls`, `queryKnowledgeBase`) except `listDocumentsDateHour` and
+`listDocumentsDateShard`, which are for Admin, Author and Annotator because their raw
+index rows include Test Studio run documents, the chat transcript read
 `getChatMessages`, the processing-breaker badge `getCircuitBreakerStatus` (whose
 `lastError` carries the pausing administrator's email address after a manual pause), and
 three mutations (`deleteAgentJob`, `deleteChatSession`, `sendChatDocumentMessage`), and

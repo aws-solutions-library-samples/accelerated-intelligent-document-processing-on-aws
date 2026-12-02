@@ -7074,12 +7074,13 @@ def deploy_and_test_stack(
     stopping the steps. A deployment that never became healthy makes no
     comparison and reports no row; the twin is torn down by main() either way.
 
-    progress_cb, if given, is called with the current step_results dict at each
-    milestone (after the parallel pool drains, and after each sequential step).
-    It lets main() publish a running summary to S3 BEFORE the whole primary
-    suite finishes — so the GitLab monitor's ~45-min handoff always finds a
-    current snapshot even when the suite (e.g. a slow Step 12) runs long. Best
-    effort: a callback error must never fail the suite.
+    progress_cb, if given, is called with the current step_results dict after
+    each parallel step's verdict, once the pool has drained, and after each
+    sequential step. It lets main() publish a running summary to S3 BEFORE the
+    whole primary suite finishes, so the GitLab monitor's handoff (110 min after
+    the CI job starts, MONITOR_HANDOFF_SECONDS) finds a current snapshot even
+    when the suite runs long. Best effort: a callback error must never fail the
+    suite.
     """
     print(f"Starting deployment: {stack_name}")
 
@@ -7281,6 +7282,10 @@ def deploy_and_test_stack(
                     _record(test_name, future.result())
                 except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
                     _record(test_name, exc=e)
+                # A snapshot per verdict, not only once the pool drains: a pool
+                # running toward its deadline can outlast the monitor's handoff,
+                # and the summary must already hold what has finished by then.
+                _emit(step_results)
         except FuturesTimeoutError:
             timed_out = True
             minutes = int(pool_deadline // 60)
@@ -7319,9 +7324,10 @@ def deploy_and_test_stack(
             _kill_running_commands()
         executor.shutdown(wait=not timed_out, cancel_futures=True)
 
-        # Publish a snapshot now that the parallel pool has drained — this is
-        # well before the ~45-min handoff even when the sequential steps below
-        # (Step 12 API RBAC can be slow) push the suite past it.
+        # And once the pool has drained, which also records the deadline's
+        # verdicts. The monitor hands off 110 minutes after the CI job starts
+        # (MONITOR_HANDOFF_SECONDS in integration_test_deployment.py); the
+        # per-verdict snapshots above are what keep a long pool inside it.
         _emit(step_results)
 
         # The sequential steps run whatever the pool's verdict was. They are
@@ -14686,7 +14692,7 @@ def main():
         print(f"🚀 Starting deployment for stack: {stack_name}")
 
         # Publish a PROGRESSIVE summary after each primary-suite milestone so the
-        # GitLab monitor's ~45-min handoff always finds a current snapshot in S3
+        # GitLab monitor's handoff always finds a current snapshot in S3
         # — even when the primary suite itself runs long (a slow Step 12 pushed
         # a run's only upload past the handoff, so after_script saw "No summary
         # found" despite the run finishing fine). Marked IN-PROGRESS; overwritten

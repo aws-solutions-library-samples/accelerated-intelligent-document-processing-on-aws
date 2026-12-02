@@ -1051,6 +1051,7 @@ export const getConfigVersions = /* GraphQL */ `
         updatedAt
         description
         managed
+        adminOnlyWrite
         bdaProjectArn
         bdaSyncStatus
         bdaLastSyncedAt
@@ -1144,6 +1145,7 @@ export const getDocument = /* GraphQL */ `
       ProcessingIssueCount
       MissingRequiredFieldCount
       TraceId
+      IsTestRunDocument
     }
   }
 ` as GeneratedQuery<GetDocumentQueryVariables, GetDocumentQuery>;

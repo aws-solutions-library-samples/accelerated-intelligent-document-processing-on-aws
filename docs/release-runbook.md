@@ -318,9 +318,11 @@ a working day and to incur Bedrock charges.
   overwritten by the retry or left unreferenced.
 - Build checksums are written only after a successful run, so the retry rebuilds and
   re-uploads whatever did not finish.
-- Uploads that already succeeded are cheap to repeat. Layer zips are named by content
-  hash and skipped if present, and the configuration library is uploaded with
-  `aws s3 sync`, which skips unchanged files.
+- Uploads that already succeeded are cheap to repeat. A layer zip the retry rebuilds
+  is uploaded again even though its key exists, because the key carries only a source
+  hash and so is shared by every build of the same sources; one the retry reuses from
+  the local cache is skipped when the object's length already matches. The
+  configuration library is uploaded with `aws s3 sync`, which skips unchanged files.
 
 If you suspect the build cache, for example after editing a data file bundled into a
 Lambda layer, add `--clean-build`.

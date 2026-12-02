@@ -452,6 +452,14 @@ stack's reprocess resolver function, and `cloudformation:DescribeStackResources`
 (an output of the nested API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
 
+**Who asked.** The SDK reads the ARN of the AWS principal it runs as
+(`sts:GetCallerIdentity`, which needs no permission) and sends it with the request.
+When a reprocess replaces a document's finished review, the document's review
+history records it as the requester (see
+[Review History](./human-review.md#review-history)). When STS cannot be reached the
+request is sent without it, and the history says only that the reprocess came
+through the SDK or the CLI.
+
 ### document.reprocess_options()
 
 List the steps documents can be reprocessed from. Reads only.
@@ -2399,6 +2407,16 @@ Analyze a document to generate a JSON Schema definition for a document class.
 - `model_id` (str, optional): Override the Bedrock model ID used for discovery (e.g., `us.anthropic.claude-opus-4-6-v1`). When `None` (default), the discovery model from the stack config (stack mode) or system defaults (local mode) is used. Applies to with-ground-truth, without-ground-truth, and `auto_detect` modes.
 
 **Returns:** `DiscoveryResult` with `status`, `document_class`, `json_schema`, `config_version`, `document_path`, `page_range`, and `error`. When `auto_detect=True`, returns `DiscoveryBatchResult`.
+
+**Permissions when saving to a profile.** Saving the discovered class
+(`config_profile` in stack mode) holds the profile's discovery save lease while it
+writes, so concurrent discovery jobs into one profile save one at a time. The lease
+is an item in the stack's configuration table, so besides reading and writing the
+profile the caller's credentials need `dynamodb:PutItem` and `dynamodb:DeleteItem`
+on that table. Without `DeleteItem` the save still succeeds, but the lease is left
+to expire on its own after five minutes, and other discovery saves into that
+profile wait for it in the meantime and may fail after a minute. A save with no
+profile named is refused. Policy discovery takes the same lease.
 
 ```python
 # Local mode — no stack needed

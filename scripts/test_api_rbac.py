@@ -2184,6 +2184,11 @@ def resolve_execution_arn(ctx, tokens):
             doc = json.loads(doc_body) or {}
         except Exception:
             continue
+        # A Test Studio run's document is refused to a Viewer or Reviewer, so its
+        # execution would make their cells read as unexpected denials. The
+        # production list holds one only until the GSI backfill moves it.
+        if doc.get("IsTestRunDocument"):
+            continue
         arn = doc.get("WorkflowExecutionArn")
         if isinstance(arn, str) and ":execution:" in arn:
             return arn

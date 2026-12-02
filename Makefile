@@ -2183,7 +2183,7 @@ dep-audit: ## Audit all pinned Python + Node dependencies against OSV (fails on 
 dep-audit-fast: ## Same as dep-audit but reuses existing dist/manifests (no regeneration)
 	@$(PYTHON) scripts/security/dep_audit.py --no-generate $(DEP_AUDIT_ARGS)
 
-##@ Automated review (advisory — reviews an MR, gates nothing)
+##@ Automated review (advisory — reviews an MR or the edge map, gates nothing)
 # Runs Claude Code over open GitLab MRs or GitHub PRs with
 # .claude/skills/pr-review/SKILL.md and posts the review as a comment. Deliberately
 # NOT a gate and deliberately NOT check-shaped in name or section: a model's
@@ -2239,6 +2239,19 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" $(PYTHON) scripts/sdlc/ai_mr_review.py \
 		--forge github --repo $(GH_REVIEW_REPO) --remote $(GH_REVIEW_REMOTE) \
 		$(if $(PR),--mr $(PR),--all-open) --dry-run $(EXTRA_ARGS)
+
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py), locally: the
+# edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
+# one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
+# every edge. The -plan form runs no model and needs no credential; the other
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+.PHONY: ai-edge-sweep ai-edge-sweep-plan
+
+ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
+	@$(PYTHON) scripts/sdlc/edge_sweep.py $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
+
+ai-edge-sweep-plan: ## Print which edges the edge sweep would review, without running a model
+	@$(PYTHON) scripts/sdlc/edge_sweep.py --plan-only $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
 
 # The MR UX test locally (scripts/ux_runner/run_in_docker.py), in the Docker image
 # built from scripts/ux_runner/install.sh, the same toolchain definition CI runs:

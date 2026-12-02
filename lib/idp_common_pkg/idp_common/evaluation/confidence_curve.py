@@ -700,16 +700,51 @@ def _worst_first_runs(
     return runs
 
 
-def _burndown_depths(ordered_docs: int, marker: int) -> List[int]:
-    """Review depths to chart: all of ``0..ordered_docs`` up to the point cap, else
-    ``MAX_BURNDOWN_POINTS`` evenly spaced depths from 0 to ``ordered_docs`` with the
-    grid point nearest ``marker`` replaced by ``marker`` itself."""
+def _even_depths(ordered_docs: int, count: int) -> List[int]:
+    """``count`` (at least 2) depths spread evenly from 0 to ``ordered_docs``, both
+    included."""
+    last = count - 1
+    # Rounded i * ordered_docs / last, in integer arithmetic.
+    return [(i * ordered_docs + last // 2) // last for i in range(count)]
+
+
+def _burndown_depths(
+    ordered_docs: int, marker: int, boundaries: Sequence[int] = ()
+) -> List[int]:
+    """Review depths to chart.
+
+    Every depth ``0..ordered_docs`` while that fits in ``MAX_BURNDOWN_POINTS``.
+    Past the cap: 0, ``ordered_docs``, ``marker`` and every entry of ``boundaries``
+    (where the per-document error changes, the only places the residual curve
+    bends), topped up to the cap with evenly spaced depths. Between two adjacent
+    boundaries the residual falls by the same amount per document, so straight
+    lines through these points draw the curve exactly. With more boundaries than
+    the cap holds, the even grid alone is used, with ``marker`` substituted for its
+    nearest grid point.
+    """
     if ordered_docs + 1 <= MAX_BURNDOWN_POINTS:
         return list(range(ordered_docs + 1))
+    required = {0, ordered_docs, marker} | {
+        b for b in boundaries if 0 < b < ordered_docs
+    }
+    if len(required) <= MAX_BURNDOWN_POINTS:
+        depths = set(required)
+        count = MAX_BURNDOWN_POINTS - len(required) + 2
+        # A grid point that lands on a required depth adds nothing, so grow the
+        # grid until the cap is filled; each pass adds at least one new depth.
+        while len(depths) < MAX_BURNDOWN_POINTS and count <= ordered_docs + 1:
+            depths = required | set(_even_depths(ordered_docs, count))
+            count += max(1, MAX_BURNDOWN_POINTS - len(depths))
+        depths = sorted(depths)
+        # The last pass may overshoot; drop surplus grid points, never required ones.
+        surplus = len(depths) - MAX_BURNDOWN_POINTS
+        if surplus > 0:
+            optional = [d for d in depths if d not in required]
+            drop = set(optional[:: max(1, len(optional) // surplus)][:surplus])
+            depths = [d for d in depths if d not in drop]
+        return depths
+    depths = _even_depths(ordered_docs, MAX_BURNDOWN_POINTS)
     last = MAX_BURNDOWN_POINTS - 1
-    # Rounded i * ordered_docs / last. The spacing exceeds one document here, so the
-    # depths are distinct and run from exactly 0 to exactly ordered_docs.
-    depths = [(i * ordered_docs + last // 2) // last for i in range(last + 1)]
     if marker not in depths and 0 < marker < ordered_docs:
         nearest = min(range(1, last), key=lambda i: abs(depths[i] - marker))
         depths[nearest] = marker
@@ -841,12 +876,13 @@ def estimate_for_target(
     )
 
     # Residual error at each charted review depth: every depth while the set is
-    # small, and MAX_BURNDOWN_POINTS evenly spaced depths beyond that, always
-    # including zero, the whole set and docs_to_review, so the curve keeps its
-    # endpoints and the target marker sits on a plotted point. Every figure in a
-    # point is exact for its depth; only the depths between points are left out.
+    # small, and at most MAX_BURNDOWN_POINTS depths beyond that, always including
+    # zero, the whole set, docs_to_review and every run boundary, so the curve keeps
+    # its endpoints, the target marker sits on a plotted point, and a sharp drop
+    # over a few documents is not drawn as a gentle slope. Every figure in a point is
+    # exact for its depth, and the curve is a straight line between the points.
     burndown: List[Dict[str, Any]] = []
-    for n in _burndown_depths(ordered_docs, docs_to_review):
+    for n in _burndown_depths(ordered_docs, docs_to_review, run_starts):
         cutoff = None
         if n > 0:
             value = confidence_of(n - 1)

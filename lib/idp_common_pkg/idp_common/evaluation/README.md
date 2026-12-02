@@ -263,8 +263,12 @@ Either sets `estimateConfidence="unreliable"` and `recommendReviewAll=True`.
 large set passes the sample with `doc_counts` (one multiplicity per confidence)
 instead of a list as long as the set; the test-set resolver does this. Review
 depth is found by binary search over the runs, and `burndown` holds every depth
-`0..N` while that is at most `MAX_BURNDOWN_POINTS` (500) points, and otherwise 500
-evenly spaced depths that always include 0, `N` and `docs_to_review`. Each plotted
+`0..N` while that is at most `MAX_BURNDOWN_POINTS` (500) points. Otherwise it holds
+500 depths: 0, `N`, `docs_to_review` and every run boundary, with the rest spaced
+evenly. Within a run every document carries the same expected error, so the residual
+is a straight line between run boundaries, and straight lines through the plotted
+points (the chart draws `type="linear"`) reproduce it exactly at every depth. With
+more run boundaries than the cap holds, the even grid alone is used. Each plotted
 point is exact for its depth, and every total (`docs_to_review`, `residual_error`,
 `baseline_error`, effort, audit sample) is computed over the whole ordering, so the
 work is proportional to the distinct confidences plus 500, independent of `N`.
