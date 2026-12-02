@@ -722,13 +722,16 @@ def _record_superseded_review(documents, event, object_key, document, record, st
     they superseded, from ``record`` (its review attributes as they were before
     this call wrote any).
     """
+    from idp_common.config_scope import caller_email_from_claims
     from idp_common.run_plan.reprocess import superseded_review_entry
 
-    identity = event.get("identity") or {}
-    claims = identity.get("claims") or {}
-    # A name for the history, as the reprocess resolver records it: the email
-    # claim, else the username.
-    actor = claims.get("email") or identity.get("username") or ""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    # A name for the history, never a scope lookup key, named as the reprocess
+    # resolver names who asked: the email claim alone, and a caller with no email
+    # claim by username rather than as nobody.
+    actor = caller_email_from_claims(claims)
+    if not actor:
+        actor = claims.get("cognito:username") or claims.get("sub") or ""
     entry = superseded_review_entry(
         record,
         document,
