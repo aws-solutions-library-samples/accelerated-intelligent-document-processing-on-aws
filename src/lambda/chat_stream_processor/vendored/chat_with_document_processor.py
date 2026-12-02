@@ -82,8 +82,7 @@ _bedrock_runtime = None  # Lazily created in the target region
 DEFAULT_SYSTEM_PROMPT = (
     "You are an assistant that answers questions about the attached document "
     "text. If you don't know the answer, say so. Do not invent information. "
-    "Use the prior chat history provided as context. Respond in plain text, "
-    "not JSON."
+    "Respond in plain text, not JSON."
 )
 
 # Streaming throttle: publish a delta at most every ``STREAM_FLUSH_INTERVAL_S``
