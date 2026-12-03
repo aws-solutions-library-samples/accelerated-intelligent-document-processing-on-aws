@@ -379,16 +379,9 @@ Two failure shapes to distinguish:
   ```
 
   A legacy model also receives no further Service Quota increases, so it is a
-  poor choice for new work even while it answers. No default in the commercial
-  partition names one. **GovCloud is the exception.** That partition offers
-  three models — `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`,
-  `amazon.nova-pro-v1:0` and `amazon.nova-lite-v1:0` — and the
-  `lending-package-sample-govcloud` preset names the Sonnet for extraction,
-  summarization, LLM evaluation and confidence escalation, so a GovCloud
-  deployment runs the legacy Sonnet for those stages until that partition offers
-  a successor. (The `--govcloud` template transform defaults the knowledge-base
-  model to `amazon.nova-pro-v1:0`; it reaches the Sonnet only by selecting that
-  preset.)
+  poor choice for new work even while it answers. The GovCloud lending preset
+  uses the Claude Sonnet 5.5 and Haiku 5.5 inference profiles described in the
+  [GovCloud Deployment Guide](./govcloud-deployment.md#models-in-the-govcloud-preset).
 
 A model removed from the picklists keeps its `pricing.yaml` entry, so cost
 reports covering documents processed while it was selectable still resolve the

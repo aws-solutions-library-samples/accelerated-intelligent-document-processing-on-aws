@@ -1265,7 +1265,20 @@ PROBE_RUN_MIN_TIMEOUT_MINUTES = PROBE_JOIN_DEADLINE_SECONDS // 60 + 30
 UX_NIGHTLY_DISABLE_ENV = "IDP_UX_NIGHTLY_UPDATE"
 
 
-def _ensure_boundary_policy(iam_client, account_id, policy_name):
+def _arn_partition(identity: dict) -> str:
+    """The partition (``aws``, ``aws-us-gov``, ...) of a get_caller_identity reply.
+
+    IAM ARNs built by hand must carry it, or every GovCloud call that names a
+    policy by ARN is rejected before it reaches the policy. Read from the
+    caller's own ARN rather than the region, so it needs no extra call and no
+    config lookup; a reply without one (test fakes) means the commercial one.
+    """
+    arn = identity.get("Arn") or ""
+    parts = arn.split(":")
+    return parts[1] if len(parts) > 1 and parts[0] == "arn" and parts[1] else "aws"
+
+
+def _ensure_boundary_policy(iam_client, account_id, policy_name, partition="aws"):
     """Idempotently ensure a permissions-boundary policy exists; return its ARN.
 
     Reads before writing on purpose: iam:CreatePolicy counts against the low,
@@ -1274,7 +1287,7 @@ def _ensure_boundary_policy(iam_client, account_id, policy_name):
     the shared probe boundary that makes the steady state after the first run
     cost zero mutating calls, which is what concurrently launched probes need.
     """
-    boundary_arn = f"arn:aws:iam::{account_id}:policy/{policy_name}"
+    boundary_arn = f"arn:{partition}:iam::{account_id}:policy/{policy_name}"
 
     try:
         iam_client.get_policy(PolicyArn=boundary_arn)
@@ -1351,13 +1364,16 @@ def create_iam_resources(
     try:
         # Step 0a: the boundary policy, which the service role stack requires.
         iam_client = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
-        account_id = boto3.client("sts").get_caller_identity()["Account"]
+        identity = boto3.client("sts").get_caller_identity()
+        account_id = identity["Account"]
         boundary_name = (
             SHARED_BOUNDARY_POLICY_NAME
             if shared_boundary
             else f"{stack_name}-PermissionsBoundary"
         )
-        boundary_arn = _ensure_boundary_policy(iam_client, account_id, boundary_name)
+        boundary_arn = _ensure_boundary_policy(
+            iam_client, account_id, boundary_name, _arn_partition(identity)
+        )
 
         # Step 0b: the service role itself.
         cf_client = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
@@ -1749,10 +1765,12 @@ def cleanup_iam_resources(stack_name):
     boundary_name = f"{stack_name}-PermissionsBoundary"
     try:
         iam_client = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
-        account_id = boto3.client(
+        identity = boto3.client(
             "sts", config=_THROTTLE_RETRY_CONFIG
-        ).get_caller_identity()["Account"]
-        boundary_arn = f"arn:aws:iam::{account_id}:policy/{boundary_name}"
+        ).get_caller_identity()
+        account_id = identity["Account"]
+        partition = _arn_partition(identity)
+        boundary_arn = f"arn:{partition}:iam::{account_id}:policy/{boundary_name}"
         # ⚠️ The boundary cannot be deleted while any role still NAMES it as a
         # boundary, and this deploy leaves two that do, on purpose.
         # `nested/bedrockkb/template.yaml` declares StartIngestionJobFunctionRole
