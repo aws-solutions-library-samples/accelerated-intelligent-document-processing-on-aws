@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 import boto3
 
 from idp_common.agents.analytics import get_analytics_config
+from idp_common.agents.common.caller_context import operator_scope
 from idp_common.agents.factory import agent_factory
 
 # Configure logging
@@ -195,4 +196,9 @@ async def test_orchestrator_streaming():
 
 
 if __name__ == "__main__":
-    asyncio.run(test_orchestrator_streaming())
+    # The tools run with this process's own AWS credentials, so the turn is
+    # recorded as the operator's, as the SDK's chat records it: a tool that refuses
+    # a turn with no recorded caller (the Analytics agent's Athena tool) runs.
+    # asyncio.run copies the current context into the task it runs.
+    with operator_scope():
+        asyncio.run(test_orchestrator_streaming())

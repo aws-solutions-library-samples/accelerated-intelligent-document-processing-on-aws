@@ -50,6 +50,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from idp_common import document_scope, testrun_documents
 from idp_common.config_scope import normalize_scope
+from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT, ITEM_TYPE_TEST_RUN
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +70,11 @@ _CALLER: ContextVar[Optional[_RecordedCaller]] = ContextVar(
 )
 
 #: The tracking-table index whose hash key is ``ItemType``, and the two values of it
-#: that are Test Studio's: a run's own record, and a document a run submitted.
+#: that are Test Studio's: a run's own record, and a document a run submitted. The
+#: values are the ones the tracking-table writer defines, so the two cannot drift.
 TYPE_DATE_INDEX = "TypeDateIndex"
-TEST_RUN_ITEM_TYPE = "testrun"
-TEST_DOCUMENT_ITEM_TYPE = "test-document"
+TEST_RUN_ITEM_TYPE = ITEM_TYPE_TEST_RUN
+TEST_DOCUMENT_ITEM_TYPE = ITEM_TYPE_TEST_DOCUMENT
 
 # Per-container cache of resolved scopes, as the resolvers keep; only successful
 # lookups are stored (see config_scope.resolve_allowed_config_versions).
@@ -115,8 +117,8 @@ def caller_scope(
 def operator_scope() -> Iterator[None]:
     """Record that the tools of this block run for the operator of this process.
 
-    For the SDK's chat and ``idp-cli chat`` only, which run with the operator's own
-    AWS credentials: the
+    For the SDK's chat, ``idp-cli chat`` and the agent scripts under
+    ``manual_tests/agents``, which run with the operator's own AWS credentials: the
     tools read nothing those credentials could not, so no per-user limit applies.
     Never for a turn that answers a signed-in user.
     """

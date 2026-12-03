@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import pytest
 
+from idp_common.config.prefix_mappings import INTERNAL_SUBMISSION_SOURCES
 from idp_common.models import Document, Status
 
 pytestmark = pytest.mark.unit
@@ -163,6 +164,34 @@ class TestTrackingRecordItemType:
         assert item["SubmissionSource"] == "test-studio"
         assert item["TestSetId"] == "my-set"
 
+    def test_a_row_with_only_a_test_set_gets_the_test_item_type(self):
+        """``TestSetId`` alone marks a test-run document (``testrun_documents``),
+        so the row belongs in the partition the readers that leave such documents
+        out by ItemType read, whatever its key and with no ``SubmissionSource``."""
+        item = self._item_for(test_set_id="my-set")
+        assert item["ItemType"] == "test-document"
+        assert item["TestSetId"] == "my-set"
+        assert "SubmissionSource" not in item
+
+    @pytest.mark.parametrize(
+        "source",
+        sorted(INTERNAL_SUBMISSION_SOURCES) + ["partner-feed", None],
+    )
+    @pytest.mark.parametrize("test_set_id", [None, "my-set"])
+    def test_the_partition_follows_the_shared_test_run_rule(self, source, test_set_id):
+        """Every submission source this repository writes, plus one it does not.
+
+        Only a test-run document by the shared rule goes to the Test Studio
+        partition. A redacted copy from the PII anonymizer, or any other source, is
+        production work and is written as ``document``.
+        """
+        from idp_common import testrun_documents
+
+        item = self._item_for(submission_source=source, test_set_id=test_set_id)
+        expected = testrun_documents.has_test_run_marker(item)
+        assert expected is (source == "test-studio" or test_set_id is not None)
+        assert item["ItemType"] == ("test-document" if expected else "document")
+
     def test_ordinary_upload_keeps_the_document_item_type(self):
         item = self._item_for()
         assert item["ItemType"] == "document"
@@ -246,6 +275,23 @@ class TestBackfillRetypesLegacyTestDocuments:
         item = {"ItemType": "document", "SubmissionSource": "test-studio"}
         updates = module._determine_updates(item, "doc#oddly-named.pdf")
         assert updates.get("ItemType") == "test-document"
+
+    @pytest.mark.parametrize(
+        "source", sorted(INTERNAL_SUBMISSION_SOURCES) + ["partner-feed"]
+    )
+    def test_retypes_only_what_the_shared_rule_marks(self, source):
+        """The backfill retypes a row by the markers the document APIs read, so a
+        redacted copy from the PII anonymizer stays in the Document List."""
+        from idp_common import testrun_documents
+
+        module = _load_backfill_worker()
+        item = {"ItemType": "document", "SubmissionSource": source}
+        updates = module._determine_updates(item, "doc#oddly-named.pdf")
+        retyped = updates.get("ItemType") == "test-document"
+        assert retyped is testrun_documents.has_test_run_marker(item)
+        assert module.SUBMISSION_SOURCE_TEST_STUDIO == (
+            testrun_documents.SUBMISSION_SOURCE_TEST_STUDIO
+        )
 
     def test_already_retyped_item_needs_no_update(self):
         """Idempotent: a second backfill pass must be a no-op."""
@@ -383,3 +429,4 @@ def test_resolver_and_library_agree_on_item_type_values():
     assert module.ITEM_TYPE_TEST_DOCUMENT == ddb_service.ITEM_TYPE_TEST_DOCUMENT
     backfill = _load_backfill_worker()
     assert backfill.PK_PREFIX_TO_ITEM_TYPE["doc#"] == ddb_service.ITEM_TYPE_DOCUMENT
+    assert backfill.PK_PREFIX_TO_ITEM_TYPE["testrun#"] == ddb_service.ITEM_TYPE_TEST_RUN

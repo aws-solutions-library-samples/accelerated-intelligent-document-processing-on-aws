@@ -2067,6 +2067,10 @@
     "message": "Ouvrez d’abord un profil de configuration",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.layout.unsavedChanges": {
+    "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
+    "sourceHash": "1d028d4716694c1d"
+  },
   "configuration.promptPreview.about.body": {
     "message": "Cet aperçu montre les invites réellement envoyées au grand modèle de langage (LLM). <green>Le texte surligné en vert</green> indique les valeurs dérivées de la configuration (noms de classe, schémas d’attributs) substituées à partir de votre configuration. <yellow>Le texte surligné en jaune</yellow> indique les espaces réservés d’exécution, remplis avec le contenu réel du document pendant le traitement.",
     "sourceHash": "9cf1afff601d52ed"

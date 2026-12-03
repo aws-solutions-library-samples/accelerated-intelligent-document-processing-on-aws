@@ -2165,7 +2165,7 @@ srt-fix: ## Run SRT interactive fix
 	@echo "Running SRT interactive fix..."
 	$(PYTHON) scripts/srt/fix.py
 
-security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; omit for offline-only)
+security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; CONTINUUM_DIR=<export dir with dispositions.json> for the Continuum record; omit for offline-only)
 	PYTHON="$(PYTHON)" bash scripts/security/run_security_tests.sh
 
 ##@ Dependencies
