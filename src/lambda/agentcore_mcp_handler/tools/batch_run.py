@@ -12,7 +12,7 @@ import boto3
 
 from idp_common import mcp_access
 
-from .base import NO_CALLER, IDPTool
+from .base import NO_CALLER, IDPTool, unexpected_error_text
 
 logger = logging.getLogger(__name__)
 
@@ -194,11 +194,11 @@ class BatchRunTool(IDPTool):
                 'message': f"Successfully queued {result.documents_queued} documents for processing"
             }
         except Exception as e:
-            logger.error(f"S3 processing failed: {e}", exc_info=True)
+            text = unexpected_error_text(e, operation='MCP process (S3 location)')
             return {
                 'success': False,
                 'error': 'processing_failed',
-                'message': f'Failed to queue documents for processing: {str(e)}'
+                'message': f'Failed to queue documents for processing: {text}'
             }
 
     def _process_base64_content(
@@ -290,11 +290,11 @@ class BatchRunTool(IDPTool):
             }
 
         except Exception as e:
-            logger.error(f"Base64 processing failed: {e}", exc_info=True)
+            text = unexpected_error_text(e, operation='MCP process (content)')
             return {
                 'success': False,
                 'error': 'processing_failed',
-                'message': f'Failed to queue document for processing: {str(e)}'
+                'message': f'Failed to queue document for processing: {text}'
             }
 
     def _refuse_destination(
