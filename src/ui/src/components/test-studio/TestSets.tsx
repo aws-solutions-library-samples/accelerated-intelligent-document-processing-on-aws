@@ -128,7 +128,7 @@ const TestSets = (): React.JSX.Element => {
   const [testSets, setTestSets] = useState<TestSetItem[]>([]);
   const [selectedItems, setSelectedItems] = useState<TestSetItem[]>([]);
   // Importing by file pattern searches a whole bucket, so it is Admin-only.
-  const { isAdmin, canWrite } = useUserRole();
+  const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
   const { formatDate } = useFormatters();
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -430,6 +430,7 @@ const TestSets = (): React.JSX.Element => {
   // Open the generate modal pre-filled when deep-linked (e.g. from the Schema
   // Builder "Generate test set for this class" button): ?generate=1&version=&className=
   React.useEffect(() => {
+    if (roleLoading) return;
     const params = new URLSearchParams(location.search);
     if (params.get('generate') !== '1') return;
     if (canWrite) {
@@ -442,7 +443,7 @@ const TestSets = (): React.JSX.Element => {
     params.delete('version');
     params.delete('className');
     navigate({ search: params.toString() }, { replace: true });
-  }, [location.search, canWrite]);
+  }, [location.search, canWrite, roleLoading]);
 
   // Separate discovery polling for new test sets (less frequent)
   React.useEffect(() => {

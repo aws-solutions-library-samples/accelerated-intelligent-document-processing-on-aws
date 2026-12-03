@@ -219,10 +219,19 @@ edges:
         detail: /generate, /generate-from-config, /jobs, /suggest-scenario, /estimate-cost
       - kind: shared-record
         detail: a GENERATING test-set record in the tracking table
+      - kind: api-permission
+        detail: >-
+          The generator API admits Admin and Author to /generate,
+          /generate-from-config, /suggest-scenario and /estimate-cost, and Admin,
+          Author and Annotator to /jobs and /config; the host offers every way into
+          the generate form (the wizard tile, a test set's Add documents item, the
+          Document Schema tab's button and the deep link it opens) only when
+          canWrite holds.
     sides:
       test-studio:
         - src/ui/src/hooks/use-synthetic-data-generator.ts
         - src/ui/src/components/test-studio/useGenerateSyntheticForm.tsx
+        - src/ui/src/components/test-studio/CreateTestSetWizard.tsx
         - src/ui/src/components/test-studio/GenerateSyntheticDataModal.tsx
         - src/ui/src/components/test-studio/TestSets.tsx
         - src/ui/src/components/test-studio/TestSetDetail.tsx
@@ -238,11 +247,16 @@ edges:
       - docs/extensions/idp-data-generator.md#where-to-use-it
     tests:
       - feature-platform/idp-data-generator/feature-api/tests/test_test_set_reservation.py
+      - feature-platform/idp-data-generator/feature-api/tests/test_handler.py
       - src/ui/src/components/test-studio/__tests__/useGenerateSyntheticForm.destination.test.tsx
+      - src/ui/src/components/test-studio/__tests__/CreateTestSetWizard.generateRole.test.tsx
+      - src/ui/src/components/test-studio/__tests__/TestSetDetail.generateRole.test.ts
+      - src/ui/src/components/test-studio/__tests__/TestSets.generateDeepLink.test.tsx
+      - src/ui/src/components/configuration-layout/__tests__/ConfigBuilder.generateRole.test.tsx
     ux_gap: >-
       No story or flow generates a test set. Flow RR.1 lists ConfigBuilder.tsx, which
-      offers Generate test set when the generator is installed, but it walks the
-      routing rules and never opens Test Studio's generate dialog.
+      offers Generate test set to Admins and Authors when the generator is installed,
+      but it walks the routing rules and never opens Test Studio's generate dialog.
 
   auto-optimizer-runs-test-sets:
     between: [idp-auto-optimizer, test-studio, configuration]

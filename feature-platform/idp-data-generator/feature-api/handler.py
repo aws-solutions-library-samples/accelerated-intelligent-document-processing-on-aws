@@ -11,6 +11,11 @@ contracts/generation-job.schema.json specifies.
 
 Routes
 ------
+Every route requires a group before it reads its body: /generate,
+/generate-from-config, /estimate-cost and /suggest-scenario admit Admin and Author;
+/jobs, /jobs/{jobId} and /config admit Admin, Author and Annotator, the groups that
+can open Test Studio. Any other caller gets 403.
+
 POST /generate
     Body (one of):
       - { prompt: str, className?: str, scenario?: str, docCount?: int,
