@@ -149,9 +149,9 @@ day_one:
     kind: deploy
     acceptance:
       - Before the deploy, every service in deployment.yaml aws_services that the chosen options need is confirmed allowed in the account, and Bedrock access is granted for every model the configuration names
-      - The stack reaches CREATE_COMPLETE in the chosen Region with the chosen configuration preset
-      - The admin user signs in to the web UI with the temporary password from the invitation email
-      - The alerts-subscription email is confirmed, so the stack's alarms reach a person
+      - The admin email (AdminEmail) is a mailbox a person on the delivery can read during the deploy, because it receives the web UI's temporary password and the alerts-subscription confirmation
+      - The stack reaches CREATE_COMPLETE in the chosen Region from a version-pinned template, with the chosen configuration preset
+      - The admin user signs in with the temporary password from that mailbox, and the alerts subscription is confirmed from it, so the stack's alarms reach a person
     evidence:
       - config_library/README.md
       - docs/deployment.md
@@ -160,9 +160,9 @@ day_one:
     title: Process the preset's sample documents and read the results, processing issues and cost in the web UI
     kind: validate
     acceptance:
-      - Every sample document of the preset reaches COMPLETED, and none fails or is left in progress
-      - Each completed document shows extracted values, confidence and an estimated cost in the web UI
-      - The processed results can be downloaded with idp-cli download-results
+      - Every sample document of the preset reaches COMPLETED, checked with idp-cli status --format json (exit_code 0) rather than the exit code of process --monitor
+      - Each completed document shows extracted values, confidence and an estimated cost in the web UI, which computes the cost from the usage in the document's tracking record (Metering) and the pricing configuration
+      - The processed results can be downloaded with idp-cli download-results; they hold extracted values and confidence, not cost
     evidence:
       - samples/lending_package.pdf
       - docs/idp-cli.md#process--run-inference

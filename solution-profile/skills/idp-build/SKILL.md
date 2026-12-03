@@ -110,6 +110,17 @@ make deploy STACK=<name> REGION=<region> ADMIN_EMAIL=<email> \
 make deploy ... CONFIRM=1                                    # after approval
 ```
 
+Always set `TEMPLATE_URL` to a version-pinned template, `idp-main_<version>.yaml`,
+from the Templates list in that release's CHANGELOG section. Without it the CLI deploys
+the unversioned `idp-main.yaml`, which always points at the newest release. When the
+profile's `version` is a development build with no published template, use its
+`reviewed_for_version` release's template, the release the profile was last reviewed
+against, and the matching checkout as `IDP_REPO`.
+
+The admin email receives the web UI's temporary password and the alerts-subscription
+confirmation, so it must be a mailbox a person on the delivery can read during the
+deploy.
+
 To change only the configuration of a deployed stack, use
 `make update-config STACK=... CONFIG_PROFILE=<profile>` instead of a stack update: it
 cuts a new configuration revision that can be compared with and rolled back to.
@@ -120,6 +131,10 @@ cuts a new configuration revision that can be compared with and rolled back to.
 make process-samples STACK=... SAMPLES=<dir>   # then CONFIRM=1
 make evaluate STACK=... TEST_SET=<test set id> # then CONFIRM=1
 ```
+
+`--monitor` waits with no deadline and exits 0 even when documents fail, so take the
+verdict from `idp-cli status --stack-name <stack> --batch-id <id> --format json`
+(`exit_code` 0 means every document completed), with a timeout around it.
 
 Then read the metrics in `evaluation.yaml` the way each entry's `how` describes:
 `idp-cli test-result --stack-name <stack> --test-run-id <id> --wait` for accuracy,

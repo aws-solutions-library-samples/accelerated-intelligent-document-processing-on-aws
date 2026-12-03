@@ -105,8 +105,11 @@ metrics:
     description: >-
       The AWS cost of processing, from metered usage of Textract, Bedrock (including
       prompt-cache reads and writes), BDA and Lambda, priced with the editable pricing
-      table. The fixed monthly floor of an idle stack is separate and is described in the
-      cost guide.
+      table. Per-document cost is not in the result JSON: the document's tracking record
+      holds its usage (Metering), the web UI multiplies that by the pricing
+      configuration, and only the reporting database's metering table stores a dollar
+      estimated_cost, per usage row. The fixed monthly floor of an idle stack is separate
+      and is described in the cost guide.
     evidence:
       - docs/cost-calculator.md#built-in-web-ui-cost-estimation
       - docs/cost-calculator.md#documentestimatedcost--a-cloudwatch-metric-you-can-alarm-on

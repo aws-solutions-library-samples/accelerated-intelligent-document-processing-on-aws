@@ -18,13 +18,23 @@ options:
       account. CustomerManagedKmsKeyArn, settable only when the stack is created,
       encrypts the stack's data with the customer's own KMS key instead of one the
       stack creates, and with several deployments in one Region,
-      ManageApiGatewayAccountSettings is left true on only one of them.
+      ManageApiGatewayAccountSettings is left true on only one of them. Deploy a
+      version-pinned template, idp-main_<version>.yaml, listed under Templates in each
+      release's CHANGELOG section: the unversioned idp-main.yaml behind the Launch
+      Stack buttons, which idp-cli deploy also uses when given no --template-url,
+      always points at the newest release. For a profile whose version is a
+      development build with no published template, deploy the template of its
+      reviewed_for_version release, the release a person last checked the profile
+      against, or build the profile's own source.commit with idp-cli deploy
+      --from-code.
     evidence:
       - docs/deployment.md#option-1-one-click-cloudformation-console-deployment-recommended-for-first-time-users
       - docs/customer-managed-kms-key.md
       - docs/monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role
       - README.md#quick-start
       - scripts/aws-release.sh
+      - CHANGELOG.md
+      - lib/idp_cli_pkg/idp_cli/cli.py
     status: ga
     regions: [us-west-2, us-east-1, eu-central-1, ca-central-1]
     partitions: [aws]
