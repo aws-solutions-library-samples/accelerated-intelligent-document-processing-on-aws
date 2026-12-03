@@ -15,6 +15,7 @@ from typing import Any, Dict, List, NamedTuple, Optional
 import boto3
 from strands import tool
 
+from ...common.caller_context import authorize_document
 from ..config import create_error_response
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,9 @@ def retrieve_document_context(document_id: str) -> Dict[str, Any]:
         A single failed attempt contributes to one pair or the other, never both.
     """
     try:
+        # The lookup returns the document's record and its execution history:
+        # the checks getDocument and getStepFunctionExecution apply.
+        authorize_document(document_id)
         lambda_client = boto3.client("lambda")
         function_name = get_lookup_function_name()
 
@@ -153,6 +157,10 @@ def retrieve_document_context(document_id: str) -> Dict[str, Any]:
         logger.info(f"Document context response for {document_id}: {response}")
         return response
 
+    except PermissionError as e:
+        return create_error_response(
+            str(e), document_found=False, document_id=document_id
+        )
     except Exception as e:
         logger.error(f"Error getting document context for {document_id}: {e}")
         return create_error_response(

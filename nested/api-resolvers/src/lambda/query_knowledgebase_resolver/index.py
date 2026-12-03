@@ -11,6 +11,7 @@ import urllib.parse
 
 import boto3
 from botocore.exceptions import ClientError
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.chat_session_owner import claim_chat_session, recorded_owner
 from idp_common.config_scope import unscoped_is_denied
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -64,7 +65,18 @@ class SessionNotOwned(PermissionError):
     """The request names a knowledge-base session the caller does not own."""
 
 
-def get_kb_response(query, sessionId):
+#: The fields of a RetrieveAndGenerate response the caller is given. The rest of
+#: the SDK response (``ResponseMetadata``: request ids, HTTP headers, retry counts)
+#: describes the call to the service, not the answer, and is left out.
+KB_RESPONSE_FIELDS = ("output", "citations", "sessionId", "guardrailAction")
+
+
+def caller_kb_response(resp):
+    """The parts of a RetrieveAndGenerate response the caller is given."""
+    return {field: resp[field] for field in KB_RESPONSE_FIELDS if field in resp}
+
+
+def get_kb_response(query, sessionId, context=None):
     # Check if Knowledge Base is configured
     if not KB_ID:
         return {"systemMessage": "Knowledge Base is not configured for this deployment"}
@@ -124,8 +136,15 @@ def get_kb_response(query, sessionId):
     try:
         resp = KB_CLIENT.retrieve_and_generate(**input)
     except Exception as e:
-        logger.error("Amazon Bedrock KB Exception: %s", e)
-        resp = {"systemMessage": "Amazon Bedrock KB Error: " + str(e)}
+        # The SDK's message names the role, the account and the resource the call
+        # was refused on, so it goes to the log under a request id and the caller
+        # gets that id.
+        return {
+            "systemMessage": caller_safe_error_message(
+                e, operation="queryKnowledgeBase", context=context
+            )
+        }
+    resp = caller_kb_response(resp)
     logger.debug("Amazon Bedrock KB Response: %s", json.dumps(resp))
     return resp
 
@@ -337,7 +356,7 @@ def handler(event, context):
     _refuse_non_admin_when_unscoped_is_denied(event)
     query = event["arguments"]["input"]
     sessionId = _session_to_continue(event, event["arguments"].get("sessionId") or None)
-    kb_response = get_kb_response(query, sessionId)
+    kb_response = get_kb_response(query, sessionId, context)
     _record_session(event, kb_response, sessionId)
     kb_response["markdown"] = markdown_response(kb_response)
     # KB response contains LLM output + document snippets. Truncate for logs

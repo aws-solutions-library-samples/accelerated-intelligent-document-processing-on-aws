@@ -416,7 +416,15 @@ entries:
       Agent Analysis page) runs it directly on the user's own question. Its system
       prompt carries the database overview, and get_table_info returns each
       document-class table's class name and description, both built from the
-      configuration profile (schema_provider.py, get_config).
+      configuration profile (schema_provider.py, get_config). Every query runs
+      within the limits of the caller the turn answers (caller_context.reporting_limits):
+      for a caller with a configuration-profile scope or without Test Studio,
+      query_scope.scope_query parses the statement with sqlglot, replaces each
+      reporting table with a subquery keeping only the caller's rows (profile in
+      scope; no Test Studio run's documents, read from the tracking table's
+      TypeDateIndex), sends the statement generated from the rewritten tree, and
+      refuses a statement, table or clause it cannot limit. With no recorded caller,
+      an unresolvable scope or an unreadable run list, nothing runs.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction,
             AgentCoreMCPHandlerFunction]
     reads: [reporting_tables, configuration_profiles]
@@ -424,6 +432,12 @@ entries:
     outputs: [ui_rendered, code_interpreter_sandbox, sub_agent]
     control:
       - {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_validation.py::validate_read_only_query,
+         limits: reporting_tables}
+      - &scope_query
+        {symbol: lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py::scope_query,
+         limits: reporting_tables}
+      - &reporting_limits
+        {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::reporting_limits,
          limits: reporting_tables}
       - &record_query_result
         {symbol: lib/idp_common_pkg/idp_common/agents/analytics/tools/code_interpreter_tools.py::CodeInterpreterTools.record_query_result,
@@ -440,6 +454,10 @@ entries:
     test:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::test_refused
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_validation.py::TestRunAthenaQueryRefusesBeforeCallingAthena::test_refused_query_makes_no_athena_call
+      - &scoped_rows_test lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheRowsAQueryReturns::test_every_form_of_table_reference_is_limited
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestRefusals::test_refused_for_a_limited_caller
+      - &scoped_tool_test lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheAthenaTool::test_unreadable_limits_run_nothing
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py::TestTheRunListIsReadOnlyWhenComplete::test_an_unfinished_or_failed_backfill_refuses
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_code_interpreter_tools.py::TestWriteQueryResultsToCodeSandbox::test_the_tool_takes_no_arguments
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_code_interpreter_tools.py::TestWriteQueryResultsToCodeSandbox::test_refuses_when_no_query_has_run
       - &record_query_wiring_test lib/idp_common_pkg/tests/unit/agents/analytics/test_code_interpreter_tools.py::TestAgentWiresTheQueryResultToTheSandboxTool::test_a_successful_query_is_recorded_and_a_refused_one_clears_it
@@ -467,19 +485,55 @@ entries:
       orchestrator_query; a submitAgentQuery job that names only this agent runs it
       directly on the request's text: the Troubleshoot dialog sends a fixed question
       naming the document, and the Agent Analysis page sends what the user typed.
-      Its X-Ray reads are not bounded to the stack: analyze_system_performance
-      requests the account's service graph with no filter
-      (xray_tool.py, _analyze_service_performance), and the three roles grant
-      xray:GetTraceSummaries, xray:BatchGetTraces and xray:GetServiceGraph on
-      Resource "*".
+      Its tools read with the processor's role but answer within the authority of
+      the signed-in user the turn serves: the processor records that user's
+      verified claims around the agent run (caller_context.caller_scope; the REST
+      resolvers and the streaming route forward them), and with no caller recorded
+      every tool below refuses. A document's record, Step Functions history, trace
+      and logs (fetch_document_record, retrieve_document_context,
+      analyze_workflow_execution, analyze_document_trace, search_cloudwatch_logs
+      with a document) take the getDocument checks: the caller's
+      configuration-profile scope and the Test Studio run-document rule
+      (authorize_document). A read across every document (fetch_recent_records,
+      search_cloudwatch_logs with no document, search_performance_issues) takes the
+      rule of listDocumentsDateHour: Admin, Author or Annotator, and no scope
+      (authorize_stack_wide_read). fetch_pipeline_configuration holds a profile to
+      the caller's scope as getConfigVersion does. A document's trace id comes from
+      this stack's tracking row only, never an annotation query, which matches every
+      deployment in the account, and analyze_system_performance keeps only service
+      map nodes named for this stack (_belongs_to_stack); the three roles still
+      grant xray:GetTraceSummaries, xray:BatchGetTraces and xray:GetServiceGraph on
+      Resource "*", because X-Ray has no resource-level permissions for them. The
+      log groups searched are the stack's own, from its settings parameter, and a
+      requested window, group count or event count is clamped to the advertised
+      maximum (168 hours, 50 groups, 50 events).
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [tracking_and_logs, configuration_profiles]
     inputs: [user_prompt, orchestrator_query, logs_and_records, configuration]
     outputs: [ui_rendered, sub_agent]
     control:
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_document,
+         limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_stack_wide_read,
+         limits: tracking_and_logs}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/common/caller_context.py::authorize_profile,
+         limits: configuration_profiles}
+      - {symbol: lib/idp_common_pkg/idp_common/agents/error_analyzer/tools/xray_tool.py::_belongs_to_stack,
+         limits: tracking_and_logs}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestNoRecordedCaller::test_every_document_tool_refuses_without_a_caller
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_viewer_is_refused_a_test_run_document
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentRecord::test_a_scoped_caller_reads_only_their_profiles_documents
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestDocumentScopedReadsStopBeforeAnyAwsCall::test_refused_without_calling_lambda_xray_or_logs
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestReadsAcrossEveryDocument::test_refused_to_a_viewer_and_to_a_scoped_caller
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::TestNamedProfile::test_a_scoped_caller_is_refused_another_profile
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_caller_limits.py::test_the_caller_reaches_a_tool_run_by_the_strands_executor
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_xray_tool.py::TestServiceMapIsThisStacksOwn::test_other_applications_nodes_are_left_out
+      - lib/idp_common_pkg/tests/unit/agents/error_analyzer/test_xray_tool.py::TestTraceIdLookup::test_no_annotation_query_runs_when_dynamodb_has_nothing
+      - lib/idp_common_pkg/tests/unit/test_agent_chat_rbac.py::test_processor_records_the_verified_caller_for_the_agent_run
+      - lib/idp_common_pkg/tests/unit/test_agent_chat_rbac.py::test_the_analytics_processor_runs_the_query_as_the_forwarded_caller
       - *safe_markdown_test
       - *markdown_surfaces_test
       - *csp_test
@@ -842,15 +896,26 @@ entries:
       session's ChatMessages rows for getChatMessages to render; claim_chat_session
       decides who owns that session before the turn runs on both routes (the two
       wiring tests below), which limits who may append to and read the stored
-      session, not what the model reads.
+      session, not what the model reads. The model is the profile's unless the
+      request names one, and a named model must be one the chat panel offers: the
+      configuration schema's chat.model enum, or the profile's own chat model
+      (chat_models.check_requested_chat_model). The REST resolver and the streaming
+      route refuse any other with a 400 before the turn starts, and the processor
+      refuses it again before it calls Bedrock.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
     inputs: [user_prompt, document_content, configuration]
     outputs: [ui_rendered]
     control:
+      - {symbol: lib/idp_common_pkg/idp_common/chat_models.py::check_requested_chat_model,
+         limits: this_document}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
+      - lib/idp_common_pkg/tests/unit/test_chat_models.py::TestCheck::test_anything_else_is_refused
+      - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
+      - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorModelChoice::test_an_unoffered_model_is_refused_and_bedrock_is_not_called
       - lib/idp_common_pkg/tests/unit/test_chat_session_owner.py::TestWritePath::test_a_second_user_cannot_use_a_registered_id
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_send_chat_document_message_resolver.py::TestResolverOwnership::test_different_user_rejected
       - src/lambda/chat_stream_processor/tests/test_stream_processor.py::test_every_route_verifies_the_caller_once_before_anything_else
@@ -1007,12 +1072,17 @@ entries:
     note: >-
       Runs the analytics agent for an MCP caller and returns its answer. The agent
       holds its Code Interpreter tools here too, and its table descriptions come
-      from the configuration profile (see analytics-agent).
+      from the configuration profile (see analytics-agent). The tool records the
+      caller the interceptor verified, with the scope it resolved, for the agent
+      run, so the agent's queries return only that caller's rows; a caller with a
+      configuration scope is refused the tool before the agent runs (unscoped_only).
     roles: [AgentCoreMCPHandlerFunction]
     reads: [reporting_tables, configuration_profiles]
     inputs: [mcp_tool_arguments, reporting_rows, configuration]
     outputs: [mcp_client, code_interpreter_sandbox]
     control:
+      - *scope_query
+      - *reporting_limits
       - *record_query_result
       - *check_sandbox_code
       - &mcp_verify_caller
@@ -1025,6 +1095,8 @@ entries:
         {symbol: lib/idp_common_pkg/idp_common/mcp_access.py::with_provenance, limits: mcp_client}
     test:
       - lib/idp_common_pkg/tests/unit/test_mcp_access.py::test_search_is_refused_to_any_scoped_caller
+      - lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_search_runs_the_analytics_agent_as_the_verified_caller
+      - *scoped_rows_test
       - &mcp_provenance_test lib/idp_common_pkg/tests/unit/test_mcp_provenance.py::test_document_derived_results_carry_the_envelope
       - &mcp_signature_test lib/idp_common_pkg/tests/unit/test_mcp_access.py::test_changing_any_field_invalidates_the_signature
       - &mcp_unverified_test lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py::test_no_verified_caller_is_refused_before_the_tool

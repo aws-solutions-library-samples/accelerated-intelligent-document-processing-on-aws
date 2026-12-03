@@ -1496,7 +1496,9 @@ _TRANSFORM_ARGS = $(if $(REGION),--region $(REGION),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(KEEP),--keep,) $(if $(SKIP_DOC_TEST),--skip-doc-test,) \
-	$(if $(JSON_OUT),--json-out $(JSON_OUT),)
+	$(if $(JSON_OUT),--json-out $(JSON_OUT),) \
+	$(if $(PHASE),--phase $(PHASE),) \
+	$(if $(STATE_FILE),--state-file $(STATE_FILE),)
 
 transform-deploy-test-list: ## List the transform deploy-tests
 	$(RUN_FIRST_PARTY) scripts/sdlc/transform_deploy_test.py --list
@@ -2163,7 +2165,7 @@ srt-fix: ## Run SRT interactive fix
 	@echo "Running SRT interactive fix..."
 	$(PYTHON) scripts/srt/fix.py
 
-security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; omit for offline-only)
+security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; CONTINUUM_DIR=<export dir with dispositions.json> for the Continuum record; omit for offline-only)
 	PYTHON="$(PYTHON)" bash scripts/security/run_security_tests.sh
 
 ##@ Dependencies
