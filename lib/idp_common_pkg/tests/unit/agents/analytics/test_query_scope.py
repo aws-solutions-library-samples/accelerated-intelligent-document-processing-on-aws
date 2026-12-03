@@ -607,6 +607,7 @@ class TestTheRunListCoversTheSharedRule:
         [
             {"test_set_id": "set-1"},
             {"submission_source": "test-studio"},
+            {"submission_source": "pii-anonymizer"},
             {"submission_source": "test-studio", "test_set_id": "set-1"},
             {},
         ],
