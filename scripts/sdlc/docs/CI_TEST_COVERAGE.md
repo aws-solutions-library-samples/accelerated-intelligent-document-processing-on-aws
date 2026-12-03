@@ -1346,8 +1346,12 @@ SDK could fall back on (a profile, the shared files, container and web-identity
 credentials, instance metadata), so the model process inherits only the review
 role's session. An assume that fails, or an unset variable, exits 1 before any
 review runs. The first role's credential values stay registered with the posting
-check. The UX test jobs keep the integration-test role and its own Bedrock grant.
-GitHub's OIDC session already is the review role and takes no assume step.
+check. A session assumed from another role's session lasts an hour at most, so
+before each review the script renews it, from the job's own credentials, when it
+would end within that review's timeout plus a margin. A renewal STS refuses stops
+the reviews that remain, each listed with the reason. The UX test jobs keep the
+integration-test role and its own Bedrock grant. GitHub's OIDC session already is
+the review role and takes no assume step.
 
 **Neither job runs the checkout's copy of the reviewer.** Each extracts
 `REVIEW_HARNESS_PATHS` (in `ai_mr_review.py`) from the target branch with
@@ -2007,7 +2011,9 @@ artifact, `edge-sweep/`.
   `ai_mr_review` posts through.
 - **Credentials** are `ai_mr_review`'s: the job assumes `idp-sdlc-GitLabReview` with
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
-  same pinned CLI and model.
+  same pinned CLI and model. That session lasts an hour, so it is renewed before a
+  review that would outlive it, and a renewal STS refuses stops the run, naming
+  each edge it did not reach.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it
