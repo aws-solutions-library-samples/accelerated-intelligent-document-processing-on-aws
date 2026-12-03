@@ -226,3 +226,6 @@ ci_run_options.json
 # (./idp-terraform/<stack-name>). They hold terraform.tfstate, which records
 # account ids, ARNs and sensitive values, and the parameters file.
 idp-terraform/
+
+# State file the AWS Context sample writes; it records the AWS account id.
+aws_context_demo_state.json
