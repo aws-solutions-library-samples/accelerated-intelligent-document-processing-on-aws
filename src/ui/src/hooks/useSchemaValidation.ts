@@ -1,6 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
-import Ajv from 'ajv';
-import addFormats from 'ajv-formats';
+import { useState, useCallback } from 'react';
 import { SchemaValidationError } from '../types/common';
 import { validateIdpClassExtensions } from '../utils/idpSchemaExtensions';
 
@@ -50,73 +48,68 @@ interface UseSchemaValidationReturn {
   clearErrors: () => void;
 }
 
-const EXTRACTION_JSON_SCHEMA = {
-  type: 'object',
-  properties: {
-    name: {
-      type: 'string',
-      description: 'The name of the document class',
-    },
-    description: {
-      type: 'string',
-      description: 'Description of the document class',
-    },
-    attributes: {
-      type: 'object',
-      description: 'The extraction schema defining attributes to extract',
-      properties: {},
-      additionalProperties: true,
-    },
-  },
-  required: ['name', 'attributes'],
-  additionalProperties: true,
+/**
+ * The shape every document class must have before the IDP-specific checks run:
+ * an object whose `name` is a string, whose `attributes` is an object, and whose
+ * optional `description` is a string. Anything else is allowed.
+ *
+ * Written as plain code rather than compiled by Ajv because Ajv compiles each
+ * schema with `new Function`, which the Web UI's Content-Security-Policy refuses
+ * (its `script-src` carries no `'unsafe-eval'`). Under that policy `ajv.compile`
+ * throws and every class would be reported invalid. The paths, keywords and
+ * messages are the ones Ajv reports for the equivalent JSON Schema;
+ * `useSchemaValidation.classShape.test.ts` compares the two over a set of inputs,
+ * so a change here that diverges from Ajv fails there.
+ */
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const validateClassShape = (data: unknown): SchemaValidationError[] => {
+  if (!isPlainObject(data)) {
+    return [{ path: '/', message: 'must be object', keyword: 'type' }];
+  }
+  const errors: SchemaValidationError[] = [];
+  for (const required of ['name', 'attributes']) {
+    if (data[required] === undefined) {
+      errors.push({ path: '/', message: `must have required property '${required}'`, keyword: 'required' });
+    }
+  }
+  if (data.name !== undefined && typeof data.name !== 'string') {
+    errors.push({ path: '/name', message: 'must be string', keyword: 'type' });
+  }
+  if (data.description !== undefined && typeof data.description !== 'string') {
+    errors.push({ path: '/description', message: 'must be string', keyword: 'type' });
+  }
+  if (data.attributes !== undefined && !isPlainObject(data.attributes)) {
+    errors.push({ path: '/attributes', message: 'must be object', keyword: 'type' });
+  }
+  return errors;
 };
 
 export const useSchemaValidation = (): UseSchemaValidationReturn => {
   const [validationErrors, setSchemaValidationErrors] = useState<SchemaValidationError[]>([]);
 
-  const ajv = useMemo(() => {
-    const instance = new Ajv({
-      allErrors: true, // nosemgrep: javascript.ajv.security.audit.ajv-allerrors-true.ajv-allerrors-true - allErrors required for comprehensive validation feedback for user created schemas in UI
-      strict: false,
-      validateFormats: true,
-      discriminator: true,
-      allowUnionTypes: true,
-    });
-    addFormats(instance);
-    return instance;
-  }, []);
+  const validateSchema = useCallback((schema: unknown): ValidationResult => {
+    try {
+      const shapeErrors = validateClassShape(schema);
 
-  const validateSchema = useCallback(
-    (schema: unknown): ValidationResult => {
-      try {
-        const validate = ajv.compile(EXTRACTION_JSON_SCHEMA);
-        const valid = validate(schema);
+      const idpErrors = validateIdpClassExtensions(schema);
 
-        const idpErrors = validateIdpClassExtensions(schema);
-
-        if (!valid && validate.errors) {
-          const errors = validate.errors.map((error) => ({
-            path: error.instancePath || '/',
-            message: error.message || 'Validation error',
-            keyword: error.keyword,
-          }));
-          return { valid: false, errors: [...errors, ...idpErrors] };
-        }
-
-        if (idpErrors.length > 0) {
-          return { valid: false, errors: idpErrors };
-        }
-
-        return { valid: true, errors: [] };
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown validation error';
-        const errors = [{ path: '/', message: errorMessage }];
-        return { valid: false, errors };
+      if (shapeErrors.length > 0) {
+        return { valid: false, errors: [...shapeErrors, ...idpErrors] };
       }
-    },
-    [ajv],
-  );
+
+      if (idpErrors.length > 0) {
+        return { valid: false, errors: idpErrors };
+      }
+
+      return { valid: true, errors: [] };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown validation error';
+      const errors = [{ path: '/', message: errorMessage }];
+      return { valid: false, errors };
+    }
+  }, []);
 
   const validateAttribute = useCallback((attribute: unknown): ValidationResult => {
     const errors: SchemaValidationError[] = [];

@@ -15,6 +15,8 @@ CloudFormation and Lambda are the stand-ins of ``conftest.py`` (``resolver_stack
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from idp_sdk import (
@@ -398,3 +400,313 @@ class TestErrors:
 
         with pytest.raises(IDPConfigurationError):
             IDPClient(region=REGION).review_queues.list()
+
+
+QUESTIONNAIRE = {
+    "id": "claims",
+    "version": 2,
+    "questions": [
+        {"key": "name_matches", "label": "Does the name match?", "type": "yes_no"}
+    ],
+}
+
+RESULT = {
+    "queue": "claims",
+    "cycle_id": "c-1",
+    "content": [
+        {
+            "type": "document",
+            "key": "inbox/a.pdf",
+            "version": "v1",
+            "sections": [{"id": "1", "data_version": 3}],
+        }
+    ],
+    "questionnaire": {"id": "claims", "version": 2},
+    "outcome": "complete",
+    "submitted_by": {"user": "r@example.com", "kind": "person", "via": "web_ui"},
+    "submitted_at": "2026-12-01T10:00:00Z",
+    "answers": {"name_matches": True},
+    "labels": {"name_matches": "Does the name match?"},
+}
+
+
+def _json(value) -> str:
+    """An AWSJSON value as JSON text, compact, as the SDK writes one."""
+    return json.dumps(value, separators=(",", ":"))
+
+
+class TestQuestionnaireDefinition:
+    def test_a_read_definition_exposes_the_questionnaire_as_an_object(
+        self, queues, resolver
+    ):
+        resolver.answers(
+            "listReviewQueues",
+            {"limit": 25},
+            {
+                "items": [
+                    _view(
+                        "claims",
+                        questionnaire=_json(QUESTIONNAIRE),
+                        extractedData="view_only",
+                        documentPages="not_shown",
+                    )
+                ]
+            },
+        )
+
+        (claims,) = queues.list()
+
+        assert claims.questionnaire == QUESTIONNAIRE
+        assert (claims.extracted_data, claims.document_pages) == (
+            "view_only",
+            "not_shown",
+        )
+
+    def test_a_queue_never_given_a_questionnaire_reads_as_none(self, queues, resolver):
+        resolver.answers(
+            "listReviewQueues",
+            {"limit": 25},
+            {"items": [_view("claims", questionnaire=None)]},
+        )
+
+        (claims,) = queues.list()
+
+        assert claims.questionnaire is None
+
+    def test_create_sends_the_questionnaire_as_json_text(self, queues, resolver):
+        questions = {"questions": QUESTIONNAIRE["questions"]}
+        resolver.answers(
+            "createReviewQueue",
+            {
+                "input": {
+                    "id": "claims",
+                    "questionnaire": _json(questions),
+                    "extractedData": "hidden",
+                    "documentPages": "shown",
+                }
+            },
+            _view(
+                "claims",
+                questionnaire=_json({**questions, "id": "claims", "version": 1}),
+            ),
+        )
+
+        created = queues.create(
+            {
+                "id": "claims",
+                "questionnaire": questions,
+                "extracted_data": "hidden",
+                "document_pages": "shown",
+            }
+        )
+
+        resolver.done()
+        assert created.questionnaire["version"] == 1
+
+    def test_a_definition_read_back_can_be_sent_back_unchanged(self, queues, resolver):
+        """What ``list`` returns is a valid update: the questionnaire goes back as
+        the text the server takes, its id and version with it (the server reads
+        only the questions)."""
+        resolver.answers(
+            "listReviewQueues",
+            {"limit": 25},
+            {"items": [_view("claims", questionnaire=_json(QUESTIONNAIRE))]},
+        )
+        resolver.answers(
+            "updateReviewQueue",
+            {
+                "input": {
+                    "id": "claims",
+                    "name": "Claims",
+                    "priority": 50,
+                    "checklist": [],
+                    "questionnaire": _json(QUESTIONNAIRE),
+                    "rejectReasons": ["Illegible"],
+                    "skipReasons": ["Not mine"],
+                    "timeLimitMinutes": 120,
+                    "eligibleAnnotators": [],
+                    "enabled": True,
+                }
+            },
+            _view("claims", questionnaire=_json(QUESTIONNAIRE)),
+        )
+
+        (claims,) = queues.list()
+        queues.update(claims)
+
+        resolver.done()
+
+    def test_update_leaves_out_what_was_not_given(self, queues, resolver):
+        """Left out, the stored questionnaire and settings are kept, so nothing
+        is sent for them."""
+        resolver.answers(
+            "updateReviewQueue",
+            {"input": {"id": "claims", "extractedData": "edit"}},
+            _view("claims"),
+        )
+
+        queues.update({"id": "claims", "extractedData": "edit"})
+
+        resolver.done()
+
+    @pytest.mark.parametrize(
+        "field", [{"extracted_data": "editable"}, {"document_pages": "maybe"}]
+    )
+    def test_a_setting_the_api_does_not_have_is_refused_before_any_request(
+        self, queues, stack, field
+    ):
+        with pytest.raises(IDPValidationError, match="Not a review queue definition"):
+            queues.create({"id": "claims", **field})
+        assert stack.lookups == []
+
+    def test_a_refused_questionnaire_is_a_validation_error(self, queues, resolver):
+        resolver.raises(
+            "createReviewQueue",
+            {"input": {"id": "claims", "questionnaire": '{"questions":[]}'}},
+            "ValueError",
+            "BAD_QUESTIONNAIRE: add at least one question",
+        )
+
+        with pytest.raises(IDPValidationError, match="BAD_QUESTIONNAIRE"):
+            queues.create({"id": "claims", "questionnaire": {"questions": []}})
+
+
+class TestResults:
+    def test_one_result_is_read_by_document_and_cycle(self, queues, resolver):
+        resolver.answers(
+            "getReviewResult",
+            {"objectKey": "inbox/a.pdf", "cycleId": "c-1"},
+            _json(RESULT),
+        )
+
+        result = queues.get_result("inbox/a.pdf", "c-1")
+
+        resolver.done()
+        assert result == RESULT
+
+    def test_a_review_with_no_result_is_none(self, queues, resolver):
+        resolver.answers(
+            "getReviewResult", {"objectKey": "inbox/a.pdf", "cycleId": "c-1"}, None
+        )
+
+        assert queues.get_result("inbox/a.pdf", "c-1") is None
+
+    def test_a_documents_results_are_a_list_in_the_order_given(self, queues, resolver):
+        second = {**RESULT, "cycle_id": "c-2", "outcome": "rejected"}
+        resolver.answers(
+            "listDocumentReviewResults",
+            {"objectKey": "inbox/a.pdf"},
+            _json([RESULT, second]),
+        )
+
+        results = queues.list_document_results("inbox/a.pdf")
+
+        resolver.done()
+        assert [r["cycle_id"] for r in results] == ["c-1", "c-2"]
+        assert results[1] == second
+
+    def test_a_document_with_no_results_is_an_empty_list(self, queues, resolver):
+        resolver.answers(
+            "listDocumentReviewResults", {"objectKey": "inbox/a.pdf"}, _json([])
+        )
+
+        assert queues.list_document_results("inbox/a.pdf") == []
+
+    def test_a_bad_cycle_id_is_a_validation_error(self, queues, resolver):
+        resolver.raises(
+            "getReviewResult",
+            {"objectKey": "inbox/a.pdf", "cycleId": "x"},
+            "ValueError",
+            "BAD_ARGUMENT: cycleId is not valid",
+        )
+
+        with pytest.raises(IDPValidationError, match="cycleId"):
+            queues.get_result("inbox/a.pdf", "x")
+
+    def test_an_answer_that_is_not_json_is_a_processing_error(self, queues, resolver):
+        resolver.answers(
+            "listDocumentReviewResults", {"objectKey": "inbox/a.pdf"}, "not json"
+        )
+
+        with pytest.raises(IDPProcessingError, match="not JSON"):
+            queues.list_document_results("inbox/a.pdf")
+
+
+class TestQuestionnaireVersions:
+    def test_a_version_is_read_by_queue_and_number(self, queues, resolver):
+        resolver.answers(
+            "getReviewQuestionnaire",
+            {"queueId": "claims", "version": 2},
+            _json(QUESTIONNAIRE),
+        )
+
+        assert queues.get_questionnaire("claims", 2) == QUESTIONNAIRE
+        resolver.done()
+
+    def test_a_version_that_does_not_exist_is_not_found(self, queues, resolver):
+        resolver.raises(
+            "getReviewQuestionnaire",
+            {"queueId": "claims", "version": 9},
+            "ResourceNotFound",
+            "QUESTIONNAIRE_NOT_FOUND: no such questionnaire version",
+        )
+
+        with pytest.raises(IDPResourceNotFoundError, match="QUESTIONNAIRE_NOT_FOUND"):
+            queues.get_questionnaire("claims", 9)
+
+
+def test_the_sdk_offers_no_way_to_answer_complete_or_reject():
+    """People answer only in the web UI or through the REST API; the resolver
+    refuses those operations from a direct invoke, and the SDK does not offer
+    them."""
+    from idp_sdk.operations.review_queues import ReviewQueueOperation
+
+    public = {name for name in dir(ReviewQueueOperation) if not name.startswith("_")}
+    assert public == {
+        "list",
+        "create",
+        "update",
+        "delete",
+        "get_result",
+        "list_document_results",
+        "get_questionnaire",
+    }
+
+
+def test_a_stack_from_before_the_reads_says_which_release_it_needs(monkeypatch):
+    """A 0.6.16 resolver refuses the new fields as unsupported (#1980)."""
+    from idp_sdk import IDPClient
+    from idp_sdk._core import resolver_invoke
+    from idp_sdk.exceptions import IDPValidationError
+
+    def refuse(stack, region, output, field, arguments):
+        raise resolver_invoke.ResolverFunctionError(
+            field, "ValueError", "BAD_ARGUMENT: unsupported field"
+        )
+
+    monkeypatch.setattr(resolver_invoke, "invoke_api_resolver", refuse)
+    client = IDPClient(stack_name="old-stack", region="us-east-1")
+    for call in (
+        lambda: client.review_queues.get_result("a.pdf", "0" * 21),
+        lambda: client.review_queues.list_document_results("a.pdf"),
+        lambda: client.review_queues.get_questionnaire("cc", 1),
+    ):
+        try:
+            call()
+        except IDPValidationError as e:
+            assert "0.6.17" in str(e)
+        else:
+            raise AssertionError("not refused")
+
+
+def test_a_questionnaire_that_is_not_json_is_refused_by_the_model():
+    import pytest as _pytest
+
+    from idp_sdk.models import ReviewQueueDefinition
+
+    with _pytest.raises(ValueError, match="questionnaire is not JSON"):
+        ReviewQueueDefinition.model_validate({"id": "cc", "questionnaire": "{nope"})
+    parsed = ReviewQueueDefinition.model_validate(
+        {"id": "cc", "questionnaire": '{"questions": []}'}
+    )
+    assert parsed.questionnaire == {"questions": []}

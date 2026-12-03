@@ -2709,6 +2709,67 @@
       "memberKind": "path",
       "ratchetEvidence": "scripts/tests/test_package_discovery.py"
     },
+    "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES": {
+      "kind": "exemption",
+      "memberKind": "a call site: a web UI component, an API operation it can send, and the Cognito groups for which the derivation reaches the send while the operation refuses them",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for the listed roles of one call site, on every page that renders the component",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a call the static derivation reaches for a role that the UI does not actually send for that role, and its text says what stops it: a role flag passed to a child as a prop (readOnly={!isAdmin}), a gate computed in a helper (documentActionGates, decideEditMode), React state that only a gated control sets, or a hook argument nulled for the role. Those are the shapes ui_page_operations.py is documented as not following, so they cannot be computed there; each member was read in the code and the deciding condition is named in its reason. Why JUDGEMENT: whether a send is reachable through props, helpers and state is the question the derivation stops short of. The gate fails on a mismatch no entry records and on a recorded role the derivation no longer measures, so a member cannot outlive its call or absorb a new one.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS": {
+      "kind": "exemption",
+      "memberKind": "a call site: a web UI component, an API operation it sends, and the Cognito groups that are meant to use the page and are refused, with the page it is measured on",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for the listed roles of one call site, while the bug it records is open",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is an open bug: a role the UI means to use the page (linked from its side navigation, Home, Jobs results or a breadcrumb) sends an operation the API refuses it, the text says what the user sees, and the value names the GitHub issue that owns it (test_every_open_finding_names_a_tracking_issue). Recording it is what lets the gate land without fixing the bug, so it is a carve-out. Why JUDGEMENT: that a role is meant to use a page, and what the refusal looks like, was read from the code; the gate computes only that the send is reachable and refused. test_every_open_finding_is_measured_on_its_page requires each member on its recorded page, and a fix makes its roles stop being measured, which fails until the member is deleted.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS",
+        "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS": {
+      "kind": "exemption",
+      "memberKind": "a (page path, Cognito group) pair: a route the group can open that its side navigation does not link, whose own calls refuse the group",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for every mismatch of one page and group that no call-site entry records",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a page of refusals: the route sets no guard that excludes the group, and the page reads or sends operations that refuse it on load or as its purpose, which its text names; its value also names the GitHub issue that owns it. Part of the premise is computed per member: test_a_page_entry_is_one_its_role_is_not_linked_to requires that the group reaches the page and that its side navigation, as ui_page_operations.py reads navigation.tsx, does not link it, so a page the group is meant to use cannot be recorded here and has its refusals recorded per call site instead. Why JUDGEMENT for the rest: that the page refuses the group as a whole rather than at one control was read from the code. Call-site entries take precedence, and a member shielding no remaining mismatch fails.",
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "ratchetGap": "The navigation reading follows only href values it can evaluate as constants, so a link built at run time (a row's href, an Inbox message's link) is not seen: a page reached only that way satisfies the not-linked premise. What a member shields is pinned only as a page and group, not as a list of operations, which leaves both directions open: a new refused call on a recorded page is absorbed rather than reported, and the refusal a member's text and tracking issue name can be fixed while another refused call keeps the member alive, so its text and issue outlive what they describe.",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE": {
+      "kind": "fixture",
+      "memberKind": "the measured site of one open finding: component, operation, group, page and the tail of its call chain",
+      "turnsOff": "nothing. It names the Skip All Reviews by profile case and requires the derivation to measure it through the dialog that sends it; it makes the gate stricter, never looser.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Discovered by name: SKIP is in the discovery vocabulary, and here it is the name of the feature, Skip All Reviews by profile. Registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. Why JUDGEMENT: the chain is what the live derivation measured when the gate was written; test_the_skip_by_profile_case_is_measured_through_its_dialog fails if it stops being measured that way, and the constant goes with its OPEN_FINDINGS member when the bug is fixed.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
+      ]
+    },
     "scripts/tests/test_prefix_mapping_call_sites.py::SCOPE_BEARING": {
       "kind": "enforced-universe",
       "memberKind": "one of the four deploy artifacts that resolves a configuration prefix mapping assignment",
@@ -3381,7 +3442,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Chat history is stored under PK=sessionId and the owner registry is keyed by sessionId by design, so these sites cannot carry a user term; what makes them the caller's own is claim_chat_session deciding whose the id is before they run. Whether that call precedes each site on every path is read from the handler, not computed, so it is a judgement per file, written beside the entry. What IS computed per member: the named guard file must define or call claim_chat_session (test_each_entry_names_a_guard_that_decides_ownership), and the site count is pinned at the number audited when the entry was written.",
+      "reason": "Chat history is stored under PK=sessionId and the owner registry is keyed by sessionId by design, and the Document Knowledge Base resolver records each Bedrock session it starts as a knowledge-base#<id> row of that same registry, so these sites cannot carry a user term; what makes them the caller's own is claim_chat_session deciding whose the id is before they run. Whether that call precedes each site on every path is read from the handler, not computed, so it is a judgement per file, written beside the entry. What IS computed per member: the named guard file must define or call claim_chat_session (test_each_entry_names_a_guard_that_decides_ownership), and the site count is pinned at the number audited when the entry was written.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_session_keyed_storage.py"
     },
@@ -3605,6 +3666,19 @@
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ],
       "reason": "Each member names the case in which checkov's Terraform implementation fails and the CloudFormation one passes (CKV_AWS_173 also fails a key with no environment, CKV_AWS_99 requires KMS modes and keys), which the review recorded on the template did not consider, so carrying the skip would hide a finding nobody accepted. Why JUDGEMENT: the difference is a reading of two implementations. Together with SUPPRESSION_EQUIVALENTS it must account for every checkov rule the translated tree suppresses, disjointly, and a member nothing suppresses fails as stale, in test_every_checkov_rule_the_tree_suppresses_is_decided_once."
+    },
+    "scripts/tests/feature_edges.yaml::ux_gap": {
+      "kind": "exemption",
+      "memberKind": "an edge of the cross-feature map, by name",
+      "turnsOff": "test_every_uncovered_ui_edge_says_why's failure for one UI edge that no story names the docs of and that cites no story or flow",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one edge's own ux_gap text, saying why no first-time-user story or MR UX flow exercises that integration: an extension's pages the story catalogue and the flows do not open, or a host page whose only matching flow walks another feature on the same screen. Whether a story or flow walks an integration is a reading of its steps against the screens, which nothing here computes, so the premise is JUDGEMENT and the reason is written on the member rather than in this entry.",
+      "ratchet": "count-pinned",
+      "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
+      "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
+      "crossReferences": []
     }
   }
 }

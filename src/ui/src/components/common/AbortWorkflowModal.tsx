@@ -18,7 +18,7 @@ const messages = defineMessages<{
   infoIconAriaLabel: NoMessageValues;
   warning: NoMessageValues;
   list: { readonly count: number };
-  onlyActive: NoMessageValues;
+  onlyActive: { readonly statuses: string };
   notAbortable: { readonly count: number };
 }>({
   title: {
@@ -66,9 +66,9 @@ const messages = defineMessages<{
   onlyActive: {
     id: 'documents.abortModal.onlyActive',
     defaultMessage:
-      'Documents can only be aborted when they have an active workflow (status: QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING, or EVALUATING).',
+      'Documents can only be aborted while they wait for a malware scan verdict, wait in the queue or have an active workflow (status: {statuses}).',
     description:
-      'Shown in the Abort dialog when no selected document can be aborted; the status codes are stored values and stay as written.',
+      'Shown in the Abort dialog when no selected document can be aborted. {statuses} is the list of stored status codes that can be aborted, joined with "or" in the reader\'s language; the codes stay as written.',
   },
   notAbortable: {
     id: 'documents.abortModal.notAbortable',
@@ -152,7 +152,7 @@ const AbortWorkflowModal = ({
         </>
       ) : (
         <Alert type="info" statusIconAriaLabel={intl.formatMessage(messages.infoIconAriaLabel)}>
-          <FormattedMessage {...messages.onlyActive} />
+          <FormattedMessage {...messages.onlyActive} values={{ statuses: intl.formatList(ABORTABLE_STATUSES, { type: 'disjunction' }) }} />
         </Alert>
       )}
       {nonAbortableItems.length > 0 && abortableItems.length > 0 && (

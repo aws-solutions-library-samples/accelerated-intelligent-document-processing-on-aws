@@ -8,6 +8,7 @@ query GetConfigVersions {
       updatedAt
       description
       managed
+      adminOnlyWrite
       bdaProjectArn
       bdaSyncStatus
       bdaLastSyncedAt

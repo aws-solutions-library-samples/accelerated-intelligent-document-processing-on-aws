@@ -63,7 +63,7 @@ export default defineConfig(({ mode }) => ({
           'aws-sdk': ['@aws-sdk/client-ssm', '@aws-sdk/client-cognito-identity'],
           cloudscape: ['@cloudscape-design/components', '@cloudscape-design/global-styles'],
           chart: ['chart.js', 'react-chartjs-2'],
-          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'react-vendor': ['react', 'react-dom', 'react-router'],
         },
       },
     },
@@ -91,7 +91,7 @@ export default defineConfig(({ mode }) => ({
     include: [
       'react',
       'react-dom',
-      'react-router-dom',
+      'react-router',
       'aws-amplify',
       '@aws-amplify/ui-react',
       '@cloudscape-design/components',

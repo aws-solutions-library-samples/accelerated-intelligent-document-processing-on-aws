@@ -23,13 +23,21 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
 
-# Vendored verbatim from idp_common/config_scope.py: this function has no
-# idp_common layer (it is on the hottest UI query and is kept dependency-free).
-# test_config_scope_vendored.py fails if the copies drift.
+# page_tokens and config_scope are vendored verbatim from idp_common/page_tokens.py
+# and idp_common/config_scope.py: this function has no idp_common layer (it is on
+# the hottest UI query and is kept dependency-free). page_tokens seals this
+# listing's nextToken. The drift tests in list_documents_gsi_resolver
+# (test_page_tokens_vendored.py, test_config_scope_vendored.py) cover both copies.
 # The sys.path insert makes the sibling import work both in Lambda (where the
 # handler directory is already on the path) and when another suite loads this
 # module by file path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import page_tokens  # noqa: E402
+
+# Vendored verbatim from idp_common/testrun_documents.py, for the same reason as
+# config_scope; lib/idp_common_pkg/tests/unit/test_testrun_documents.py fails if
+# the copy drifts.
+import testrun_documents  # noqa: E402
 from config_scope import (  # noqa: E402
     ScopeLookupError,
     caller_email_from_claims,
@@ -145,7 +153,10 @@ MAX_RANGE_DAYS = 365
 # own Timeout: stopping after the dispatcher has stopped listening would answer
 # nobody.
 _SHARD_LOOP_BUDGET_SECONDS = 15.0
-# Leave enough of the invocation to BatchGetItem the page and serialize it.
+# Leave enough of the invocation to BatchGetItem the page and serialize it, and,
+# for a caller without Test Studio, to read the testrun# record of each distinct
+# first folder among the page's unmarked documents (one GetItem per folder, at most
+# one per row of a page of MAX_PAGE_SIZE).
 _SHARD_LOOP_TIME_RESERVE_MS = 5_000
 
 
@@ -287,7 +298,12 @@ def _batch_get_documents(table_name, object_keys):
     """
     Fetch full document records using BatchGetItem for efficiency.
     Returns a dict of ObjectKey -> document item.
+
+    Each key is requested once, however often it appears in ``object_keys``:
+    BatchGetItem refuses a request naming the same key twice, and a document
+    submitted more than once has a list entry, and so a key, per submission.
     """
+    object_keys = list(dict.fromkeys(object_keys))
     if not object_keys:
         return {}
 
@@ -340,20 +356,58 @@ def _unmarshall_item(ddb_item):
     return {k: deserializer.deserialize(v) for k, v in ddb_item.items()}
 
 
-def _serialize_next_token(shard_index: int, item_offset: int) -> str:
-    """Encode pagination state as a JSON string."""
-    return json.dumps({"si": shard_index, "io": item_offset})
+#: The operation a listDocumentsByDateRange page token is bound to.
+_PAGING_OPERATION = "listDocumentsByDateRange"
+#: The principal a direct invoke (no verified claims) pages as.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
 
 
-def _deserialize_next_token(token: str):
-    """Decode pagination state."""
+def _token_principal(event):
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _seal_next_token(shard_index: int, item_offset: int, *, principal, listing) -> str:
+    """A sealed token for the resume position (shard index and offset within it).
+
+    Sealed, so the offset, which counts entries the caller's scope left out, is not
+    readable by the caller.
+    """
+    return page_tokens.seal(
+        {"si": int(shard_index), "io": int(item_offset)},
+        operation=_PAGING_OPERATION,
+        principal=principal,
+        listing=listing,
+    )
+
+
+def _open_next_token(token, *, principal, listing, shard_count: int):
+    """The resume position sealed in ``token``; ``(0, 0)`` with no token.
+
+    A token that cannot be opened, or holds a position outside this range, is a
+    bad argument (``BAD_CURSOR``), never a silent restart.
+    """
     if not token:
         return 0, 0
     try:
-        data = json.loads(token)
-        return data.get("si", 0), data.get("io", 0)
-    except (json.JSONDecodeError, AttributeError):
-        return 0, 0
+        position = page_tokens.unseal(
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
+        raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+    si, io = position.get("si"), position.get("io")
+    if (
+        type(si) is not int
+        or type(io) is not int
+        or not 0 <= si < shard_count
+        or io < 0
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
+        )
+        raise ValueError("BAD_CURSOR: nextToken is not valid")
+    return si, io
 
 
 # ---------------------------------------------------------------------------
@@ -391,6 +445,9 @@ def _get_caller_identity(event):
         "is_author": "Author" in groups,
         "is_reviewer": "Reviewer" in groups,
         "is_viewer": "Viewer" in groups,
+        # A Viewer or Reviewer holding none of the groups that have Test Studio is
+        # not shown the documents Test Studio runs submitted.
+        "may_read_test_runs": testrun_documents.may_read_test_run_documents(groups),
     }
 
 
@@ -444,11 +501,19 @@ def _caller_scope_or_deny(caller):
         ) from e
 
 
-def _should_include_document(doc, caller, reviewer_only, allowed_versions):
+def _should_include_document(
+    doc, caller, reviewer_only, allowed_versions, *, test_runs
+):
     """Apply RBAC filtering to a single document.
 
-    Returns True if the document should be included in results.
+    Returns True if the document should be included in results. ``test_runs`` is
+    the run-record lookup for a caller without Test Studio (``None`` for one who
+    has it); a document a test run submitted is left out for that caller.
     """
+    if test_runs is not None and testrun_documents.is_test_run_document(
+        doc.get("ObjectKey"), doc, test_runs
+    ):
+        return False
     # Config-version scope filter (applies to non-admin users)
     if allowed_versions:
         # Fails CLOSED — see the same filter in list_documents_gsi_resolver: an
@@ -577,8 +642,12 @@ def handler(event, context):
         f"{len(shard_pairs)} shards to query"
     )
 
-    # Resume from pagination token
-    start_shard_idx, start_item_offset = _deserialize_next_token(next_token)
+    # Resume from the sealed pagination token, bound to the caller and the range.
+    principal = _token_principal(event)
+    listing = {"start": start_date_time, "end": end_date_time}
+    start_shard_idx, start_item_offset = _open_next_token(
+        next_token, principal=principal, listing=listing, shard_count=len(shard_pairs)
+    )
 
     # Collect list entries across shards until we have enough for a page
     collected_entries = []
@@ -618,10 +687,12 @@ def handler(event, context):
         if len(shard_items) > remaining_capacity:
             # Take only what we need and set next_token
             collected_entries.extend(shard_items[:remaining_capacity])
-            result_next_token = _serialize_next_token(
+            result_next_token = _seal_next_token(
                 current_shard_idx,
                 (start_item_offset if current_shard_idx == start_shard_idx else 0)
                 + remaining_capacity,
+                principal=principal,
+                listing=listing,
             )
             break
         else:
@@ -640,8 +711,11 @@ def handler(event, context):
     # soon as it has been applied, and the budget stop is checked before the query,
     # so an unconsumed offset is still pending against the shard being named.
     if result_next_token is None and current_shard_idx < len(shard_pairs):
-        result_next_token = _serialize_next_token(
-            current_shard_idx, current_item_offset
+        result_next_token = _seal_next_token(
+            current_shard_idx,
+            current_item_offset,
+            principal=principal,
+            listing=listing,
         )
 
     if budget_stop:
@@ -655,7 +729,9 @@ def handler(event, context):
 
     logger.info(f"Collected {len(collected_entries)} list entries")
 
-    # Extract ObjectKeys from list entries
+    # Extract ObjectKeys from list entries. A document submitted or reprocessed
+    # more than once has an entry per submission; _batch_get_documents reads each
+    # document once.
     object_keys = [
         entry.get("ObjectKey") for entry in collected_entries if entry.get("ObjectKey")
     ]
@@ -667,13 +743,20 @@ def handler(event, context):
     # Build response, preserving list entry PK/SK for compatibility
     # Apply RBAC filtering (reviewer-only + config-version scope)
     documents = []
+    test_runs = (
+        None
+        if caller["may_read_test_runs"]
+        else testrun_documents.RunRecordLookup(table)
+    )
     for entry in collected_entries:
         obj_key = entry.get("ObjectKey")
         if obj_key and obj_key in documents_map:
-            doc = documents_map[obj_key]
+            # A copy per entry: two entries for one document are two rows, each
+            # with its own ListPK/ListSK, not one record written twice.
+            doc = dict(documents_map[obj_key])
             # RBAC filter
             if not _should_include_document(
-                doc, caller, reviewer_only, allowed_versions
+                doc, caller, reviewer_only, allowed_versions, test_runs=test_runs
             ):
                 continue
             # Add list entry PK/SK for potential deletion/reprocessing

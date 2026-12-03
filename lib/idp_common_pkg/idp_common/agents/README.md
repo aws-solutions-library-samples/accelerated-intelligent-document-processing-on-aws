@@ -401,28 +401,35 @@ surface (below), and the opt-in ones below.
 
 ### Opt-in agents per session
 
-`idp_common.chat_session_agents` decides which agents a chat orchestrator is built
-with. An agent registered with `opt_in` (`register_agent(..., opt_in=...)`, reported
-by `list_available_agents()`) sends its query to a service outside the deployment:
-the Code Intelligence Agent (`opt_in="code_intelligence"`) and every External MCP
-agent (`opt_in="external_mcp"`). Each is included only when the request opts in to
-its kind (`enableCodeIntelligence`, `enableExternalMcpAgents`, both literal `true`,
-both off by default).
+`idp_common.chat_session_agents` decides which agents an orchestrator is built
+with, on every route that builds one: each calls `orchestrator_selection`, which
+returns the agent ids (`select_orchestrator_agent_ids`) and the `SessionAgentGate`
+for them. An agent registered with `opt_in` (`register_agent(..., opt_in=...)`,
+reported by `list_available_agents()`) sends its query to a service outside the
+deployment: the Code Intelligence Agent (`opt_in="code_intelligence"`) and every
+External MCP agent (`opt_in="external_mcp"`). Each is included only when the request
+opts in to its kind, and how a request opts in depends on the route:
+
+| Route | Opt-in | Gate lifetime |
+|---|---|---|
+| Agent Chat processors (`agent_chat_processor`, `chat_stream_processor`) | `enableCodeIntelligence`, `enableExternalMcpAgents` (literal `true`, off by default) | one turn; the session flag below carries it to later turns |
+| `submitAgentQuery` processor (`agent_processor`) | naming the agent in `agentIds` (`requested_agents`) | one job, which has no memory; a job naming one agent runs it directly with no gate |
+| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process |
 
 The data agents (`DATA_AGENT_IDS`: Analytics, Error Analyzer) read the deployment's
 own data, and their results reach later turns through memory. The two never share a
 session:
 
-- The processor hands the orchestrator a per-turn `SessionAgentGate` as
+- The route hands the orchestrator its `SessionAgentGate` as
   `session_gate` (popped by `create_orchestrator_agent`, never forwarded to a
   sub-agent). A data agent's tool calls `note_data_result` before it yields its
   result — also when its stream ends without a `result` event — and the first call
   in a session records `dataResultsAt` on the owner row
   (`chat_session_owner.record_data_results`, conditional on `#owner = :owner`,
-  first time kept). If the record cannot be written, the tool yields an error in
-  place of the result. From then on an opt-in agent's tool answers
+  first time kept; only the Agent Chat processors record). If the record cannot be
+  written, the tool yields an error in place of the result. From then on an opt-in agent's tool answers
   `UNAVAILABLE_MESSAGE` without building its sub-agent.
-- On every later turn the processor reads the flag
+- On every later turn an Agent Chat processor reads the flag
   (`chat_session_owner.holds_data_results`; a failed read counts as set) and
   `select_orchestrator_agent_ids` leaves every opt-in agent out.
 - A turn that opts in on a flagged session (`needs_new_session`) runs in a new
@@ -486,6 +493,57 @@ refused statement corpus), `test_code_interpreter_tools.py` and
 `scripts/tests/test_tool_resource_arguments.py` requires a Strands tool parameter that
 names a resource (`query`, `*_uri`, `*_key`, `path`, ...) to be passed to a registered
 validator before any other use.
+
+### Agent tools answer as the caller
+
+An agent's tools run with the processor's role, which reads every document, log
+group and trace of the stack, so a tool that reads one of them on a user's behalf
+applies that user's limits itself. `agents/common/caller_context.py` holds them:
+
+- **`caller_scope(claims)`** records the verified claims of the user a turn answers.
+  `agent_chat_processor.handler` wraps the whole turn in it, and
+  `agent_processor` wraps each `process_agent_query`. The claims come from the
+  invoking transport's `identity` (groups, `email`, `sub`), never from the request
+  body or from model output. They live in a `ContextVar`: Strands runs each tool in
+  a worker thread with a copy of the invoking context, and a sub-agent runs inside
+  the orchestrator's tool call, so every tool of the turn sees that turn's caller.
+- **`authorize_document(key, item=...)`** applies the `getDocument` checks: the
+  document's profile is in the caller's `allowedConfigVersions`
+  (`document_scope.assert_document_in_scope`), and a Test Studio run's document is
+  refused to a caller with no Test Studio group
+  (`document_scope.assert_not_hidden_test_run_document`).
+- **`authorize_stack_wide_read(operation)`** applies the rule of
+  `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
+  Author or Annotator, and no configuration scope.
+- **`authorize_profile(version)`** holds a named profile to the caller's scope.
+
+Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
+caller recorded each refuses. The Error Analyzer's tools call them before any AWS
+read:
+
+| Tool | Check |
+|------|-------|
+| `fetch_document_record`, `retrieve_document_context`, `analyze_workflow_execution`, `analyze_document_trace`, `search_cloudwatch_logs` with a `document_id` | `authorize_document` |
+| `fetch_recent_records`, `search_cloudwatch_logs` with no `document_id`, `search_performance_issues` | `authorize_stack_wide_read` |
+| `fetch_pipeline_configuration` | `authorize_profile` |
+
+Their AWS reads are this stack's own. A document's trace id comes from this stack's
+tracking row only; an `annotation.document_id` query matches every deployment in
+the account, so none is run. `analyze_system_performance` analyses the stack named
+by `AWS_STACK_NAME` and ignores a `stack_name` argument, refuses to run without it,
+and keeps only service-map nodes whose names start with that stack name
+(`_belongs_to_stack`), since CloudFormation names the stack's functions and state
+machines that way. A requested `hours_back`, `max_log_groups` or `max_log_events` is
+clamped to the advertised maximum (168, 50, 50), as the configured defaults are.
+
+A new tool that reads documents, logs or traces calls one of these before it reads.
+Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records
+an Admin for the suites that test what a tool does with data it may read, and
+`test_caller_limits.py` sets each caller it tests.
+
+The processors that run agents need `USERS_TABLE_NAME` and read access to
+`UsersTable` and its `EmailIndex` for the scope lookup (`AgentChatProcessorFunction`,
+`ChatStreamProcessorFunction`, `AgentProcessorFunction`).
 
 ### Quick Start runs outside the orchestrator
 

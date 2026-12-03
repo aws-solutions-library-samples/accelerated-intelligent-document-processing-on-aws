@@ -156,6 +156,29 @@ def test_the_block_is_not_logged(handler, caplog):
     assert block["sig"] not in caplog.text
 
 
+def test_attribute_values_are_not_logged(handler, caplog):
+    """#1851: the `process` tool's attributes are caller data and never logged.
+    The handler logs the whole event twice; both lines must redact them."""
+    caplog.set_level("DEBUG")
+    block = ma.sign_caller(caller(roles=["Author"]), key=KEY, request_id=REQUEST)
+    secret = "ACME-SENTINEL-0042"
+    result = call(
+        handler,
+        "process",
+        {
+            "content": "eA==",
+            "name": "x.pdf",
+            "attributes": {"account_id": secret},
+            "_caller": block,
+        },
+    )
+    assert result["statusCode"] == 200
+    # The tool still receives the attributes; only the log lines lose them.
+    assert handler[1].execute.call_args.kwargs["attributes"] == {"account_id": secret}
+    assert "attributes" in caplog.text
+    assert secret not in caplog.text
+
+
 # --- the tools ------------------------------------------------------------------
 
 PROFILES = {"a.pdf": "acme-invoices", "b.pdf": "acme-w2", "g.pdf": "globex-w2"}
@@ -605,15 +628,23 @@ def test_process_refuses_a_destination_profile_outside_scope(sdk, monkeypatch):
     monkeypatch.setattr(
         tool,
         "_refuse_destination",
-        lambda key, profile, c: {
+        lambda key, profile, c, attributes=None: {
             "success": False,
             "error": "profile_not_permitted",
             "key": key,
+            "attributes": attributes,
         },
     )
-    out = tool.execute(content="eA==", name="dir/x.pdf", caller=SCOPED)
+    out = tool.execute(
+        content="eA==",
+        name="dir/x.pdf",
+        caller=SCOPED,
+        attributes={"document_type": "bordereau"},
+    )
     assert out["error"] == "profile_not_permitted"
     assert out["key"].endswith("/x.pdf")
+    # The attributes reach the check, so an attribute mapping's claim is scoped (#1851).
+    assert out["attributes"] == {"document_type": "bordereau"}
     put.assert_not_called()
 
 
@@ -806,3 +837,134 @@ def test_status_without_documents_in_review_carries_no_review_message(sdk, looku
     out = tool.execute(batch_id="x", caller=caller())
     assert out["status"]["awaiting_review"] == 0
     assert "message" not in out
+
+
+# --- the lookup_documents tool (#1851) ------------------------------------------
+
+
+@pytest.fixture
+def lookup_stack(monkeypatch):
+    """The tool's real path: the shared lookup over moto tables built from the
+    template's TrackingTable definition."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_common import attribute_lookup as al
+    from tests.unit.test_attribute_lookup import TRACKING as TEMPLATE_TRACKING
+
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("TRACKING_TABLE_NAME", "mcp-tracking")
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "mcp-config")
+    with mock_aws():
+        ddb = boto3.resource("dynamodb", region_name="us-east-1")
+        tracking = ddb.create_table(
+            TableName="mcp-tracking",
+            KeySchema=TEMPLATE_TRACKING["KeySchema"],
+            AttributeDefinitions=TEMPLATE_TRACKING["AttributeDefinitions"],
+            GlobalSecondaryIndexes=[
+                {k: g[k] for k in ("IndexName", "KeySchema", "Projection")}
+                for g in TEMPLATE_TRACKING["GlobalSecondaryIndexes"]
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        config = ddb.create_table(
+            TableName="mcp-config",
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        al.IndexedKeysStore(config).put(["account_id"])
+        for key, profile, value in (
+            ("a.pdf", "acme-invoices", "ACME-0042"),
+            ("g.pdf", "globex-w2", "ACME-0042"),
+            ("n.pdf", "acme-invoices", 42),
+        ):
+            attrs = {"account_id": value}
+            tracking.put_item(
+                Item={
+                    "PK": f"doc#{key}",
+                    "SK": "none",
+                    "ObjectKey": key,
+                    "ConfigVersion": profile,
+                    "DocumentAttributes": attrs,
+                }
+            )
+            al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+        # Two documents a Test Studio run submitted, in scope and holding the same
+        # value: one says so by its own row, the other by sitting under the prefix
+        # of a run whose record exists.
+        from idp_common import testrun_documents as trd
+
+        tracking.put_item(Item=trd.run_record_key("run-7"))
+        for key, extra in (
+            ("t.pdf", {"TestSetId": "set-1"}),
+            ("run-7/r.pdf", {}),
+        ):
+            attrs = {"account_id": "ACME-0042"}
+            tracking.put_item(
+                Item={
+                    "PK": f"doc#{key}",
+                    "SK": "none",
+                    "ObjectKey": key,
+                    "ConfigVersion": "acme-invoices",
+                    "DocumentAttributes": attrs,
+                    **extra,
+                }
+            )
+            al.sync_document_lookups(tracking, key, attrs, ["account_id"])
+        yield importlib.import_module("tools.lookup").AttributeLookupTool()
+
+
+def test_lookup_documents_leaves_out_documents_outside_scope(lookup_stack):
+    out = lookup_stack.execute(caller=SCOPED, key="account_id", value="ACME-0042")
+    assert out["success"] is True
+    assert [d["document_id"] for d in out["documents"]] == ["a.pdf"]
+    assert out["more_available"] is False
+    # No resume token: a position names the last document read.
+    assert "next_token" not in out
+    everyone = lookup_stack.execute(
+        caller=caller(), key="account_id", value="ACME-0042"
+    )
+    assert sorted(d["document_id"] for d in everyone["documents"]) == ["a.pdf", "g.pdf"]
+
+
+def test_lookup_documents_leaves_out_test_studio_run_documents(lookup_stack):
+    """The MCP lookup hides a Test Studio run's documents from every caller,
+    an unrestricted one included, whichever way the run is recognised."""
+    for who in (caller(), SCOPED):
+        out = lookup_stack.execute(caller=who, key="account_id", value="ACME-0042")
+        found = {d["document_id"] for d in out["documents"]}
+        assert out["success"] is True
+        assert not found & {"t.pdf", "run-7/r.pdf"}
+        assert "a.pdf" in found
+
+
+def test_lookup_documents_reads_the_value_as_its_declared_type(lookup_stack):
+    as_text = lookup_stack.execute(caller=caller(), key="account_id", value="42")
+    assert as_text["documents"] == []
+    as_number = lookup_stack.execute(
+        caller=caller(), key="account_id", value="42", value_type="number"
+    )
+    assert [d["document_id"] for d in as_number["documents"]] == ["n.pdf"]
+    bad = lookup_stack.execute(
+        caller=caller(), key="account_id", value="x", value_type="number"
+    )
+    assert bad["success"] is False
+
+
+def test_lookup_documents_refuses_a_key_that_is_not_indexed(lookup_stack):
+    out = lookup_stack.execute(caller=caller(), key="claim", value="x")
+    assert out["success"] is False and "not indexed" in out["error"]
+
+
+def test_lookup_documents_needs_a_verified_caller(lookup_stack):
+    assert lookup_stack.execute(key="account_id", value="x")["success"] is False
+
+
+def test_lookup_documents_is_admitted_for_the_document_list_groups_only():
+    policy = ma.MCP_TOOL_POLICY["lookup_documents"]
+    assert set(policy.roles) == {"Admin", "Author", "Viewer"}
+    assert policy.write is False
+    assert ma.DOCUMENT_DERIVED_FIELDS["lookup_documents"] == ("documents",)

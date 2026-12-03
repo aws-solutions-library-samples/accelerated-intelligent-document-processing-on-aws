@@ -47,6 +47,9 @@ from .models import (
     AssessmentFieldGeometry,
     AssessmentGeometryResult,
     AssessmentMetrics,
+    AttributeIndexBackfillResult,
+    AttributeLookupDocument,
+    AttributeLookupResult,
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
@@ -165,7 +168,7 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.16"
+__version__ = "0.6.17.dev1"
 
 from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
 
@@ -253,6 +256,9 @@ __all__ = [
     "AssessmentGeometryResult",
     "AssessmentFieldGeometry",
     "AssessmentMetrics",
+    "AttributeIndexBackfillResult",
+    "AttributeLookupDocument",
+    "AttributeLookupResult",
     # Search models
     "SearchResult",
     "SearchCitation",

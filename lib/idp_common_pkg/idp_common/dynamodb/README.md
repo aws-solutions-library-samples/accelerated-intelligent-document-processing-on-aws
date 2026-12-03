@@ -95,7 +95,18 @@ profile head record, which is where it went wrong.
 ### DocumentDynamoDBService
 
 High-level service for document operations:
-- `create_document()` - Create new documents with list partitioning
+- `create_document(document, expires_after=None, *, review_history=None)` - Create
+  new documents with list partitioning. The row is written whole, so a caller that
+  recreates the row of a document with a review history (a reprocess from the
+  beginning) passes it as `review_history`, or it is gone
+- `read_review_record(object_key)` - A consistent read of the row's review
+  attributes, none of which is on the `Document` model: `HITLReviewHistory`,
+  `HITLStatus`, who finished the last review and its queue cycle and queue
+  (`REVIEW_RECORD_ATTRIBUTES`). Empty when there is no row
+- `append_review_history(object_key, entries)` - Append entries to
+  `HITLReviewHistory` with `list_append`, as every writer of it does, so a
+  concurrent append is not lost. Requires the row to exist. A reprocess that
+  supersedes a finished review records it this way (`idp_common.run_plan.reprocess`)
 - `update_document(document, expected_status=None, unless_status=None)` - Update
   existing documents. With `expected_status`, the write lands only if the stored
   `ObjectStatus` is still that value; with `unless_status`, it lands unless the
@@ -121,7 +132,18 @@ High-level service for document operations:
 - `claim_for_execution(object_key)` - A conditional write that changes nothing
   and returns False if the document is ABORTED or has no tracking record. The
   queue processor calls it immediately before starting an execution, so a
-  QUEUED document aborted after the processor read it is not started
+  QUEUED document aborted after the processor read it is not started. A
+  document aborted while held at the malware gate never reaches the queue: its
+  abort is written with `mark_aborted(expected_status=MALWARE_SCANNING)`, and the
+  queue sender does not admit an ABORTED row when its verdict arrives
+- `mark_aborted(object_key, *, malware_scan_version_id, expected_status=None,
+  completion_time=None)` - The abort write: a targeted `UpdateItem` of the
+  status, workflow status and completion time, conditional on
+  `MalwareScanVersionId` still being the version the caller read (absent when
+  it read none) and, with `expected_status`, on that status. Never a write-back
+  of the document read, so a same-key re-upload in between is not stamped
+  ABORTED with the old upload's version. From `MALWARE_SCANNING` it also sets
+  `MalwareAbortedBeforeVerdict`, which Reprocess refuses on
 - `update_document_section(document_id, section_index, section)` - Write one
   section as `SET Sections[i]`, for the per-section steps inside the
   `ProcessSections` map. `section_index` is the section's position in the full
@@ -138,6 +160,15 @@ High-level service for document operations:
 - `list_documents_date_hour()` - List by specific date/hour
 - `list_documents_date_shard()` - List by date/shard
 - `calculate_ttl()` - Generate TTL timestamps (delegates to the module-level `calculate_ttl`)
+- `record_failed_attempt_usage(object_key, execution_arn, attempt_id, metering)`,
+  `get_failed_attempt_usage(object_key, execution_arn)` and
+  `remove_failed_attempt_usage(object_key, keys, ...)` - Keep the usage of step
+  attempts that failed transiently and were retried, apart from `Metering`, which
+  every attempt's first write replaces. The step Lambdas record through the
+  module-level `record_failed_attempt`, which logs rather than raises; the workflow
+  tracker reads an execution's entries and adds them to its usage, on failure folding
+  them into `Metering` in the same write that removes them, so a redelivered event
+  does not add them twice
 
 #### Document run (version) records
 
@@ -164,6 +195,7 @@ S3 object versions into a manifest):
 delete_current_output_objects(
     s3_client, output_bucket: str, input_key: str,
     subprefixes: Sequence[str] | None = None,
+    *, input_bucket: str | None = None,
 ) -> int   # number of objects deleted
 ```
 
@@ -173,10 +205,20 @@ inherit the previous document's results: OCR's retry-safe recovery reads
 `pages/`, and without the purge it would reinstate stale output (issue #719).
 
 ⚠️ **`subprefixes` is a safety scope, and it defaults to `None` — meaning
-unscoped.** Both shipped callers pass `("pages/",)` deliberately: scoping to the
-one subprefix OCR recovery actually reads makes it impossible for an upload of
-`foo` to remove a nested document at `foo/bar.pdf/*`. A new caller that omits it
-gets the broad delete, so pass it explicitly.
+unscoped.** The queue sender passes `("pages/",)`: scoping to the one subprefix
+OCR recovery actually reads makes it impossible for an upload of `foo` to remove
+a nested document at `foo/bar.pdf/*`. The reprocess path uses the broad delete
+and passes `input_bucket`, which lists the documents stored beneath the key
+(`document_versions.nested_document_keys`) and skips their outputs.
+`run_plan.clearing` passes `("rule_validation/",)` to clear a policy rule
+validation result, which a nested document cannot sit under either. A caller that
+passes neither gets a delete of everything under `<key>/` except `runs/`.
+
+The same ownership rule (`document_versions.is_own_output`) bounds the other
+operations that act on a document's output prefix: `list_current_output_versions`
+and `snapshot_output_versions` (with `input_bucket`), `delete_run_artifacts`
+(always to `<key>/`, and with `input_bucket` excluding nested documents),
+`delete_documents.delete_single_document`, and the copy-to-baseline resolver.
 
 Failures are swallowed so ingest still proceeds, and emit the
 `StaleOutputPurgeFailed` metric — alarmed, because the alternative is silent stale
@@ -298,9 +340,29 @@ shows up as a missing field in the UI, not as a schema error.
 - **SK**: `none` - Sort key (always "none" for documents)
 - **ObjectKey**: Document identifier
 - **ObjectStatus**: Document processing status
-- **Pages**: List of page objects with Id, Class, ImageUri, TextUri
+- **Pages**: List of page objects with Id, Class, ImageUri, TextUri (the parsed
+  text) and OcrPageDataUri, plus two OCR locations: TextConfidenceUri (the
+  per-line OCR confidence) and RawTextUri (the raw OCR response). `get_document`
+  restores both, so a document rebuilt from the row for Reprocess or Send back
+  keeps the OCR confidence the confidence assessment reads. When TextUri is the
+  OCR step's `<prefix>/pages/<page id>/result.json`, the reader derives them as
+  the sibling `textConfidence.json` and `rawText.json`, and the writer omits a
+  location equal to the derived one, so the uncapped inline list does not grow
+  for those pages and rows written before the attributes existed read the same
+  way. They are stored only when they cannot be derived: BDA mode's raw
+  `result.json` beside `parsedResult.json`, or a confidence location replaced
+  after OCR. RawTextUri is also omitted when it equals TextUri. RawTextUri is
+  read by the Python services only and is not on the API `Page` type; the web UI
+  reads TextConfidenceUri from the row, so for standard OCR pages, where it is
+  derived rather than stored, the UI does not receive it
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
+- **FailedAttemptMetering**: Map from `<execution ARN>|<attempt id>` to the JSON
+  usage of one step attempt that failed transiently and was retried, with the time
+  it was recorded. Never written by `update_document`. The workflow tracker reads an
+  execution's entries when it ends; it removes them when it folds them into
+  `Metering` on failure, keeps them on success, and removes another execution's
+  entries once they are older than `STALE_FAILED_ATTEMPT_SECONDS` (#2155)
 - **TTL**: ExpiresAfter timestamp
 
 ### List Partition Structure

@@ -25,7 +25,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import SafeMarkdown from '../common/SafeMarkdown';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
@@ -2156,6 +2156,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       {historyProfile && (
         <ConfigRevisionHistoryPanel
           profileName={historyProfile}
+          adminOnly={historyProfile === 'default' || versions.find((v) => v.versionName === historyProfile)?.managed === true}
           visible={historyProfile !== null}
           onDismiss={() => setHistoryProfile(null)}
           onRestored={() => {

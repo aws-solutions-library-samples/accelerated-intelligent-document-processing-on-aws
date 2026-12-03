@@ -1,0 +1,29 @@
+mutation PutConfigAttributeMapping(
+  $attributeKey: String!
+  $attributeValue: AWSJSON!
+  $configProfile: String!
+  $enabled: Boolean
+  $description: String
+) {
+  putConfigAttributeMapping(
+    attributeKey: $attributeKey
+    attributeValue: $attributeValue
+    configProfile: $configProfile
+    enabled: $enabled
+    description: $description
+  ) {
+    success
+    message
+    mapping {
+      attributeKey
+      attributeValue
+      configProfile
+      enabled
+      description
+    }
+    error {
+      type
+      message
+    }
+  }
+}

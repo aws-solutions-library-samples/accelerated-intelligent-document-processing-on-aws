@@ -430,7 +430,7 @@ graph LR
 
 1. **Embed** — Each document's first page is rendered to an image and embedded as a vector using Amazon Bedrock (`us.cohere.embed-v4:0` by default; a stack deployed in an EU Region uses `eu.cohere.embed-v4:0` and one in Canada `global.cohere.embed-v4:0`, because the `us.` profile cannot be called from either — see [EU Region Model Support](eu-region-model-support.md))
 2. **Cluster** — Embeddings are clustered using KMeans with automatic K selection via silhouette analysis (scikit-learn). Clusters with fewer than `min_cluster_size` (default: 2) documents are filtered as noise.
-3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition
+3. **Analyze** — For each cluster, a Strands agent with Claude (`us.anthropic.claude-sonnet-4-6` by default; `eu.anthropic.claude-sonnet-4-6` in an EU Region) examines sample document images and generates a classification name + JSON Schema definition. The name is reduced to the class-name character set before it is shown in the job's results, put in the reflection prompt or sent to Quick Start, so `Bank Statement` is reported as `Bank-Statement`; the schema's own `$id` is what the profile saves, normalized as described in [Class name normalization](#class-name-normalization)
 4. **Reflect** — The agent produces a Markdown reflection report reviewing all discovered classes, their relationships, and potential overlaps
 
 #### Supported File Types
@@ -807,9 +807,13 @@ discovery:
 **Accessing Discovery:**
 1. Navigate to the main application dashboard
 2. Click on the "Discovery" tab or panel
-3. Select a **Configuration Profile** to save discovered classes to, or click
-   **Create profile** to create one on the fly (the new profile inherits its
-   settings and existing document classes from a chosen source profile)
+3. Select a **Configuration Profile** to save discovered classes to, or, as an
+   Admin, click **Create profile** to create one on the fly (the new profile
+   inherits its settings and existing document classes from a chosen source
+   profile). An Author is offered only the profiles they may write: `default` and
+   stack-managed profiles can be changed by an Admin only, and only an Admin
+   creates a profile, so when no other profile exists the panel says so and an
+   Admin has to create one first
 4. Choose a **Save mode**:
    - **Add to existing schema** (default) — keeps the profile's existing document
      classes and adds/updates the discovered ones. A discovered class with the
@@ -832,6 +836,12 @@ discovery:
    - **Multi-Section Package** — define page ranges (manually or via ✨ Auto-detect) to discover multiple classes
 7. Click **"Start Discovery"** (or "Start Discovery (N sections)" for multi-section)
 8. Monitor progress in real-time in the Discovery Jobs table below
+
+Several discovery jobs can save into one profile at once, for example one per
+uploaded document or one per cluster of a multi-document run. They save one at a
+time: each holds the profile's discovery save lease while it writes, and a job
+that waits more than a minute for it fails and can be run again. See the
+[discovery module README](../lib/idp_common_pkg/idp_common/discovery/README.md#discovery-saves-into-one-profile-run-one-at-a-time).
 
 > **Note:** "Save mode" and "Create profile" apply to Single Document,
 > Multiple Documents (multi-doc clustering), and Policy Discovery alike. In
@@ -1082,6 +1092,13 @@ Notes:
   that derive resource names from the class id.
 - The Web UI's Schema Builder enforces the same character set when you author or
   edit a class by hand.
+- **Multi-document discovery's type name** for each cluster (the `classification`
+  in the job's results) follows the same character rule, with three differences:
+  URLs and markup are removed first rather than turned into hyphens, it is cut to
+  64 characters, and a name with nothing usable in it is reported as
+  `Cluster_<n>`. It is a label for the results, the reflection report, Quick
+  Start and the per-class schema file names `idp-cli discover-multidoc --output` writes, not
+  the saved class id, whose length is not bounded.
 
 ### Re-discovering a class you have configured
 

@@ -19,7 +19,7 @@
 // messages: those only this file shows are declared here, the ones other files show too
 // in edit-messages.ts and common/labels.ts.
 import React, { useState } from 'react';
-import { Box, Container, Header, SpaceBetween } from '@cloudscape-design/components';
+import { Box, Container, Grid, Header, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import ActionBar from '../common/ActionBar';
@@ -226,6 +226,8 @@ export interface EditActionsProps {
   primaryDisabledReason?: string;
   /** Hover text while the primary action is available. */
   primaryHint?: string;
+  /** The primary action's label; omitted, Process Changes. */
+  primaryLabel?: string;
   /**
    * Offer the Edit | View switch (the source document), first in the bar: `view` is the one
    * shown. Omitted where the source document cannot be shown.
@@ -258,6 +260,7 @@ const EditActions = ({
   saveDisabledReason,
   primaryDisabledReason,
   primaryHint,
+  primaryLabel,
   view,
   onViewChange,
 }: EditActionsProps): React.JSX.Element => {
@@ -410,7 +413,7 @@ const EditActions = ({
         {
           kind: 'button',
           id: 'process',
-          text: intl.formatMessage(sharedLabelMessages.processChanges),
+          text: primaryLabel ?? intl.formatMessage(sharedLabelMessages.processChanges),
           variant: 'primary',
           disabledReason: primaryReason,
           // A send-back is one of the two ways Process Changes ends a review.
@@ -453,6 +456,8 @@ interface EditScreenProps {
   notices?: React.ReactNode;
   /** The task context: a queue item's Review Reason. */
   context?: React.ReactNode;
+  /** Beside the Document Editor panel, or in its place when there is none: a review item's Questionnaire panel. */
+  aside?: React.ReactNode;
   /** Dialogs the actions open (the skip reason, History, page grouping). */
   dialogs?: React.ReactNode;
   /**
@@ -481,8 +486,8 @@ interface EditScreenProps {
    * such item.
    */
   ruleValidationUnavailableReason?: string;
-  /** The Document Editor panel. */
-  children: React.ReactNode;
+  /** The Document Editor panel; nothing where the item shows no content. */
+  children?: React.ReactNode;
 }
 
 const EditScreen = ({
@@ -493,6 +498,7 @@ const EditScreen = ({
   actions,
   notices,
   context,
+  aside,
   dialogs,
   reportSectionData,
   summaryReportUri,
@@ -531,7 +537,14 @@ const EditScreen = ({
       }
       context={context}
     >
-      {children}
+      {aside && children ? (
+        <Grid gridDefinition={[{ colspan: { default: 12, l: 8 } }, { colspan: { default: 12, l: 4 } }]}>
+          {children}
+          {aside}
+        </Grid>
+      ) : (
+        (children ?? aside)
+      )}
       {dialogs}
       {/* Mounted only while open, so their buttons are not on the screen otherwise. */}
       {showReport && offerReport && (

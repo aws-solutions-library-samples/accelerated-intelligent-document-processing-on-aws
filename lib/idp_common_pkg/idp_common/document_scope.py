@@ -28,6 +28,10 @@ Every refusal is a ``PermissionError`` with an ``Unauthorized`` prefix, which th
 dispatcher maps to HTTP 403, logged at WARNING with a "Denied" verb and no stack
 trace, per the API authorization rules.
 
+:func:`assert_not_hidden_test_run_document` is the second, independent rule: a
+caller holding no group that has Test Studio (``testrun_documents``) is refused a
+document a Test Studio run submitted, with the same refusal.
+
 This module reads one item per document (``GetItem`` on ``PK = doc#<key>``,
 ``SK = none``), projected to the profile attributes. It deliberately does not walk
 key prefixes the way the object-read path's ``document_scope`` does: every caller
@@ -39,6 +43,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional
 
+from idp_common import testrun_documents
 from idp_common.config_scope import (
     SCOPE_CACHE_TTL_SECONDS,
     ScopeLookupError,
@@ -276,3 +281,91 @@ def require_document_scope(
             config_version_of=config_version_of,
         )
     return scope
+
+
+def assert_not_hidden_test_run_document(
+    claims: Mapping[str, Any],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+) -> None:
+    """Refuse a document a Test Studio run submitted to a caller without Test Studio.
+
+    A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
+    a Reviewer) is not shown test-run documents, so every read of one is refused
+    with :data:`REFUSAL`, the message an out-of-scope document gets. A caller who
+    holds one of those groups returns at once, with no read.
+
+    ``item`` is the document's tracking row when the caller has already read it
+    (``None`` for no row); otherwise the row is read here, projected to the Test
+    Studio markers. ``tracking_table`` may be a table or a zero-argument callable
+    returning one. An absent row is judged on the key alone, so a missing key
+    under a test run's folder is refused like a present one.
+    """
+    if testrun_documents.may_read_test_run_documents(caller_groups(claims)):
+        return
+
+    def table():
+        # Built on first use, so a row in hand whose markers decide reads nothing.
+        if hasattr(tracking_table, "get_item"):
+            return tracking_table
+        return tracking_table()
+
+    if item is ABSENT:
+        names = {
+            f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
+        }
+        item = (
+            table()
+            .get_item(
+                Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
+                ProjectionExpression="PK, " + ", ".join(names),
+                ExpressionAttributeNames=names,
+            )
+            .get("Item")
+        )
+    if testrun_documents.is_test_run_document(
+        object_key, item, testrun_documents.RunRecordLookup(table)
+    ):
+        logger.warning(
+            "Denied a document operation: the document was submitted by a Test "
+            "Studio run, and the caller has no Test Studio role."
+        )
+        raise PermissionError(REFUSAL)
+
+
+def assert_test_runs_in_scope(
+    scope: Optional[Iterable[str]],
+    test_run_ids: Iterable[str],
+    *,
+    tracking_table: Any,
+) -> None:
+    """Refuse unless every named test run's configuration profile is in ``scope``.
+
+    A test run is scoped by the profile it ran under (``ConfigVersion`` on its
+    ``testrun#<id>`` record), the same axis a document is: its documents are
+    stamped with that profile. A run with no record, or with no profile recorded,
+    is refused with the same message as an out-of-scope one, so the refusal does
+    not say whether the id exists. The whole batch is refused on the first refused
+    run, and every run is checked before the caller acts on any of them.
+
+    A no-op, with no read, for an unrestricted caller (``scope is None``).
+    ``tracking_table`` may be a table or a zero-argument callable returning one.
+    """
+    if scope is None:
+        return
+    # A table is recognised by what it does rather than by being callable, since a
+    # test double for one is callable too (the rule RunRecordLookup applies).
+    table = tracking_table if hasattr(tracking_table, "get_item") else tracking_table()
+    for test_run_id in test_run_ids:
+        item = table.get_item(
+            Key=testrun_documents.run_record_key(str(test_run_id)),
+            ProjectionExpression="PK, " + ", ".join(CONFIG_VERSION_ATTRIBUTES),
+        ).get("Item")
+        if not item:
+            logger.warning(
+                "Denied a test-run operation: no such run for a scoped caller"
+            )
+            raise PermissionError(REFUSAL)
+        assert_profile_in_scope(scope, config_version_of_item(item), what="test-run")

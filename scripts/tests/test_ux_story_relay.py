@@ -1802,9 +1802,12 @@ _COMPLETION = "components/review-queues/ReviewCompletionModal.tsx"
 _PROCESS_CHANGES = "sharedLabelMessages.processChanges"
 _INBOX = "components/inbox/InboxMessagesTable.tsx"
 _MAPPINGS = "components/config-prefix-mappings/ConfigPrefixMappingsLayout.tsx"
+_ATTRIBUTE_MAPPINGS = "components/config-prefix-mappings/AttributeMappingsSection.tsx"
 _MCP = "components/mcp-configuration/McpConfigurationLayout.tsx"
 _TENANTS = "components/config-prefix-mappings/TenantsSection.tsx"
 _PRODUCTION_MODEL = "components/edit-screen/production-item-edit-model.tsx"
+_ANSWERS = "components/edit-screen/use-review-answers.ts"
+_QUESTIONNAIRE_VIEW = "components/edit-screen/production-item-questionnaire.tsx"
 _QUEUE = "components/review-queues/ReviewQueuePage.tsx"
 _QUEUE_SETTINGS = "components/review-queues/QueueDefinitionModal.tsx"
 _REEXTRACT = "components/document-actions/ReextractSectionsDialog.tsx"
@@ -1902,6 +1905,12 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             source="autosaveMs: canEdit",
             kind="autosave",
         ),
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
         Shipped(_SECTION_EDITOR, "Edit Page Grouping", kind="claims_first"),
     ),
     "ClaimTestSetDocument": (
@@ -1916,6 +1925,8 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "ClearReadInboxMessages": (Shipped(_INBOX, "Clear read", inside_dialog=True),),
     "CompleteReviewItem": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
+        # The same button, named Submit on an item with a questionnaire.
+        Shipped(_QUESTIONNAIRE_VIEW, "Submit", source="defaultMessage: 'Submit'"),
         Shipped(_COMPLETION, "Complete review", inside_dialog=True),
     ),
     "CompleteSectionReview": (
@@ -1962,6 +1973,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             source="defaultMessage: 'Delete chat session: {title}'",
         ),
     ),
+    "DeleteConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Delete"),),
     "DeleteConfigPrefixMapping": (Shipped(_MAPPINGS, "Delete"),),
     "DeleteTenant": (Shipped(_TENANTS, "Delete tenant"),),
     "DeleteConfigProfileRevision": (Shipped(_REVISIONS, "Delete"),),
@@ -2086,6 +2098,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "PublishTestSetVersion": (
         Shipped("components/test-studio/PublishVersionModal.tsx", "Publish version"),
     ),
+    "PutConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Save"),),
     "PutConfigPrefixMapping": (Shipped(_MAPPINGS, "Save"),),
     "PutTenant": (Shipped(_TENANTS, "Save tenant"),),
     "ReassignReviewItem": (Shipped(_ASSIGN, "Assign", inside_dialog=True),),
@@ -2134,6 +2147,14 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     ),
     "RotateMcpCredential": (
         Shipped(_MCP, "Rotate", source="'Rotate'", inside_dialog=True),
+    ),
+    "SaveReviewAnswers": (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
     ),
     "SaveReviewDraft": (
         Shipped(_FRAME, "Save"),
@@ -2516,6 +2537,16 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
             _PRODUCTION_MODEL,
             "Cancel and discard changes",
             source="autosaveMs: canEdit",
+            kind="autosave",
+        ),
+    ),
+    # The first save of an Admin's answers on an unassigned item assigns it to them, as a
+    # field correction's does.
+    (_ANSWERS, "useReviewAnswers.save"): (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
             kind="autosave",
         ),
     ),

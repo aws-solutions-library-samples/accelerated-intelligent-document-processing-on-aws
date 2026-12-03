@@ -1027,6 +1027,10 @@
     "message": "Impossible de {action} : {error}",
     "sourceHash": "13b3d59836fa6edb"
   },
+  "common.apiError.pageTokenRefused": {
+    "message": "Impossible de {action} : votre position dans cette liste n’est plus valide. Rechargez la liste depuis le début.",
+    "sourceHash": "507fb53515ca7fde"
+  },
   "common.apiError.permissionDenied": {
     "message": "Vous n’avez pas la permission de {action}. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.",
     "sourceHash": "d80dedd1a576a01c"
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "message": "En savoir plus",
     "sourceHash": "1445799c033a2d17"
+  },
+  "common.listRestartAlert.body": {
+    "message": "La suite de cette liste ne peut plus être chargée, car votre position dans la liste a expiré. Les éléments affichés restent inchangés. Charger la liste depuis le début les remplace par sa première page.",
+    "sourceHash": "8b34ca101dd9415e"
+  },
+  "common.listRestartAlert.restart": {
+    "message": "Charger depuis le début",
+    "sourceHash": "3810fab669f7fbc6"
   },
   "common.loadState.retry": {
     "message": "Réessayer",
@@ -1791,6 +1803,118 @@
     "message": "Aucun résultat",
     "sourceHash": "2df01a03ff43400b"
   },
+  "configMappings.attributes.add": {
+    "message": "Ajouter un mappage d’attribut",
+    "sourceHash": "2ee9e2653fafd118"
+  },
+  "configMappings.attributes.column.key": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "configMappings.attributes.column.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.column.status": {
+    "message": "État",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "configMappings.attributes.column.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.delete.body": {
+    "message": "Les documents téléversés à partir de maintenant dont l’attribut {key} a cette valeur ne revendiquent plus le profil {profile}.",
+    "sourceHash": "0de8c2df3192c72c"
+  },
+  "configMappings.attributes.delete.title": {
+    "message": "Supprimer le mappage d’attribut",
+    "sourceHash": "1b5e75f2afc35e77"
+  },
+  "configMappings.attributes.disabled": {
+    "message": "Désactivé",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configMappings.attributes.empty": {
+    "message": "Aucun mappage d’attribut",
+    "sourceHash": "bb9f69faae4a161a"
+  },
+  "configMappings.attributes.enabled": {
+    "message": "Activé",
+    "sourceHash": "92c1cdfdf4cb9cf6"
+  },
+  "configMappings.attributes.failed": {
+    "message": "L’opération sur le mappage d’attribut a échoué.",
+    "sourceHash": "7936c411d41e19aa"
+  },
+  "configMappings.attributes.form.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configMappings.attributes.form.description": {
+    "message": "Description (facultative)",
+    "sourceHash": "f6cbe2f0c1f8a38b"
+  },
+  "configMappings.attributes.form.key": {
+    "message": "Clé d’attribut",
+    "sourceHash": "5a2421d4e0ab7ad5"
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "message": "Lettres minuscules, chiffres, _ et -, en commençant par une lettre ou un chiffre (au plus 63).",
+    "sourceHash": "449c2ccf99bfca2a"
+  },
+  "configMappings.attributes.form.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.form.save": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "configMappings.attributes.form.title": {
+    "message": "Mappage d’attribut",
+    "sourceHash": "1c57faca2eb3c93c"
+  },
+  "configMappings.attributes.form.type": {
+    "message": "Type de valeur",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "message": "Vrai ou faux",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "configMappings.attributes.form.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "configMappings.attributes.form.type.string": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "configMappings.attributes.form.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.form.valueHint": {
+    "message": "Correspondance exacte, majuscules et minuscules comprises. Un attribut de type liste correspond lorsque l’un de ses éléments a cette valeur.",
+    "sourceHash": "c67bb3559c2b47e7"
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "message": "Entrez un nombre, ou vrai ou faux, selon le type sélectionné.",
+    "sourceHash": "0f5f1fa8cfc12e3b"
+  },
+  "configMappings.attributes.intro": {
+    "message": "Un document dont l’attribut a cette valeur est traité selon le profil du mappage, comme si son téléversement avait nommé ce profil. Un mappage des préfixes qui s’applique au document tranche entre les deux selon son mode de conflit. Les métadonnées de téléversement qui nomment un profil sont utilisées à la place.",
+    "sourceHash": "8f7babb257f523c1"
+  },
+  "configMappings.attributes.remove": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configMappings.attributes.title": {
+    "message": "Mappages d’attributs",
+    "sourceHash": "8de25d262a360f76"
+  },
   "configPrefixMappings.history.action.create": {
     "message": "Créé",
     "sourceHash": "d70b9e24bca26b40"
@@ -1943,6 +2067,354 @@
     "message": "Ouvrez d’abord un profil de configuration",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.promptPreview.about.body": {
+    "message": "Cet aperçu montre les invites réellement envoyées au grand modèle de langage (LLM). <green>Le texte surligné en vert</green> indique les valeurs dérivées de la configuration (noms de classe, schémas d’attributs) substituées à partir de votre configuration. <yellow>Le texte surligné en jaune</yellow> indique les espaces réservés d’exécution, remplis avec le contenu réel du document pendant le traitement.",
+    "sourceHash": "9cf1afff601d52ed"
+  },
+  "configuration.promptPreview.about.header": {
+    "message": "À propos de l’aperçu des invites",
+    "sourceHash": "60e757e33a08e1d2"
+  },
+  "configuration.promptPreview.bboxAppended": {
+    "message": "Le bloc d’instructions de zones de délimitation est ajouté (mode de géométrie : {geometry}).",
+    "sourceHash": "c80cc81b1b95cf00"
+  },
+  "configuration.promptPreview.bboxNone": {
+    "message": "Aucun bloc de zones de délimitation (mode de géométrie : {geometry}).",
+    "sourceHash": "ba7ad43846df616d"
+  },
+  "configuration.promptPreview.classDescription": {
+    "message": "Sélectionnez une classe pour voir comment son schéma apparaît dans l’invite",
+    "sourceHash": "46c46d9e49fb861a"
+  },
+  "configuration.promptPreview.classEmpty": {
+    "message": "Aucune classe de document configurée",
+    "sourceHash": "9d4798dcd70858e9"
+  },
+  "configuration.promptPreview.classLabel": {
+    "message": "Classe de document",
+    "sourceHash": "a45108f6c0c90b45"
+  },
+  "configuration.promptPreview.classPlaceholder": {
+    "message": "Sélectionnez une classe de document…",
+    "sourceHash": "abdc4be711f87d9a"
+  },
+  "configuration.promptPreview.classSystemPrompt": {
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>); l’onglet « Invite système » l’affiche donc à la place de <code>{setting}</code>.",
+    "sourceHash": "efac3d0023ff6aab"
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "message": "Cette classe définit sa propre invite système d’extraction (<code>{key}</code>), que seul le mode d’extraction Simple envoie. En mode Avancé, l’agent utilise sa propre invite système intégrée, que cet aperçu n’affiche pas : ni cette clé de classe ni <code>{setting}</code> ne sont envoyées.",
+    "sourceHash": "5255437551e029fd"
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "message": "Cette classe définit sa propre invite de tâche d’extraction (<code>{key}</code>); l’onglet « Invite de tâche » l’affiche donc. Le système dorsal l’envoie à la place de l’invite d’extraction configurée.",
+    "sourceHash": "4dfd1974bbc7670e"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "message": "Cette invite de classe ne demande pas de confiance; à moins que l’agent ne la signale de lui-même, c’est donc l’étape autonome d’Évaluation de la confiance qui évalue cette classe, au prix d’une deuxième inférence. Pour conserver l’inférence unique, ajoutez le bloc <code>{block}</code> de <code>{setting}</code> à l’invite de la classe.",
+    "sourceHash": "25c0cd627f27b9fd"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "message": "Le mode Simple ne lit la confiance en ligne que dans une réponse au format de candidats 1S-TopK (<code>{g1}</code>/<code>{p1}</code>). À moins que cette invite de classe ne demande ce format, la réponse ne contient aucune confiance en ligne, et c’est l’étape autonome d’Évaluation de la confiance qui évalue cette classe, au prix d’une deuxième inférence.",
+    "sourceHash": "d6e3478339d27eec"
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "message": "La confiance intégrée est configurée, et l’invite de la classe remplace aussi le gabarit d’extraction et de confiance; l’instruction de confiance de ce gabarit n’est donc pas envoyée pour cette classe.",
+    "sourceHash": "e2bde5aed9d45e0a"
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "message": "Le mode de géométrie <code>{geometry}</code> demande au modèle des zones de délimitation au moyen de <code>{setting}</code>, qui n’est pas ajouté à cette invite de classe. Lorsque la confiance de cette classe est signalée en ligne, l’étape d’Évaluation de la confiance, qui porterait sinon cette instruction, ne s’exécute pas; la classe n’obtient donc aucune zone de délimitation du modèle, à moins que sa propre invite ne les demande.",
+    "sourceHash": "d9f59c7401c78f22"
+  },
+  "configuration.promptPreview.confidenceIntegrated": {
+    "message": "Mode de confiance intégrée : la confiance est produite dans l’inférence d’extraction; cette invite de confiance seule n’est PAS utilisée. Consultez l’étape Extraction.",
+    "sourceHash": "72c95f896a17c5db"
+  },
+  "configuration.promptPreview.confidenceOff": {
+    "message": "Le mode d’évaluation de la confiance est désactivé : cette invite n’est pas utilisée.",
+    "sourceHash": "59d7f16f3d908799"
+  },
+  "configuration.promptPreview.confidenceSeparate": {
+    "message": "Mode de confiance distincte : cette invite s’exécute comme deuxième inférence (dans chaque fragment, en mode Avancé) ou dans l’étape autonome d’Évaluation de la confiance.",
+    "sourceHash": "ae553436a051095d"
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "message": "La confiance intégrée est configurée, mais la classe sélectionnée définit sa propre invite de tâche d’extraction, qui remplace le gabarit intégré. À moins que la confiance de cette classe ne revienne en ligne, c’est l’étape autonome d’Évaluation de la confiance qui l’évalue avec cette invite. Consultez l’étape Extraction.",
+    "sourceHash": "33de377db2c390d3"
+  },
+  "configuration.promptPreview.copy.failed": {
+    "message": "Échec de la copie",
+    "sourceHash": "0cf23c448974220c"
+  },
+  "configuration.promptPreview.copy.rawSuccess": {
+    "message": "Gabarit brut copié",
+    "sourceHash": "2c61a484a044152f"
+  },
+  "configuration.promptPreview.copy.rawSystemAria": {
+    "message": "Copier le gabarit système brut",
+    "sourceHash": "6c6a27fba681f852"
+  },
+  "configuration.promptPreview.copy.rawTaskAria": {
+    "message": "Copier le gabarit de tâche brut",
+    "sourceHash": "c56b8a13fccc21c2"
+  },
+  "configuration.promptPreview.copy.systemAria": {
+    "message": "Copier l’invite système",
+    "sourceHash": "577f93fcff5c471a"
+  },
+  "configuration.promptPreview.copy.systemSuccess": {
+    "message": "Invite système copiée",
+    "sourceHash": "c596d01fe7df33e9"
+  },
+  "configuration.promptPreview.copy.taskAria": {
+    "message": "Copier l’invite de tâche",
+    "sourceHash": "b52ff9b0ebc972c6"
+  },
+  "configuration.promptPreview.copy.taskSuccess": {
+    "message": "Invite de tâche copiée",
+    "sourceHash": "5382e3eb9af7ea8f"
+  },
+  "configuration.promptPreview.copy.toolAria": {
+    "message": "Copier le schéma d’outil",
+    "sourceHash": "1f4ffde0efeb6932"
+  },
+  "configuration.promptPreview.copy.toolSuccess": {
+    "message": "Schéma d’outil copié",
+    "sourceHash": "b9db916a6269df2a"
+  },
+  "configuration.promptPreview.divergence.authoritative": {
+    "message": "Les métadonnées stockées de la section sont le registre de référence de ce qui a été envoyé.",
+    "sourceHash": "a7464d25a9cfce9e"
+  },
+  "configuration.promptPreview.divergence.forcedTool": {
+    "message": "<strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
+    "sourceHash": "041c620295bcdd45"
+  },
+  "configuration.promptPreview.divergence.header": {
+    "message": "L’invite réelle diffère de cet aperçu",
+    "sourceHash": "e8ddf768b888c2fd"
+  },
+  "configuration.promptPreview.divergence.probe": {
+    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. En mode Avancé, elle n’est pas ajoutée lorsqu’une section est divisée en fragments par plages de pages. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
+    "sourceHash": "746e61642599981f"
+  },
+  "configuration.promptPreview.divergence.restatesSchema": {
+    "message": "<strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
+    "sourceHash": "17e3f4051d566d8a"
+  },
+  "configuration.promptPreview.divergence.wrapped": {
+    "message": "<strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
+    "sourceHash": "512883ae2bc08c86"
+  },
+  "configuration.promptPreview.extractionDowngraded": {
+    "message": "La confiance intégrée est configurée, mais cette classe déclare des champs de liste (le tableau instances d’une classe multi-instance compte); pour ses sections, le système dorsal envoie donc l’invite d’extraction DE BASE affichée ici ({setting}) et évalue la confiance dans un passage distinct, car Simple avec confiance intégrée perd des lignes de liste sans avertissement. Pour conserver 1S-TopK sur cette classe, définissez {snippet} sur celle-ci une fois que vous avez vérifié que ses listes reviennent complètes.",
+    "sourceHash": "eec9fdb10c6ef2be"
+  },
+  "configuration.promptPreview.extractionIntegrated": {
+    "message": "Mode de confiance intégrée : affichage du gabarit d’extraction et de confiance (une seule inférence produit la valeur et la confiance).",
+    "sourceHash": "2df9b7fde343793c"
+  },
+  "configuration.promptPreview.extractionOnly": {
+    "message": "Affichage du gabarit d’extraction seule (l’évaluation de la confiance est désactivée ou s’exécute séparément).",
+    "sourceHash": "8fa789fd4fa97eb4"
+  },
+  "configuration.promptPreview.noClassSelected": {
+    "message": "Aucune classe sélectionnée",
+    "sourceHash": "f3cafc81ac74a01a"
+  },
+  "configuration.promptPreview.noPromptTemplate": {
+    "message": "Aucun gabarit d’invite configuré pour cette étape.",
+    "sourceHash": "6e7bda9e9acdd86c"
+  },
+  "configuration.promptPreview.noSystemTemplate": {
+    "message": "Aucun gabarit d’invite système configuré.",
+    "sourceHash": "dc4b92d9a6510871"
+  },
+  "configuration.promptPreview.noTaskTemplate": {
+    "message": "Aucun gabarit d’invite de tâche configuré.",
+    "sourceHash": "9c721d616af6d648"
+  },
+  "configuration.promptPreview.placeholder.actualValue": {
+    "message": "La valeur réellement extraite sera insérée ici à l’exécution",
+    "sourceHash": "d208bd868fc7ddf2"
+  },
+  "configuration.promptPreview.placeholder.documentImage": {
+    "message": "Les images des pages du document seront insérées ici à l’exécution",
+    "sourceHash": "125d5401f2c144b8"
+  },
+  "configuration.promptPreview.placeholder.documentText": {
+    "message": "Le texte OCR du document sera inséré ici à l’exécution",
+    "sourceHash": "56ccac8f7ba1f5b0"
+  },
+  "configuration.promptPreview.placeholder.expectedValue": {
+    "message": "La valeur attendue sera insérée ici à l’exécution",
+    "sourceHash": "758266d6f3d30467"
+  },
+  "configuration.promptPreview.placeholder.extractionResults": {
+    "message": "Le JSON des résultats d’extraction sera inséré ici à l’exécution",
+    "sourceHash": "d79fef3f1d812b7d"
+  },
+  "configuration.promptPreview.placeholder.fewShotExamples": {
+    "message": "Les exemples d’apprentissage de la configuration de la classe seront insérés ici à l’exécution",
+    "sourceHash": "1fc6bc6690f6deb2"
+  },
+  "configuration.promptPreview.placeholder.ocrTextConfidence": {
+    "message": "Le texte OCR avec ses scores de confiance sera inséré ici à l’exécution",
+    "sourceHash": "d45fda9f10c9e892"
+  },
+  "configuration.promptPreview.rawSystemNotSent": {
+    "message": "Non envoyé en mode d’extraction Avancé : l’agent utilise sa propre invite système intégrée.",
+    "sourceHash": "dfa33d6ef030ad4b"
+  },
+  "configuration.promptPreview.stat.covers": {
+    "message": "Comprend l’invite système et l’invite de tâche. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "e43d0b4641575c85"
+  },
+  "configuration.promptPreview.stat.coversAdvanced": {
+    "message": "Comprend l’invite de tâche. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "c03aca8a2c75128c"
+  },
+  "configuration.promptPreview.stat.coversAdvancedRestated": {
+    "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, que la requête transmet aussi, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "dce4a6a77caa1ff0"
+  },
+  "configuration.promptPreview.stat.coversTool": {
+    "message": "Comprend l’invite système, l’invite de tâche et le schéma d’outil. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "2f23518262680d40"
+  },
+  "configuration.promptPreview.stat.model": {
+    "message": "Modèle",
+    "sourceHash": "5e2c614c23f02239"
+  },
+  "configuration.promptPreview.stat.modelFromClass": {
+    "message": "(<code>{key}</code> de cette classe)",
+    "sourceHash": "4693ad358974c83c"
+  },
+  "configuration.promptPreview.stat.modelNotConfigured": {
+    "message": "Non configuré",
+    "sourceHash": "dd1841d295024256"
+  },
+  "configuration.promptPreview.stat.restatedSchema": {
+    "message": "Schéma répété",
+    "sourceHash": "703b366c528c87d7"
+  },
+  "configuration.promptPreview.stat.system": {
+    "message": "Système",
+    "sourceHash": "6725e7bbcd28f3a8"
+  },
+  "configuration.promptPreview.stat.task": {
+    "message": "Tâche",
+    "sourceHash": "4bc74b21357c6cf5"
+  },
+  "configuration.promptPreview.stat.tokens": {
+    "message": "{count, plural, one {~# jeton} other {~# jetons}}",
+    "sourceHash": "1fab232c36dfcb7a"
+  },
+  "configuration.promptPreview.stat.toolSchema": {
+    "message": "Schéma d’outil",
+    "sourceHash": "31f4c90c41dd9af9"
+  },
+  "configuration.promptPreview.stat.total": {
+    "message": "Total (estim.)",
+    "sourceHash": "1440e7340920425e"
+  },
+  "configuration.promptPreview.step.classification": {
+    "message": "Classification : séparer et classifier ensemble",
+    "sourceHash": "8e7caddf401869ec"
+  },
+  "configuration.promptPreview.step.classificationSection": {
+    "message": "Classification : classification des sections (séparer puis classifier)",
+    "sourceHash": "4b203890e40e86d7"
+  },
+  "configuration.promptPreview.step.classificationSplitting": {
+    "message": "Classification : séparation (séparer puis classifier)",
+    "sourceHash": "632db46046925222"
+  },
+  "configuration.promptPreview.step.confidence": {
+    "message": "Évaluation de la confiance",
+    "sourceHash": "19c5e6631c0cb469"
+  },
+  "configuration.promptPreview.step.extraction": {
+    "message": "Extraction",
+    "sourceHash": "3ded2af71d1e6250"
+  },
+  "configuration.promptPreview.step.summarization": {
+    "message": "Synthèse",
+    "sourceHash": "30f5b09d7e66bc25"
+  },
+  "configuration.promptPreview.stepDescription": {
+    "message": "Sélectionnez une étape du pipeline pour prévisualiser ses invites",
+    "sourceHash": "f9ac7033f2fbb895"
+  },
+  "configuration.promptPreview.stepLabel": {
+    "message": "Étape de traitement",
+    "sourceHash": "dcde666de7c9d8d3"
+  },
+  "configuration.promptPreview.substitution.attributesBody": {
+    "message": "<strong>Espace réservé facultatif.</strong> Se développe en nom, description <em>et</em> noms des attributs de schéma (champs d’extraction) de chaque classe. Utile pour distinguer des classes aux noms semblables, mais aux schémas d’extraction différents. Il n’est intégré à l’invite que lorsque le gabarit y fait référence : le coût en jetons ne change pas si vous ne l’utilisez pas. Le nombre d’attributs par classe est plafonné de façon souple à {cap}, avec le marqueur de troncature <code>{marker}</code>. Consultez le <link>billet nº 262</link> pour le contexte.",
+    "sourceHash": "90076ce281dd7fd9"
+  },
+  "configuration.promptPreview.substitution.attributesHeading": {
+    "message": "{placeholder} → Liste des classes avec les noms des attributs de schéma (facultatif)",
+    "sourceHash": "a4420bdaa58742dd"
+  },
+  "configuration.promptPreview.substitution.classListBody": {
+    "message": "Voici la liste des classes, avec leurs descriptions, insérée dans l’invite de classification. Le modèle de langage s’en sert pour classifier les pages du document.",
+    "sourceHash": "af63b26efa4cb7c4"
+  },
+  "configuration.promptPreview.substitution.classListHeading": {
+    "message": "{placeholder} → Liste des classes mise en forme",
+    "sourceHash": "c12af096589d4a89"
+  },
+  "configuration.promptPreview.substitution.header": {
+    "message": "Détails des substitutions",
+    "sourceHash": "8f1922d73a7013a1"
+  },
+  "configuration.promptPreview.substitution.schemaBody": {
+    "message": "Voici la version nettoyée du schéma JSON de la classe (sans les champs personnalisés x-aws-idp-*) qui est insérée dans l’invite. C’est ce que le modèle de langage voit lorsqu’il extrait ou évalue les attributs.",
+    "sourceHash": "d470aa7ba7121632"
+  },
+  "configuration.promptPreview.substitution.schemaHeading": {
+    "message": "{placeholder} → Schéma JSON nettoyé pour « {className} »",
+    "sourceHash": "a3e1768b0f896f38"
+  },
+  "configuration.promptPreview.systemBuiltIn": {
+    "message": "En mode d’extraction Avancé, l’agent reçoit sa propre invite système intégrée, que cet aperçu n’affiche pas, et <code>{setting}</code> n’est pas envoyé. L’invite intégrée n’est pas comptée dans le total de jetons.",
+    "sourceHash": "32676e09d55aeacd"
+  },
+  "configuration.promptPreview.systemRestated": {
+    "message": "Ci-dessous figure le bloc <code>{label}</code>, dérivé de la configuration, que l’extraction Avancée (agentique) ajoute à cette invite intégrée, affiché sous forme d’<strong>approximation</strong> : le bloc réel est généré à partir d’un modèle Pydantic construit d’après cette classe et est environ 1,7 à 2,9 fois plus grand. Consultez l’avertissement ci-dessus.",
+    "sourceHash": "cc04ab8ade91f393"
+  },
+  "configuration.promptPreview.tab.rawSystem": {
+    "message": "Gabarit système brut",
+    "sourceHash": "2d57280874a3bc3b"
+  },
+  "configuration.promptPreview.tab.rawTask": {
+    "message": "Gabarit de tâche brut",
+    "sourceHash": "a97a2c795cd7cc6a"
+  },
+  "configuration.promptPreview.tab.system": {
+    "message": "{count, plural, one {Invite système (~# jeton)} other {Invite système (~# jetons)}}",
+    "sourceHash": "48004fb3cad48f4c"
+  },
+  "configuration.promptPreview.tab.systemBuiltIn": {
+    "message": "Invite système (intégrée)",
+    "sourceHash": "8b46bce63e050181"
+  },
+  "configuration.promptPreview.tab.task": {
+    "message": "{count, plural, one {Invite de tâche (~# jeton)} other {Invite de tâche (~# jetons)}}",
+    "sourceHash": "48c90b7017351151"
+  },
+  "configuration.promptPreview.tab.toolSchema": {
+    "message": "{count, plural, one {Schéma d’outil (~# jeton)} other {Schéma d’outil (~# jetons)}}",
+    "sourceHash": "dbc6e33510f0953a"
+  },
+  "configuration.promptPreview.toolSchemaNote": {
+    "message": "Envoyé comme <code>toolConfig</code> Converse avec les invites ci-dessus, accompagné de <code>{toolChoice}</code>, pour que le modèle soit tenu de l’appeler. Ses jetons sont facturés comme entrée, comme toute autre partie de la requête; c’est pourquoi ils figurent dans le total ci-dessus, comptés à partir de la forme compacte réellement sérialisée dans la requête, et non de l’indentation ajoutée ici pour la lisibilité. Les noms de propriétés sont affichés <strong>tels que vous les avez rédigés</strong> : les noms qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis dans le résultat stocké{count, plural, =0 {, et cette classe n’en a aucun} one {; cette classe en a # ({names})} other {; cette classe en a # ({names})}}. Les extensions <code>x-aws-idp-*</code> et les mots clés du document de schéma (<code>$id</code>, <code>$schema</code>) sont retirés, comme ils le sont dans la requête.",
+    "sourceHash": "772411ce95798652"
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",
     "sourceHash": "45526c37ae89f806"
@@ -2038,6 +2510,22 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "message": "Pour un avenant : les règles que vous choisissez sont supprimées et les règles de ce téléversement sont ajoutées. Une nouvelle règle portant le nom d’une règle remplacée prend sa place; les autres sont ajoutées en plus.",
     "sourceHash": "8d94c398a5a055a4"
+  },
+  "discovery.writableProfiles.noneWritable": {
+    "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
+    "sourceHash": "ce731bbc40362ac9"
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "message": "Aucun profil de configuration dans lequel vous pouvez enregistrer",
+    "sourceHash": "54039b515f12c716"
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "message": "Aucun profil dans lequel vous pouvez enregistrer",
+    "sourceHash": "48a607178ddb0e6d"
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "message": "Sélectionnez le profil de configuration dans lequel enregistrer le schéma découvert. Seuls les profils que vous pouvez modifier sont affichés.",
+    "sourceHash": "5e3ce58d7d55b2dd"
   },
   "documentActions.bar.details": {
     "message": "Détails",
@@ -2552,8 +3040,8 @@
     "sourceHash": "1c58c8fb7099f0f8"
   },
   "documents.abortModal.onlyActive": {
-    "message": "Les documents ne peuvent être interrompus que s’ils ont un flux de travail actif (statut : QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING ou EVALUATING).",
-    "sourceHash": "8046ef39c5990e0e"
+    "message": "Les documents ne peuvent être interrompus que pendant qu’ils attendent un verdict d’analyse de maliciel, qu’ils attendent dans la file d’attente ou qu’ils ont un flux de travail actif (statut : {statuses}).",
+    "sourceHash": "d187e0f5443ca96c"
   },
   "documents.abortModal.title": {
     "message": "{count, plural, =0 {Impossible d’interrompre les flux de travail} one {Interrompre le flux de travail} other {Interrompre # flux de travail}}",
@@ -2774,6 +3262,10 @@
   "documents.configSource.activeProfile": {
     "message": "Profil actif",
     "sourceHash": "5608b89a81125b78"
+  },
+  "documents.configSource.attributeMapping": {
+    "message": "Attribué par mappage d’attribut",
+    "sourceHash": "760e2b8ae0499fe7"
   },
   "documents.configSource.documentPin": {
     "message": "Conservé du traitement précédent",
@@ -3771,6 +4263,78 @@
     "message": "Ajouter à un jeu de tests",
     "sourceHash": "12880f2e402e3041"
   },
+  "documents.list.attributeFilter.active": {
+    "message": "Affichage des documents dont l’attribut {key} vaut {value}.",
+    "sourceHash": "310390eaefcb0948"
+  },
+  "documents.list.attributeFilter.apply": {
+    "message": "Filtrer",
+    "sourceHash": "638e249f4a15ebb8"
+  },
+  "documents.list.attributeFilter.clear": {
+    "message": "Effacer le filtre d’attribut",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.attributeFilter.failed": {
+    "message": "La recherche par attribut a échoué. Réessayez.",
+    "sourceHash": "6687bc1e2aab7c8f"
+  },
+  "documents.list.attributeFilter.keyAriaLabel": {
+    "message": "Clé d’attribut à filtrer",
+    "sourceHash": "a1a481db470a0eb6"
+  },
+  "documents.list.attributeFilter.keyPlaceholder": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "documents.list.attributeFilter.keysFailed": {
+    "message": "Les clés d’attribut n’ont pas pu être chargées.",
+    "sourceHash": "0526fb5335df3520"
+  },
+  "documents.list.attributeFilter.keysLoading": {
+    "message": "Chargement des clés d’attribut",
+    "sourceHash": "1dc5533fe7d8616b"
+  },
+  "documents.list.attributeFilter.keysRetry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "documents.list.attributeFilter.looking": {
+    "message": "Recherche des documents ayant cet attribut",
+    "sourceHash": "a252b5c5c98f391b"
+  },
+  "documents.list.attributeFilter.outside": {
+    "message": "{count, plural, one {# document correspondant est} other {# documents correspondants sont}} hors de la période chargée. Élargissez la plage avec Load pour les inclure.",
+    "sourceHash": "58210424d11a2f75"
+  },
+  "documents.list.attributeFilter.truncated": {
+    "message": "Seules les {count, number} premières correspondances ont été lues. Utilisez la recherche de la CLI ou du SDK pour toutes les obtenir.",
+    "sourceHash": "1b547c907af94125"
+  },
+  "documents.list.attributeFilter.type.boolean": {
+    "message": "Vrai ou faux",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "documents.list.attributeFilter.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "documents.list.attributeFilter.type.string": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "documents.list.attributeFilter.typeAriaLabel": {
+    "message": "Type de valeur",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "documents.list.attributeFilter.valueAriaLabel": {
+    "message": "Valeur d’attribut à filtrer",
+    "sourceHash": "a14d22a201e09fad"
+  },
+  "documents.list.attributeFilter.valuePlaceholder": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
   "documents.list.bulkSkipJobStarted": {
     "message": "L’action « Ignorer toutes les révisions » s’exécute en tant que travail en arrière-plan.",
     "sourceHash": "4f82161c065a1141"
@@ -3810,6 +4374,18 @@
   "documents.list.empty.title": {
     "message": "Aucun document",
     "sourceHash": "d36a9d93a116f0f1"
+  },
+  "documents.list.emptyAttribute.body": {
+    "message": "Aucun document chargé pour cette période n’a cette valeur d’attribut.",
+    "sourceHash": "d60a52e051b157a8"
+  },
+  "documents.list.emptyAttribute.clear": {
+    "message": "Effacer le filtre d’attribut",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.emptyAttribute.title": {
+    "message": "Aucun document correspondant",
+    "sourceHash": "4e0ae55148f95f35"
   },
   "documents.list.emptyReviewer.body": {
     "message": "Il n’y a aucun document en attente de votre révision pour le moment.",
@@ -4678,6 +5254,10 @@
   "documents.processingIssue.code.assessmentIncomplete": {
     "message": "Évaluation incomplète",
     "sourceHash": "c84f86d6c5af8ab0"
+  },
+  "documents.processingIssue.code.assessmentOcrConfidenceUnavailable": {
+    "message": "Évaluation : confiance OCR non disponible",
+    "sourceHash": "b365494834d76032"
   },
   "documents.processingIssue.code.assessmentPagesMissing": {
     "message": "Évaluation : pages manquantes",
@@ -5959,6 +6539,18 @@
     "message": "Dépanner le document",
     "sourceHash": "f197fc6e507f92c2"
   },
+  "documents.upload.attributes.description": {
+    "message": "Un objet JSON de paires clé-valeur stocké avec chaque document et renvoyé avec ses résultats, par exemple {example}. Les clés utilisent des lettres minuscules, des chiffres, _ et -.",
+    "sourceHash": "4fa6f7cdeeb92b5b"
+  },
+  "documents.upload.attributes.invalid": {
+    "message": "Les attributs du document doivent être un objet JSON, par exemple {example}.",
+    "sourceHash": "ddc7f05ea1797fe1"
+  },
+  "documents.upload.attributes.label": {
+    "message": "Attributs du document (facultatif)",
+    "sourceHash": "29a9dfc22c07c3b6"
+  },
   "documents.upload.autoImport.alreadyImported": {
     "message": "Cet exemple est réglé pour le profil de configuration « {configId} » déjà importé, qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
     "sourceHash": "5b3b37a981aed2e8"
@@ -6659,6 +7251,10 @@
     "message": "enregistrer votre brouillon",
     "sourceHash": "86afe915b36d1bd7"
   },
+  "editScreen.productionItem.action.saveAnswers": {
+    "message": "enregistrer vos réponses",
+    "sourceHash": "17e09db3ceed269a"
+  },
   "editScreen.productionItem.action.saveGrouping": {
     "message": "enregistrer le regroupement de pages",
     "sourceHash": "26a23cb3c5b30e4b"
@@ -6671,9 +7267,25 @@
     "message": "ignorer l’élément",
     "sourceHash": "1abcb8c8ac5370f3"
   },
+  "editScreen.productionItem.action.submit": {
+    "message": "soumettre la révision",
+    "sourceHash": "6f0e8d2d30c0221e"
+  },
   "editScreen.productionItem.action.takeOver": {
     "message": "prendre en charge l’élément",
     "sourceHash": "a9d65c5747eb6e0d"
+  },
+  "editScreen.productionItem.answerFirst": {
+    "message": "Répondez aux questions obligatoires avant de soumettre : {questions}",
+    "sourceHash": "0687a5229078cb95"
+  },
+  "editScreen.productionItem.answersNotSaved": {
+    "message": "Vos dernières réponses n’ont pas pu être enregistrées",
+    "sourceHash": "400c35b9427de711"
+  },
+  "editScreen.productionItem.answersRefused": {
+    "message": "Ces réponses n’ont pas été acceptées : {questions}",
+    "sourceHash": "48c679f1e8bd9c73"
   },
   "editScreen.productionItem.assignedElsewhere": {
     "message": "Cet élément vient d’être attribué à quelqu’un d’autre",
@@ -6699,6 +7311,10 @@
     "message": "Réclamez d’abord cet objet pour changer son regroupement de pages",
     "sourceHash": "2e03038fc355caf6"
   },
+  "editScreen.productionItem.documentHeader": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
   "editScreen.productionItem.finalizeFailedNotice": {
     "message": "L’application des corrections de cette révision a échoué; elle ne peut donc plus être modifiée ici. Un administrateur peut la consulter dans Gestion des révisions.",
     "sourceHash": "59ae544ec4706775"
@@ -6722,6 +7338,10 @@
   "editScreen.productionItem.finished.withdrawn": {
     "message": "Cette révision est terminée : l’élément est retiré et ne peut plus être modifié.",
     "sourceHash": "f568be6b2752fb1c"
+  },
+  "editScreen.productionItem.fixAnswers": {
+    "message": "Corrigez ces réponses avant de soumettre : {questions}",
+    "sourceHash": "6f3c4252ddbb30a4"
   },
   "editScreen.productionItem.holdingNotice": {
     "message": "Cet élément est en cours de préparation pour la révision. Il pourra être modifié une fois arrivé dans sa file d’attente.",
@@ -6783,6 +7403,10 @@
     "message": "Pas encore attribué. Si vous le modifiez ou choisissez {processChanges}, il vous sera attribué.",
     "sourceHash": "99e4415b9e11b694"
   },
+  "editScreen.productionItem.nothingShown": {
+    "message": "Cette file d’attente n’affiche pas les pages du document, et cet élément n’a aucune question à laquelle répondre. Les raisons de sa mise en file d’attente figurent ci-dessus.",
+    "sourceHash": "2b6bdd03ab60115e"
+  },
   "editScreen.productionItem.primaryHint": {
     "message": "Terminez la révision : complétez-la avec vos corrections ou renvoyez le document pour qu’il soit traité de nouveau.",
     "sourceHash": "fd6a89e09563923e"
@@ -6831,9 +7455,21 @@
     "message": "Ignorer cet élément",
     "sourceHash": "beb1f1ac024a0e35"
   },
+  "editScreen.productionItem.staleAnswers": {
+    "message": "Des réponses plus récentes à ce questionnaire ont été enregistrées, peut-être dans un autre onglet; elles ont donc été rechargées. Vérifiez-les avant de soumettre.",
+    "sourceHash": "6662e337edd791b3"
+  },
   "editScreen.productionItem.staleDraft": {
     "message": "Quelqu’un a sauvegardé un brouillon plus récent de cette section. Il a été rechargé; réappliquez votre dernière modification.",
     "sourceHash": "5055baca8df789b0"
+  },
+  "editScreen.productionItem.submit": {
+    "message": "Soumettre",
+    "sourceHash": "155f816c0407310c"
+  },
+  "editScreen.productionItem.submitHint": {
+    "message": "Terminez la révision : soumettez-la avec vos réponses ou renvoyez le document pour qu’il soit traité de nouveau.",
+    "sourceHash": "68e0dec2ad58410e"
   },
   "editScreen.productionItem.takeOver": {
     "message": "Prendre le relais",
@@ -6859,6 +7495,10 @@
     "message": "Consultation seulement. Réclamez cet élément pour y travailler; il vous est alors attribué et apparaît dans Accueil › Tâches.",
     "sourceHash": "796c65cb7ffb2df1"
   },
+  "editScreen.productionItem.viewOnlyQueue": {
+    "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, ignorez l’élément ou rejetez le document, et indiquez la raison.",
+    "sourceHash": "88bfe4bbdaf8ae21"
+  },
   "editScreen.reviewActivity.job": {
     "message": "Travail {jobId}",
     "sourceHash": "33a188b1d592f69a"
@@ -6867,9 +7507,21 @@
     "message": "Non soumis à nouveau pour traitement en aval",
     "sourceHash": "8bd13245f775615d"
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "message": "Demandé au moyen du SDK ou de l’interface de ligne de commande",
+    "sourceHash": "e0b75e1d499a3d0b"
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "message": "Demandé au moyen du serveur MCP",
+    "sourceHash": "e4e565af18bfe7fc"
+  },
   "editScreen.reviewActivity.section": {
     "message": "Section {sectionId}",
     "sourceHash": "dd091722d1e9a519"
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "message": "La révision remplacée avait été terminée par {reviewer}",
+    "sourceHash": "55d221ae73aff1a1"
   },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
@@ -8503,6 +9155,14 @@
     "message": "Outil de requête de la base de connaissances sur les documents",
     "sourceHash": "093c14271db77cea"
   },
+  "mcp.configuration.activatingNote": {
+    "message": "Cet identifiant peut mettre un court moment à fonctionner. Le serveur MCP est encore en cours de mise à jour pour l’accepter, et ses requêtes sont refusées d’ici là. Si la mise à jour n’aboutit pas, l’exécution de maintenance quotidienne l’ajoute.",
+    "sourceHash": "53f41bdaaa1252c4"
+  },
+  "mcp.configuration.activatingStatus": {
+    "message": "en activation",
+    "sourceHash": "5bbd546f39b5d7c0"
+  },
   "mcp.configuration.adminOnly": {
     "message": "La configuration MCP est réservée aux administrateurs.",
     "sourceHash": "5feb4f94d0349456"
@@ -9222,6 +9882,638 @@
   "pricing.layout.restoreDefaultPriceDisabledReason": {
     "message": "Cette unité a déjà son prix par défaut.",
     "sourceHash": "19f33ef11cbca172"
+  },
+  "questionnaire.answer.no": {
+    "message": "Non",
+    "sourceHash": "1ea442a134b2a184"
+  },
+  "questionnaire.answer.yes": {
+    "message": "Oui",
+    "sourceHash": "85a39ab345d672ff"
+  },
+  "questionnaire.editor.addQuestion": {
+    "message": "Ajouter une question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.editor.always": {
+    "message": "Toujours",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.editor.checklistNote": {
+    "message": "Les éléments de la liste de vérification de cette file d’attente sont présentés comme des questions oui/non check_1, check_2, etc. Le premier enregistrement du questionnaire en fait des questions et remplace la liste de vérification.",
+    "sourceHash": "1e6f7d4060175de6"
+  },
+  "questionnaire.editor.choiceCount": {
+    "message": "{count, plural, one {# choix} other {# choix}}",
+    "sourceHash": "4acb54394dc3c398"
+  },
+  "questionnaire.editor.column.actions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "questionnaire.editor.column.key": {
+    "message": "Clé",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.editor.column.question": {
+    "message": "Question",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.editor.column.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.column.shown": {
+    "message": "Affichée",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.column.type": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.editor.displayNote": {
+    "message": "« Masquées » et « Non affichées » changent ce que l’élément présente. Ce n’est pas un contrôle d’accès : le rôle d’une personne détermine toujours ce qu’elle peut ouvrir ailleurs.",
+    "sourceHash": "12c9255564743c4e"
+  },
+  "questionnaire.editor.edit": {
+    "message": "Modifier",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "questionnaire.editor.editDescription": {
+    "message": "Voir et corriger chaque champ. Valeur par défaut.",
+    "sourceHash": "1f7b4cd163b2aff0"
+  },
+  "questionnaire.editor.editQuestion": {
+    "message": "Modifier {label}",
+    "sourceHash": "b8e282e0beb8d825"
+  },
+  "questionnaire.editor.empty": {
+    "message": "Aucune question. Ajoutez-en une pour la poser sur chaque élément de cette file d’attente; sans question, les éléments de la file n’en posent aucune.",
+    "sourceHash": "a7d91761a9156ab8"
+  },
+  "questionnaire.editor.extractedDescription": {
+    "message": "Ce que la personne qui traite un élément peut faire des champs extraits du document.",
+    "sourceHash": "1159f94e5d910cef"
+  },
+  "questionnaire.editor.extractedLabel": {
+    "message": "Données extraites",
+    "sourceHash": "3db3f112cddf1050"
+  },
+  "questionnaire.editor.hidden": {
+    "message": "Masquées",
+    "sourceHash": "7e6fefff0f0aeb6c"
+  },
+  "questionnaire.editor.hiddenDescription": {
+    "message": "Voir uniquement le document et les questions. Les corrections et le regroupement des pages sont refusés.",
+    "sourceHash": "22b98d3c265af7e4"
+  },
+  "questionnaire.editor.moveDown": {
+    "message": "Déplacer {label} vers le bas",
+    "sourceHash": "b2722e0bb5972562"
+  },
+  "questionnaire.editor.moveUp": {
+    "message": "Déplacer {label} vers le haut",
+    "sourceHash": "fd8c7294bc77ccc8"
+  },
+  "questionnaire.editor.notSaved": {
+    "message": "Pas encore enregistré",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.editor.notShown": {
+    "message": "Non affichées",
+    "sourceHash": "a08f0f94673a9902"
+  },
+  "questionnaire.editor.notShownDescription": {
+    "message": "L’élément présente les questions et les raisons de sa mise en file d’attente, et rien du document.",
+    "sourceHash": "488f6d52e66eee61"
+  },
+  "questionnaire.editor.optional": {
+    "message": "Facultative",
+    "sourceHash": "59be71333c960fd0"
+  },
+  "questionnaire.editor.pagesDescription": {
+    "message": "Si un élément présente les pages du document, pour les questions qui n’ont pas besoin du document.",
+    "sourceHash": "7033a471033271d6"
+  },
+  "questionnaire.editor.pagesLabel": {
+    "message": "Pages du document",
+    "sourceHash": "d21f7add8ca81006"
+  },
+  "questionnaire.editor.problemsHeader": {
+    "message": "Corrigez les questions signalées ci-dessous avant d’enregistrer.",
+    "sourceHash": "d920df39625f322f"
+  },
+  "questionnaire.editor.questionLimit": {
+    "message": "Un questionnaire compte au plus {max, number} questions",
+    "sourceHash": "6628ec61f8ad0a31"
+  },
+  "questionnaire.editor.questionsDescription": {
+    "message": "Posées sur chaque élément de cette file d’attente. Les réponses sont transmises aux étapes qui suivent la révision, par clé.",
+    "sourceHash": "ac75fca1525b88a6"
+  },
+  "questionnaire.editor.questionsHeader": {
+    "message": "Questions",
+    "sourceHash": "9a72221a27476f3e"
+  },
+  "questionnaire.editor.removeChecklist": {
+    "message": "Un élément de la liste de vérification devient une question au premier enregistrement. Supprimez-le après l’enregistrement.",
+    "sourceHash": "62a3a34ec3cf76b1"
+  },
+  "questionnaire.editor.removeQuestion": {
+    "message": "Supprimer {label}",
+    "sourceHash": "57ce3c2ced60637f"
+  },
+  "questionnaire.editor.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.shown": {
+    "message": "Affichées",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.shownDescription": {
+    "message": "Les pages sont affichées à côté des questions. Valeur par défaut.",
+    "sourceHash": "6ae1e7b727a725ff"
+  },
+  "questionnaire.editor.shownWhen": {
+    "message": "Si {question} {operator} {values}",
+    "sourceHash": "f6ea9d65dd19ac2b"
+  },
+  "questionnaire.editor.textLimit": {
+    "message": "Jusqu’à {count, number} caractères",
+    "sourceHash": "8c43f12d31a92fdd"
+  },
+  "questionnaire.editor.untitled": {
+    "message": "(sans titre)",
+    "sourceHash": "3bc7cc17b7e16697"
+  },
+  "questionnaire.editor.version": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.editor.versionNote": {
+    "message": "L’enregistrement d’une modification crée une nouvelle version. Elle s’applique aux éléments mis en file d’attente après l’enregistrement; les éléments déjà en file d’attente conservent la version avec laquelle ils y ont été mis.",
+    "sourceHash": "f5a4194c337e2a1f"
+  },
+  "questionnaire.editor.viewOnly": {
+    "message": "Consultation seulement",
+    "sourceHash": "9b4c6c8590e918ed"
+  },
+  "questionnaire.editor.viewOnlyDescription": {
+    "message": "Voir les champs sans les modifier, pour les approbations. Les corrections et le regroupement des pages sont refusés.",
+    "sourceHash": "2c9ada8643ee77c1"
+  },
+  "questionnaire.form.add": {
+    "message": "Ajouter la question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.addChoice": {
+    "message": "Ajouter un choix",
+    "sourceHash": "a1827a12bb439024"
+  },
+  "questionnaire.form.addTitle": {
+    "message": "Ajouter une question",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "questionnaire.form.choiceKey": {
+    "message": "Clé du choix {n, number}",
+    "sourceHash": "34c45dbe51fe2ed7"
+  },
+  "questionnaire.form.choiceLabel": {
+    "message": "Choix {n, number}",
+    "sourceHash": "df6b6869c3f7e1ae"
+  },
+  "questionnaire.form.choiceLimit": {
+    "message": "Une question compte au plus {max, number} choix",
+    "sourceHash": "4f997fa71814ce60"
+  },
+  "questionnaire.form.choices": {
+    "message": "Choix",
+    "sourceHash": "2f75b64ac9163e81"
+  },
+  "questionnaire.form.choicesConstraint": {
+    "message": "Jusqu’à {max, number} choix. Chacun a une clé, générée à partir de son texte, que contient la réponse; elle peut être modifiée jusqu’à l’enregistrement du questionnaire.",
+    "sourceHash": "c800ec9cffecf691"
+  },
+  "questionnaire.form.editTitle": {
+    "message": "Modifier la question",
+    "sourceHash": "3696c7108ec30024"
+  },
+  "questionnaire.form.help": {
+    "message": "Texte d’aide (facultatif)",
+    "sourceHash": "93608461d0d5d658"
+  },
+  "questionnaire.form.helpConstraint": {
+    "message": "Affiché sous la question. Jusqu’à {max, number} caractères.",
+    "sourceHash": "124a33607c4d1a6c"
+  },
+  "questionnaire.form.key": {
+    "message": "Clé",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.form.keyChecklist": {
+    "message": "Un des éléments de la liste de vérification de la file d’attente : sa clé est fixe.",
+    "sourceHash": "f73da98c9ebd80ed"
+  },
+  "questionnaire.form.keyDescription": {
+    "message": "Les étapes qui suivent la révision lisent la réponse par cette clé. Générée à partir de la question; elle peut être modifiée jusqu’à l’enregistrement du questionnaire.",
+    "sourceHash": "2d94c03df642baab"
+  },
+  "questionnaire.form.keyLocked": {
+    "message": "Cette question est enregistrée, sa clé est donc fixe.",
+    "sourceHash": "01e81087a886ea3c"
+  },
+  "questionnaire.form.label": {
+    "message": "Question",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.form.labelConstraint": {
+    "message": "Jusqu’à {max, number} caractères.",
+    "sourceHash": "3f776901a64221bd"
+  },
+  "questionnaire.form.maxLength": {
+    "message": "Réponse la plus longue (caractères)",
+    "sourceHash": "ef74670cd8091c2e"
+  },
+  "questionnaire.form.maxLengthConstraint": {
+    "message": "De 1 à {max, number}. Vide : {max, number}.",
+    "sourceHash": "5883b2374d4ebb3a"
+  },
+  "questionnaire.form.maximum": {
+    "message": "Maximum (facultatif)",
+    "sourceHash": "33982c34b4f5a766"
+  },
+  "questionnaire.form.minimum": {
+    "message": "Minimum (facultatif)",
+    "sourceHash": "6411ed43c14ab405"
+  },
+  "questionnaire.form.multiline": {
+    "message": "Plusieurs lignes",
+    "sourceHash": "8ff970f870bf2dd5"
+  },
+  "questionnaire.form.noSources": {
+    "message": "Seule une question « Oui / Non » ou « Choix » précédente peut déterminer quand celle-ci est affichée.",
+    "sourceHash": "d821b0c60d6732d3"
+  },
+  "questionnaire.form.operator": {
+    "message": "Condition",
+    "sourceHash": "39b36d38d6eb03c8"
+  },
+  "questionnaire.form.rangeConstraint": {
+    "message": "Une réponse hors de cette plage est refusée.",
+    "sourceHash": "bbc52db6e33ccf4f"
+  },
+  "questionnaire.form.removeChoice": {
+    "message": "Supprimer le choix {n, number}",
+    "sourceHash": "a8f2a008e35e62f7"
+  },
+  "questionnaire.form.required": {
+    "message": "Obligatoire",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.form.requiredText": {
+    "message": "La question doit recevoir une réponse avant « Soumettre ». Une question masquée par « Afficher si » n’est jamais obligatoire.",
+    "sourceHash": "0934df9b08983419"
+  },
+  "questionnaire.form.show": {
+    "message": "Afficher",
+    "sourceHash": "0df6f1cad36c49da"
+  },
+  "questionnaire.form.showAlways": {
+    "message": "Toujours",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.form.showWhen": {
+    "message": "Afficher si",
+    "sourceHash": "3ddcbfe612b2f8d3"
+  },
+  "questionnaire.form.source": {
+    "message": "Question précédente",
+    "sourceHash": "50d034718d266ec2"
+  },
+  "questionnaire.form.type": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.form.typeLocked": {
+    "message": "Une question enregistrée conserve son type. Pour poser un autre type de question, ajoutez une nouvelle question.",
+    "sourceHash": "e3776bd21e439ba5"
+  },
+  "questionnaire.form.update": {
+    "message": "Mettre à jour la question",
+    "sourceHash": "91753e7e07795ce3"
+  },
+  "questionnaire.form.value": {
+    "message": "Réponse",
+    "sourceHash": "b2a3aa602762a782"
+  },
+  "questionnaire.form.valuePlaceholder": {
+    "message": "Choisissez une réponse",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.operator.is": {
+    "message": "est",
+    "sourceHash": "fa51fd49abf67705"
+  },
+  "questionnaire.operator.isNot": {
+    "message": "n’est pas",
+    "sourceHash": "e1bf1560b1c24336"
+  },
+  "questionnaire.operator.isOneOf": {
+    "message": "est l’un de",
+    "sourceHash": "4b1120d9c84d33b9"
+  },
+  "questionnaire.panel.answerRequired": {
+    "message": "Répondez à cette question.",
+    "sourceHash": "96993407206bebfc"
+  },
+  "questionnaire.panel.atLeast": {
+    "message": "{min} ou plus.",
+    "sourceHash": "37e20a60bb8967f5"
+  },
+  "questionnaire.panel.atMost": {
+    "message": "{max} ou moins.",
+    "sourceHash": "9f9267ba57283121"
+  },
+  "questionnaire.panel.characters": {
+    "message": "{count, number} / {max, number} caractères",
+    "sourceHash": "409c632042235446"
+  },
+  "questionnaire.panel.choose": {
+    "message": "Choisissez une réponse",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.panel.clear": {
+    "message": "Effacer la réponse à {label}",
+    "sourceHash": "84a4c584810c07ef"
+  },
+  "questionnaire.panel.datePlaceholder": {
+    "message": "AAAA/MM/JJ",
+    "sourceHash": "347d4684107e08e2"
+  },
+  "questionnaire.panel.failed": {
+    "message": "Non enregistré",
+    "sourceHash": "22b3467c1ba90e48"
+  },
+  "questionnaire.panel.header": {
+    "message": "Questionnaire",
+    "sourceHash": "eba9e2c82b451da6"
+  },
+  "questionnaire.panel.noAnswer": {
+    "message": "Aucune réponse",
+    "sourceHash": "7e49c68db30e39dc"
+  },
+  "questionnaire.panel.openCalendar": {
+    "message": "Choisir une date",
+    "sourceHash": "cfd9ae53103441b0"
+  },
+  "questionnaire.panel.openCalendarSelected": {
+    "message": "Choisir une date, la date sélectionnée est {selectedDate}",
+    "sourceHash": "d8a3973f8b397d10"
+  },
+  "questionnaire.panel.pending": {
+    "message": "Pas encore enregistré",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.panel.problem.aboveMaximum": {
+    "message": "Le nombre est supérieur au maximum.",
+    "sourceHash": "cf3ce3bb542d3aa9"
+  },
+  "questionnaire.panel.problem.belowMinimum": {
+    "message": "Le nombre est inférieur au minimum.",
+    "sourceHash": "1b000725891cbd51"
+  },
+  "questionnaire.panel.problem.notADate": {
+    "message": "Entrez une date.",
+    "sourceHash": "ca2dd53d71429621"
+  },
+  "questionnaire.panel.problem.notANumber": {
+    "message": "Entrez un nombre.",
+    "sourceHash": "7b2968fb595b02f1"
+  },
+  "questionnaire.panel.problem.tooLong": {
+    "message": "La réponse est trop longue.",
+    "sourceHash": "7222fd7c45fbdde5"
+  },
+  "questionnaire.panel.range": {
+    "message": "De {min} à {max}.",
+    "sourceHash": "135157610c3c392a"
+  },
+  "questionnaire.panel.refused": {
+    "message": "Non acceptée : {reason}",
+    "sourceHash": "d42d833ba542a2be"
+  },
+  "questionnaire.panel.required": {
+    "message": "(obligatoire)",
+    "sourceHash": "89db19f651b18285"
+  },
+  "questionnaire.panel.saved": {
+    "message": "Enregistré au fur et à mesure",
+    "sourceHash": "6287c63b8610979d"
+  },
+  "questionnaire.panel.saving": {
+    "message": "Enregistrement…",
+    "sourceHash": "23e39291d6135814"
+  },
+  "questionnaire.panel.version": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.problem.choiceKeyRule": {
+    "message": "Chaque clé de choix : lettres minuscules, chiffres et « _ », commençant par une lettre (jusqu’à 40 caractères).",
+    "sourceHash": "87857ce7818793c4"
+  },
+  "questionnaire.problem.choiceKeyTaken": {
+    "message": "Deux choix ont la même clé.",
+    "sourceHash": "ba53f9402d44fe05"
+  },
+  "questionnaire.problem.choiceLabelRequired": {
+    "message": "Remplissez chaque choix.",
+    "sourceHash": "ddc454e834f5ae11"
+  },
+  "questionnaire.problem.choiceLabelTooLong": {
+    "message": "Limitez chaque choix à 200 caractères.",
+    "sourceHash": "88f9c97e079c4791"
+  },
+  "questionnaire.problem.choicesRequired": {
+    "message": "Ajoutez au moins un choix.",
+    "sourceHash": "e4a4c891a5cf0236"
+  },
+  "questionnaire.problem.helpTooLong": {
+    "message": "Limitez le texte d’aide à 500 caractères.",
+    "sourceHash": "0fbcb65fb0c7f4f2"
+  },
+  "questionnaire.problem.keyRule": {
+    "message": "Lettres minuscules, chiffres et « _ », commençant par une lettre (jusqu’à 40 caractères).",
+    "sourceHash": "5990e5ed2d24c333"
+  },
+  "questionnaire.problem.keyTaken": {
+    "message": "Une autre question a cette clé.",
+    "sourceHash": "fb58be6f2f63b959"
+  },
+  "questionnaire.problem.labelRequired": {
+    "message": "Entrez la question.",
+    "sourceHash": "f1568b8a3073f84f"
+  },
+  "questionnaire.problem.labelTooLong": {
+    "message": "Limitez la question à 200 caractères.",
+    "sourceHash": "2b8d9bbb3cf33f24"
+  },
+  "questionnaire.problem.maxLengthRange": {
+    "message": "Entrez un nombre entier de 1 à 2 000, ou laissez le champ vide.",
+    "sourceHash": "bd38eec34e571332"
+  },
+  "questionnaire.problem.maximumNumber": {
+    "message": "Entrez un nombre, ou laissez le champ vide.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.minimumNumber": {
+    "message": "Entrez un nombre, ou laissez le champ vide.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.rangeOrder": {
+    "message": "Le minimum est supérieur au maximum.",
+    "sourceHash": "d5a2f87f982d915d"
+  },
+  "questionnaire.problem.showWhenEarlier": {
+    "message": "« Afficher si » doit porter sur une question « Oui / Non » ou « Choix » précédente. Choisissez-en une autre, ou déplacez cette question vers le bas.",
+    "sourceHash": "ff99209a0614826a"
+  },
+  "questionnaire.problem.showWhenValue": {
+    "message": "Choisissez la réponse dont elle dépend (« est » et « n’est pas » n’en prennent qu’une).",
+    "sourceHash": "69b7d18f45ce7cfc"
+  },
+  "questionnaire.problem.tooManyChoices": {
+    "message": "Limitez-vous à 20 choix.",
+    "sourceHash": "528213e588ea4220"
+  },
+  "questionnaire.result.answers": {
+    "message": "Réponses",
+    "sourceHash": "4ad0a0a6ae56d6bc"
+  },
+  "questionnaire.result.complete": {
+    "message": "Terminée",
+    "sourceHash": "143b270a32602d41"
+  },
+  "questionnaire.result.content": {
+    "message": "Ce que l’élément présentait",
+    "sourceHash": "77e00e4ccd0f8b95"
+  },
+  "questionnaire.result.documentVersion": {
+    "message": "{key}, version {version}",
+    "sourceHash": "3837822c825bdb6f"
+  },
+  "questionnaire.result.earlierDescription": {
+    "message": "Ce qui a été consigné sur les éléments de révision antérieurs de ce document depuis son dernier traitement, du plus ancien au plus récent.",
+    "sourceHash": "fb8b2e8654da1ce7"
+  },
+  "questionnaire.result.earlierHeader": {
+    "message": "{count, plural, one {Résultat antérieur (#)} other {Résultats antérieurs (#)}}",
+    "sourceHash": "f335520a10a42d7c"
+  },
+  "questionnaire.result.earlierItem": {
+    "message": "{queue} : {outcome}",
+    "sourceHash": "e5ea79b2a778ede3"
+  },
+  "questionnaire.result.header": {
+    "message": "Résultat soumis",
+    "sourceHash": "a5352946a2fa293e"
+  },
+  "questionnaire.result.noAnswers": {
+    "message": "Aucune réponse consignée.",
+    "sourceHash": "4a5be8afb7284b1e"
+  },
+  "questionnaire.result.noVersion": {
+    "message": "non consignée",
+    "sourceHash": "ea80f83bbd64e8ff"
+  },
+  "questionnaire.result.note": {
+    "message": "{actor} ({event}) : {note}",
+    "sourceHash": "af8d772dd154f99b"
+  },
+  "questionnaire.result.notes": {
+    "message": "Notes",
+    "sourceHash": "8a7525b1492fb848"
+  },
+  "questionnaire.result.outcome": {
+    "message": "Issue",
+    "sourceHash": "4e80abb5b14656d4"
+  },
+  "questionnaire.result.questionnaireVersion": {
+    "message": "Version du questionnaire",
+    "sourceHash": "de5c86f2ae79f439"
+  },
+  "questionnaire.result.rejected": {
+    "message": "Rejetée",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "questionnaire.result.sectionVersion": {
+    "message": "Section {id} : version des données extraites {version}",
+    "sourceHash": "376c031a7c3f6cd7"
+  },
+  "questionnaire.result.sectionsTruncated": {
+    "message": "Plus de sections ont été présentées que le résultat n’en énumère.",
+    "sourceHash": "c8c1c614a2f70cc3"
+  },
+  "questionnaire.result.submittedAt": {
+    "message": "Soumis",
+    "sourceHash": "64900440a8c9a5ed"
+  },
+  "questionnaire.result.submittedBy": {
+    "message": "Soumis par",
+    "sourceHash": "1c84cbb4698b4c11"
+  },
+  "questionnaire.result.versionValue": {
+    "message": "Version {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.result.via": {
+    "message": "Par",
+    "sourceHash": "afc6abac44c4184c"
+  },
+  "questionnaire.result.viaApi": {
+    "message": "API",
+    "sourceHash": "c8e5998f6a3955c2"
+  },
+  "questionnaire.result.viaCli": {
+    "message": "CLI",
+    "sourceHash": "e759793341ff3757"
+  },
+  "questionnaire.result.viaSdk": {
+    "message": "SDK",
+    "sourceHash": "95ed80a9188ddc42"
+  },
+  "questionnaire.result.viaWebUi": {
+    "message": "Interface Web",
+    "sourceHash": "aadbcf9e94b123ed"
+  },
+  "questionnaire.type.choice": {
+    "message": "Choix",
+    "sourceHash": "efa0389ac6fce142"
+  },
+  "questionnaire.type.date": {
+    "message": "Date",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "questionnaire.type.multiChoice": {
+    "message": "Choix multiple",
+    "sourceHash": "79fefc32357d38fa"
+  },
+  "questionnaire.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "questionnaire.type.text": {
+    "message": "Texte",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "questionnaire.type.yesNo": {
+    "message": "Oui / Non",
+    "sourceHash": "c00e6554e94dc663"
   },
   "reviewBulk.bulkResultsModal.close": {
     "message": "Fermer",
@@ -10443,6 +11735,14 @@
     "message": "par exemple {example}",
     "sourceHash": "cc921aaa05754257"
   },
+  "reviewQueues.queueSettings.finishQuestion": {
+    "message": "Ajoutez ou annulez d’abord la question que vous modifiez, dans l’onglet « Questionnaire ».",
+    "sourceHash": "f7f481da3346517c"
+  },
+  "reviewQueues.queueSettings.fixQuestions": {
+    "message": "Corrigez d’abord les questions signalées dans l’onglet « Questionnaire ».",
+    "sourceHash": "92f480649b785360"
+  },
   "reviewQueues.queueSettings.goneQueue": {
     "message": "Cette file d’attente n’existe plus. Elle a peut-être été supprimée. Fermez cette boîte de dialogue.",
     "sourceHash": "9db0dc8dff3ef3fb"
@@ -10499,6 +11799,10 @@
     "message": "Entrez un nombre entier.",
     "sourceHash": "b0a800d6ab5e582d"
   },
+  "reviewQueues.queueSettings.questionnaireRefused": {
+    "message": "Le questionnaire n’a pas été enregistré : {reason}",
+    "sourceHash": "9f487d223cc7a335"
+  },
   "reviewQueues.queueSettings.reasonRequired": {
     "message": "Entrez au moins une raison.",
     "sourceHash": "743ed5769274a93a"
@@ -10534,6 +11838,14 @@
   "reviewQueues.queueSettings.skipReasons.label": {
     "message": "Raisons de l’abandon",
     "sourceHash": "f988944924f8bb85"
+  },
+  "reviewQueues.queueSettings.tab.general": {
+    "message": "Général",
+    "sourceHash": "c910d474dcd724bf"
+  },
+  "reviewQueues.queueSettings.tab.questionnaire": {
+    "message": "Questionnaire",
+    "sourceHash": "eba9e2c82b451da6"
   },
   "reviewQueues.queueSettings.testSetNote": {
     "message": "Cette file d’attente du Studio de test est le jeu de tests {name}; ses documents proviennent du jeu.",
@@ -11062,6 +12374,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "message": "Remplacé",
     "sourceHash": "e5830d265452f1ed"
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "message": "Révision terminée remplacée par un retraitement",
+    "sourceHash": "855cd738d5d7514e"
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "message": "Pris en charge",

@@ -7,9 +7,15 @@ import os
 from datetime import datetime, timezone
 
 import boto3
-from idp_common.api_adapter import ResourceAccessDenied, ResourceNotFound
+
+from idp_common.api_adapter import (
+    ResourceAccessDenied,
+    ResourceNotFound,
+    caller_error_text,
+)
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 
 # Import IDP Common modules
 from idp_common.models import Section, Status
@@ -708,6 +714,38 @@ _REGROUPED_IN_REVIEW_MESSAGE = (
 )
 
 
+def _record_superseded_review(documents, event, object_key, document, record, start):
+    """Record in the review history that saved edits superseded a finished review.
+
+    The entry is the one a reprocess that supersedes a finished review records
+    (``idp_common.run_plan.reprocess.superseded_review_entry``), with the run kind
+    ``saved_edits``, so the web UI's Review Activity lists it the same way: who
+    saved the edits, when, the step the run starts at (``start``), and the review
+    they superseded, from ``record`` (its review attributes as they were before
+    this call wrote any).
+    """
+    from idp_common.config_scope import caller_email_from_claims
+    from idp_common.run_plan.reprocess import superseded_review_entry
+
+    claims = (event.get("identity") or {}).get("claims") or {}
+    # A name for the history, never a scope lookup key, named as the reprocess
+    # resolver names who asked: the email claim alone, and a caller with no email
+    # claim by username rather than as nobody.
+    actor = caller_email_from_claims(claims)
+    if not actor:
+        actor = claims.get("cognito:username") or claims.get("sub") or ""
+    entry = superseded_review_entry(
+        record,
+        document,
+        actor=actor,
+        requested_via="api",
+        run_kind=RunKind.SAVED_EDITS,
+        start=start,
+    )
+    documents.append_review_history(object_key, [entry])
+    logger.info("Recorded that saved edits superseded a finished review")
+
+
 def _caller_key(event):
     """The caller's owner key from verified claims, as a review claim records it."""
     from idp_common.notifications.keys import recipient_key_from_claims
@@ -1042,6 +1080,9 @@ def handler(event, context):
         if field_name == "updateDocumentSections":
             return update_document_sections(event)
 
+        # The review record of a finished review these edits supersede, if any.
+        superseded_record = None
+
         # Extract arguments from the GraphQL event
         args = event.get("arguments", {})
         logger.info(f"Arguments received: {json.dumps(args)}")
@@ -1177,7 +1218,13 @@ def handler(event, context):
                     f"Marked HITL review as completed by {username} via Process Changes"
                 )
             elif document.hitl_status:
-                # Already finished. A review completed section by section used to
+                # Already finished, so the caller is an Admin
+                # (`_assert_caller_may_process` refuses everyone else), and the
+                # edits supersede that review. Its record is read here, before the
+                # reviewer fill-in below, so the history entry written once the run
+                # is planned names who finished it.
+                superseded_record = dynamodb_service.read_review_record(object_key)
+                # A review completed section by section used to
                 # finish without recording who did it; fill that in from this caller,
                 # never overwriting a recorded reviewer. The name and email are one
                 # record, written together or not at all: a review queue records its
@@ -1362,6 +1409,17 @@ def handler(event, context):
             f"reviewed={run_plan.reviewed}"
         )
 
+        if superseded_record is not None:
+            # Before the run is queued, so a failed append queues nothing.
+            _record_superseded_review(
+                dynamodb_service,
+                event,
+                object_key,
+                document,
+                superseded_record,
+                run_plan.start,
+            )
+
         # Update document status and timing - reset for reprocessing
         current_time = datetime.now(timezone.utc).isoformat()
         document.status = Status.QUEUED
@@ -1369,6 +1427,11 @@ def handler(event, context):
         document.start_time = None
         document.completion_time = None
         document.workflow_execution_arn = None
+        # Saved edits supersede the document's finished review, so the run starts
+        # a new processing: the review results of the last one are no longer its
+        # (#1980). The results stay with their review items.
+        had_review_results = bool(document.review_results)
+        document.review_results = []
 
         # What the run produces again is cleared before it is queued. The tracking
         # row attributes that held it are removed with the status write below.
@@ -1434,6 +1497,11 @@ def handler(event, context):
             status_service = create_document_service(mode="dynamodb")
             document.status = Status.QUEUED  # Ensure status is QUEUED for UI
             status_service.update_document(document)
+            if had_review_results:
+                cleared_row_attributes = (
+                    *cleared_row_attributes,
+                    REVIEW_RESULTS_ATTRIBUTE,
+                )
             if cleared_row_attributes:
                 # update_document sets attributes and removes none.
                 status_service.remove_attributes(object_key, cleared_row_attributes)
@@ -1478,9 +1546,10 @@ def handler(event, context):
         # a scope lookup that cannot be answered is turned into a refusal before it
         # reaches here (`_assert_caller_may_process`), and this arm must not read as
         # a success-shaped answer either way.
+        error_text = caller_error_text(e, operation="processChanges")
         return {
             "success": False,
-            "message": f"Error processing changes: {str(e)}",
+            "message": f"Error processing changes: {error_text}",
             "processingJobId": None,
         }
 

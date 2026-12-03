@@ -39,7 +39,7 @@ const inflight = new Map<string, Promise<FeatureRegistration>>();
  */
 function ensureGlobal(): void {
   if (typeof window === 'undefined') return;
-  // Expose React / ReactDOM / Cloudscape / aws-amplify / react-router-dom on
+  // Expose React / ReactDOM / Cloudscape / aws-amplify / React Router on
   // `window.*` so feature UMD bundles (built with those libraries as rollup
   // externals) can resolve them the moment their <script> tag executes.
   installFeatureHostGlobals();

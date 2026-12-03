@@ -10,7 +10,7 @@ import React from 'react';
 import Alert from '@cloudscape-design/components/alert';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { FormattedMessage, IntlProvider, useIntl } from 'react-intl';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocumentsCommonHeader, type MappedDocument } from '../../components/document-list/documents-table-config';
 import { KNOWN_LOCALES, LOCALE_STORAGE_KEY, type Locale } from '../../i18n/locales';

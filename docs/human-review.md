@@ -111,8 +111,9 @@ _How a document moves through review: processing decides whether it is queued, a
 which profiles' items they can work. An item whose profile is outside it isn't listed
 in any queue or in Tasks, is skipped by **Next item**, and can't be opened, claimed,
 saved, skipped or finished. That holds even for an item the user already holds, if
-their scope has been narrowed since. A user with no restriction works every profile's
-items. See [rbac.md](rbac.md).
+their scope has been narrowed since, and whatever the letter case of the address their
+user record stores. A list's page token names nothing outside the scope either. A user
+with no restriction works every profile's items. See [rbac.md](rbac.md#page-tokens).
 
 **What reviewers see.** A Reviewer or Annotator whose only work is review (no Admin,
 Author or Viewer role) sees **Home** (**Inbox**, **Tasks** and **Queues**) and
@@ -600,6 +601,25 @@ Reviews** (**Skipped (Skip All Reviews)**), with who did it, when, the reason an
 the bulk job it ran in, and whether the document was resubmitted for downstream
 processing.
 
+**Reprocessing a document whose review has finished is recorded.** It is allowed:
+an Admin or Author may reprocess a document after its review was completed,
+skipped or rejected, from the web UI, the SDK, the CLI or the MCP server. When the
+run replaces the review's result (it starts before policy rule validation, or the
+review was not completed), Review Activity lists **Finished review superseded by
+reprocessing**, with who asked for it (for the SDK and CLI, the AWS principal they
+ran as), when, the step the run starts at, and who had finished the review. This
+applies to queue reviews and to reviews outside the queues alike, and a reprocess
+from the beginning keeps the document's earlier review entries. A reprocess that
+starts at policy rule validation or later leaves a completed review standing, and
+records nothing.
+
+**Saving edits to a document whose review has finished is recorded too.** Only an
+Admin may do it: on such a document **Process Changes** is refused to every other
+role. The Admin's saved edits change the result the review finished with, so Review
+Activity lists the same **Finished review superseded by reprocessing** entry, with
+the Admin who saved the edits, when, the step the run starts at and who had finished
+the review, whichever step that is.
+
 ## Skip All Reviews for many documents
 
 **Skip All Reviews** finishes a review without anyone checking it. Besides the one
@@ -660,6 +680,11 @@ Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
   active job first.
 
 A Reviewer can cancel and delete their own jobs; an Admin can cancel and delete any job.
+
+A job re-checks the requester's scope before each step. A Reviewer's job that was
+queued or running when the stack was upgraded to a release that records the
+requester's address for that re-check stops as **Failed** with `resubmit_required`;
+submit it again. Admins' jobs are not affected.
 
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test

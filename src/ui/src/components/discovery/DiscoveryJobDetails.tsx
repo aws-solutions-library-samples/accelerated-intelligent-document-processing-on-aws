@@ -27,7 +27,7 @@ import {
   Spinner,
 } from '@cloudscape-design/components';
 import SafeMarkdown from '../common/SafeMarkdown';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router';
 import { generateClient } from '../../api/client-shim';
 
 import { getConfigVersion, listDiscoveryJobs, onDiscoveryJobStatusChange, updateConfiguration } from '../../graphql/generated';

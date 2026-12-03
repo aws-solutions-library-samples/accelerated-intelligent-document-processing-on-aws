@@ -246,7 +246,7 @@ After saving the configuration, Cline automatically launches the connector proce
    - **🟢 Green dot** — connector is running, authenticated with Cognito, and ready
    - **🟡 Yellow dot** — connector is starting up (wait a few seconds, then refresh)
    - **🔴 Red dot** — connector failed to start (see Troubleshooting below)
-4. Click on **`idp-mcp-server`** to expand the entry — you should see all 5 tools listed under it:
+4. Click on **`idp-mcp-server`** to expand the entry — you should see the tools your credential may call listed under it (all 7 for an Admin):
 
    | Tool | Status |
    |------|--------|
@@ -255,10 +255,12 @@ After saving the configuration, Cline automatically launches the connector proce
    | `reprocess` | Available |
    | `status` | Available |
    | `get_results` | Available |
+   | `lookup_documents` | Available |
+   | `review_results` | Available (Admin only) |
 
-5. If you see the green dot and all 5 tools — the connector is fully operational. You can now use IDP capabilities directly from the Cline chat.
+5. If you see the green dot and the tools — the connector is fully operational. You can now use IDP capabilities directly from the Cline chat.
 
-> **Tip**: You can also verify from the terminal before configuring Cline. Run the connector manually with your environment variables set — if you see `"Discovered 5 tools: search, process, reprocess, status, get_results"` in the output, the credentials and endpoint are correct.
+> **Tip**: You can also verify from the terminal before configuring Cline. Run the connector manually with your environment variables set — if you see `"Discovered 7 tools: search, process, reprocess, status, get_results, lookup_documents, review_results"` in the output (an Admin credential; a credential with another role discovers only the tools its role may call), the credentials and endpoint are correct.
 
 ### Troubleshooting
 

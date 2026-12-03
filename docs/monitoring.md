@@ -257,8 +257,13 @@ That is what makes a throttled OCR retry cheap — and it is also why uploading 
 **different** document under an **existing** filename used to produce the
 previous document's extraction ([#719](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/719)).
 Two paths now purge before processing: the queue sender removes `<key>/pages/`
-on every upload event, and the **Reprocess** action removes everything under
-`<key>/` except `<key>/runs/` (matching its "start over" intent).
+and `<key>/summary/` on every upload event, and the **Reprocess** action removes
+everything under `<key>/` except `<key>/runs/` (matching its "start over" intent).
+`summary/` holds the previous document's summary and the full text that Chat with
+Document caches there; summarization writes both again when it runs, so removing
+them only matters for a run that does not summarize. Neither path removes the
+outputs of another document stored beneath the key (an upload at
+`<key>/summary/x.pdf`, for example).
 
 This failure is quiet in the same way the concurrency leak is: if the purge only
 partly succeeds, the document processes, reports success, and silently carries
@@ -318,9 +323,40 @@ it is instrumented: five metrics in the stack's own namespace (`<StackName>`). T
 | `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
-| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused | none |
+| `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
 All five publish only on the event, so no data means it has not happened.
+
+[Attribute mappings](document-attributes.md) have two metrics of their own, each
+published by the queue sender on upload ingest and by the reprocess resolver on a
+re-run, with no dimensions:
+
+| Metric | Published when | Alarmed |
+|---|---|---|
+| `AttributeMappingApplied` | An attribute mapping's claim decided the document's profile: no prefix mapping matched, or the one that did defers to the producer | No |
+| `AttributeMappingLookupFailed` | The attribute mappings could not be read for a document that has attributes. It fails open the same way: the document is routed as if no attribute mapping existed | `AttributeMappingLookupFailedAlarm`, on the first occurrence |
+
+`AttributeMappingApplied` is narrower than `PrefixMappingApplied`. A claim that a prefix
+mapping overrode, or agreed with, is not counted, and neither is one that refused the
+document, so it counts documents whose profile an attribute mapping chose. The
+upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
+mappings to scope-check an upload. A document with no attributes never reads the
+attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+metrics on the dashboard.
+
+[Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
+also published by both intake paths, also dimensionless, and both alarmed on the first
+occurrence. Each fails open: the document is processed, and it is missing from
+attribute lookups until a reprocess from the beginning or
+`idp-cli attributes backfill-index` re-syncs it.
+
+| Metric | Published when | Alarm | Log message |
+|---|---|---|---|
+| `AttributeIndexSettingsLookupFailed` | The stack's indexed attribute keys could not be read, so no lookup items were written for the document | `AttributeIndexSettingsLookupFailedAlarm` | `Could not read the indexed attribute keys` |
+| `AttributeLookupSyncFailed` | The indexed keys were read, but the document's lookup items could not be written | `AttributeLookupSyncFailedAlarm` | `Could not sync the attribute lookup items of <key>` |
+
+The log line names the document key and the error class, never an attribute value.
+A stack with no indexed keys writes no lookup items and publishes neither metric.
 
 ⚠️ **Two of these do not mean quite what their names suggest, and both differences
 matter when you build a graph on them.** `PrefixMappingApplied` is published whenever a
@@ -493,6 +529,13 @@ because partial evidence is not no evidence, and carries a warning-severity
 metric, since the section is not coming back without confidence. Either way the
 cause is upstream — check the Classification step's section boundaries and the OCR
 step's page list.
+
+A section whose confidence prompt asks for OCR confidence (`{OCR_TEXT_CONFIDENCE}`)
+while some of its pages supplied none carries a warning-severity
+`assessment_ocr_confidence_unavailable` issue naming those pages. It publishes no
+metric either, because the section has scores, computed without one of their
+inputs. Check that the OCR step's `textConfidence.json` exists under each named
+page's output prefix, then reprocess from Assessment.
 
 Not every empty result is a gap, though. Extraction records **why** its effective
 schema was empty (`metadata.empty_schema_reason` in the section's `result.json`),

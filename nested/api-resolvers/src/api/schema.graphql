@@ -72,6 +72,26 @@ interface DynamoDbBase {
   ExpiresAfter: AWSTimestamp
 }
 
+# One page of an attribute lookup (#1851). A page can hold fewer documents than
+# asked for, even none, while nextToken says there are more.
+type AttributeLookupDocument @aws_cognito_user_pools @aws_iam {
+  ObjectKey: ID!
+  ObjectStatus: String
+  ConfigVersion: String
+  InitialEventTime: AWSDateTime
+  CompletionTime: AWSDateTime
+  DocumentAttributes: AWSJSON
+}
+
+type AttributeLookupConnection @aws_cognito_user_pools @aws_iam {
+  documents: [AttributeLookupDocument]
+  nextToken: String
+}
+
+type IndexedAttributeKeys @aws_cognito_user_pools @aws_iam {
+  keys: [String]
+}
+
 type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   PK: ID!
   SK: ID!
@@ -123,8 +143,8 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # Revision of that profile the document was processed under.
   ConfigRevision: Int
   # WHERE that profile came from: "metadata" (the upload said so),
-  # "prefix-mapping", "active-profile", "document-pin", "explicit-request",
-  # "internal-producer" or "rejected". There are several sources and the profile
+  # "prefix-mapping", "attribute-mapping", "active-profile", "document-pin",
+  # "explicit-request", "internal-producer" or "rejected". There are several sources and the profile
   # name alone does not say which one applied, which makes a surprising profile
   # unexplainable without correlating logs across two Lambdas.
   ConfigSource: String
@@ -146,6 +166,15 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # as a counter on the doc item; intentionally NOT part of the TypeDateIndex
   # GSI projection so document versioning required no GSI schema change.
   VersionCount: Int
+  # Caller-supplied document attributes, a JSON object of key to value, as
+  # accepted at intake (see docs/document-attributes.md). Written when the
+  # document is created and absent when none were supplied. Render as text.
+  DocumentAttributes: AWSJSON
+  # Whether a Test Studio run submitted the document (its TestSetId or
+  # SubmissionSource, or a key under a run's folder). Computed by getDocument, not
+  # stored; the document page hides Use As Evaluation Baseline for such a document,
+  # which copyToBaseline refuses.
+  IsTestRunDocument: Boolean
 }
 
 # An immutable record of one successful processing run of a document. Output
@@ -320,6 +349,10 @@ type McpCredential @aws_cognito_user_pools {
   rotatedFrom: String
   replacedBy: String
   secretArn: String
+  # True while the gateway has not yet admitted this credential's client: a create
+  # or rotation answered before the gateway's update finished, which completes
+  # out of band. Its tokens are refused at the gateway until then.
+  activating: Boolean
 }
 
 # Returned once, by createMcpCredential and rotateMcpCredential: the only
@@ -361,6 +394,11 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   updatedAt: AWSDateTime
   description: String
   managed: Boolean
+  # True when only an Admin may write this profile: `default` and stack-managed
+  # profiles. The rule the write routes enforce
+  # (ConfigurationManager.profile_write_refusal), reported so profile pickers can
+  # offer an Author only the profiles they may write.
+  adminOnlyWrite: Boolean
   bdaProjectArn: String
   bdaSyncStatus: String
   bdaLastSyncedAt: String
@@ -412,6 +450,39 @@ type ConfigProfileRevisionMutationResponse @aws_cognito_user_pools @aws_iam {
   message: String
   # The new revision number, when the operation created one (restore).
   revision: Int
+  error: ConfigurationError
+}
+
+# A config attribute mapping (#1851): a document whose caller-supplied attribute
+# `attributeKey` holds `attributeValue` claims `configProfile`, the way upload
+# metadata naming a profile would. The claim is weighed by the same rules as that
+# metadata: a matching prefix mapping adjudicates it through its
+# metadataPrecedence, and the resolved profile is scope-checked. Admin-only, like
+# prefix mappings. It follows the profile's published revision.
+type ConfigAttributeMapping @aws_cognito_user_pools @aws_iam {
+  attributeKey: String!
+  # The value as JSON (a string, number or boolean): values are typed, so "1" and
+  # 1 are different mappings.
+  attributeValue: AWSJSON!
+  configProfile: String!
+  enabled: Boolean
+  description: String
+  createdAt: AWSDateTime
+  createdBy: String
+  updatedAt: AWSDateTime
+  updatedBy: String
+}
+
+type ConfigAttributeMappingsResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  mappings: [ConfigAttributeMapping]
+  error: ConfigurationError
+}
+
+type ConfigAttributeMappingMutationResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  message: String
+  mapping: ConfigAttributeMapping
   error: ConfigurationError
 }
 
@@ -549,9 +620,9 @@ type ConfigAssignmentPreview @aws_cognito_user_pools @aws_iam {
   outOfScope: Boolean
   configProfile: String
   configRevision: Int
-  # Where it came from: "metadata", "prefix-mapping", "active-profile" or
-  # "rejected". Four values, not the seven a DOCUMENT can carry: the dry run has no
-  # object, so it passes no `submission-source` and can never answer
+  # Where it came from: "metadata", "prefix-mapping", "attribute-mapping",
+  # "active-profile" or "rejected". Not every value a DOCUMENT can carry: the dry
+  # run has no object, so it passes no `submission-source` and can never answer
   # "internal-producer", and "document-pin"/"explicit-request" belong to reprocess.
   # Listing a value this field cannot return invites a UI branch for a case that
   # cannot occur.
@@ -1632,6 +1703,14 @@ type ReviewQueueDefinition @aws_cognito_user_pools {
   # Bumped by every write. Send it back with updateReviewQueue so a save built from
   # a definition someone has since changed is refused instead of overwriting it.
   version: Int
+  # The current questionnaire version: {id, version, questions}. null until the
+  # queue's questionnaire is first edited; until then its checklist works as before.
+  questionnaire: AWSJSON
+  # What the queue's items show: extractedData is edit, view_only or hidden (the
+  # service refuses corrections and regrouping in the last two), documentPages is
+  # shown or not_shown. Display settings, not access control.
+  extractedData: String
+  documentPages: String
 }
 
 type ReviewQueueDefinitionPage @aws_cognito_user_pools {
@@ -1678,6 +1757,14 @@ input ReviewQueueDefinitionInput {
   eligibleAnnotators: [String!]
   # A new queue defaults to true, an update keeps the stored value when omitted.
   enabled: Boolean
+  # An object with questions. An update keeps the stored questionnaire when omitted,
+  # and a changed one is saved as a new version. The first one a queue with a
+  # checklist gets carries the checklist as yes/no questions check_1, check_2, ...
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown. An update keeps the stored
+  # values when omitted.
+  extractedData: String
+  documentPages: String
   # updateReviewQueue: the version the edit was built from (ReviewQueueDefinition.version).
   # When the stored queue has a different one, the update is refused with
   # QUEUE_CHANGED. Omitted, the update replaces whatever is stored. createReviewQueue
@@ -2245,6 +2332,30 @@ type ReviewItemDetail @aws_cognito_user_pools {
   machineOutputManifestUri: String
   canClaim: Boolean!
   claimBlockedReason: String
+  # The questionnaire version the item answers ({id, version, questions}), fixed
+  # when the item was queued; null when it asks nothing.
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown.
+  extractedData: String
+  documentPages: String
+  # The answers saved as a draft, by question key, and their revision.
+  answers: AWSJSON
+  answersRevision: Int
+  answersUpdatedAt: String
+  answersUpdatedBy: String
+  # The item's submitted result, once it has one.
+  result: AWSJSON
+  # The results of earlier items of the document's current processing, oldest
+  # first, each with the notes left on that item: a list of {result, notes}.
+  earlierResults: AWSJSON
+}
+
+type ReviewAnswersDraft @aws_cognito_user_pools {
+  revision: Int!
+  updatedAt: String!
+  leaseExpiresAt: String
+  # The answers as saved: checked, with questions their Show when hides cleared.
+  answers: AWSJSON!
 }
 
 # One step of a planned run, in pipeline order. state is run, skipped or not_enabled.
@@ -2520,6 +2631,21 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   deleteConfigPrefixMapping(prefix: String!): ConfigPrefixMappingMutationResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only on the same grounds as prefix
+  # mappings: a mapping assigns the document-visibility partition.
+  putConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+    configProfile: String!
+    enabled: Boolean
+    description: String
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  deleteConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # Tenant declarations. Admin-only: a declaration decides which prefixes and
   # profiles a scoped user may be confined to, and is checked against every
   # existing prefix mapping when it is saved.
@@ -2546,6 +2672,8 @@ type Mutation {
     # Optional revision of `version` to pin the upload to. Omit for the profile's
     # current configuration.
     revision: Int
+    # Optional document attributes, a JSON object (docs/document-attributes.md).
+    attributes: AWSJSON
   ): PresignedUrlResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   # Server-side copy of a bundled sample document (by id, from the
@@ -2853,11 +2981,22 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], note: String): ReviewItem
+  # The item's holder saves questionnaire answers as a draft (a signed-in person
+  # only). Checked as saved; required answers are enforced on Submit.
+  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int): ReviewAnswersDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String): ReviewItem
+  # With a questionnaire, answers (or the saved draft when omitted) are checked and
+  # saved as the item's result; a refusal is ANSWERS_INVALID naming the questions.
+  # channel is what the client declares, web_ui or api (the default).
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], note: String, answers: AWSJSON, channel: String): ReviewItem
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # With a questionnaire, the answers given are recorded as the result
+  # (outcome rejected); required answers are not enforced.
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String, answers: AWSJSON, channel: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -3095,13 +3234,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # and no filtering — a source of document keys, so an assigned group is required.
   # Neither is called by the web UI; the timeline pages through listDocuments.
   listDocumentsDateHour(date: AWSDate, hour: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsDateShard(date: AWSDate, shard: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsByDateRange(
     startDateTime: AWSDateTime!
     endDateTime: AWSDateTime!
@@ -3160,6 +3295,24 @@ type Query @aws_cognito_user_pools @aws_iam {
   getProcessChangesPlan(objectKey: String!): PlannedRun!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
 
+  # Document-attribute lookup (#1851). lookupDocumentsByAttribute returns the
+  # documents whose indexed attribute `key` holds `value` (an AWSJSON scalar, so
+  # 1, "1" and true stay distinct), filtered to the caller's configuration scope
+  # in the resolver. Admin, Author and Viewer: the groups whose document list is
+  # the scope-filtered listing. listIndexedAttributeKeys names the keys the stack
+  # indexes; any assigned group may read it.
+  lookupDocumentsByAttribute(
+    key: String!
+    value: AWSJSON!
+    limit: Int
+    nextToken: String
+  ): AttributeLookupConnection
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listIndexedAttributeKeys: IndexedAttributeKeys
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
+
   # Document version history (processing runs). All three require an assigned
   # group: listDocumentVersions shapes every run through the same helper as
   # getDocumentVersion, so it returns the same section and page URIs, the same
@@ -3210,6 +3363,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # hidden from you.
   listConfigPrefixMappings: ConfigPrefixMappingsResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only, like the prefix mappings list.
+  listConfigAttributeMappings: ConfigAttributeMappingsResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # The mappings' append-only change log, newest first. Admin-only like the list:
   # every entry carries a whole mapping before and after, including for mappings
   # since deleted. `prefix` narrows it to one mapping; `limit` is at most 100.
@@ -3237,6 +3393,9 @@ type Query @aws_cognito_user_pools @aws_iam {
     objectKey: String!
     metadataProfile: String
     metadataRevision: Int
+    # The attributes the upload will carry (#1851), so the preview applies the
+    # attribute mappings ingest will apply.
+    attributes: AWSJSON
   ): ConfigAssignmentPreviewResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 
@@ -3311,6 +3470,21 @@ type Query @aws_cognito_user_pools @aws_iam {
   getReviewItem(objectKey: String!): ReviewItemDetail
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # An item's submitted result, by document and cycle; null when it has none.
+  getReviewResult(objectKey: String!, cycleId: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # The review results of a document's current processing, oldest first (a list).
+  listDocumentReviewResults(objectKey: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # A saved version of a queue's questionnaire. Every version is kept.
+  getReviewQuestionnaire(queueId: String!, version: Int!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
     )
   # What finishing the review of an item runs, for completing it and for sending it
   # back: the step each run starts at, its steps, and the sections extracted again.

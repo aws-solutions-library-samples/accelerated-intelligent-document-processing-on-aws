@@ -25,12 +25,26 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: g
 vi.mock('../../../api/auth-session', () => ({
   fetchSharedAuthSession: () => Promise.resolve({ tokens: { idToken: { payload: { 'cognito:username': 'admin' } } } }),
 }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
   useNavigate: () => navigateMock,
 }));
 vi.mock('../../../contexts/settings', () => ({ default: () => ({ settings: {} }) }));
 vi.mock('../../../contexts/app', () => ({ default: () => ({ currentCredentials: null }) }));
+// These tests count every API call; the attribute filter's key lookup is not theirs.
+vi.mock('../../../hooks/use-attribute-lookup', () => ({
+  default: () => ({
+    indexedKeys: [],
+    keysLoading: false,
+    keysFailed: false,
+    loadKeys: vi.fn(),
+    result: null,
+    loading: false,
+    failed: false,
+    lookup: vi.fn(),
+    clear: vi.fn(),
+  }),
+}));
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ isAdmin: true, isReviewerOnly: false, canWrite: true, canReview: true, canWorkReviewQueues: false }),
 }));

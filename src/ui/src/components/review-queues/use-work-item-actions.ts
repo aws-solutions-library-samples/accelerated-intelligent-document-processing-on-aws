@@ -4,7 +4,7 @@
 // The common row action of a HITL work table (the "⋮" menu): Edit, which opens
 // the item's edit screen. Opening an item never changes who it is assigned to.
 import { useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 

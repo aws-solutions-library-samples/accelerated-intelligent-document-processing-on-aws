@@ -17,6 +17,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common import page_tokens
+from idp_common.api_arguments import encode_page_token
+
 pytestmark = pytest.mark.unit
 
 
@@ -50,13 +53,21 @@ def _load_ddb_direct():
 
 
 @pytest.fixture
-def ddb_env():
+def ddb_env(monkeypatch):
     os.environ["TRACKING_TABLE_NAME"] = "TrackingTable"
     os.environ["DISCOVERY_TABLE_NAME"] = "DiscoveryTable"
     os.environ["AGENT_TABLE_NAME"] = "AgentTable"
     os.environ["USERS_TABLE_NAME"] = "UsersTable"
     os.environ.pop("TENANT_ISOLATION_MODE", None)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
+        # The key listAgentJobs seals its page tokens with (idp_common.page_tokens).
+        key_arn = boto3.client("kms", region_name="us-east-1").create_key()[
+            "KeyMetadata"
+        ]["Arn"]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, key_arn)
+        page_tokens.clear_client_cache()
         ddb = boto3.resource("dynamodb", region_name="us-east-1")
         users = ddb.create_table(
             TableName="UsersTable",
@@ -119,6 +130,7 @@ def ddb_env():
         # ddb_direct binds boto3.resource at import; import inside the mock.
         mod = _load_ddb_direct()
         yield mod, ddb
+    page_tokens.clear_client_cache()
 
 
 def _ev(args, username="user@example.com", groups=("Admin",)):
@@ -275,17 +287,22 @@ def test_group_restricted_ops_enforce_groups(ddb_env):
     mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=("Viewer",)))
     with pytest.raises(PermissionError, match="requires an assigned group"):
         mod.dispatch("getDocument", _ev({"ObjectKey": "nope"}, groups=()))
-    # listDocumentsDateHour is ANY_GROUP too: the index rows it returns carry
-    # ObjectKey with no filtering, which is where a caller gets the keys the rest of
-    # the chain in issue #1033 needs.
-    mod.dispatch(
-        "listDocumentsDateHour",
-        _ev({"date": "2024-01-01", "hour": 0}, groups=("Viewer",)),
-    )
-    with pytest.raises(PermissionError, match="requires an assigned group"):
+    # The date-partition lists return index rows carrying ObjectKey with no
+    # filtering, Test Studio runs' documents included, so they are for the groups
+    # that have Test Studio: a Viewer or Reviewer is refused, as is a caller in no
+    # group.
+    for groups in (("Admin",), ("Author",), ("Annotator",)):
         mod.dispatch(
-            "listDocumentsDateHour", _ev({"date": "2024-01-01", "hour": 0}, groups=())
+            "listDocumentsDateHour",
+            _ev({"date": "2024-01-01", "hour": 0}, groups=groups),
         )
+    for groups in (("Viewer",), ("Reviewer",), ("Viewer", "Reviewer"), ()):
+        for field, args in (
+            ("listDocumentsDateHour", {"date": "2024-01-01", "hour": 0}),
+            ("listDocumentsDateShard", {"date": "2024-01-01", "shard": 0}),
+        ):
+            with pytest.raises(PermissionError, match="^Unauthorized"):
+                mod.dispatch(field, _ev(args, groups=groups))
 
 
 # ----------------------------- agent jobs ---------------------------------- #
@@ -472,13 +489,191 @@ def test_the_raw_date_partition_reads_refuse_a_scoped_caller(
     ddb_env, monkeypatch, field, args
 ):
     mod, _ = ddb_env
+    # An Author, since these lists are for the groups that have Test Studio.
     with pytest.raises(PermissionError, match="configuration scope"):
-        mod.dispatch(field, _scoped(args))
+        mod.dispatch(
+            field, _ev(args, username="scoped@example.com", groups=("Author",))
+        )
     # Unscoped and Admin callers are served as before ...
-    assert "Documents" in mod.dispatch(field, _ev(args, groups=("Viewer",)))
+    assert "Documents" in mod.dispatch(field, _ev(args, groups=("Author",)))
     assert "Documents" in mod.dispatch(field, _ev(args))
     # ... and under strict isolation only the Admin is.
     monkeypatch.setenv("TENANT_ISOLATION_MODE", "Strict")
     with pytest.raises(PermissionError):
-        mod.dispatch(field, _ev(args, groups=("Viewer",)))
+        mod.dispatch(field, _ev(args, groups=("Author",)))
     assert "Documents" in mod.dispatch(field, _ev(args))
+
+
+# ----------------------------- agent job paging ---------------------------- #
+def _seed_agent_jobs(ddb, user, count):
+    table = ddb.Table("AgentTable")
+    for i in range(count):
+        table.put_item(
+            Item={"PK": f"agent#{user}", "SK": f"job{i:02d}", "status": "COMPLETED"}
+        )
+
+
+def _all_agent_job_pages(mod, username, limit=2):
+    seen, tokens, token = [], [], None
+    for _ in range(10):
+        args = {"limit": limit, **({"nextToken": token} if token else {})}
+        page = mod.dispatch("listAgentJobs", _ev(args, username=username))
+        seen += [j["jobId"] for j in page["items"]]
+        token = page["nextToken"]
+        if not token:
+            break
+        tokens.append(token)
+    return seen, tokens
+
+
+def test_list_agent_jobs_accepts_the_token_it_issued(ddb_env):
+    """Paging through the caller's own history reads every job exactly once.
+
+    The token used to be ``str(LastEvaluatedKey)``, passed back to DynamoDB as a
+    string, so the second page always failed.
+    """
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 5)
+
+    seen, tokens = _all_agent_job_pages(mod, "pat@x.com")
+
+    assert len(tokens) >= 2
+    assert sorted(seen) == [f"job{i:02d}" for i in range(5)]
+
+
+def test_list_agent_jobs_seals_its_token(ddb_env):
+    """The token is sealed: it starts with the sealed prefix and names no key."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 3)
+
+    _, tokens = _all_agent_job_pages(mod, "pat@x.com")
+
+    assert tokens
+    for token in tokens:
+        assert token.startswith(page_tokens.SEALED_PREFIX)
+        for revealing in ("agent#", "pat@x.com", "job0"):
+            assert revealing not in token
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "{'PK': 'agent#pat@x.com', 'SK': 'job03'}",
+        '{"PK": "agent#pat@x.com", "SK": "job03"}',
+        "not base64 at all!",
+        # The encoded format this listing issued before its tokens were sealed.
+        encode_page_token({"PK": "agent#pat@x.com", "SK": "job00"}),
+    ],
+)
+def test_list_agent_jobs_refuses_a_token_it_did_not_issue(ddb_env, token):
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 1)
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch("listAgentJobs", _ev({"nextToken": token}, username="pat@x.com"))
+
+
+def test_list_agent_jobs_refuses_another_callers_token(ddb_env):
+    """A token issued to one caller is refused for another, before the query."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "someone@x.com", 3)
+    _, tokens = _all_agent_job_pages(mod, "someone@x.com")
+    assert tokens
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch(
+            "listAgentJobs", _ev({"nextToken": tokens[0]}, username="pat@x.com")
+        )
+
+
+def test_list_agent_jobs_refuses_a_sealed_position_in_another_partition(ddb_env):
+    """A position outside the caller's partition is refused even when sealed right."""
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 1)
+    event = _ev({}, username="pat@x.com")
+    foreign = page_tokens.seal(
+        {"k": {"PK": "agent#someone@x.com", "SK": "job00"}},
+        operation="listAgentJobs",
+        principal=mod._token_principal(event),
+        listing={"userId": "pat@x.com"},
+    )
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch("listAgentJobs", _ev({"nextToken": foreign}, username="pat@x.com"))
+
+
+def test_list_agent_jobs_refuses_an_expired_token(ddb_env, monkeypatch):
+    mod, ddb = ddb_env
+    _seed_agent_jobs(ddb, "pat@x.com", 3)
+    _, tokens = _all_agent_job_pages(mod, "pat@x.com")
+    assert tokens
+    later = page_tokens.time.time() + page_tokens.TOKEN_TTL_SECONDS + 3600
+    monkeypatch.setattr(page_tokens.time, "time", lambda: later)
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        mod.dispatch(
+            "listAgentJobs", _ev({"nextToken": tokens[0]}, username="pat@x.com")
+        )
+
+
+# --------------------------- Test Studio run documents ---------------------- #
+def _put_run(ddb, run_id):
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": f"testrun#{run_id}", "SK": "metadata", "Status": "COMPLETE"}
+    )
+
+
+@pytest.mark.parametrize(
+    "key,attrs,run",
+    [
+        ("run-a/inv.pdf", {"TestSetId": "set-1"}, None),
+        ("run-b/inv.pdf", {"SubmissionSource": "test-studio"}, None),
+        # A document stored before the markers were recorded: its key's first
+        # folder names a test run that has a record.
+        ("lending-20260101-120000/inv.pdf", {}, "lending-20260101-120000"),
+    ],
+)
+def test_get_document_refuses_a_test_run_document_to_a_role_without_test_studio(
+    ddb_env, key, attrs, run
+):
+    mod, ddb = ddb_env
+    ddb.Table("TrackingTable").put_item(
+        Item={"PK": f"doc#{key}", "SK": "none", "ObjectKey": key, **attrs}
+    )
+    if run:
+        _put_run(ddb, run)
+    for groups in (("Viewer",), ("Reviewer",), ("Viewer", "Reviewer")):
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            mod.dispatch("getDocument", _ev({"ObjectKey": key}, groups=groups))
+    for groups in (("Admin",), ("Author",), ("Annotator",), ("Viewer", "Author")):
+        out = mod.dispatch("getDocument", _ev({"ObjectKey": key}, groups=groups))
+        assert out["ObjectKey"] == key
+        assert out["IsTestRunDocument"] is True
+
+
+def test_get_document_serves_an_upload_to_every_role_and_marks_it(ddb_env):
+    mod, ddb = ddb_env
+    # A folder that is not a test run's name: no run record, so not a test run.
+    _put_doc(ddb, "invoices/inv.pdf")
+    for groups in (("Viewer",), ("Reviewer",), ("Admin",)):
+        out = mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "invoices/inv.pdf"}, groups=groups)
+        )
+        assert out["IsTestRunDocument"] is False
+
+
+def test_get_document_refuses_a_missing_key_under_a_test_run_alike(ddb_env):
+    """An absent key under a run's folder gets the refusal a present one gets, so
+    the answer does not say which test-run documents exist."""
+    mod, ddb = ddb_env
+    _put_run(ddb, "run-c")
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "run-c/x.pdf"}, groups=("Viewer",))
+        )
+    assert (
+        mod.dispatch(
+            "getDocument", _ev({"ObjectKey": "run-c/x.pdf"}, groups=("Author",))
+        )
+        is None
+    )

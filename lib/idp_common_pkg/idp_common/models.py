@@ -325,6 +325,8 @@ class ProcessingIssue:
             section had nothing to assess),
             ``"assessment_pages_missing"`` (some of the section's pages were absent
             from the document, so their values were scored without their evidence),
+            ``"assessment_ocr_confidence_unavailable"`` (the confidence prompt asks
+            for OCR confidence and some pages supplied none),
             ``"extraction_class_not_configured"`` (the section's class is absent
             from the configuration, so there was no schema to extract against),
             ``"extraction_failed"`` (the section's extraction step RAISED — see
@@ -1038,6 +1040,20 @@ class Document:
     #: the two are comparable; a mismatch leaves the document waiting rather than
     #: admitting it.
     malware_scan_version_id: Optional[str] = None
+    #: True when the document was aborted while held at the malware gate, before
+    #: any verdict for it was applied. Written by `mark_aborted` and nothing else,
+    #: and cleared only by a re-upload, which writes a fresh row. Reprocess refuses
+    #: such a document whatever verdict arrives later: a run reads the object the
+    #: key holds now, which a verdict recorded after the abort does not vouch for.
+    malware_aborted_before_verdict: bool = False
+    #: References to the review results of the document's current processing
+    #: (issue #1980), oldest first: ``{"queue": ..., "cycle_id": ...}`` per review
+    #: item whose questionnaire was answered. Never the answers: those stay with
+    #: the item (``review_queues`` ``RESULT#<cycleId>``), and the pipeline hooks
+    #: dispatcher and the post-processing Lambda resolve the references when they
+    #: build their events. Appended by the finalize message of a review that
+    #: saved a result; a reprocess or a Send back starts a new list.
+    review_results: List[Dict[str, str]] = field(default_factory=list)
 
     # HITL metadata
     hitl_metadata: List[HitlMetadata] = field(default_factory=list)
@@ -1297,6 +1313,12 @@ class Document:
             result["malware_scan_time"] = self.malware_scan_time
         if self.malware_scan_version_id:
             result["malware_scan_version_id"] = self.malware_scan_version_id
+        if self.malware_aborted_before_verdict:
+            result["malware_aborted_before_verdict"] = True
+        # Only when there are any, so a document no questionnaire queue reviewed
+        # serialises exactly as it always did.
+        if self.review_results:
+            result["review_results"] = [dict(r) for r in self.review_results]
 
         # Add HITL metadata if it has any values
         if self.hitl_metadata:
@@ -1433,6 +1455,14 @@ class Document:
         document.malware_scan_reasons = list(data.get("malware_scan_reasons") or [])
         document.malware_scan_time = data.get("malware_scan_time")
         document.malware_scan_version_id = data.get("malware_scan_version_id")
+        document.malware_aborted_before_verdict = bool(
+            data.get("malware_aborted_before_verdict", False)
+        )
+        document.review_results = [
+            {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+            for r in (data.get("review_results") or [])
+            if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+        ]
 
         # Convert HITL metadata if present
         hitl_metadata_data = data.get("hitl_metadata", [])
@@ -1828,6 +1858,15 @@ class Document:
                 "config_source": self.config_source,
                 "config_mapping_prefix": self.config_mapping_prefix,
                 "compressed": True,
+                # The review result references ride in the wrapper too, so the
+                # pipeline-hooks dispatcher can resolve them without
+                # decompressing. References only, never answers: a run carries
+                # a few dozen bytes per result whatever the results hold.
+                **(
+                    {"review_results": [dict(r) for r in self.review_results]}
+                    if self.review_results
+                    else {}
+                ),
             }
 
         except Exception as e:
@@ -1869,6 +1908,15 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The review result references a run carries are the wrapper's: the
+            # pipeline-hooks dispatcher holds them to the run's own whatever a
+            # hook wrote into the body, so the body is never the authority. A
+            # wrapper without the key carries none.
+            document.review_results = [
+                {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+                for r in (compressed_data.get("review_results") or [])
+                if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+            ]
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

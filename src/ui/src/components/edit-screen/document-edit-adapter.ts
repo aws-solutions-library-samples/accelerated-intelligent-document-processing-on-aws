@@ -47,6 +47,8 @@ export interface DirectEditDocument {
   objectKey: string;
   objectStatus?: string;
   evaluationStatus?: string | null;
+  /** A Test Studio run submitted the document (getDocument's IsTestRunDocument). */
+  isTestRunDocument?: boolean;
   /** The document's summary report (`s3://…`), once summarization has run. */
   summaryReportUri?: string | null;
   /** The document's policy rule validation report (`s3://…`), when policy rule validation has run. */

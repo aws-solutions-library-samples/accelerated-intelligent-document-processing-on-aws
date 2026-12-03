@@ -47,6 +47,11 @@ def regroup_refusal(store: Any, doc_key: str, reviewer_key: str) -> Optional[str
     if item.owner_key != reviewer_key:
         logger.warning("Rejecting regroup of an in-review document: NOT_LEASE_HOLDER")
         return "NOT_LEASE_HOLDER: this item is assigned to someone else"
+    if getattr(item, "extracted_data", None) in ("view_only", "hidden"):
+        # The queue shows the extracted data read-only or not at all: regrouping
+        # is a correction, so the service refuses it.
+        logger.warning("Rejecting regroup of an in-review document: read-only queue")
+        return "CORRECTIONS_NOT_ALLOWED: this queue's extracted data is view only or hidden"
     return None
 
 

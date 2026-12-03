@@ -1027,6 +1027,10 @@
     "defaultMessage": "Failed to {action}: {error}",
     "description": "Error shown when a call to the server failed. {action} is an infinitive verb phrase from another message, such as \"load jobs\"; {error} is the text the server sent, shown as it is."
   },
+  "common.apiError.pageTokenRefused": {
+    "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
+    "description": "Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
+  },
   "common.apiError.permissionDenied": {
     "defaultMessage": "You do not have permission to {action}. If your account is new, ask an administrator to assign it a role.",
     "description": "Error shown when the server refused a call because the user lacks permission. {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "defaultMessage": "Learn more",
     "description": "Heading of the footer of an info (help) panel, above a list of links into the product documentation."
+  },
+  "common.listRestartAlert.body": {
+    "defaultMessage": "The rest of this list can no longer be loaded, because your place in it has expired. The items shown are unchanged. Loading the list from the start replaces them with its first page.",
+    "description": "Warning above a list whose next page was refused (its continuation token was issued before an upgrade, more than an hour ago, or for another list). The items already shown stay."
+  },
+  "common.listRestartAlert.restart": {
+    "defaultMessage": "Load from the start",
+    "description": "Button on that warning: clears the list and loads its first page again."
   },
   "common.loadState.retry": {
     "defaultMessage": "Retry",
@@ -1791,6 +1803,118 @@
     "defaultMessage": "No matches",
     "description": "Heading a table shows when its filter matches no row."
   },
+  "configMappings.attributes.add": {
+    "defaultMessage": "Add attribute mapping",
+    "description": "Button that opens the form to create a configuration attribute mapping."
+  },
+  "configMappings.attributes.column.key": {
+    "defaultMessage": "Attribute",
+    "description": "Column header: the document attribute key a mapping matches."
+  },
+  "configMappings.attributes.column.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Column header: the configuration profile a matching document processes under."
+  },
+  "configMappings.attributes.column.status": {
+    "defaultMessage": "Status",
+    "description": "Column header: whether the attribute mapping is enabled."
+  },
+  "configMappings.attributes.column.value": {
+    "defaultMessage": "Value",
+    "description": "Column header: the attribute value a mapping matches."
+  },
+  "configMappings.attributes.delete.body": {
+    "defaultMessage": "Documents uploaded from now on with attribute {key} set to this value no longer claim profile {profile}.",
+    "description": "Body of the delete confirmation. {key} is the attribute key and {profile} the configuration profile name."
+  },
+  "configMappings.attributes.delete.title": {
+    "defaultMessage": "Delete attribute mapping",
+    "description": "Title of the dialog confirming deletion of an attribute mapping."
+  },
+  "configMappings.attributes.disabled": {
+    "defaultMessage": "Disabled",
+    "description": "Badge for a disabled attribute mapping."
+  },
+  "configMappings.attributes.empty": {
+    "defaultMessage": "No attribute mappings",
+    "description": "Shown in the attribute mappings table when there are none."
+  },
+  "configMappings.attributes.enabled": {
+    "defaultMessage": "Enabled",
+    "description": "Badge for an enabled attribute mapping, and the label of the enabled toggle in its form."
+  },
+  "configMappings.attributes.failed": {
+    "defaultMessage": "The attribute mapping operation failed.",
+    "description": "Error shown when an attribute mapping request fails and the server gave no message of its own."
+  },
+  "configMappings.attributes.form.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the attribute mapping form or the delete confirmation without saving."
+  },
+  "configMappings.attributes.form.description": {
+    "defaultMessage": "Description (optional)",
+    "description": "Label of the optional description field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.key": {
+    "defaultMessage": "Attribute key",
+    "description": "Label of the attribute key field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "defaultMessage": "Lower-case letters, digits, _ and -, starting with a letter or digit (at most 63).",
+    "description": "Error under the attribute key field when the key breaks the attribute key rule."
+  },
+  "configMappings.attributes.form.profile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of the configuration profile name field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.save": {
+    "defaultMessage": "Save",
+    "description": "Button that saves the attribute mapping form."
+  },
+  "configMappings.attributes.form.title": {
+    "defaultMessage": "Attribute mapping",
+    "description": "Title of the dialog that creates or replaces an attribute mapping."
+  },
+  "configMappings.attributes.form.type": {
+    "defaultMessage": "Value type",
+    "description": "Label of the value type selector in the attribute mapping form. Values are typed, so the text 1 and the number 1 differ."
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "defaultMessage": "True or false",
+    "description": "Value type option: the attribute value is a boolean."
+  },
+  "configMappings.attributes.form.type.number": {
+    "defaultMessage": "Number",
+    "description": "Value type option: the attribute value is a number."
+  },
+  "configMappings.attributes.form.type.string": {
+    "defaultMessage": "Text",
+    "description": "Value type option: the attribute value is text."
+  },
+  "configMappings.attributes.form.value": {
+    "defaultMessage": "Value",
+    "description": "Label of the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueHint": {
+    "defaultMessage": "Matched exactly, including case. A list attribute matches when any of its items is this value.",
+    "description": "Help text under the attribute value field in the attribute mapping form."
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "defaultMessage": "Enter a number, or true or false, to match the selected type.",
+    "description": "Error under the attribute value field when the text does not fit the chosen value type."
+  },
+  "configMappings.attributes.intro": {
+    "defaultMessage": "A document whose attribute holds the value processes under the mapping's profile, as if its upload had named that profile. A prefix mapping that governs the document decides between them by its conflict mode. Upload metadata that names a profile is used instead.",
+    "description": "Description under the attribute mappings header, explaining how an attribute mapping is weighed against prefix mappings and upload metadata."
+  },
+  "configMappings.attributes.remove": {
+    "defaultMessage": "Delete",
+    "description": "Button in an attribute mapping row that deletes it."
+  },
+  "configMappings.attributes.title": {
+    "defaultMessage": "Attribute mappings",
+    "description": "Header of the section listing configuration attribute mappings on the configuration mappings page."
+  },
   "configPrefixMappings.history.action.create": {
     "defaultMessage": "Created",
     "description": "Change history: the mapping was created."
@@ -1943,6 +2067,354 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.promptPreview.about.body": {
+    "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
+    "description": "Body of the information box in the Preview prompts dialog. The <green> and <yellow> tags render their text on a green and on a yellow background, matching the highlighting in the prompts."
+  },
+  "configuration.promptPreview.about.header": {
+    "defaultMessage": "About Prompt Preview",
+    "description": "Header of the information box in the Preview prompts dialog that explains the highlighting."
+  },
+  "configuration.promptPreview.bboxAppended": {
+    "defaultMessage": "The bounding-box instruction block is appended (Geometry mode: {geometry}).",
+    "description": "Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated."
+  },
+  "configuration.promptPreview.bboxNone": {
+    "defaultMessage": "No bounding-box block (Geometry mode: {geometry}).",
+    "description": "Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated."
+  },
+  "configuration.promptPreview.classDescription": {
+    "defaultMessage": "Select a class to see how its schema appears in the prompt",
+    "description": "Description under the Document Class label in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.classEmpty": {
+    "defaultMessage": "No document classes configured",
+    "description": "Shown in the open Document Class list of the Preview prompts dialog when the configuration has no classes."
+  },
+  "configuration.promptPreview.classLabel": {
+    "defaultMessage": "Document Class",
+    "description": "Label of the list in the Preview prompts dialog that selects the document class whose prompt is previewed."
+  },
+  "configuration.promptPreview.classPlaceholder": {
+    "defaultMessage": "Select a document class...",
+    "description": "Placeholder of the Document Class list in the Preview prompts dialog before a class is chosen."
+  },
+  "configuration.promptPreview.classSystemPrompt": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "defaultMessage": "This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, which this preview does not display, so neither this class key nor <code>{setting}</code> is sent.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes."
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "defaultMessage": "This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.",
+    "description": "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "defaultMessage": "This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "defaultMessage": "Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "defaultMessage": "Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.",
+    "description": "Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence)."
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "defaultMessage": "Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.",
+    "description": "Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceIntegrated": {
+    "defaultMessage": "Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog when confidence is integrated into extraction. Extraction is the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceOff": {
+    "defaultMessage": "Confidence scoring mode is Off — this prompt is not used.",
+    "description": "Warning above the Confidence Assessment step of the Preview prompts dialog when confidence scoring is off."
+  },
+  "configuration.promptPreview.confidenceSeparate": {
+    "defaultMessage": "Separate confidence mode: this prompt runs as a second inference (Advanced in-shard) or the standalone Assessment step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog when confidence is scored separately. Advanced is an extraction mode and Assessment the name of a processing step."
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "defaultMessage": "Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.",
+    "description": "Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps."
+  },
+  "configuration.promptPreview.copy.failed": {
+    "defaultMessage": "Failed to copy",
+    "description": "Shown when copying a prompt to the clipboard fails in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawSuccess": {
+    "defaultMessage": "Raw template copied",
+    "description": "Shown after a raw prompt template is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawSystemAria": {
+    "defaultMessage": "Copy raw system template",
+    "description": "Accessible name of the copy button on the Raw System Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.rawTaskAria": {
+    "defaultMessage": "Copy raw task template",
+    "description": "Accessible name of the copy button on the Raw Task Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.systemAria": {
+    "defaultMessage": "Copy system prompt",
+    "description": "Accessible name of the copy button on the System Prompt tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.systemSuccess": {
+    "defaultMessage": "System prompt copied",
+    "description": "Shown after the system prompt is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.taskAria": {
+    "defaultMessage": "Copy task prompt",
+    "description": "Accessible name of the copy button on the Task Prompt tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.taskSuccess": {
+    "defaultMessage": "Task prompt copied",
+    "description": "Shown after the task prompt is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.toolAria": {
+    "defaultMessage": "Copy tool schema",
+    "description": "Accessible name of the copy button on the Tool Schema tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.copy.toolSuccess": {
+    "defaultMessage": "Tool schema copied",
+    "description": "Shown after the tool schema is copied to the clipboard in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.divergence.authoritative": {
+    "defaultMessage": "The section's stored metadata is the authoritative record of what was sent.",
+    "description": "Last line of the warning in the Preview prompts dialog listing what the preview cannot show exactly."
+  },
+  "configuration.promptPreview.divergence.forcedTool": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.",
+    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
+  },
+  "configuration.promptPreview.divergence.header": {
+    "defaultMessage": "The real prompt differs from this preview",
+    "description": "Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly."
+  },
+  "configuration.promptPreview.divergence.probe": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.",
+    "description": "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode."
+  },
+  "configuration.promptPreview.divergence.restatesSchema": {
+    "defaultMessage": "<strong>{setting}</strong> is on, so the agent's built-in system prompt ends with the <code>{label}</code> block, which the <strong>System Prompt</strong> tab below shows — as an <strong>approximation</strong>. The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with <code>{nullType}</code>, and object-level descriptions are dropped. The real block is therefore substantially LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of leaving the restatement on.",
+    "description": "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it and {label} the block's label in the prompt; neither is translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name."
+  },
+  "configuration.promptPreview.divergence.wrapped": {
+    "defaultMessage": "<strong>{setting}</strong> is on for this class, so the schema actually sent wraps the fields below in an <code>instances[]</code> array — one entry per instance found in the section.",
+    "description": "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it; it is not translated, nor is instances[]."
+  },
+  "configuration.promptPreview.extractionDowngraded": {
+    "defaultMessage": "Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here ({setting}) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set {snippet} on it once you have verified its lists come back complete.",
+    "description": "Note above the Extraction step of the Preview prompts dialog in Simple mode with integrated confidence, when the class has list fields. {setting} is a configuration key and {snippet} a configuration line; neither is translated. 1S-TopK is the name of a prompt technique, not translated."
+  },
+  "configuration.promptPreview.extractionIntegrated": {
+    "defaultMessage": "Integrated confidence mode: showing the extraction + confidence template (one inference emits value and confidence).",
+    "description": "Note above the Extraction step of the Preview prompts dialog when confidence scoring is integrated into extraction."
+  },
+  "configuration.promptPreview.extractionOnly": {
+    "defaultMessage": "Showing the extraction-only template (confidence scoring is off or runs separately).",
+    "description": "Note above the Extraction step of the Preview prompts dialog when confidence scoring is off or separate."
+  },
+  "configuration.promptPreview.noClassSelected": {
+    "defaultMessage": "No class selected",
+    "description": "Shown in square brackets inside a previewed extraction or confidence prompt in place of the class name and schema, when no document class is selected."
+  },
+  "configuration.promptPreview.noPromptTemplate": {
+    "defaultMessage": "No prompt template configured for this step.",
+    "description": "Empty state of a prompt tab in the Preview prompts dialog when the selected step has no prompt."
+  },
+  "configuration.promptPreview.noSystemTemplate": {
+    "defaultMessage": "No system prompt template configured.",
+    "description": "Empty state of the Raw System Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.noTaskTemplate": {
+    "defaultMessage": "No task prompt template configured.",
+    "description": "Empty state of the Raw Task Template tab of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.placeholder.actualValue": {
+    "defaultMessage": "Actual extracted value will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the value actually extracted for a field is inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.documentImage": {
+    "defaultMessage": "Document page image(s) will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the page images are inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.documentText": {
+    "defaultMessage": "Document OCR text will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the document text is inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.expectedValue": {
+    "defaultMessage": "Expected value will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the expected value of a field is inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.extractionResults": {
+    "defaultMessage": "Extraction results JSON will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the extraction results (as JSON) are inserted when a document is processed."
+  },
+  "configuration.promptPreview.placeholder.fewShotExamples": {
+    "defaultMessage": "Few-shot examples from class configuration will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the class's few-shot examples are inserted at run time."
+  },
+  "configuration.promptPreview.placeholder.ocrTextConfidence": {
+    "defaultMessage": "OCR text with confidence scores will be inserted here at runtime",
+    "description": "Marker shown inside a previewed prompt, in square brackets after an icon, where the OCR text with its confidence scores is inserted when a document is processed."
+  },
+  "configuration.promptPreview.rawSystemNotSent": {
+    "defaultMessage": "Not sent in Advanced extraction mode: the agent uses its own built-in system prompt.",
+    "description": "Note on the Raw System Template tab of the Preview prompts dialog in Advanced extraction mode, above the configured system prompt."
+  },
+  "configuration.promptPreview.stat.covers": {
+    "defaultMessage": "Covers the system prompt and task prompt. Excludes document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts."
+  },
+  "configuration.promptPreview.stat.coversAdvanced": {
+    "defaultMessage": "Covers the task prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt and the schema of the tool it fills in are not shown or counted."
+  },
+  "configuration.promptPreview.stat.coversAdvancedRestated": {
+    "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy."
+  },
+  "configuration.promptPreview.stat.coversTool": {
+    "defaultMessage": "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request."
+  },
+  "configuration.promptPreview.stat.model": {
+    "defaultMessage": "Model",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the ID of the model the step calls."
+  },
+  "configuration.promptPreview.stat.modelFromClass": {
+    "defaultMessage": "(this class's <code>{key}</code>)",
+    "description": "Shown after the model ID in the statistics row of the Preview prompts dialog when the selected document class sets its own extraction model, which the backend uses instead of the configured one. {key} is the class's configuration key; it is not translated."
+  },
+  "configuration.promptPreview.stat.modelNotConfigured": {
+    "defaultMessage": "Not configured",
+    "description": "Shown after the Model badge in the Preview prompts dialog when the step has no model set."
+  },
+  "configuration.promptPreview.stat.restatedSchema": {
+    "defaultMessage": "Restated schema",
+    "description": "Badge in the statistics row of the Preview prompts dialog, in Advanced extraction mode, before the estimated token count of the class schema the backend appends to the agent's system prompt."
+  },
+  "configuration.promptPreview.stat.system": {
+    "defaultMessage": "System",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the system prompt."
+  },
+  "configuration.promptPreview.stat.task": {
+    "defaultMessage": "Task",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the task prompt."
+  },
+  "configuration.promptPreview.stat.tokens": {
+    "defaultMessage": "{count, plural, one {~# token} other {~# tokens}}",
+    "description": "Estimated token count after a badge in the statistics row of the Preview prompts dialog. ~ means approximately."
+  },
+  "configuration.promptPreview.stat.toolSchema": {
+    "defaultMessage": "Tool schema",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on."
+  },
+  "configuration.promptPreview.stat.total": {
+    "defaultMessage": "Total (est.)",
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated total token count. \"est.\" abbreviates estimated."
+  },
+  "configuration.promptPreview.step.classification": {
+    "defaultMessage": "Classification: split and classify together",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the single classification call that both splits a document into sections and classifies them."
+  },
+  "configuration.promptPreview.step.classificationSection": {
+    "defaultMessage": "Classification: section classification (split then classify)",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the second of the two classification calls of the split-then-classify strategy, which classifies each section found."
+  },
+  "configuration.promptPreview.step.classificationSplitting": {
+    "defaultMessage": "Classification: splitting (split then classify)",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the first of the two classification calls of the split-then-classify strategy, which only finds the section boundaries."
+  },
+  "configuration.promptPreview.step.confidence": {
+    "defaultMessage": "Confidence Assessment",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the confidence assessment processing step."
+  },
+  "configuration.promptPreview.step.extraction": {
+    "defaultMessage": "Extraction",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the extraction processing step."
+  },
+  "configuration.promptPreview.step.summarization": {
+    "defaultMessage": "Summarization",
+    "description": "Option of the Processing Step list in the Preview prompts dialog: the summarization processing step."
+  },
+  "configuration.promptPreview.stepDescription": {
+    "defaultMessage": "Select a pipeline step to preview its prompts",
+    "description": "Description under the Processing Step label in the Preview prompts dialog."
+  },
+  "configuration.promptPreview.stepLabel": {
+    "defaultMessage": "Processing Step",
+    "description": "Label of the list in the Preview prompts dialog that selects which processing step to preview."
+  },
+  "configuration.promptPreview.substitution.attributesBody": {
+    "defaultMessage": "<strong>Optional placeholder.</strong> Expands to each class's name, description, <em>and</em> the names of its schema attributes (extraction fields). Useful for disambiguating classes with similar names but different extraction schemas. Only materialized into the prompt when the template references it — token cost stays unchanged for users who don't use it. Per-class attribute counts are soft-capped at {cap} with a <code>{marker}</code> truncation marker. See <link>issue #262</link> for context.",
+    "description": "Explanation under the attribute-names heading of the Substitution Details panel of the Preview prompts dialog. {cap} is a number and {marker} the literal truncation marker, which is not translated. <link> is a link to a GitHub issue."
+  },
+  "configuration.promptPreview.substitution.attributesHeading": {
+    "defaultMessage": "{placeholder} → Class List with Schema Attribute Names (opt-in)",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated."
+  },
+  "configuration.promptPreview.substitution.classListBody": {
+    "defaultMessage": "This is the class list with descriptions that gets inserted into the classification prompt. The LLM uses this to classify document pages.",
+    "description": "Explanation under the class-list heading of the Substitution Details panel of the Preview prompts dialog."
+  },
+  "configuration.promptPreview.substitution.classListHeading": {
+    "defaultMessage": "{placeholder} → Formatted Class List",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated."
+  },
+  "configuration.promptPreview.substitution.header": {
+    "defaultMessage": "Substitution Details",
+    "description": "Header of the panel at the bottom of the Preview prompts dialog showing the values filled into the prompt placeholders."
+  },
+  "configuration.promptPreview.substitution.schemaBody": {
+    "defaultMessage": "This is the cleaned version of the class JSON Schema (with x-aws-idp-* custom fields removed) that gets inserted into the prompt. This is what the LLM sees when extracting/assessing attributes.",
+    "description": "Explanation under the cleaned-schema heading of the Substitution Details panel of the Preview prompts dialog. x-aws-idp-* is a code term."
+  },
+  "configuration.promptPreview.substitution.schemaHeading": {
+    "defaultMessage": "{placeholder} → Cleaned JSON Schema for \"{className}\"",
+    "description": "Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder and {className} a document class name; neither is translated."
+  },
+  "configuration.promptPreview.systemBuiltIn": {
+    "defaultMessage": "In Advanced extraction mode the agent receives its own built-in system prompt, which this preview does not display, and <code>{setting}</code> is not sent. The built-in prompt is not counted in the token total.",
+    "description": "Note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode. {setting} is the configured system prompt's configuration key; it is not translated."
+  },
+  "configuration.promptPreview.systemRestated": {
+    "defaultMessage": "Below is the config-derived <code>{label}</code> block that Advanced (agentic) extraction appends to that built-in prompt, shown as an <strong>approximation</strong>: the real one is generated from a Pydantic model built from this class and runs roughly 1.7–2.9x larger. See the warning above.",
+    "description": "Second note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode, when the class schema is appended to the agent's system prompt. {label} is the block's label in the prompt; it is not translated. Pydantic is a product name."
+  },
+  "configuration.promptPreview.tab.rawSystem": {
+    "defaultMessage": "Raw System Template",
+    "description": "Tab of the Preview prompts dialog showing the system prompt template as typed, before placeholders are filled."
+  },
+  "configuration.promptPreview.tab.rawTask": {
+    "defaultMessage": "Raw Task Template",
+    "description": "Tab of the Preview prompts dialog showing the task prompt template as typed, before placeholders are filled."
+  },
+  "configuration.promptPreview.tab.system": {
+    "defaultMessage": "{count, plural, one {System Prompt (~# token)} other {System Prompt (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the rendered system prompt, with its estimated token count. ~ means approximately."
+  },
+  "configuration.promptPreview.tab.systemBuiltIn": {
+    "defaultMessage": "System Prompt (built-in)",
+    "description": "Tab of the Preview prompts dialog in Advanced extraction mode, where the agent uses its own built-in system prompt, which the tab does not display."
+  },
+  "configuration.promptPreview.tab.task": {
+    "defaultMessage": "{count, plural, one {Task Prompt (~# token)} other {Task Prompt (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the rendered task prompt, with its estimated token count. ~ means approximately."
+  },
+  "configuration.promptPreview.tab.toolSchema": {
+    "defaultMessage": "{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}",
+    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count."
+  },
+  "configuration.promptPreview.toolSchemaNote": {
+    "defaultMessage": "Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.",
+    "description": "Note on the Tool Schema tab of the Preview prompts dialog. Converse is an Amazon Bedrock API name. {toolChoice} and the other code terms are request fields and {pattern} a regular expression; none is translated. {count} is how many property names of the class are rewritten and {names} lists the first of them."
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "defaultMessage": "The <strong>Processing Settings</strong> tab holds the processing steps' settings (OCR, classification, extraction, assessment, summarization, review routing and the rest). Use the <strong>Document Schema</strong> and <strong>Policy Schema</strong> tabs to edit document classes and validation rules, and the <strong>Preview prompts</strong> button to see what each step's prompt includes, with your configuration values filled in. The preview shows which placeholders a step carries and which it leaves empty; it is not the exact bytes of the request.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a tab or button on the Configuration page, shown in bold."
@@ -2038,6 +2510,22 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "defaultMessage": "For a rider: the rules you choose are removed and this upload's rules are added. A new rule with a superseded rule's name takes its place; the rest are added alongside.",
     "description": "Explanation of the Supersede chosen rules option."
+  },
+  "discovery.writableProfiles.noneWritable": {
+    "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
+    "description": "Body of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles. \"default\" is the name of the built-in profile."
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "defaultMessage": "No configuration profile you can save to",
+    "description": "Header of the alert on the Discovery upload forms when the signed-in user, who is not an Admin, may write none of the listed configuration profiles."
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "defaultMessage": "No profile you can save to",
+    "description": "Placeholder of the configuration profile picker on the Discovery upload forms when the user may write none of the profiles."
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "defaultMessage": "Select the configuration profile to save the discovered schema to. Only the profiles you can change are listed.",
+    "description": "Help text of the configuration profile picker on the Discovery upload forms, shown to a user who is not an Admin and so cannot create a profile."
   },
   "documentActions.bar.details": {
     "defaultMessage": "Details",
@@ -2552,8 +3040,8 @@
     "description": "Introduces the list of selected documents the Abort dialog leaves alone. {count} is the number of documents listed."
   },
   "documents.abortModal.onlyActive": {
-    "defaultMessage": "Documents can only be aborted when they have an active workflow (status: QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING, or EVALUATING).",
-    "description": "Shown in the Abort dialog when no selected document can be aborted; the status codes are stored values and stay as written."
+    "defaultMessage": "Documents can only be aborted while they wait for a malware scan verdict, wait in the queue or have an active workflow (status: {statuses}).",
+    "description": "Shown in the Abort dialog when no selected document can be aborted. {statuses} is the list of stored status codes that can be aborted, joined with \"or\" in the reader's language; the codes stay as written."
   },
   "documents.abortModal.title": {
     "defaultMessage": "{count, plural, =0 {Cannot abort workflows} one {Abort workflow} other {Abort # workflows}}",
@@ -2774,6 +3262,10 @@
   "documents.configSource.activeProfile": {
     "defaultMessage": "Active profile",
     "description": "Why the document got its configuration profile: the active profile applied."
+  },
+  "documents.configSource.attributeMapping": {
+    "defaultMessage": "Assigned by attribute mapping",
+    "description": "Why the document got its configuration profile: a configuration attribute mapping on one of its document attributes assigned it."
   },
   "documents.configSource.documentPin": {
     "defaultMessage": "Kept from the previous run",
@@ -3771,6 +4263,78 @@
     "defaultMessage": "Add to test set",
     "description": "Document List toolbar button that adds the selected documents to a Test Studio test set."
   },
+  "documents.list.attributeFilter.active": {
+    "defaultMessage": "Showing documents whose attribute {key} is {value}.",
+    "description": "Status line under the attribute filter while it is applied. {key} is the attribute key and {value} the value, as typed."
+  },
+  "documents.list.attributeFilter.apply": {
+    "defaultMessage": "Filter",
+    "description": "Button that applies the attribute filter to the Document List."
+  },
+  "documents.list.attributeFilter.clear": {
+    "defaultMessage": "Clear attribute filter",
+    "description": "Button that removes the attribute filter from the Document List."
+  },
+  "documents.list.attributeFilter.failed": {
+    "defaultMessage": "The attribute lookup failed. Try again.",
+    "description": "Error under the attribute filter when looking documents up by attribute fails."
+  },
+  "documents.list.attributeFilter.keyAriaLabel": {
+    "defaultMessage": "Attribute key to filter by",
+    "description": "Screen-reader label of the attribute key selector above the Document List."
+  },
+  "documents.list.attributeFilter.keyPlaceholder": {
+    "defaultMessage": "Attribute",
+    "description": "Placeholder of the selector, above the Document List, that chooses the document attribute key to filter by."
+  },
+  "documents.list.attributeFilter.keysFailed": {
+    "defaultMessage": "The attribute keys could not be loaded.",
+    "description": "Error in the attribute key selector when the list of indexed attribute keys fails to load."
+  },
+  "documents.list.attributeFilter.keysLoading": {
+    "defaultMessage": "Loading attribute keys",
+    "description": "Shown in the attribute key selector while the indexed attribute keys load."
+  },
+  "documents.list.attributeFilter.keysRetry": {
+    "defaultMessage": "Retry",
+    "description": "Button in the attribute key selector that loads the indexed attribute keys again after a failure."
+  },
+  "documents.list.attributeFilter.looking": {
+    "defaultMessage": "Finding documents with this attribute",
+    "description": "Status line under the attribute filter while the lookup runs."
+  },
+  "documents.list.attributeFilter.outside": {
+    "defaultMessage": "{count, plural, one {# matching document is} other {# matching documents are}} outside the loaded time period. Widen the range with Load to include them.",
+    "description": "Status line under the attribute filter when some matching documents were not loaded. {count} is how many. \"Load\" is the button that chooses the period."
+  },
+  "documents.list.attributeFilter.truncated": {
+    "defaultMessage": "Only the first {count, number} matches were read. Use the CLI or SDK lookup to list them all.",
+    "description": "Status line under the attribute filter when the lookup stopped at its limit. {count} is how many matches were read at most."
+  },
+  "documents.list.attributeFilter.type.boolean": {
+    "defaultMessage": "True or false",
+    "description": "Value type option of the attribute filter: the attribute value is a boolean."
+  },
+  "documents.list.attributeFilter.type.number": {
+    "defaultMessage": "Number",
+    "description": "Value type option of the attribute filter: the attribute value is a number."
+  },
+  "documents.list.attributeFilter.type.string": {
+    "defaultMessage": "Text",
+    "description": "Value type option of the attribute filter: the attribute value is text."
+  },
+  "documents.list.attributeFilter.typeAriaLabel": {
+    "defaultMessage": "Value type",
+    "description": "Screen-reader label of the value type selector of the attribute filter. Values are typed, so the text 1 and the number 1 differ."
+  },
+  "documents.list.attributeFilter.valueAriaLabel": {
+    "defaultMessage": "Attribute value to filter by",
+    "description": "Screen-reader label of the attribute value field of the attribute filter."
+  },
+  "documents.list.attributeFilter.valuePlaceholder": {
+    "defaultMessage": "Value",
+    "description": "Placeholder of the attribute value field of the attribute filter above the Document List."
+  },
   "documents.list.bulkSkipJobStarted": {
     "defaultMessage": "Skip All Reviews is running as a background job.",
     "description": "Success notification when bulk Skip All Reviews is too large to run at once and starts as a background job."
@@ -3810,6 +4374,18 @@
   "documents.list.empty.title": {
     "defaultMessage": "No documents",
     "description": "Heading of the empty Document List when the loaded period holds no document."
+  },
+  "documents.list.emptyAttribute.body": {
+    "defaultMessage": "No document loaded for this time period has that attribute value.",
+    "description": "Text under the heading of the empty Document List when the attribute filter matches none of the loaded documents."
+  },
+  "documents.list.emptyAttribute.clear": {
+    "defaultMessage": "Clear attribute filter",
+    "description": "Button in the empty Document List that removes the attribute filter."
+  },
+  "documents.list.emptyAttribute.title": {
+    "defaultMessage": "No matching documents",
+    "description": "Heading of the empty Document List when the attribute filter matches none of the loaded documents."
   },
   "documents.list.emptyReviewer.body": {
     "defaultMessage": "There are no documents waiting for your review at this time.",
@@ -4678,6 +5254,10 @@
   "documents.processingIssue.code.assessmentIncomplete": {
     "defaultMessage": "assessment_incomplete",
     "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when list rows could not be confidence-scored, so those rows have no confidence. English is the code itself; translate it as a short readable label."
+  },
+  "documents.processingIssue.code.assessmentOcrConfidenceUnavailable": {
+    "defaultMessage": "assessment_ocr_confidence_unavailable",
+    "description": "Processing issue code, shown above the issue's message in the Processing issues popover of the Document Sections table, and before it in the edit page's Processing Report when the section's result records the issue. Raised by confidence assessment when some of a section's pages had no OCR confidence data, so their values were scored without OCR confidence. English is the code itself; translate it as a short readable label."
   },
   "documents.processingIssue.code.assessmentPagesMissing": {
     "defaultMessage": "assessment_pages_missing",
@@ -5959,6 +6539,18 @@
     "defaultMessage": "Troubleshoot Document",
     "description": "Title of the Troubleshoot dialog, which asks an agent why a document failed."
   },
+  "documents.upload.attributes.description": {
+    "defaultMessage": "A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.",
+    "description": "Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is."
+  },
+  "documents.upload.attributes.invalid": {
+    "defaultMessage": "Document attributes must be a JSON object, such as {example}.",
+    "description": "Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is."
+  },
+  "documents.upload.attributes.label": {
+    "defaultMessage": "Document attributes (optional)",
+    "description": "Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file."
+  },
   "documents.upload.autoImport.alreadyImported": {
     "defaultMessage": "This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
     "description": "Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile."
@@ -6659,6 +7251,10 @@
     "defaultMessage": "save your draft",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when a draft of a review queue item's section could not be saved."
   },
+  "editScreen.productionItem.action.saveAnswers": {
+    "defaultMessage": "save your answers",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when the questionnaire answers of a review item could not be saved."
+  },
   "editScreen.productionItem.action.saveGrouping": {
     "defaultMessage": "save the page grouping",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Edit Page Grouping could not save the page grouping of a review queue item's document."
@@ -6671,9 +7267,25 @@
     "defaultMessage": "skip the item",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Skip failed on a review queue item's edit page."
   },
+  "editScreen.productionItem.action.submit": {
+    "defaultMessage": "submit the review",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Submit failed on a review item's edit page."
+  },
   "editScreen.productionItem.action.takeOver": {
     "defaultMessage": "take over the item",
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Take over failed on a review queue item's edit page."
+  },
+  "editScreen.productionItem.answerFirst": {
+    "defaultMessage": "Answer the required questions before submitting: {questions}",
+    "description": "Error on a review item's edit page when Submit is pressed with required questions unanswered. {questions} lists them."
+  },
+  "editScreen.productionItem.answersNotSaved": {
+    "defaultMessage": "Your latest answers could not be saved",
+    "description": "Why Skip failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back."
+  },
+  "editScreen.productionItem.answersRefused": {
+    "defaultMessage": "These answers were not accepted: {questions}",
+    "description": "Why Submit failed on a review item's edit page: the server refused answers. {questions} lists each question with the server's reason, in English."
   },
   "editScreen.productionItem.assignedElsewhere": {
     "defaultMessage": "This item was just assigned to someone else",
@@ -6699,6 +7311,10 @@
     "defaultMessage": "Claim this item first to change its page grouping",
     "description": "Why Edit Page Grouping is unavailable to an Annotator on an unassigned review queue item's edit page: only the item's holder may change its page grouping."
   },
+  "editScreen.productionItem.documentHeader": {
+    "defaultMessage": "Document",
+    "description": "Heading of the document viewer of a review item's edit page when the queue hides the extracted data."
+  },
   "editScreen.productionItem.finalizeFailedNotice": {
     "defaultMessage": "Applying this review's corrections failed, so it can no longer be edited here. An Admin can see it in Review Management.",
     "description": "Read-only notice at the top of a review queue item's edit page when applying the review's corrections failed. Review Management is a page of the app."
@@ -6722,6 +7338,10 @@
   "editScreen.productionItem.finished.withdrawn": {
     "defaultMessage": "This review is finished: the item is withdrawn and can no longer be edited.",
     "description": "Read-only notice at the top of a review queue item's edit page once the item was withdrawn from review."
+  },
+  "editScreen.productionItem.fixAnswers": {
+    "defaultMessage": "Correct these answers before submitting: {questions}",
+    "description": "Error on a review item's edit page when Submit is pressed with answers that are not valid (too long, out of range). {questions} lists the questions."
   },
   "editScreen.productionItem.holdingNotice": {
     "defaultMessage": "This item is being prepared for review. It can be edited once it reaches its queue.",
@@ -6783,6 +7403,10 @@
     "defaultMessage": "Not assigned yet. Editing it, or choosing {processChanges}, assigns it to you.",
     "description": "Notice at the top of an unassigned review queue item's edit page for an Admin. {processChanges} is the name of the page's action, Process Changes."
   },
+  "editScreen.productionItem.nothingShown": {
+    "defaultMessage": "This queue shows no document pages, and this item has no questions to answer. The reasons it was queued are above.",
+    "description": "Shown in the work area of a review item's edit page when its queue shows no document pages and the item has no questionnaire or results."
+  },
   "editScreen.productionItem.primaryHint": {
     "defaultMessage": "Finish the review: complete it with your corrections, or send the document back to be processed again.",
     "description": "Hint of Process Changes in the action bar of a review queue item's edit page: what it does. Process Changes opens a dialog that offers those two endings of the review."
@@ -6831,9 +7455,21 @@
     "defaultMessage": "Skip this item",
     "description": "Title of the dialog that Skip opens on a review queue item's edit page, which asks why the item is skipped."
   },
+  "editScreen.productionItem.staleAnswers": {
+    "defaultMessage": "Newer answers to this questionnaire were saved, perhaps in another tab, so they have been reloaded. Check them before you submit.",
+    "description": "Notice in a review item's Questionnaire panel when saving found newer answers, which the page then reloaded."
+  },
   "editScreen.productionItem.staleDraft": {
     "defaultMessage": "Someone saved a newer draft of this section. It has been reloaded; reapply your last change.",
     "description": "Error on a review queue item's edit page when a save found a newer draft of the open section, which the page then reloaded."
+  },
+  "editScreen.productionItem.submit": {
+    "defaultMessage": "Submit",
+    "description": "The finishing button of a review item's edit page when the item has a questionnaire or its extracted data can't be edited (it reads Process Changes otherwise). It asks how the review ends."
+  },
+  "editScreen.productionItem.submitHint": {
+    "defaultMessage": "Finish the review: submit it with your answers, or send the document back to be processed again.",
+    "description": "Hint of Submit in the action bar of a review item's edit page. Submit opens a dialog that offers those two endings."
   },
   "editScreen.productionItem.takeOver": {
     "defaultMessage": "Take over",
@@ -6859,6 +7495,10 @@
     "defaultMessage": "View only. Claim this item to work on it; it is then assigned to you and shows in Home › Tasks.",
     "description": "Read-only notice at the top of an unassigned review queue item's edit page, beside its Claim button. Home › Tasks is the page that lists the user's work, named by its breadcrumb trail."
   },
+  "editScreen.productionItem.viewOnlyQueue": {
+    "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, skip the item or reject the document, and give the reason.",
+    "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
+  },
   "editScreen.reviewActivity.job": {
     "defaultMessage": "Job {jobId}",
     "description": "Part of a Review Activity note: the bulk job that made the review event. {jobId} is the job id."
@@ -6867,9 +7507,21 @@
     "defaultMessage": "Not resubmitted for downstream processing",
     "description": "Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook."
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "defaultMessage": "Requested through the SDK or the CLI",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known."
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "defaultMessage": "Requested through the MCP server",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column."
+  },
   "editScreen.reviewActivity.section": {
     "defaultMessage": "Section {sectionId}",
     "description": "Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. \"2\"."
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "defaultMessage": "The superseded review was finished by {reviewer}",
+    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name."
   },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
@@ -8503,6 +9155,14 @@
     "defaultMessage": "Documents Knowledge Base Query Tool",
     "description": "Heading of the Knowledge Base page."
   },
+  "mcp.configuration.activatingNote": {
+    "defaultMessage": "This credential can take a short while to start working. The MCP server is still being updated to accept it, and its requests are refused until then. If the update does not complete, the daily maintenance run adds it.",
+    "description": "Information line in the new-credential dialog, shown when the credential was created before the MCP server had been updated to accept it."
+  },
+  "mcp.configuration.activatingStatus": {
+    "defaultMessage": "activating",
+    "description": "Status shown in the credentials table for an active credential the MCP server does not accept yet; it starts working once the server has been updated."
+  },
   "mcp.configuration.adminOnly": {
     "defaultMessage": "MCP Configuration is available to Admin users only.",
     "description": "Error shown on the MCP Configuration page to a user who is not an Admin."
@@ -9222,6 +9882,638 @@
   "pricing.layout.restoreDefaultPriceDisabledReason": {
     "defaultMessage": "This unit already has its default price.",
     "description": "Tooltip on the disabled Restore default price button of a pricing row whose price equals the default."
+  },
+  "questionnaire.answer.no": {
+    "defaultMessage": "No",
+    "description": "The No answer of a yes/no question."
+  },
+  "questionnaire.answer.yes": {
+    "defaultMessage": "Yes",
+    "description": "The Yes answer of a yes/no question."
+  },
+  "questionnaire.editor.addQuestion": {
+    "defaultMessage": "Add question",
+    "description": "Button that opens the question editor for a new question."
+  },
+  "questionnaire.editor.always": {
+    "defaultMessage": "Always",
+    "description": "Shown column: the question has no Show when condition."
+  },
+  "questionnaire.editor.checklistNote": {
+    "defaultMessage": "This queue's checklist items are shown as yes/no questions check_1, check_2 and so on. The first save of the questionnaire makes them questions and replaces the checklist.",
+    "description": "Note on the questionnaire of a queue that has a checklist and has never saved a questionnaire. check_1 and check_2 are keys: keep them as they are."
+  },
+  "questionnaire.editor.choiceCount": {
+    "defaultMessage": "{count, plural, one {# choice} other {# choices}}",
+    "description": "Under a choice question in the list of questions. {count} is how many choices it has."
+  },
+  "questionnaire.editor.column.actions": {
+    "defaultMessage": "Actions",
+    "description": "Column of the list of questions: move, edit, remove."
+  },
+  "questionnaire.editor.column.key": {
+    "defaultMessage": "Key",
+    "description": "Column of the list of questions: the answer's key."
+  },
+  "questionnaire.editor.column.question": {
+    "defaultMessage": "Question",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.column.required": {
+    "defaultMessage": "Required",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.column.shown": {
+    "defaultMessage": "Shown",
+    "description": "Column of the list of questions: when the question is shown."
+  },
+  "questionnaire.editor.column.type": {
+    "defaultMessage": "Type",
+    "description": "Column of the list of questions."
+  },
+  "questionnaire.editor.displayNote": {
+    "defaultMessage": "Hidden and Not shown change what the item displays. They aren't access control: a person's role still decides what they can open elsewhere.",
+    "description": "Note under the Extracted data and Document pages settings. Hidden and Not shown are the names of two of their options."
+  },
+  "questionnaire.editor.edit": {
+    "defaultMessage": "Edit",
+    "description": "Extracted data option: the fields can be corrected."
+  },
+  "questionnaire.editor.editDescription": {
+    "defaultMessage": "See and correct every field. The default.",
+    "description": "Description of the Edit option of the Extracted data setting."
+  },
+  "questionnaire.editor.editQuestion": {
+    "defaultMessage": "Edit {label}",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.empty": {
+    "defaultMessage": "No questions. Add one to ask it on every item of this queue; without any, the queue's items ask nothing.",
+    "description": "Shown in the list of questions when the questionnaire has none."
+  },
+  "questionnaire.editor.extractedDescription": {
+    "defaultMessage": "What the person working an item can do with the document's extracted fields.",
+    "description": "Description of the Extracted data setting."
+  },
+  "questionnaire.editor.extractedLabel": {
+    "defaultMessage": "Extracted data",
+    "description": "Label of the Queue Settings setting for what the person working an item can do with the document's extracted fields."
+  },
+  "questionnaire.editor.hidden": {
+    "defaultMessage": "Hidden",
+    "description": "Extracted data option: the fields are not shown."
+  },
+  "questionnaire.editor.hiddenDescription": {
+    "defaultMessage": "See the document and the questions only. Corrections and page regrouping are refused.",
+    "description": "Description of the Hidden option of the Extracted data setting."
+  },
+  "questionnaire.editor.moveDown": {
+    "defaultMessage": "Move {label} down",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.moveUp": {
+    "defaultMessage": "Move {label} up",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.notSaved": {
+    "defaultMessage": "Not saved yet",
+    "description": "Beside the Questions heading when the queue has never saved a questionnaire."
+  },
+  "questionnaire.editor.notShown": {
+    "defaultMessage": "Not shown",
+    "description": "Document pages option: the pages are not shown."
+  },
+  "questionnaire.editor.notShownDescription": {
+    "defaultMessage": "The item shows the questions and the reasons it was queued, and nothing of the document.",
+    "description": "Description of the Not shown option of the Document pages setting."
+  },
+  "questionnaire.editor.optional": {
+    "defaultMessage": "Optional",
+    "description": "Required column: the question may be left unanswered."
+  },
+  "questionnaire.editor.pagesDescription": {
+    "defaultMessage": "Whether an item shows the document's pages, for questions that don't need the document.",
+    "description": "Description of the Document pages setting."
+  },
+  "questionnaire.editor.pagesLabel": {
+    "defaultMessage": "Document pages",
+    "description": "Label of the Queue Settings setting for whether an item shows the document's pages."
+  },
+  "questionnaire.editor.problemsHeader": {
+    "defaultMessage": "Fix the questions marked below before saving.",
+    "description": "Error above the list of questions when one of them would be refused."
+  },
+  "questionnaire.editor.questionLimit": {
+    "defaultMessage": "A questionnaire has at most {max, number} questions",
+    "description": "Why Add question is unavailable. {max} is how many questions a questionnaire may have."
+  },
+  "questionnaire.editor.questionsDescription": {
+    "defaultMessage": "Asked on every item of this queue. The answers are passed to the steps after the review, by key.",
+    "description": "Description under the Questions heading of a queue's questionnaire."
+  },
+  "questionnaire.editor.questionsHeader": {
+    "defaultMessage": "Questions",
+    "description": "Heading of the list of a queue questionnaire's questions, in the Queue Settings dialog."
+  },
+  "questionnaire.editor.removeChecklist": {
+    "defaultMessage": "A checklist item becomes a question on the first save. Remove it after saving.",
+    "description": "Why Remove is unavailable on a question made from one of the queue's checklist items."
+  },
+  "questionnaire.editor.removeQuestion": {
+    "defaultMessage": "Remove {label}",
+    "description": "Screen-reader name of a button. {label} is the question."
+  },
+  "questionnaire.editor.required": {
+    "defaultMessage": "Required",
+    "description": "Required column: the question must be answered."
+  },
+  "questionnaire.editor.shown": {
+    "defaultMessage": "Shown",
+    "description": "Document pages option: the pages are shown."
+  },
+  "questionnaire.editor.shownDescription": {
+    "defaultMessage": "The pages are shown beside the questions. The default.",
+    "description": "Description of the Shown option of the Document pages setting."
+  },
+  "questionnaire.editor.shownWhen": {
+    "defaultMessage": "When {question} {operator} {values}",
+    "description": "Shown column for a question with a Show when condition. {question} is the earlier question, {operator} is \"is\", \"is not\" or \"is one of\", and {values} the answers compared with."
+  },
+  "questionnaire.editor.textLimit": {
+    "defaultMessage": "Up to {count, number} characters",
+    "description": "Under a text question in the list of questions. {count} is the longest answer allowed."
+  },
+  "questionnaire.editor.untitled": {
+    "defaultMessage": "(untitled)",
+    "description": "Shown in the list of questions for a question with no text yet."
+  },
+  "questionnaire.editor.version": {
+    "defaultMessage": "Version {version, number}",
+    "description": "The questionnaire's current saved version, beside the Questions heading. {version} is its number."
+  },
+  "questionnaire.editor.versionNote": {
+    "defaultMessage": "Saving a change makes a new version. It applies to items queued after the save; items already queued keep the version they were queued with.",
+    "description": "Note under a queue questionnaire's questions."
+  },
+  "questionnaire.editor.viewOnly": {
+    "defaultMessage": "View only",
+    "description": "Extracted data option: the fields are shown but cannot be changed."
+  },
+  "questionnaire.editor.viewOnlyDescription": {
+    "defaultMessage": "See the fields but don't change them, for approvals. Corrections and page regrouping are refused.",
+    "description": "Description of the View only option of the Extracted data setting."
+  },
+  "questionnaire.form.add": {
+    "defaultMessage": "Add question",
+    "description": "Button that adds the question being edited to the questionnaire."
+  },
+  "questionnaire.form.addChoice": {
+    "defaultMessage": "Add choice",
+    "description": "Button that adds a choice to a choice question."
+  },
+  "questionnaire.form.addTitle": {
+    "defaultMessage": "Add question",
+    "description": "Heading of the question editor when it adds a question to a queue questionnaire."
+  },
+  "questionnaire.form.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the question editor without keeping its changes."
+  },
+  "questionnaire.form.choiceKey": {
+    "defaultMessage": "Key of choice {n, number}",
+    "description": "Screen-reader name of the key field of one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.choiceLabel": {
+    "defaultMessage": "Choice {n, number}",
+    "description": "Screen-reader name of the text field of one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.choiceLimit": {
+    "defaultMessage": "A question has at most {max, number} choices",
+    "description": "Why Add choice is unavailable. {max} is how many choices a question may have."
+  },
+  "questionnaire.form.choices": {
+    "defaultMessage": "Choices",
+    "description": "Label of the question editor's list of choices."
+  },
+  "questionnaire.form.choicesConstraint": {
+    "defaultMessage": "Up to {max, number} choices. Each has a key, generated from its text, that the answer holds; it can be changed until the questionnaire is saved.",
+    "description": "Text under the Choices of a choice question. {max} is how many choices a question may have."
+  },
+  "questionnaire.form.editTitle": {
+    "defaultMessage": "Edit question",
+    "description": "Heading of the question editor when it edits a question of a queue questionnaire."
+  },
+  "questionnaire.form.help": {
+    "defaultMessage": "Help text (optional)",
+    "description": "Label of the question editor's field for help text shown under the question."
+  },
+  "questionnaire.form.helpConstraint": {
+    "defaultMessage": "Shown under the question. Up to {max, number} characters.",
+    "description": "Text under the Help text field. {max} is the longest help text allowed."
+  },
+  "questionnaire.form.key": {
+    "defaultMessage": "Key",
+    "description": "Label of the question editor's field for the question's key."
+  },
+  "questionnaire.form.keyChecklist": {
+    "defaultMessage": "One of the queue's checklist items: its key is fixed.",
+    "description": "Text under the Key field of a question made from one of the queue's checklist items (keys check_1, check_2, ...)."
+  },
+  "questionnaire.form.keyDescription": {
+    "defaultMessage": "The steps after the review read the answer by this key. Generated from the question; it can be changed until the questionnaire is saved.",
+    "description": "Description of the Key field of the question editor."
+  },
+  "questionnaire.form.keyLocked": {
+    "defaultMessage": "This question is saved, so its key is fixed.",
+    "description": "Text under the Key field of a question already saved in a questionnaire version."
+  },
+  "questionnaire.form.label": {
+    "defaultMessage": "Question",
+    "description": "Label of the question editor's field for the question as the person answering reads it."
+  },
+  "questionnaire.form.labelConstraint": {
+    "defaultMessage": "Up to {max, number} characters.",
+    "description": "Text under the Question field. {max} is the longest question allowed."
+  },
+  "questionnaire.form.maxLength": {
+    "defaultMessage": "Longest answer (characters)",
+    "description": "Label of a text question's field for the longest answer allowed."
+  },
+  "questionnaire.form.maxLengthConstraint": {
+    "defaultMessage": "From 1 to {max, number}. Empty: {max, number}.",
+    "description": "Text under the Longest answer field. {max} is the longest text answer the service accepts."
+  },
+  "questionnaire.form.maximum": {
+    "defaultMessage": "Maximum (optional)",
+    "description": "Label of a number question's largest answer."
+  },
+  "questionnaire.form.minimum": {
+    "defaultMessage": "Minimum (optional)",
+    "description": "Label of a number question's smallest answer."
+  },
+  "questionnaire.form.multiline": {
+    "defaultMessage": "Several lines",
+    "description": "Checkbox of a text question: the answer is typed in a box of several lines rather than one."
+  },
+  "questionnaire.form.noSources": {
+    "defaultMessage": "Only an earlier Yes / No or Choice question can decide when this one is shown.",
+    "description": "Text under the Show field when no earlier question can be used in a condition."
+  },
+  "questionnaire.form.operator": {
+    "defaultMessage": "Condition",
+    "description": "Label of the Show when operator (is, is not, is one of)."
+  },
+  "questionnaire.form.rangeConstraint": {
+    "defaultMessage": "An answer outside the range is refused.",
+    "description": "Text under the Minimum and Maximum fields of a number question."
+  },
+  "questionnaire.form.removeChoice": {
+    "defaultMessage": "Remove choice {n, number}",
+    "description": "Screen-reader name of the button that removes one choice. {n} is its position in the list, from 1."
+  },
+  "questionnaire.form.required": {
+    "defaultMessage": "Required",
+    "description": "Label of the question editor's checkbox that makes an answer required."
+  },
+  "questionnaire.form.requiredText": {
+    "defaultMessage": "The question must be answered before Submit. A question hidden by Show when is never required.",
+    "description": "Text beside the Required checkbox. Submit is the name of the button that finishes a review."
+  },
+  "questionnaire.form.show": {
+    "defaultMessage": "Show",
+    "description": "Label of the question editor's choice between always showing the question and showing it only when an earlier answer says so."
+  },
+  "questionnaire.form.showAlways": {
+    "defaultMessage": "Always",
+    "description": "Option of the Show field: the question is always shown."
+  },
+  "questionnaire.form.showWhen": {
+    "defaultMessage": "Only when",
+    "description": "Option of the Show field: the question is shown only when an earlier answer meets a condition."
+  },
+  "questionnaire.form.source": {
+    "defaultMessage": "Earlier question",
+    "description": "Label of the question a Show when condition reads."
+  },
+  "questionnaire.form.type": {
+    "defaultMessage": "Type",
+    "description": "Label of the question editor's list of question types."
+  },
+  "questionnaire.form.typeLocked": {
+    "defaultMessage": "A saved question keeps its type. To ask another type, add a new question.",
+    "description": "Text under the Type field of a question already saved in a questionnaire version."
+  },
+  "questionnaire.form.update": {
+    "defaultMessage": "Update question",
+    "description": "Button that keeps the changes to the question being edited. The queue itself is saved with the dialog's Save."
+  },
+  "questionnaire.form.value": {
+    "defaultMessage": "Answer",
+    "description": "Label of the answer or answers a Show when condition compares with."
+  },
+  "questionnaire.form.valuePlaceholder": {
+    "defaultMessage": "Choose an answer",
+    "description": "Placeholder of the answer a Show when condition compares with, before one is chosen."
+  },
+  "questionnaire.operator.is": {
+    "defaultMessage": "is",
+    "description": "Show when operator: the earlier answer equals the value chosen. Shown in a list between the question and the value."
+  },
+  "questionnaire.operator.isNot": {
+    "defaultMessage": "is not",
+    "description": "Show when operator: the earlier answer is given and differs from the value chosen."
+  },
+  "questionnaire.operator.isOneOf": {
+    "defaultMessage": "is one of",
+    "description": "Show when operator: the earlier answer is one of the values chosen."
+  },
+  "questionnaire.panel.answerRequired": {
+    "defaultMessage": "Answer this question.",
+    "description": "Error under a required question left unanswered when Submit was pressed."
+  },
+  "questionnaire.panel.atLeast": {
+    "defaultMessage": "{min} or more.",
+    "description": "Under a number question: the smallest answer allowed."
+  },
+  "questionnaire.panel.atMost": {
+    "defaultMessage": "{max} or less.",
+    "description": "Under a number question: the largest answer allowed."
+  },
+  "questionnaire.panel.characters": {
+    "defaultMessage": "{count, number} / {max, number} characters",
+    "description": "Under a text answer: how many characters it has and the most it may have."
+  },
+  "questionnaire.panel.choose": {
+    "defaultMessage": "Choose an answer",
+    "description": "Placeholder of the list of a Choice question before an answer is chosen."
+  },
+  "questionnaire.panel.clear": {
+    "defaultMessage": "Clear the answer to {label}",
+    "description": "Screen-reader name of the button that removes the answer of an optional question. {label} is the question."
+  },
+  "questionnaire.panel.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of the date box of a Date question: the order of year, month and day to type, as letters."
+  },
+  "questionnaire.panel.failed": {
+    "defaultMessage": "Not saved",
+    "description": "Status of the Questionnaire panel when its answers could not be saved. The reason is shown below."
+  },
+  "questionnaire.panel.header": {
+    "defaultMessage": "Questionnaire",
+    "description": "Heading of the panel of a review item's edit page that holds the questions the reviewer answers."
+  },
+  "questionnaire.panel.noAnswer": {
+    "defaultMessage": "No answer",
+    "description": "Shown in place of an answer in a read-only questionnaire when there is none."
+  },
+  "questionnaire.panel.openCalendar": {
+    "defaultMessage": "Choose a date",
+    "description": "Screen-reader name of the calendar button of a Date question."
+  },
+  "questionnaire.panel.openCalendarSelected": {
+    "defaultMessage": "Choose a date, selected date is {selectedDate}",
+    "description": "Screen-reader name of the calendar button of a Date question with a date chosen. {selectedDate} is that date."
+  },
+  "questionnaire.panel.pending": {
+    "defaultMessage": "Not saved yet",
+    "description": "Status of the Questionnaire panel when an answer has changed and its save is about to start."
+  },
+  "questionnaire.panel.problem.aboveMaximum": {
+    "defaultMessage": "The number is above the maximum.",
+    "description": "Error under a number answer larger than allowed."
+  },
+  "questionnaire.panel.problem.belowMinimum": {
+    "defaultMessage": "The number is below the minimum.",
+    "description": "Error under a number answer smaller than allowed."
+  },
+  "questionnaire.panel.problem.notADate": {
+    "defaultMessage": "Enter a date.",
+    "description": "Error under a date answer that is not a date."
+  },
+  "questionnaire.panel.problem.notANumber": {
+    "defaultMessage": "Enter a number.",
+    "description": "Error under a number answer that is not a number."
+  },
+  "questionnaire.panel.problem.tooLong": {
+    "defaultMessage": "The answer is too long.",
+    "description": "Error under a text answer longer than allowed."
+  },
+  "questionnaire.panel.range": {
+    "defaultMessage": "From {min} to {max}.",
+    "description": "Under a number question: the smallest and the largest answer allowed, as formatted numbers."
+  },
+  "questionnaire.panel.refused": {
+    "defaultMessage": "Not accepted: {reason}",
+    "description": "Error under a question whose answer the server refused. {reason} is the server's reason, in English, shown as it is."
+  },
+  "questionnaire.panel.required": {
+    "defaultMessage": "(required)",
+    "description": "After the text of a question that must be answered before Submit, in the Questionnaire panel."
+  },
+  "questionnaire.panel.saved": {
+    "defaultMessage": "Saved as you go",
+    "description": "Status of the Questionnaire panel once its answers are saved."
+  },
+  "questionnaire.panel.saving": {
+    "defaultMessage": "Saving…",
+    "description": "Status of the Questionnaire panel while its answers are being saved."
+  },
+  "questionnaire.panel.version": {
+    "defaultMessage": "Version {version, number}",
+    "description": "Under the Questionnaire heading: the questionnaire version the item was queued with. {version} is its number."
+  },
+  "questionnaire.problem.choiceKeyRule": {
+    "defaultMessage": "Each choice key: lowercase letters, digits and \"_\", starting with a letter (up to 40 characters).",
+    "description": "Error under the Choices of a choice question when a choice key breaks the rule. Keep the quoted character."
+  },
+  "questionnaire.problem.choiceKeyTaken": {
+    "defaultMessage": "Two choices have the same key.",
+    "description": "Error under the Choices of a choice question when two choice keys are the same."
+  },
+  "questionnaire.problem.choiceLabelRequired": {
+    "defaultMessage": "Enter every choice.",
+    "description": "Error under the Choices of a choice question when one of them is empty."
+  },
+  "questionnaire.problem.choiceLabelTooLong": {
+    "defaultMessage": "Keep each choice to 200 characters.",
+    "description": "Error under the Choices of a choice question when one of them is too long."
+  },
+  "questionnaire.problem.choicesRequired": {
+    "defaultMessage": "Add at least one choice.",
+    "description": "Error under the Choices of a choice question with none."
+  },
+  "questionnaire.problem.helpTooLong": {
+    "defaultMessage": "Keep the help text to 500 characters.",
+    "description": "Error under the Help text field of the question editor."
+  },
+  "questionnaire.problem.keyRule": {
+    "defaultMessage": "Lowercase letters, digits and \"_\", starting with a letter (up to 40 characters).",
+    "description": "Error under the Key field of the question editor. The quoted character is the only punctuation a key may hold: keep it."
+  },
+  "questionnaire.problem.keyTaken": {
+    "defaultMessage": "Another question has this key.",
+    "description": "Error under the Key field of the question editor when another question has the same key."
+  },
+  "questionnaire.problem.labelRequired": {
+    "defaultMessage": "Enter the question.",
+    "description": "Error under the Question field of the question editor when it is empty."
+  },
+  "questionnaire.problem.labelTooLong": {
+    "defaultMessage": "Keep the question to 200 characters.",
+    "description": "Error under the Question field of the question editor when it is too long."
+  },
+  "questionnaire.problem.maxLengthRange": {
+    "defaultMessage": "Enter a whole number from 1 to 2,000, or leave it empty.",
+    "description": "Error under the Longest answer field of a text question."
+  },
+  "questionnaire.problem.maximumNumber": {
+    "defaultMessage": "Enter a number, or leave it empty.",
+    "description": "Error under the Maximum field of a number question."
+  },
+  "questionnaire.problem.minimumNumber": {
+    "defaultMessage": "Enter a number, or leave it empty.",
+    "description": "Error under the Minimum field of a number question."
+  },
+  "questionnaire.problem.rangeOrder": {
+    "defaultMessage": "The minimum is larger than the maximum.",
+    "description": "Error under the Minimum and Maximum fields of a number question."
+  },
+  "questionnaire.problem.showWhenEarlier": {
+    "defaultMessage": "Show when must read an earlier Yes / No or Choice question. Choose another, or move this question down.",
+    "description": "Error on a question whose Show when condition reads a question that is no longer earlier, or no longer one of those types."
+  },
+  "questionnaire.problem.showWhenValue": {
+    "defaultMessage": "Choose the answer it depends on (\"is\" and \"is not\" take one).",
+    "description": "Error under the Show when condition of a question with no value chosen, or more than one for is and is not. Keep the quoted words."
+  },
+  "questionnaire.problem.tooManyChoices": {
+    "defaultMessage": "Keep it to 20 choices.",
+    "description": "Error under the Choices of a choice question with more than allowed."
+  },
+  "questionnaire.result.answers": {
+    "defaultMessage": "Answers",
+    "description": "Heading of the answers of an earlier review result."
+  },
+  "questionnaire.result.complete": {
+    "defaultMessage": "Complete",
+    "description": "Outcome of a review result: the review was completed."
+  },
+  "questionnaire.result.content": {
+    "defaultMessage": "What the item showed",
+    "description": "Label of the versions of the document and of its sections' extracted data that a review item showed."
+  },
+  "questionnaire.result.documentVersion": {
+    "defaultMessage": "{key}, version {version}",
+    "description": "The document a review item showed. {key} is its object key; {version} is the document's S3 version id."
+  },
+  "questionnaire.result.earlierDescription": {
+    "defaultMessage": "What was recorded on this document's earlier review items since it was last processed, oldest first.",
+    "description": "Description under the Earlier results heading."
+  },
+  "questionnaire.result.earlierHeader": {
+    "defaultMessage": "{count, plural, one {Earlier result (#)} other {Earlier results (#)}}",
+    "description": "Heading of the read-only results of the document's earlier review items. {count} is how many."
+  },
+  "questionnaire.result.earlierItem": {
+    "defaultMessage": "{queue}: {outcome}",
+    "description": "Heading of one earlier review result. {queue} is the id of the queue it was answered in; {outcome} is Complete or Rejected."
+  },
+  "questionnaire.result.header": {
+    "defaultMessage": "Submitted result",
+    "description": "Heading of the read-only summary of a submitted review item's result, on its edit page."
+  },
+  "questionnaire.result.noAnswers": {
+    "defaultMessage": "No answers recorded.",
+    "description": "Shown for an earlier review result that holds no answers."
+  },
+  "questionnaire.result.noVersion": {
+    "defaultMessage": "not recorded",
+    "description": "In place of a version id that a review result did not record."
+  },
+  "questionnaire.result.note": {
+    "defaultMessage": "{actor} ({event}): {note}",
+    "description": "One note left on an earlier review item. {actor} is who left it, {event} what they did (the review history's name for the event, such as Released), {note} the note."
+  },
+  "questionnaire.result.notes": {
+    "defaultMessage": "Notes",
+    "description": "Heading of the notes people left on an earlier review item."
+  },
+  "questionnaire.result.outcome": {
+    "defaultMessage": "Outcome",
+    "description": "Label of a review result's outcome."
+  },
+  "questionnaire.result.questionnaireVersion": {
+    "defaultMessage": "Questionnaire version",
+    "description": "Label of the questionnaire version a review result answered."
+  },
+  "questionnaire.result.rejected": {
+    "defaultMessage": "Rejected",
+    "description": "Outcome of a review result: the document was rejected."
+  },
+  "questionnaire.result.sectionVersion": {
+    "defaultMessage": "Section {id}: extracted data version {version}",
+    "description": "A section a review item showed. {id} is the section id; {version} is the S3 version id of its extracted data."
+  },
+  "questionnaire.result.sectionsTruncated": {
+    "defaultMessage": "More sections were shown than the result lists.",
+    "description": "Under the sections of a review result that lists only some of them."
+  },
+  "questionnaire.result.submittedAt": {
+    "defaultMessage": "Submitted",
+    "description": "Label of the date and time a review result was submitted."
+  },
+  "questionnaire.result.submittedBy": {
+    "defaultMessage": "Submitted by",
+    "description": "Label of the user who submitted a review result."
+  },
+  "questionnaire.result.versionValue": {
+    "defaultMessage": "Version {version, number}",
+    "description": "A questionnaire version. {version} is its number."
+  },
+  "questionnaire.result.via": {
+    "defaultMessage": "Through",
+    "description": "Label of the channel a review result was submitted through."
+  },
+  "questionnaire.result.viaApi": {
+    "defaultMessage": "API",
+    "description": "Channel of a review result: the API."
+  },
+  "questionnaire.result.viaCli": {
+    "defaultMessage": "CLI",
+    "description": "Channel of a review result: the command-line interface."
+  },
+  "questionnaire.result.viaSdk": {
+    "defaultMessage": "SDK",
+    "description": "Channel of a review result: the SDK."
+  },
+  "questionnaire.result.viaWebUi": {
+    "defaultMessage": "Web UI",
+    "description": "Channel of a review result: the web UI."
+  },
+  "questionnaire.type.choice": {
+    "defaultMessage": "Choice",
+    "description": "Name of the question type answered by choosing one item of a list, in the questionnaire editor."
+  },
+  "questionnaire.type.date": {
+    "defaultMessage": "Date",
+    "description": "Name of the question type answered with a date, in the questionnaire editor."
+  },
+  "questionnaire.type.multiChoice": {
+    "defaultMessage": "Multiple choice",
+    "description": "Name of the question type answered by ticking any number of items of a list, in the questionnaire editor."
+  },
+  "questionnaire.type.number": {
+    "defaultMessage": "Number",
+    "description": "Name of the question type answered with a number, in the questionnaire editor."
+  },
+  "questionnaire.type.text": {
+    "defaultMessage": "Text",
+    "description": "Name of the question type answered with typed text, in the questionnaire editor."
+  },
+  "questionnaire.type.yesNo": {
+    "defaultMessage": "Yes / No",
+    "description": "Name of the question type answered with Yes or No, in the questionnaire editor of the Queue Settings dialog."
   },
   "reviewBulk.bulkResultsModal.close": {
     "defaultMessage": "Close",
@@ -10443,6 +11735,14 @@
     "defaultMessage": "e.g. {example}",
     "description": "Placeholder of the Queue id and Name fields: an example of what to type. {example} is the example: for the id, an id shown as it is, so it stays a valid id; for the name, the translated example name."
   },
+  "reviewQueues.queueSettings.finishQuestion": {
+    "defaultMessage": "Add or cancel the question you are editing first, on the Questionnaire tab.",
+    "description": "Error of the Queue Settings dialog when Save is pressed while a question is open in the question editor. Questionnaire is the name of a tab."
+  },
+  "reviewQueues.queueSettings.fixQuestions": {
+    "defaultMessage": "Fix the questions marked on the Questionnaire tab first.",
+    "description": "Error of the Queue Settings dialog when Save is pressed while a question would be refused. Questionnaire is the name of a tab."
+  },
   "reviewQueues.queueSettings.goneQueue": {
     "defaultMessage": "This queue no longer exists. It may have been deleted. Close this dialog.",
     "description": "Error in the Queue Settings dialog's changed-queue warning when Reload queue finds the queue gone."
@@ -10499,6 +11799,10 @@
     "defaultMessage": "Enter a whole number.",
     "description": "Error under the Priority field of the Queue Settings dialog when it is not a whole number."
   },
+  "reviewQueues.queueSettings.questionnaireRefused": {
+    "defaultMessage": "The questionnaire was not saved: {reason}",
+    "description": "Error of the Queue Settings dialog when the server refused the questionnaire. {reason} is the reason the server gave, in English, shown as it is."
+  },
   "reviewQueues.queueSettings.reasonRequired": {
     "defaultMessage": "Enter at least one reason.",
     "description": "Error under the Skip reasons field of the Queue Settings dialog when an existing queue would have none."
@@ -10534,6 +11838,14 @@
   "reviewQueues.queueSettings.skipReasons.label": {
     "defaultMessage": "Skip reasons",
     "description": "Label of the Queue Settings dialog's field for the reasons an Annotator can give when handing an item back."
+  },
+  "reviewQueues.queueSettings.tab.general": {
+    "defaultMessage": "General",
+    "description": "Tab of a production queue's Settings dialog with its name, priority, time limit, reasons and Annotators."
+  },
+  "reviewQueues.queueSettings.tab.questionnaire": {
+    "defaultMessage": "Questionnaire",
+    "description": "Tab of a production queue's Settings dialog with its questionnaire and what its items show."
   },
   "reviewQueues.queueSettings.testSetNote": {
     "defaultMessage": "This Test Studio queue is the test set {name}; its documents come from the set.",
@@ -11062,6 +12374,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "defaultMessage": "Superseded",
     "description": "Event in a review item's history: a newer review of the same document replaced this one."
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "defaultMessage": "Finished review superseded by reprocessing",
+    "description": "Event in a document's review history: someone reprocessed the document after its review had finished (completed, skipped or rejected), so the new run replaces that review's result. The By column names who asked for the reprocess."
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "defaultMessage": "Taken over",

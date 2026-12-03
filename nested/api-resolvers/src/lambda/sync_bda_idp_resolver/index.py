@@ -3,7 +3,8 @@
 
 import logging
 import os
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional
 
 import boto3
 from idp_common.bda.bda_blueprint_service import (
@@ -11,6 +12,7 @@ from idp_common.bda.bda_blueprint_service import (
     BdaBlueprintService,  # type: ignore[import-untyped]
     classes_not_sent,
 )
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.config import ConfigurationManager
 from idp_common.config_scope import (
     ScopeLookupError,
@@ -84,6 +86,49 @@ def _get_user_allowed_config_versions(caller_email: str, caller_sub: str = ""):
         cache=_user_scope_cache,
         cache_ttl=_USER_SCOPE_CACHE_TTL,
     )
+
+
+_BDA_PROJECT_ARN_RE = re.compile(
+    r"^arn:(?P<partition>aws[a-z-]*):bedrock:(?P<region>[a-z0-9-]+):"
+    r"(?P<account>\d{12}):data-automation-project/[A-Za-z0-9_-]{1,128}$"
+)
+
+
+class BdaProjectArnRefused(ValueError):
+    """A caller-supplied ``bdaProjectArn`` this deployment does not accept."""
+
+
+def _require_own_bda_project_arn(arn: Any, context: Any) -> None:
+    """Accept only a BDA project ARN in this function's partition, account and Region.
+
+    The ARN is passed to ``GetDataAutomationProject`` and friends as given, so
+    without this an ARN naming another account or an AWS-managed project reached
+    the service, whose refusal named this function's role. The function's own ARN
+    is the authority for partition and account; ``AWS_REGION`` for the Region.
+    """
+    match = _BDA_PROJECT_ARN_RE.match(arn) if isinstance(arn, str) else None
+    if match is None:
+        raise BdaProjectArnRefused(
+            "bdaProjectArn must be a Bedrock Data Automation project ARN"
+        )
+    own: Optional[list] = None
+    function_arn = getattr(context, "invoked_function_arn", None)
+    if isinstance(function_arn, str) and function_arn.count(":") >= 6:
+        own = function_arn.split(":")
+    expected = {
+        "partition": own[1] if own else None,
+        "account": own[4] if own else None,
+        "region": os.environ.get("AWS_REGION") or (own[3] if own else None),
+    }
+    for part, value in expected.items():
+        if value is not None and match.group(part) != value:
+            logger.warning(
+                "Rejected bdaProjectArn: its %s is not this deployment's", part
+            )
+            raise BdaProjectArnRefused(
+                "bdaProjectArn must name a Bedrock Data Automation project in this "
+                "deployment's account and Region"
+            )
 
 
 def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
@@ -196,6 +241,24 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                     "processedClasses": [],
                     "direction": sync_direction,
                 }
+            # Every direction writes the profile: the two sync directions its
+            # classes and its BDA link, cleanup_orphaned the BDA link it records
+            # after cleaning up. So each follows the rule every profile write
+            # does: `default`, a stack-managed profile and a profile that does
+            # not exist are written by Admins only.
+            refusal = ConfigurationManager().profile_write_refusal(versionName)
+            if refusal:
+                logger.warning(
+                    "Rejecting syncBdaIdp into versionName=%r: %s",
+                    versionName,
+                    refusal,
+                )
+                return {
+                    "success": False,
+                    "error": {"type": "Unauthorized", "message": refusal},
+                    "processedClasses": [],
+                    "direction": sync_direction,
+                }
 
         logger.info(
             f"Sync direction: {sync_direction}, mode: {sync_mode}, "
@@ -222,6 +285,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
         # Priority 1: Explicit ARN from UI (skip if CREATE_NEW was requested)
         if explicit_bda_arn and not force_create_new:
+            _require_own_bda_project_arn(explicit_bda_arn, context)
             bda_project_arn = explicit_bda_arn
             arn_source = "user-provided"
             logger.info(f"Using user-provided BDA project ARN: {bda_project_arn}")
@@ -255,14 +319,19 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                     f"Auto-created BDA project for version '{versionName}': {bda_project_arn}"
                 )
             except Exception as e:
-                logger.error(f"Failed to auto-create BDA project: {e}")
+                detail = caller_safe_error_message(
+                    e,
+                    operation="syncBdaIdp project creation",
+                    context=context,
+                    event=event,
+                )
                 if manager:
                     manager.set_bda_sync_status(versionName, "error")
                 return {
                     "success": False,
                     "error": {
                         "type": "CONFIGURATION_ERROR",
-                        "message": f"Failed to create BDA project for version '{versionName}': {str(e)}",
+                        "message": f"Failed to create BDA project for version '{versionName}'. {detail}",
                     },
                     "processedClasses": [],
                     "direction": sync_direction,
@@ -508,8 +577,14 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
             return response
 
+    except BdaProjectArnRefused as e:
+        # The caller's input, refused with its own message: a 400 at the dispatcher,
+        # which maps a resolver's ValueError by that class name.
+        raise ValueError(str(e)) from None
     except Exception as e:
-        logger.error(f"BDA/IDP sync failed: {str(e)}", exc_info=True)
+        detail = caller_safe_error_message(
+            e, operation="syncBdaIdp", context=context, event=event
+        )
         # Guarded on `bda_service` rather than on the attribute. A `getattr` default
         # covers the `None` case too, but it also covers an attribute that has gone
         # missing — which would report no orphans, silently and forever, and that is the
@@ -532,7 +607,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             "success": False,
             "error": {
                 "type": "SYNC_ERROR",
-                "message": f"Sync operation failed: {str(e)}.{orphan_note}",
+                "message": f"Sync operation failed. {detail}{orphan_note}",
             },
             "processedClasses": [],
             "direction": arguments.get("direction", "bidirectional")

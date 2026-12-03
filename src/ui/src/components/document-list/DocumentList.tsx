@@ -1,12 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useState, useMemo } from 'react';
-import { Alert, Table, Pagination, TextFilter, Box, Link, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Button, Table, Pagination, TextFilter, Box, Link, SpaceBetween } from '@cloudscape-design/components';
 import { useCollection } from '@cloudscape-design/collection-hooks';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { fetchSharedAuthSession } from '../../api/auth-session';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 interface DateRange {
@@ -19,6 +19,8 @@ import { Document } from '../../types/documents';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import useUserRole from '../../hooks/use-user-role';
+import useAttributeLookup from '../../hooks/use-attribute-lookup';
+import AttributeFilter from './AttributeFilter';
 
 import mapDocumentsAttributes from '../common/map-document-attributes';
 import { usePaginationLabels } from '../common/labels';
@@ -90,6 +92,9 @@ const messages = defineMessages<{
   loading: NoMessageValues;
   filterAriaLabel: NoMessageValues;
   filterPlaceholder: NoMessageValues;
+  emptyAttributeTitle: NoMessageValues;
+  emptyAttributeBody: NoMessageValues;
+  emptyAttributeClear: NoMessageValues;
 }>({
   downloadFailed: {
     id: 'documents.list.downloadFailed',
@@ -190,6 +195,21 @@ const messages = defineMessages<{
     defaultMessage: 'Find documents',
     description: 'Placeholder of the search field above the Document List table.',
   },
+  emptyAttributeTitle: {
+    id: 'documents.list.emptyAttribute.title',
+    defaultMessage: 'No matching documents',
+    description: 'Heading of the empty Document List when the attribute filter matches none of the loaded documents.',
+  },
+  emptyAttributeBody: {
+    id: 'documents.list.emptyAttribute.body',
+    defaultMessage: 'No document loaded for this time period has that attribute value.',
+    description: 'Text under the heading of the empty Document List when the attribute filter matches none of the loaded documents.',
+  },
+  emptyAttributeClear: {
+    id: 'documents.list.emptyAttribute.clear',
+    defaultMessage: 'Clear attribute filter',
+    description: 'Button in the empty Document List that removes the attribute filter.',
+  },
 });
 
 /** The Excel export's file names (without the extension), by document source. */
@@ -238,7 +258,11 @@ const DocumentList = (): React.JSX.Element => {
     results: BulkResultRow[];
     exportName: string;
   } | null>(null);
-  const { isAdmin, isReviewerOnly, canWrite, canReview, canWorkReviewQueues } = useUserRole();
+  const { isAdmin, isAuthor, isViewer, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio } = useUserRole();
+  // The groups lookupDocumentsByAttribute accepts. Its results are already limited
+  // to the caller's configuration scope, and they only narrow the loaded list.
+  const canLookUpAttributes = isAdmin || isAuthor || isViewer;
+  const attributeLookup = useAttributeLookup(!!canLookUpAttributes);
   const navigate = useNavigate();
 
   // Bulk artifact download (ZIP) for the selected documents
@@ -307,15 +331,30 @@ const DocumentList = (): React.JSX.Element => {
   // Note: Server-side RBAC filtering is now applied in the listDocuments resolver.
   // Reviewer-only users receive only HITL-pending + their own completed reviews from the API.
   // This client-side filter is a secondary safety net (see isPendingForReviewer).
+  const attributeMatches = attributeLookup.result?.objectKeys ?? null;
   const filteredDocumentList = useMemo(() => {
-    if (isReviewerOnly) {
-      return documentList.filter((doc) => isPendingForReviewer(doc, currentUsername));
-    }
-    return documentList;
-  }, [documentList, isReviewerOnly, currentUsername]);
+    const visible = isReviewerOnly ? documentList.filter((doc) => isPendingForReviewer(doc, currentUsername)) : documentList;
+    return attributeMatches ? visible.filter((doc) => attributeMatches.has(doc.objectKey)) : visible;
+  }, [documentList, isReviewerOnly, currentUsername, attributeMatches]);
+
+  // Matches the lookup returned that the loaded period does not hold.
+  const attributeMatchesOutside = useMemo(() => {
+    if (!attributeMatches) return 0;
+    const loaded = new Set(documentList.map((doc) => doc.objectKey));
+    return [...attributeMatches].filter((key) => !loaded.has(key)).length;
+  }, [documentList, attributeMatches]);
 
   // Custom empty state for reviewers
   const emptyState = useMemo(() => {
+    if (attributeMatches) {
+      return (
+        <TableEmptyState
+          title={intl.formatMessage(messages.emptyAttributeTitle)}
+          description={intl.formatMessage(messages.emptyAttributeBody)}
+          action={<Button onClick={attributeLookup.clear}>{intl.formatMessage(messages.emptyAttributeClear)}</Button>}
+        />
+      );
+    }
     if (isReviewerOnly) {
       return (
         <Box margin={{ vertical: 'xs' }} textAlign="center" color="inherit">
@@ -355,7 +394,7 @@ const DocumentList = (): React.JSX.Element => {
       );
     }
     return <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyBody)} />;
-  }, [isReviewerOnly, isTestView, intl]);
+  }, [isReviewerOnly, isTestView, intl, attributeMatches, attributeLookup.clear]);
 
   // prettier-ignore
   const {
@@ -806,7 +845,11 @@ const DocumentList = (): React.JSX.Element => {
           // Source first, then search: the segmented control chooses which set of
           // documents is in the table, and the text filter narrows within it.
           <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-            <DocumentViewSelector documentView={documentView} setDocumentView={setDocumentView} disabled={isDocumentsListLoading} />
+            {/* The Test Studio source is for the roles that have Test Studio; the API
+                returns an empty Test Studio view to everyone else. */}
+            {hasTestStudio && (
+              <DocumentViewSelector documentView={documentView} setDocumentView={setDocumentView} disabled={isDocumentsListLoading} />
+            )}
             {/* TextFilter fills its container, and a horizontal SpaceBetween sizes
                 children to their content — so it needs an explicit width here or it
                 collapses to roughly half of what it had as the sole filter child. */}
@@ -818,6 +861,21 @@ const DocumentList = (): React.JSX.Element => {
                 countText={filterCounterText(intl, filteredItemsCount ?? 0)}
               />
             </div>
+            {canLookUpAttributes && (
+              <AttributeFilter
+                indexedKeys={attributeLookup.indexedKeys}
+                keysLoading={attributeLookup.keysLoading}
+                keysFailed={attributeLookup.keysFailed}
+                onRetryKeys={attributeLookup.loadKeys}
+                result={attributeLookup.result}
+                loading={attributeLookup.loading}
+                failed={attributeLookup.failed}
+                onApply={attributeLookup.lookup}
+                onClear={attributeLookup.clear}
+                outsideCount={attributeMatchesOutside}
+                disabled={isDocumentsListLoading}
+              />
+            )}
           </SpaceBetween>
         }
         wrapLines={preferences.wrapLines}

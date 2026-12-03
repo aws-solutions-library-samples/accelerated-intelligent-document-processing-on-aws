@@ -5,6 +5,7 @@ mutation UploadDocument(
   $bucket: String
   $version: String
   $revision: Int
+  $attributes: AWSJSON
 ) {
   uploadDocument(
     fileName: $fileName
@@ -13,6 +14,7 @@ mutation UploadDocument(
     bucket: $bucket
     version: $version
     revision: $revision
+    attributes: $attributes
   ) {
     presignedUrl
     objectKey

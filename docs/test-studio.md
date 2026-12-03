@@ -686,6 +686,15 @@ an error; delete it again to finish. The record is kept on purpose: a folder wit
 no record is picked up as a [direct upload](#creating-test-sets) and would come
 back as a new set.
 
+A delete names registered sets only. An id that is not a single top-level folder
+(such as `my-set/input`) or that has no record is refused, and nothing under it is
+deleted. A folder in the test-set bucket that never became a set (one without an
+`input/` folder, for example) is therefore not deletable from Test Studio; remove it
+in the S3 console. **Remove** on a set's documents likewise removes only documents that are
+in the set: a name that is not one, such as a folder that holds documents, is
+reported as not in the set and removes nothing, and removing a document never
+removes the ground truth of another document stored beneath its name.
+
 When only some of the selected sets go, the Test Sets list reloads at once, so the
 deleted ones disappear, and the error reads **Deleted N of M test sets** followed
 by the reason for each set that was refused or could not be finished. If the
@@ -1086,7 +1095,7 @@ that curve it derives:
 | **Residual error** | Expected error remaining after that review |
 | **Effort** | Estimated review time, including the audit sample below |
 | **Audit sample** | Random spot-check of the *high-confidence* documents |
-| **Burndown** | Residual error at every review depth |
+| **Burndown** | Residual error by review depth, charted at up to 500 depths |
 
 On a large set the estimate reads a bounded sample of documents rather than all of
 them, and scales what it finds to the whole set — both the confidences and the
@@ -1095,6 +1104,16 @@ sample is taken in listing order, so a set whose labelled files sort together ca
 be sized off. When a partial sample holds only ground truth, the dialog says how
 much of the set it read rather than reporting the set as fully labelled, and still
 lets you continue to the annotation queue, which lists every document.
+
+The burndown chart shows every review depth while the set holds up to 499
+documents with draft labels. Past that it shows 500 depths: no review, the whole
+set, the recommended depth and every depth where the confidence of the next
+document changes, with the rest spaced evenly. The remaining error falls in a
+straight line between those depths, so the chart draws the curve exactly,
+including a steep drop over a handful of documents, and it stays the same size
+however large the set is. The documents to review, residual error,
+effort and audit sample are always computed over every document, not over the
+charted points.
 
 ### How the curve is measured and refined
 
@@ -1316,6 +1335,11 @@ A **Reviewer** works Production review queues only. Test Studio queues, labellin
 test-set file reads are for Admins, Authors and Annotators: a Reviewer who labels test
 sets also needs the Annotator role, with the sets in their `allowedTestSets`. Admins
 assign documents to Annotators only.
+
+Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who holds
+none of those roles is not shown the documents a test run submits, their evaluation
+reports or their ground truth, in the Document List or anywhere else in the API (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)).
 
 ### Working the queue collaboratively
 
@@ -1693,6 +1717,8 @@ Test runs with status **QUEUED** or **RUNNING** can be aborted:
    - Accurate count of completed vs. total files (e.g., "48/50 files processed")
    - Evaluation metrics for completed documents
    - Cost breakdown for processed documents
+
+A run's metrics and cost breakdown are computed from the documents the run itself submitted, the ones its record lists, and never from other documents stored under the run's folder. Uploads into an existing run's folder are refused. Aborting or deleting a run applies the caller's configuration scope (`allowedConfigVersions`) to the run's profile, as viewing it does.
 
 **Note**: Test runs with status **EVALUATING**, **COMPLETE**, **PARTIAL_COMPLETE**, or **FAILED** cannot be aborted.
 

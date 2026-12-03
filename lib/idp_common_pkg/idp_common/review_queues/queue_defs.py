@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from decimal import Decimal
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Sequence
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -31,12 +31,18 @@ from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 
 from . import keys
 from .exceptions import ReviewConflict, ReviewValidationError
+from .questionnaire import (
+    DOCUMENT_PAGES_MODES,
+    EXTRACTED_DATA_MODES,
+    DocumentPagesMode,
+    ExtractedDataMode,
+    Questionnaire,
+    has_questions,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_ID = "default"
-#: The key of a ``list_page`` cursor: the last queue id of the page before.
-_CURSOR_AFTER = "after"
 DEFAULT_TIME_LIMIT_MINUTES = 60
 #: An assignment holds the item until it is completed or an Admin unassigns it;
 #: the claim machinery's lease is set this far out so nothing expires.
@@ -104,6 +110,16 @@ class QueueDefinition(BaseModel):
     #: editing one queue cannot silently overwrite each other. A definition stored
     #: before versions existed reads as 0.
     version: int = Field(default=0, ge=0)
+    #: The current version of the queue's questionnaire, or ``None`` when it has
+    #: never been edited (its ``checklist`` then works as it always did). Every
+    #: version is also kept in a row of its own (``QueueDefStore``).
+    questionnaire: Optional[Questionnaire] = None
+    #: What the queue's items show of the extracted data: ``edit`` (corrections
+    #: and regrouping allowed), ``view_only`` or ``hidden``. In the last two the
+    #: service refuses corrections and regrouping.
+    extracted_data: ExtractedDataMode = "edit"
+    #: Whether the queue's items show the document's pages.
+    document_pages: DocumentPagesMode = "shown"
 
     @field_validator("id", mode="before")
     @classmethod
@@ -147,6 +163,11 @@ class QueueDefinition(BaseModel):
     def member_emails(self) -> List[str]:
         return list(self.eligible_annotators)
 
+    @property
+    def has_questionnaire(self) -> bool:
+        """Whether the queue's items are asked questions (a version with any)."""
+        return has_questions(self.questionnaire)
+
     def allows(self, email: str) -> bool:
         # Only the listed Annotators work a queue; an empty list means none. Admins
         # and Reviewers work every queue regardless, see QueueDirectory.is_member: a
@@ -167,6 +188,15 @@ class QueueDefinition(BaseModel):
             "EligibleAnnotators": list(self.eligible_annotators),
             "Enabled": self.enabled,
             "Version": self.version,
+            "ExtractedData": self.extracted_data,
+            "DocumentPages": self.document_pages,
+            # JSON text, not a map: number bounds stay exact, and a release that
+            # predates questionnaires reads past one attribute it does not know.
+            **(
+                {"QuestionnaireJson": self.questionnaire.to_json()}
+                if self.questionnaire is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -189,7 +219,30 @@ class QueueDefinition(BaseModel):
             # definition stored before the switch existed reads as on.
             enabled=True if enabled is None else bool(enabled),
             version=_stored_version(item.get("Version"), queue_id),
+            # A definition stored before these settings existed reads as today's
+            # behaviour: extracted data editable, pages shown, no questionnaire.
+            # A stored questionnaire that does not parse raises, and the queue is
+            # skipped as invalid rather than read as one that asks nothing.
+            questionnaire=(
+                Questionnaire.from_json(item["QuestionnaireJson"])
+                if item.get("QuestionnaireJson")
+                else None
+            ),
+            # A mode this release does not know (written by a later one, read
+            # after a rollback) reads as the most restrictive it does.
+            extracted_data=_known(
+                item.get("ExtractedData"), EXTRACTED_DATA_MODES, "edit", "view_only"
+            ),
+            document_pages=_known(
+                item.get("DocumentPages"), DOCUMENT_PAGES_MODES, "shown", "not_shown"
+            ),
         )
+
+
+def _known(raw: Any, allowed: tuple[str, ...], absent: str, unknown: str) -> Any:
+    if not raw:
+        return absent
+    return raw if raw in allowed else unknown
 
 
 def _stored_version(raw: Any, queue_id: Any) -> int:
@@ -374,6 +427,7 @@ class QueueDefStore:
         self._lock = threading.Lock()
         self._cached: Optional[list[QueueDefinition]] = None
         self._loaded_at = 0.0
+        self._versions: dict[tuple[str, int], Questionnaire] = {}
 
     @property
     def client(self):
@@ -423,31 +477,21 @@ class QueueDefStore:
         return QueuesView(self.list()).queue(queue_id)
 
     def list_page(
-        self, limit: int, cursor: Optional[str], *, fresh: bool = False
+        self, limit: int, after: Optional[str], *, fresh: bool = False
     ) -> tuple[list[QueueDefinition], Optional[str]]:
-        """One page of the definitions, ordered by id, and the next page's cursor.
+        """One page of the definitions, ordered by id, and the last id when more follow.
 
         Pages are cut from the full list (``list``), which is small and cached;
-        ``fresh`` reads past the cache, as ``list`` does. The cursor names the
-        last id of the page before, so a queue created or deleted between two
-        pages moves nothing that was already returned.
-
-        Raises ``ReviewValidationError`` (``BAD_CURSOR``) for a cursor this did
-        not issue.
+        ``fresh`` reads past the cache, as ``list`` does. ``after`` is the last id
+        of the page before (the service seals it into the caller's token), so a
+        queue created or deleted between two pages moves nothing that was already
+        returned.
         """
-        after = ""
-        if cursor:
-            after = keys.decode_cursor(cursor, multi=False).get(_CURSOR_AFTER, "")
-            if not after:
-                raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
         ordered = sorted(self.list(fresh=fresh), key=lambda d: d.id)
-        remaining = [d for d in ordered if d.id > after]
+        remaining = [d for d in ordered if d.id > (after or "")]
         page = remaining[: max(1, limit)]
         more = len(remaining) > len(page)
-        token = (
-            keys.encode_single_cursor({_CURSOR_AFTER: page[-1].id}) if more else None
-        )
-        return page, token
+        return page, (page[-1].id if more else None)
 
     def seed_defaults(self) -> list[QueueDefinition]:
         """Write the Default queue if absent; return the definitions as stored.
@@ -490,8 +534,14 @@ class QueueDefStore:
         *,
         create: bool,
         expected_version: Optional[int] = None,
+        new_questionnaire: bool = False,
     ) -> QueueDefinition:
         """Write a definition and return it as stored, with its new ``version``.
+
+        With ``new_questionnaire`` the definition's ``questionnaire`` is a version
+        not yet saved: its row (``QNR#<queueId>`` / ``V#<n>``) is written in the
+        same transaction, on condition that no row holds that version, so two saves
+        can never both take one version number (the second is ``QUEUE_CHANGED``).
 
         A create writes version 1 — or, for an id whose queue was deleted, one more
         than that queue's last version — and is refused if the queue exists
@@ -503,10 +553,11 @@ class QueueDefStore:
         caller's read, and writing anyway would silently undo it. Without
         ``expected_version`` an update replaces whatever is stored, as it always did.
         """
+        version_row = [self._questionnaire_put(definition)] if new_questionnaire else []
         if create:
-            return self._create(definition)
+            return self._create(definition, version_row)
         if expected_version is not None:
-            return self._replace(definition, expected_version)
+            return self._replace(definition, expected_version, version_row)
         # No version named: replace what is stored now. Retried, so a write that lands
         # between this read and the put moves the version on instead of reusing it.
         for _ in range(_UNVERSIONED_ATTEMPTS):
@@ -514,12 +565,14 @@ class QueueDefStore:
             if current is None:
                 raise _unknown_queue(definition.id)
             try:
-                return self._replace(definition, current.version)
+                return self._replace(definition, current.version, version_row)
             except ReviewConflict:
                 continue
         raise _queue_changed(definition.id)
 
-    def _create(self, definition: QueueDefinition) -> QueueDefinition:
+    def _create(
+        self, definition: QueueDefinition, version_row: list[dict[str, Any]]
+    ) -> QueueDefinition:
         """Write a new queue, continuing from the version of one deleted under its id.
 
         One transaction writes the definition and checks that the retired version it
@@ -539,6 +592,7 @@ class QueueDefStore:
                             }
                         },
                         _retired_check(definition.id, retired),
+                        *version_row,
                     ]
                 )
             except DynamoDBTransactionCanceledError as exc:
@@ -546,6 +600,8 @@ class QueueDefStore:
                     raise ReviewValidationError(
                         "QUEUE_EXISTS", f"queue {definition.id!r} already exists"
                     ) from None
+                if version_row and exc.reason_code(2) == _TXN_CONDITION_FAILED:
+                    raise _queue_changed(definition.id) from None
                 if _TXN_CONTENDED & {exc.reason_code(0), exc.reason_code(1)}:
                     continue  # deleted again meanwhile: read the new retired version
                 raise
@@ -560,16 +616,45 @@ class QueueDefStore:
         )
         return int(item.get("Version") or 0) if item else None
 
-    def _replace(self, definition: QueueDefinition, expected: int) -> QueueDefinition:
-        """Write ``definition`` over stored version ``expected``, as ``expected + 1``."""
+    def _replace(
+        self,
+        definition: QueueDefinition,
+        expected: int,
+        version_row: Sequence[dict[str, Any]] = (),
+    ) -> QueueDefinition:
+        """Write ``definition`` over stored version ``expected``, as ``expected + 1``.
+
+        With a questionnaire ``version_row``, both are one transaction.
+        """
         stored = definition.model_copy(update={"version": expected + 1})
         condition, values = _version_condition(expected)
         try:
-            self.client.put_item(
-                stored.to_item(),
-                condition_expression=condition,
-                expression_attribute_values=values,
-            )
+            if version_row:
+                self.client.transact_write_items(
+                    [
+                        {
+                            "Put": {
+                                "Item": stored.to_item(),
+                                "ConditionExpression": condition,
+                                "ExpressionAttributeValues": values,
+                            }
+                        },
+                        *version_row,
+                    ]
+                )
+            else:
+                self.client.put_item(
+                    stored.to_item(),
+                    condition_expression=condition,
+                    expression_attribute_values=values,
+                )
+        except DynamoDBTransactionCanceledError as exc:
+            if not _TXN_CONTENDED & {exc.reason_code(0), exc.reason_code(1)}:
+                raise
+            self.invalidate()
+            if self.read_current(definition.id) is None:
+                raise _unknown_queue(definition.id) from None
+            raise _queue_changed(definition.id) from None
         except Exception as exc:  # noqa: BLE001
             if not (_is_condition_failure(exc) or _is_transaction_conflict(exc)):
                 raise
@@ -579,6 +664,82 @@ class QueueDefStore:
             raise _queue_changed(definition.id) from None
         self.invalidate()
         return stored
+
+    # ------------------------------------------------------ questionnaire versions
+
+    @staticmethod
+    def _questionnaire_put(definition: QueueDefinition) -> dict[str, Any]:
+        questionnaire = definition.questionnaire
+        if questionnaire is None:
+            raise ValueError("new_questionnaire needs a questionnaire")
+        return {
+            "Put": {
+                "Item": {
+                    **keys.questionnaire_key(definition.id, questionnaire.version),
+                    "QueueId": definition.id,
+                    "Version": questionnaire.version,
+                    "QuestionnaireJson": questionnaire.to_json(),
+                    "SavedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        }
+
+    def latest_questionnaire_version(self, queue_id: str) -> int:
+        """The highest questionnaire version saved under this queue id; 0 if none.
+
+        Rows outlive the queue, so a queue re-created under a deleted one's id
+        continues the numbering and a result never names a version twice.
+        """
+        response = self.client.query(
+            "PK = :pk AND begins_with(SK, :v)",
+            expression_attribute_values={
+                ":pk": keys.questionnaire_pk(queue_id),
+                ":v": keys.QUESTIONNAIRE_SK_PREFIX,
+            },
+            limit=1,
+            scan_index_forward=False,
+            consistent_read=True,
+            projection_expression="Version",
+        )
+        items = response.get("Items") or []
+        return int(items[0].get("Version") or 0) if items else 0
+
+    def get_questionnaire(self, queue_id: str, version: int) -> Optional[Questionnaire]:
+        """A saved questionnaire version, or ``None`` when there is no such row.
+
+        Versions never change once written, so each is cached for the process.
+        """
+        cache_key = (queue_id, int(version))
+        with self._lock:
+            cached = self._versions.get(cache_key)
+        if cached is not None:
+            return cached
+        item = self.client.get_item(
+            keys.questionnaire_key(queue_id, version), consistent_read=True
+        )
+        if not item or not item.get("QuestionnaireJson"):
+            return None
+        questionnaire = Questionnaire.from_json(item["QuestionnaireJson"])
+        with self._lock:
+            self._versions[cache_key] = questionnaire
+        return questionnaire
+
+    def list_questionnaires(self, queue_id: str) -> list[Questionnaire]:
+        """Every saved version of the queue's questionnaire, oldest first."""
+        out: list[Questionnaire] = []
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :v)",
+            expression_attribute_values={
+                ":pk": keys.questionnaire_pk(queue_id),
+                ":v": keys.QUESTIONNAIRE_SK_PREFIX,
+            },
+            consistent_read=True,
+        ):
+            for item in page.get("Items", []):
+                if item.get("QuestionnaireJson"):
+                    out.append(Questionnaire.from_json(item["QuestionnaireJson"]))
+        return sorted(out, key=lambda q: q.version)
 
     def read_current(self, queue_id: str) -> Optional[QueueDefinition]:
         """The definition as stored now: a strongly consistent read, past the cache.

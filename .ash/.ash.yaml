@@ -113,6 +113,13 @@ global_settings:
         writeFiles/listFiles/executeCode). The fix (1.18.1) also requires
         boto3>=1.43.31 against a deliberate boto3<1.43.0 pin. See the [agents]
         extra in lib/idp_common_pkg/pyproject.toml.
+    - rule_id: 'GHSA-ghv9-86vm-4v8m'
+      path: 'src/ui/**'
+      reason: >-
+        cross-spawn: Windows-only, and a development-time dependency of eslint that
+        is not in the built Web UI bundle. Every fixed version was published on
+        2026-11-28/29, inside src/ui/.npmrc's min-release-age=7 window; remove this
+        and override cross-spawn to ^7.1.2 after 2026-12-06.
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-

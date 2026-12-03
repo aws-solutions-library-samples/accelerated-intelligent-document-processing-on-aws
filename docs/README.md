@@ -9,6 +9,31 @@ SPDX-License-Identifier: MIT-0
 
 This folder contains detailed documentation on various aspects of the GenAI Intelligent Document Processing solution.
 
+## Get Started
+
+- [Get Started](./get-started.md) - From an empty account to processing your own documents in production, step by step
+
+## IDP Fundamentals
+
+- [How Document Processing Works](./idp-fundamentals/index.md) - The five problem sets that take a stack of documents to a database, and how to measure them
+- [Digitization (OCR)](./idp-fundamentals/digitization.md)
+- [Splitting and Section Classification](./idp-fundamentals/splitting-and-classification.md)
+- [Key Information Extraction](./idp-fundamentals/extraction.md)
+- [Confidence Assessment](./idp-fundamentals/confidence-assessment.md)
+- [Rule Validation](./idp-fundamentals/rule-validation.md)
+- [Benchmark Datasets](./idp-fundamentals/benchmark-datasets.md) - The datasets behind the measured results, and what each one measures
+
+## Benchmarks by Problem Set
+
+- [How We Benchmark Configurations](./benchmark-guidance/index.md) - How each configuration choice is measured, and what we recommend
+- [Digitization (OCR) Benchmarks](./benchmark-guidance/digitization.md)
+- [Splitting and Section Classification Benchmarks](./benchmark-guidance/splitting-and-classification.md)
+- [Key Information Extraction Benchmarks](./benchmark-guidance/extraction.md)
+- [Confidence Assessment Benchmarks](./benchmark-guidance/confidence-assessment.md)
+- [Token Use and Cost](./benchmark-guidance/token-use.md)
+- [Marginal Cost of Error](./benchmark-guidance/marginal-cost-of-error.md) - Whether a more accurate configuration is worth its extra cost
+- [Benchmark Datasets](./benchmark-guidance/datasets.md) - The datasets these benchmarks run on, as Test Studio test sets
+
 ## Core
 
 - [Architecture](./architecture.md) - Detailed component architecture and data flow

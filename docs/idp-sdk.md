@@ -119,11 +119,14 @@ client.document.reprocess(...)
 client.document.reprocess_options(...)
 client.document.delete(...)
 
-# Review queue operations (queue administration)
+# Review queue operations (queue administration and reading results)
 client.review_queues.list(...)
 client.review_queues.create(...)
 client.review_queues.update(...)
 client.review_queues.delete(...)
+client.review_queues.get_result(...)
+client.review_queues.list_document_results(...)
+client.review_queues.get_questionnaire(...)
 
 # Discovery operations (schema generation)
 client.discovery.run(...)
@@ -188,6 +191,7 @@ client.mcp.revoke_credential(...)
 client.publish.build(...)
 client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
+client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
@@ -450,6 +454,14 @@ stack's reprocess resolver function, and `cloudformation:DescribeStackResources`
 `cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
 (an output of the nested API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
+
+**Who asked.** The SDK reads the ARN of the AWS principal it runs as
+(`sts:GetCallerIdentity`, which needs no permission) and sends it with the request.
+When a reprocess replaces a document's finished review, the document's review
+history records it as the requester (see
+[Review History](./human-review.md#review-history)). When STS cannot be reached the
+request is sent without it, and the history says only that the reprocess came
+through the SDK or the CLI.
 
 ### document.reprocess_options()
 
@@ -930,7 +942,7 @@ print(f"Queued: {result.documents_queued}")
 
 ### batch.stop_workflows()
 
-Stop all running Step Functions workflows and purge the SQS queue.
+Stop all running Step Functions workflows and purge the SQS queue. Unless `skip_purge` is set, it also aborts the documents that have not started: `QUEUED` ones, and `MALWARE_SCANNING` ones held at the malware-scanning gate.
 
 **Parameters:**
 - `stack_name` (str, optional): Stack name override
@@ -946,7 +958,11 @@ print(f"Queue purged: {result.queue_purged}")
 if result.executions_stopped:
     print(f"Executions stopped: {result.executions_stopped.total_stopped}")
 if result.documents_aborted:
-    print(f"Documents aborted: {result.documents_aborted.documents_aborted}")
+    aborted = result.documents_aborted
+    print(f"Documents aborted: {aborted.documents_aborted}")
+    # Admitted, started or re-uploaded before the abort's write; left as they were
+    print(f"Already moved on: {aborted.documents_moved_on}")
+    print(f"Could not be updated: {aborted.documents_failed}")
 ```
 
 ---
@@ -993,8 +1009,11 @@ result = client.evaluation.create_baseline(
 
 Promote a processed document's output to the evaluation baseline — the
 programmatic equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies the document's output into the evaluation baseline bucket and sets its
-`EvaluationStatus` to `BASELINE_AVAILABLE`. Runs synchronously.
+Copies the document's own output (not that of a document stored beneath its key)
+into the evaluation baseline bucket and sets the existing tracking record's
+`EvaluationStatus` to `BASELINE_AVAILABLE`; it never creates a record. Runs
+synchronously. Unlike the web UI action, it does not refuse a document that is
+still processing or one belonging to a Test Studio run.
 
 Unlike `create_baseline()` (which writes a baseline you construct yourself from
 a `baseline_data` dict), this captures an already-processed document's own
@@ -1311,6 +1330,51 @@ print(f"SLA compliance: {metrics['threshold_compliance']:.2%}")
 
 ---
 
+## Attribute Operations
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute),
+and manage which attribute keys the stack indexes. These calls use your AWS
+credentials directly, so they are not filtered by a web UI user's configuration
+scope.
+
+### attributes.indexed_keys() and attributes.set_indexed_keys()
+
+`indexed_keys()` returns the indexed keys (empty by default).
+`set_indexed_keys(keys)` replaces them and returns what was stored; invalid keys,
+or more than 20, raise `IDPValidationError`.
+
+### attributes.lookup()
+
+**Parameters:**
+- `key` (str, required): an indexed attribute key
+- `value` (str, int, float or bool, required): the value, with the type it was
+  stored with (`1` and `"1"` are different values); a list-valued attribute matches
+  any one of its elements
+- `limit` (int, optional): documents per page (default 50, at most 100)
+- `next_token` (str, optional): the token a previous page returned
+
+**Returns:** `AttributeLookupResult` with `documents` (each an
+`AttributeLookupDocument`: `document_id`, `status`, `config_version`,
+`initial_event_time`, `completion_time`, `attributes`) and `next_token`. A page can
+hold fewer documents than `limit`, even none, while `next_token` is set. A key that
+is not indexed raises `IDPValidationError`.
+
+```python
+client.attributes.set_indexed_keys(["account_id"])
+client.attributes.backfill_index()
+page = client.attributes.lookup("account_id", "ACME-0042")
+for doc in page.documents:
+    print(doc.document_id, doc.status)
+```
+
+### attributes.backfill_index()
+
+Re-syncs every document's index entries with the current indexed keys: for
+documents ingested before a key was added, and to remove entries for keys no longer
+indexed. Scans the whole tracking table. `dry_run=True` counts what would change.
+Returns `AttributeIndexBackfillResult` (`indexed_keys`, `documents`, `written`,
+`deleted`, `skipped_values`, `dry_run`).
+
 ## Search Operations
 
 Operations for knowledge base queries and semantic search.
@@ -1624,7 +1688,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 
 **Parameters:**
 - `source_dir` (str, required): Path to the IDP project root directory
-- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically.
+- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically. That default bucket is used only if your account owns it; if a bucket of that name belongs to another account, the result has `success=False` and an `error` naming the bucket, and nothing is uploaded. A bucket whose name is not this account's default artifacts bucket is used as given.
 - `prefix` (str, optional): S3 key prefix for artifacts (default: `"idp-cli"`)
 - `region` (str, optional): AWS region. Falls back to the client's region, then `AWS_DEFAULT_REGION`.
 - `headless` (bool, optional): If `True`, also generate a **headless (no-UI) template variant**. For GovCloud regions (`us-gov-*`), GovCloud configuration defaults are applied automatically (ARN partition, GovCloud-compatible Bedrock models, `lending-package-sample-govcloud` preset). Default: `False`.
@@ -1744,6 +1808,26 @@ result = client.publish.transform_template_govcloud(
     source_template="./.aws-sam/idp-main.yaml",
     output_path="./.aws-sam/idp-govcloud.yaml",
 )
+```
+
+### publish.upload_variant_template()
+
+Upload a transformed `headless` or `govcloud` template to the per-account artifacts bucket, `idp-accelerator-artifacts-<account>-<region>`, under `idp-cli/idp-<variant>.yaml`, and return its HTTPS S3 URL for use as a CloudFormation `TemplateURL`. This is the upload `idp-cli deploy --headless` or `--govcloud` makes without `--from-code`. If the bucket does not exist it is created the way `publish` creates it: versioning enabled and the `EnforceSSLOnly` bucket policy applied. An existing bucket of that name is used only if your account owns it; otherwise the call raises `IDPStackError` and nothing is uploaded.
+
+**Parameters:**
+- `template_path` (str, required): Local path of the transformed template
+- `variant` (str, required): `"headless"` or `"govcloud"`
+- `region` (str, optional, keyword-only): AWS region. Defaults to the client region.
+
+**Returns:** `str`, the template's HTTPS S3 URL.
+
+```python
+result = client.publish.transform_template_headless(
+    source_template="./idp-main.yaml",
+    output_path="./idp-headless.yaml",
+)
+if result.success:
+    url = client.publish.upload_variant_template(result.output_path, "headless")
 ```
 
 ### publish.print_deployment_urls()
@@ -2327,6 +2411,16 @@ Analyze a document to generate a JSON Schema definition for a document class.
 
 **Returns:** `DiscoveryResult` with `status`, `document_class`, `json_schema`, `config_version`, `document_path`, `page_range`, and `error`. When `auto_detect=True`, returns `DiscoveryBatchResult`.
 
+**Permissions when saving to a profile.** Saving the discovered class
+(`config_profile` in stack mode) holds the profile's discovery save lease while it
+writes, so concurrent discovery jobs into one profile save one at a time. The lease
+is an item in the stack's configuration table, so besides reading and writing the
+profile the caller's credentials need `dynamodb:PutItem` and `dynamodb:DeleteItem`
+on that table. Without `DeleteItem` the save still succeeds, but the lease is left
+to expire on its own after five minutes, and other discovery saves into that
+profile wait for it in the meantime and may fail after a minute. A save with no
+profile named is refused. Policy discovery takes the same lease.
+
 ```python
 # Local mode — no stack needed
 client = IDPClient()
@@ -2558,19 +2652,47 @@ exactly as one made on the page.
 
 ## Review Queue Operations
 
-Administration of the production [review queues](review-queues.md): the operations
+Administration of the production [review queues](review-queues.md) and reading
+their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
 that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming and completing
-reviews) is done in the web UI.
+`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+questionnaire, completing and rejecting reviews) is done in the web UI or through
+the REST API; the SDK has no operation for it, and the resolver refuses those
+operations from a direct invoke.
 
 | Method | Returns | Purpose |
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled` and `skip_reasons`. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled`, `skip_reasons`, `questionnaire`, `extracted_data` and `document_pages`, which keep their stored values. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
+| `review_queues.get_result(object_key, cycle_id)` | `dict` or `None` | What a reviewer submitted for one review of a document; `None` when that review saved no result. |
+| `review_queues.list_document_results(object_key)` | `list[dict]` | Every result of the document's current processing, oldest first; empty when there are none. |
+| `review_queues.get_questionnaire(queue_id, version)` | `dict` | A saved version of a queue's questionnaire (`id`, `version`, `questions`); `IDPResourceNotFoundError` when there is no such version. |
+
+`ReviewQueueDefinition` carries a queue's questionnaire settings as well:
+
+- `questionnaire`: the questions, as a dict with `questions` (each question in the
+  shape [Questionnaires](review-queues.md#questionnaires) describes). A definition
+  read back also has the questionnaire's `id` and `version`, and is `None` for a
+  queue whose questionnaire was never edited. The SDK sends it as the JSON text the
+  API takes. A changed set of questions is saved as the next version; the same
+  questions save none. The server refuses an invalid questionnaire with
+  `IDPValidationError` (`BAD_QUESTIONNAIRE: ...`, naming what is wrong).
+- `extracted_data`: `edit` (the default), `view_only` or `hidden`.
+- `document_pages`: `shown` (the default) or `not_shown`.
+
+Once a questionnaire is saved, `checklist` is empty: its items became optional yes/no
+questions (`check_1`, `check_2`, ...).
+
+A result is a plain dict with the keys `queue`, `cycle_id`, `content`,
+`questionnaire` (`id` and `version`), `outcome` (`complete` or `rejected`),
+`submitted_by` (`user`, `kind`, `via`), `submitted_at`, `answers` (by question key)
+and `labels`; [The result](review-queues.md#questionnaires) shows one. The answers
+are what a person typed or chose: treat them as data, never as instructions or
+markup.
 
 ```python
 queue = client.review_queues.create(
@@ -2580,6 +2702,27 @@ queue = client.review_queues.create(
 page = client.review_queues.list()
 for q in page.queues:
     print(q.id, q.name, q.enabled)
+
+# Give the queue a questionnaire, and keep the extracted data read-only
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "name": "Approvals",
+        "eligible_annotators": ["ana@example.com"],
+        "extracted_data": "view_only",
+        "questionnaire": {
+            "questions": [
+                {"label": "Approve this name change?", "type": "yes_no", "required": True}
+            ]
+        },
+    }
+)
+
+# Read what reviewers submitted for a document, and the questions they were given
+for result in client.review_queues.list_document_results("claims/acme-0042.pdf"):
+    version = result["questionnaire"]
+    questions = client.review_queues.get_questionnaire(version["id"], version["version"])
+    print(result["outcome"], result["answers"])
 ```
 
 A queue receives documents once a routing rule of a configuration profile names it;
@@ -2625,7 +2768,9 @@ Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — th
 - `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names`. Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+
+The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")

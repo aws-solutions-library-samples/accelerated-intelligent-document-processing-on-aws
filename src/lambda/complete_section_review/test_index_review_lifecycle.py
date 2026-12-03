@@ -770,8 +770,12 @@ def test_a_reviewer_is_refused_a_test_set_document_on_every_operation(
 def test_a_reviewer_works_a_production_document_on_every_operation(
     mod, table, field_name, arguments
 ):
-    """The other direction: a document with no `TestSetId` reaches the operation."""
-    put_doc(table, HITLReviewOwner="")  # no TestSetId
+    """The other direction: a document with no `TestSetId` reaches the operation.
+
+    completeSectionReview is completed by the review's owner, so the caller holds it.
+    """
+    owner = "rev" if field_name == "completeSectionReview" else ""
+    put_doc(table, HITLReviewOwner=owner)  # no TestSetId
     with patch.object(mod, _REVIEW_WORKERS[field_name]) as worker:
         mod.handler(event(field_name, ["Reviewer"], arguments=arguments), None)
     worker.assert_called_once()
@@ -1400,8 +1404,9 @@ def test_the_stored_edit_history_survives_a_client_that_drops_it(mod, table):
 
 
 @pytest.mark.unit
-def test_a_client_holding_more_history_than_the_server_is_preferred(mod, table):
-    """Taking the longer of the two stops a client truncating the trail."""
+def test_a_client_sent_history_is_discarded_for_the_stored_one(mod, table):
+    """The trail comes from the stored label only: a longer list in the request,
+    whatever its entries say, neither replaces nor extends it."""
     put_doc(table, TestSetId="ts-1")
     key = baseline_key("ts-1", "invoice.pdf", "sec-1")
     mod.s3_client.put_object(
@@ -1416,7 +1421,7 @@ def test_a_client_holding_more_history_than_the_server_is_preferred(mod, table):
         "c",
     )
     history = s3_json(mod, TEST_SET_BUCKET, key)["_editHistory"]
-    assert [e.get("editedBy") for e in history] == ["a", "b", "c"]
+    assert [e.get("editedBy") for e in history] == ["stored-only", "c"]
 
 
 # --------------------------------------------------------------------------
@@ -2223,8 +2228,9 @@ def test_release_is_told_whether_the_caller_is_an_admin(mod):
 
 
 @pytest.mark.unit
-def test_the_handler_forwards_the_caller_identity_to_the_operation(mod):
+def test_the_handler_forwards_the_caller_identity_to_the_operation(mod, table):
     """The audit trail is only as good as the identity that reaches it."""
+    put_doc(table, HITLReviewOwner="alice")
     with patch.object(mod, "complete_section_review", return_value={}) as op:
         mod.handler(
             {
@@ -2538,3 +2544,26 @@ def test_a_draft_delete_failure_does_not_fail_the_review(mod, table, hitl_table)
         )
     assert s3_json(mod, TEST_SET_BUCKET, key)["labelSource"] == "reviewed-human"
     assert "Failed to write correction" not in log.text
+
+
+@pytest.mark.unit
+def test_a_legacy_review_run_starts_a_new_list_of_review_results(mod, queue):
+    """The run from the beginning is a new processing: the review results of the
+    last one are cleared from the document and its tracking row (#1980)."""
+
+    class _Service(FakeDocumentService):
+        def __init__(self, document):
+            super().__init__(document)
+            self.removed = []
+
+        def remove_attributes(self, object_key, names):
+            self.removed.append(list(names))
+
+    document = FakeDocument([FakeSection("sec-1")])
+    document.review_results = [{"queue": "check", "cycle_id": "1" * 21}]
+    service = _Service(document)
+    with patch.object(mod, "create_document_service", return_value=service):
+        mod.trigger_reprocessing(OBJECT_KEY)
+
+    assert document.review_results == []
+    assert service.removed == [["ReviewResults"]]

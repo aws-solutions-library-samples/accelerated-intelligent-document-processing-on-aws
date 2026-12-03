@@ -66,6 +66,8 @@ Test Studio submits its documents through the same pipeline as ordinary uploads 
 
 The two views are mutually exclusive by design — there is no combined view. On a stack that uses Test Studio regularly the test documents outnumber real uploads by an order of magnitude, so merging them would bury the uploads. The selection is not remembered between visits, so the list always opens on Production.
 
+The control is shown to the roles that have Test Studio: Admin, Author and Annotator. A Viewer or Reviewer who holds none of them sees the Production view only, and the API does not list Test Studio run documents to them or let them open one, its evaluation report or its ground truth (see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
 ### Review actions on selected documents
 
 Admins and Reviewers get a **Review** menu in the Document List's toolbar (Production
@@ -220,7 +222,7 @@ still loading, it ran in BDA mode, or there is no report to show. Who may do wha
 | Estimated Cost | Admin, Author, Viewer (it reads the stack's pricing) |
 | Edit Page Grouping, Re-extract Sections, Reset Page Class, Skip All Reviews, Send to review, Start Review | Admin, Reviewer |
 | Edit Page Text | Admin (it saves the page text and reprocesses the document, and only Admins may do both) |
-| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author |
+| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author (Use As Evaluation Baseline is not offered on a Test Studio run document, whose ground truth is its test set's) |
 | Troubleshoot | Admin, Author, Viewer |
 | Edit | Admin, Author, Reviewer; and Admins and Annotators on a document in a review queue |
 
@@ -625,11 +627,13 @@ The **Preview prompts** button on the Configuration page (beside **Refresh**) op
 
 - **Step Selection**: Preview prompts for each classification call, Extraction, Confidence Assessment, or Summarization. The classification steps follow `classification.strategy`: under `combined` there is one, *Classification: split and classify together*; under `split_then_classify` there are two, *Classification: splitting (split then classify)* and *Classification: section classification (split then classify)*
 - **Class Selection**: For Extraction and Confidence Assessment, select a specific document class to see how its JSON Schema appears in the prompt
+- **Per-class Prompts**: When the selected class sets its own [`x-aws-idp-extraction-task-prompt`](extraction-and-confidence.md#per-class-extraction-prompt-overrides), the Extraction step shows that prompt, as the backend sends it: in place of the configured one, including the integrated-confidence templates, and with no bounding-box block appended. Under integrated confidence it also says when that prompt can leave the class's confidence to the standalone Assessment step (a second inference) or the class without model bounding boxes, and the Confidence Assessment step says when its prompt can still run for that class. A class's `x-aws-idp-extraction-system-prompt` is shown in Simple mode, the only mode that sends it; in Advanced mode the preview says the class sets one that is not used
+- **Per-class Model**: When the selected class sets its own [`x-aws-idp-extraction-model`](extraction-and-confidence.md#per-class-extraction-model-override), the Extraction step shows that model, marked as the class's own, because the backend uses it in place of `extraction.model`. Whether the **Tool Schema** tab appears follows that model too, since some models reject a forced tool. The Confidence Assessment step always shows `extraction.confidence.model`, which no class key replaces for that call
 - **Filled Placeholders**: Config-derived values (`{CLASS_NAMES_AND_DESCRIPTIONS}`, `{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}`, `{DOCUMENT_CLASS}`) are replaced with actual values from your configuration
 - **Runtime Markers**: Document-specific placeholders (`{DOCUMENT_TEXT}`, `{DOCUMENT_IMAGE}`, etc.) are shown as highlighted yellow markers indicating where document content will be inserted at processing time
-- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire
+- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire. In Advanced extraction mode the agent is sent its own built-in system prompt rather than `extraction.system_prompt`; the preview does not display that prompt or the schema of the agent's extraction tool, so it leaves both out of the total and says so
 - **Tool Schema**: With Extraction mode Simple and [Schema Enforcement](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call
-- **Agentic Schema Restatement**: With Extraction mode Advanced, the System Prompt tab includes the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) controls, shown as a labelled approximation of the generated schema
+- **Agentic System Prompt**: With Extraction mode Advanced, the System Prompt tab is labelled as built-in and says the agent's own system prompt is not displayed and `extraction.system_prompt` is not sent; the Raw System Template tab still shows what you typed, marked as not sent. The tab shows the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) appends to the built-in prompt, as a labelled approximation of the generated schema, and the token total counts that block
 - **Copy to Clipboard**: Copy rendered or raw prompt templates for use in external tools
 - **Substitution Details**: See the exact formatted class list or cleaned JSON Schema that gets inserted into the prompt
 
@@ -782,7 +786,9 @@ See the [Document Versions guide](document-versions.md) for how versioning works
 
 ## Chat with Document
 
-The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The feature is only available after the document's status is **COMPLETE**.
+The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The panel is shown whatever the document's status, but it answers well only once the document's status is `COMPLETED`, because before then some or all of the page text may not exist yet.
+
+Chat answers from the document's extracted page text, kept in a per-document cache (`<document key>/summary/fulltext.txt` in the output bucket) so later turns do not re-read every page. The summarization step writes that cache while the document is processed; chat writes it only for a `COMPLETED` document that has no complete copy. A copy from before the document was last processed (for example before a re-upload or a page-text edit), or one missing pages, is rebuilt. While a document is still processing or held for review, a chat turn does not write the cached copy, because the text can still change; a current copy the summarization step has already written is still used. If a document has no readable page text, the chat says so instead of querying the model: the text is not available yet while the document is processing, and no text could be read once processing has ended in any final status. The streaming endpoint and the REST fallback behave the same way.
 
 ![Chat with the Document panel answering a question that compares the payslip and W-2 in a lending package](../images/webui-chat-with-document.png)
 
@@ -790,7 +796,7 @@ The "Chat with Document" feature is available at the bottom of the Document Deta
 
 Chat has its own dedicated configuration section (**Processing Settings tab → "Chat-with-Document Configuration"**) — it is **independent from summarization**. This is important because chat sends the entire document text to the model in a single prompt, so a large-context model (such as `us.anthropic.claude-opus-4-8:1m` — the default — or `us.anthropic.claude-sonnet-4-6:1m`) is usually the best choice, even if you've configured a smaller, cheaper model for summarization.
 
-The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema.
+The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema. The server accepts only those models and the profile's own chat model, and refuses any other model a request names (see [Document chat runs on an offered model](rbac.md#document-chat-runs-on-an-offered-model)).
 
 > **OpenAI GPT-5.x in chat:** `openai.gpt-5.4`, `openai.gpt-5.5`, and GPT-5.6 (`openai.gpt-5.6-sol` / `-terra` / `-luna`) are supported for Chat-with-Document and **stream** token-by-token like other models. They run on the `bedrock-mantle` Responses API (US regions only) and are tuned via `chat.reasoning_effort` rather than temperature/top_p. They are hidden from the model selector in EU-region deployments. Note: chat sends the document as **text** (extracted full text), so the PDF-document-block limitation that excludes GPT-5.x from Discovery does not apply here. See [OpenAI GPT-5.x Models](./openai-models.md).
 
@@ -845,7 +851,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   beside **Refresh** chooses which. Each lists Queue, Items, Pending, Assigned and
   Annotators with an actions menu. Admins create (**Create queue**), edit and delete
   Production queues here, setting each one's name, priority, time limit, eligible
-  Annotators (who works the queue) and **Enabled** switch in its **Settings**.
+  Annotators (who works the queue) and **Enabled** switch in its **Settings**, whose
+  **Questionnaire** tab holds the queue's questions and what its items show (see
+  [Questionnaires](review-queues.md#questionnaires)).
   Which queue a document goes to is decided by the routing rules of its
   configuration profile (see [Routing Rules Tab](#routing-rules-tab)); with the
   built-in routing rules, a production document that raised confidence alerts, left
@@ -912,7 +920,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
   are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
   (Production queue items: ends the document as rejected, with a reason), **Cancel**
-  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**. A
+  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**
+  (**Submit** on a queue item whose queue has a questionnaire or doesn't let its
+  extracted data be edited; see [Answering a questionnaire](#answering-a-questionnaire)). A
   menu item that doesn't apply yet, such as Summary before a document is finished, or
   Policy Rule Validation Summary on a document that has no such report, is
   disabled with the reason on hover. The info icon opens a panel describing the screen. Process Changes
@@ -991,6 +1001,20 @@ be read, the dialog says so with **Retry**, and the review can still be finished
   takes an optional note for the review history.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
+
+### Answering a questionnaire
+
+A queue item whose queue has a questionnaire shows a **Questionnaire** panel beside
+the document, and its finishing button reads **Submit**, as it does on any item
+whose queue shows the extracted data **View only** or **Hidden**. Answers save as
+you go, and a question that depends on an earlier answer appears only when that
+answer calls for it. **Submit** with a required question unanswered names the
+questions and opens nothing; otherwise it opens **Finish the review**. A queue can
+also show the fields read-only (**View only**), the document without its fields
+(**Hidden**), or neither (**Document pages: Not shown**), and an item can show the
+results its document collected in earlier queues. A submitted item shows its result
+read-only. The panel, its controls and the queue settings are described in
+[Questionnaires](review-queues.md#questionnaires).
 
 ### What Process Changes runs
 

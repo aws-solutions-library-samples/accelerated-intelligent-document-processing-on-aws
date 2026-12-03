@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 

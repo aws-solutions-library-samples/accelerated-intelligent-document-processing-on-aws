@@ -7,7 +7,7 @@
 import type React from 'react';
 import { useCallback } from 'react';
 import { defineMessages, type NoMessageValues } from 'react-intl';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 
 import type { SectionEditorController } from './SectionEditor';
 import useDiscardConfirm from './use-discard-confirm';

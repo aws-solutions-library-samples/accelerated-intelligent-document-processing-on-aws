@@ -358,6 +358,9 @@ SCOPE_PATTERNS = (
     "assert_document_in_scope",
     "assert_profile_in_scope",
     "refuse_if_scoped",
+    # The test-run form: each named run's recorded profile through
+    # `assert_profile_in_scope`, for the operations that take test run ids.
+    "assert_test_runs_in_scope",
 )
 
 # --- Function URL route checks (S6-S9) ---------------------------------------
