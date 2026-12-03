@@ -1458,11 +1458,13 @@ class EvaluationService:
                 and len(cleaned_actual) == 1
             ):
                 raw_output_preview = str(cleaned_actual.get("raw_output", ""))[:500]
+                # The raw output is model output about the document, so its preview
+                # is logged at DEBUG only.
                 logger.error(
                     f"Section {section.section_id}: Extraction produced unparsed raw_output. "
-                    f"This indicates the LLM output could not be parsed as valid JSON. "
-                    f"Raw output preview: {raw_output_preview}..."
+                    f"This indicates the LLM output could not be parsed as valid JSON."
                 )
+                logger.debug(f"Raw output preview: {raw_output_preview}...")
 
                 failure_reason = (
                     f"Extraction parsing failed for section {section.section_id}. "

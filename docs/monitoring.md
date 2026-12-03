@@ -777,6 +777,14 @@ recommended `WARN` or `ERROR` for production and why the default was changed fro
 deployed with — CloudFormation preserves the previous parameter value on update —
 so this only affects new stacks and updates that re-specify the parameter.
 
+The Bedrock client's logger follows the same level. The prompt itself (the system
+prompt, the messages with the page's OCR text, and the tool configuration) is logged
+only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
+and token usage but not the document. When a model's output cannot be parsed, the
+error line no longer carries a preview of that output; the preview is logged at
+`DEBUG`. A function's `BEDROCK_LOG_LEVEL` environment variable, when set, still
+overrides the Bedrock client's level for that function.
+
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
 

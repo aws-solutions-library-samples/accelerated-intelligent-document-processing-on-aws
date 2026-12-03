@@ -751,7 +751,7 @@ def compare_llm(
         except json.JSONDecodeError as e:
             error_msg = f"Error parsing LLM response as JSON: {str(e)}"
             logger.error(error_msg)
-            logger.error(f"Raw response was: {result_text}")
+            logger.debug(f"Raw response was: {result_text}")
 
             # Last-ditch effort: try a very flexible pattern to extract key information
             # Look for match/score/reason patterns directly
@@ -789,7 +789,7 @@ def compare_llm(
         except Exception as e:
             error_msg = f"Unexpected error processing LLM response: {str(e)}"
             logger.error(error_msg)
-            logger.error(f"Raw response was: {result_text}")
+            logger.debug(f"Raw response was: {result_text}")
             return False, 0.0, error_msg
 
     except Exception as e:
