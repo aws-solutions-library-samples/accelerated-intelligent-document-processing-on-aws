@@ -12,57 +12,39 @@ import {
   Alert,
   Spinner,
   Form,
-  SegmentedControl,
   Modal,
   FormField,
   Input,
   RadioGroup,
-  ExpandableSection,
-  Icon,
   Badge,
 } from '@cloudscape-design/components';
 import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
-import SafeMarkdown from '../common/SafeMarkdown';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
-import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
-import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
-import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import ConfigBuilder from './ConfigBuilder';
 import { routingRefusal } from '../config-routing/routing-types';
 import PromptPreview from './PromptPreview';
-import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
+import BdaSyncConfirmModal, { requestBdaSync, type BdaSyncDirection } from './BdaSyncConfirmModal';
 import UnrecordedChangesAlert from '../common/UnrecordedChangesAlert';
+import ViewModeDropdown, { type ViewMode } from '../common/ViewModeDropdown';
 import useConfigProfileRevisions from '../../hooks/use-config-profile-revisions';
-import ConfigurationComparison from './ConfigurationComparison';
-import ResizableModal from '../common/ResizableModal';
-import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
-import NoConfigProfilesInScopeAlert from '../common/NoConfigProfilesInScopeAlert';
 import { deepMerge } from '../../utils/configUtils';
-import { chooseOpeningProfile } from '../../utils/readable-profile';
-import { syncBdaIdp } from '../../graphql/generated';
-import { parseConfigurationData } from '../../graphql/awsjson-parsers';
 import { useFormatters } from '../../i18n/format';
-import {
-  DEFAULT_SECTION_SPLITTING,
-  SECTION_SPLITTING_VALUES,
-  flatClassificationKeysIn,
-  pageLimitBecomesOneDocument,
-  unknownSectionSplittingIn,
-} from '../../utils/classification-config';
+import { CONFIGURATION_PATH, configurationProfilePath } from '../../routes/constants';
 
-const client = generateClient();
 /** The `?tab=` value of the former Prompt Preview tab, kept so old links open the dialog. */
 const PROMPT_PREVIEW_TAB_PARAM = 'prompt-preview';
+/** The views of the profile's view switch; the first is the default. */
+const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
 const logger = new ConsoleLogger('ConfigurationLayout');
 
@@ -72,6 +54,10 @@ const messages = defineMessages<{
   previewPromptsClose: NoMessageValues;
   policySchemaError: { readonly path: string; readonly message: string };
   unsavedChanges: NoMessageValues;
+  profileHeader: { readonly profile: string };
+  notFoundHeader: NoMessageValues;
+  notFoundBody: { readonly profile: string };
+  backToProfiles: NoMessageValues;
 }>({
   unsavedChanges: {
     id: 'configuration.layout.unsavedChanges',
@@ -102,6 +88,27 @@ const messages = defineMessages<{
     description:
       'Configuration page: one validation error of the Policy Schema tab. {path} is where in the schema the error is and {message} what is wrong there.',
   },
+  profileHeader: {
+    id: 'configuration.layout.profileHeader',
+    defaultMessage: 'Configuration: {profile}',
+    description: "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name.",
+  },
+  notFoundHeader: {
+    id: 'configuration.layout.notFoundHeader',
+    defaultMessage: 'Configuration profile not found',
+    description: "Header of the error on a configuration profile's page when no profile of that name is in the user's scope.",
+  },
+  notFoundBody: {
+    id: 'configuration.layout.notFoundBody',
+    defaultMessage: 'There is no configuration profile named "{profile}" that you can open. It may have been deleted or renamed.',
+    description:
+      "Error on a configuration profile's page when the profile is missing or outside the user's scope. {profile} is the name in the link.",
+  },
+  backToProfiles: {
+    id: 'configuration.layout.backToProfiles',
+    defaultMessage: 'Go to Configuration Profiles',
+    description: 'Button, on the error of a missing configuration profile, that opens the list of configuration profiles.',
+  },
 });
 
 // Shown as the disabled-reason tooltip on actions that cannot run against the
@@ -113,74 +120,6 @@ const BADGE_TOOLTIPS = {
   managed: 'Stack-managed: shipped with the solution and overwritten on stack updates; not directly editable.',
   custom: 'Custom: a user-created version you can freely edit, save, and delete.',
   active: 'Active: the version used to process newly uploaded documents.',
-};
-
-// Utility function to normalize boolean values from strings (same as use-configuration.js)
-interface SchemaProperty {
-  type?: string;
-  properties?: Record<string, SchemaProperty>;
-  items?: SchemaProperty;
-}
-
-interface ConfigSchema {
-  properties?: Record<string, SchemaProperty>;
-  [key: string]: unknown;
-}
-
-interface LibraryConfigItem {
-  name: string;
-  description?: string;
-  readme?: string;
-  config?: Record<string, unknown>;
-  hasReadme?: boolean;
-  path?: string;
-  configFileType?: string;
-  [key: string]: unknown;
-}
-
-const normalizeBooleans = (
-  obj: Record<string, unknown> | null | undefined,
-  schema: ConfigSchema | null | undefined,
-): Record<string, unknown> | null | undefined => {
-  if (!obj || !schema) return obj;
-
-  const normalizeValue = (value: unknown, propertySchema: SchemaProperty | undefined): unknown => {
-    if (propertySchema?.type === 'boolean') {
-      if (typeof value === 'string') {
-        if (value.toLowerCase() === 'true') return true;
-        if (value.toLowerCase() === 'false') return false;
-      }
-      return value;
-    }
-
-    if (value && typeof value === 'object' && !Array.isArray(value) && propertySchema?.properties) {
-      const normalized: Record<string, unknown> = { ...(value as Record<string, unknown>) };
-      const props = propertySchema.properties;
-      Object.keys(normalized).forEach((key) => {
-        if (props[key]) {
-          normalized[key] = normalizeValue(normalized[key], props[key]);
-        }
-      });
-      return normalized;
-    }
-
-    if (Array.isArray(value) && propertySchema?.items) {
-      return value.map((item) => normalizeValue(item, propertySchema.items));
-    }
-
-    return value;
-  };
-
-  const normalized = { ...obj };
-  if (schema.properties) {
-    const schemaProps = schema.properties;
-    Object.keys(normalized).forEach((key) => {
-      if (schemaProps[key]) {
-        normalized[key] = normalizeValue(normalized[key], schemaProps[key]);
-      }
-    });
-  }
-  return normalized;
 };
 
 // Utility function to check if two values are numerically equivalent
@@ -212,79 +151,28 @@ const isNumericValue = (val: unknown): boolean => {
   return false;
 };
 
-// Read URL version param synchronously — used to initialize state on mount
-// so the very first useConfiguration() call targets the correct version
-const getInitialVersionFromUrl = (): string | null => {
-  const hash = window.location.hash;
-  const urlParams = new URLSearchParams(hash.split('?')[1] || '');
-  return urlParams.get('version');
-};
-
 const ConfigurationLayout = (): React.JSX.Element => {
   const intl = useIntl();
   const { formatDateTime } = useFormatters();
-  // Version selection state - declare first
-  // Initialize from URL to avoid a race where 'default' config is fetched before the URL version
-  const [selectedVersionsForCompare, setSelectedVersionsForCompare] = useState<string[]>([]);
-  const [selectedVersion, setSelectedVersion] = useState<string | null>(getInitialVersionFromUrl);
+  const navigate = useNavigate();
   const location = useLocation();
-  // Expanded by default so the version list — central to the config mental model —
-  // is visible on arrival (users pick / create / compare versions from here).
-  const [versionsTableExpanded, setVersionsTableExpanded] = useState(true);
-  // Configuration Profile whose revision history is open, or null.
+  // The profile this page edits, from its route (/documents/config/<profile>). The list
+  // of profiles, and comparing, activating, importing, creating and deleting them, is
+  // ConfigurationProfilesPage.
+  const { profile: currentVersionName = '' } = useParams();
+  // Set while this profile's revision history is open.
   const [historyProfile, setHistoryProfile] = useState<string | null>(null);
-  // "Create profile" (copy an existing profile) modal, launched from the table.
-  const [showCreateProfileModal, setShowCreateProfileModal] = useState(false);
 
-  // Import as new version state
-  const [importedConfigForNewVersion, setImportedConfigForNewVersion] = useState<Record<string, unknown> | null>(null);
-  // Derived once: the import dialog's warning condition and the value it shows
-  // must be the same answer, which two calls in one render cannot guarantee.
-  const unknownSectionSplitting = unknownSectionSplittingIn(importedConfigForNewVersion);
-  const [newVersionName, setNewVersionName] = useState('');
-  const [newVersionDescription, setNewVersionDescription] = useState('');
-  const [importSource, setImportSource] = useState<string | null>(null); // Track import source: 'file', 'library', 'migration'
+  const { versions, loaded: versionsLoaded, error: versionsError, fetchVersions, saveAsNewVersion } = useConfigurationVersions();
 
-  // Configuration Library state
-  const [showLibraryBrowserModal, setShowLibraryBrowserModal] = useState(false);
-  const [showReadmeModal, setShowReadmeModal] = useState(false);
-  const [libraryConfigs, setLibraryConfigs] = useState<LibraryConfigItem[]>([]);
-  const [selectedLibraryConfig, setSelectedLibraryConfig] = useState<LibraryConfigItem | null>(null);
-  const [readmeContent, setReadmeContent] = useState('');
-  const [libraryLoading, setLibraryLoading] = useState(false);
-
-  // Add versions hook for the table
-  const {
-    versions,
-    loading: versionsLoading,
-    loaded: versionsLoaded,
-    error: versionsError,
-    fetchVersions,
-    fetchVersion,
-    setActiveVersion,
-    deleteVersion,
-    saveAsNewVersion,
-  } = useConfigurationVersions();
-
-  // Get user role for scope and permissions
-  const { isAdmin, canWrite, allowedConfigVersions, loading: roleLoading } = useUserRole();
+  // Get user role for permissions
+  const { isAdmin, canWrite } = useUserRole();
 
   // App-wide success toast (sticky Flashbar region) so save confirmation is
   // visible even when the user is scrolled deep into a long config form (C1).
   const { setSuccessMessage } = useAppContext();
 
-  const openingProfile = useMemo(
-    () =>
-      chooseOpeningProfile(
-        { versions, loaded: versionsLoaded, loading: versionsLoading, error: versionsError },
-        { allowedConfigVersions, loading: roleLoading },
-      ),
-    [versions, versionsLoaded, versionsLoading, versionsError, allowedConfigVersions, roleLoading],
-  );
-  const activeVersionName = openingProfile.status === 'ready' ? openingProfile.versionName : '';
-
   // Version description state
-  const currentVersionName = selectedVersion || activeVersionName;
   // Whether the open profile's configuration is the revision new documents run.
   // Re-checked whenever the profile list reports the open profile changed (a
   // save moves updatedAt and the revision counters), so the warning clears once
@@ -318,41 +206,25 @@ const ConfigurationLayout = (): React.JSX.Element => {
     }
   };
 
-  // Re-runs when location changes (SPA navigation) or when versions load
+  // Open the tab, and highlight the class, that a `?tab=` / `?highlight=` link names,
+  // also when the link changes while the page is open.
   useEffect(() => {
-    // For hash routing, get parameters from the hash part
-    const hash = window.location.hash;
-    const urlParams = new URLSearchParams(hash.split('?')[1] || '');
-    const versionParam = urlParams.get('version');
-    const tabParam = urlParams.get('tab');
-    const highlightParam = urlParams.get('highlight');
-    if (highlightParam !== highlightClassName) {
-      setHighlightClassName(highlightParam);
-    }
-
-    // Apply version from URL if it differs from current selection (or no selection yet)
-    if (versionParam && versions.length > 0 && versionParam !== selectedVersion) {
-      const versionExists = versions.some((v) => v.versionName === versionParam);
-      if (versionExists) {
-        setSelectedVersion(versionParam);
-        // Immediately fetch the correct version's config to avoid briefly showing the default
-        fetchConfiguration(versionParam);
-      }
-    }
-
-    // Support deep-linking to a specific tab (e.g., extraction-schema for Document Schema)
+    const params = new URLSearchParams(location.search);
+    const tabParam = params.get('tab');
+    setHighlightClassName(params.get('highlight'));
     if (tabParam) {
       openTabParam(tabParam);
       // Store in ref so the mergedConfig useEffect can respect it
       urlTabParamRef.current = tabParam;
     }
-  }, [versions, selectedVersion, location]);
+  }, [location.search]);
 
   const {
     schema,
     mergedConfig,
     defaultConfig,
     customConfig,
+    policyRuleFindings,
     loading,
     refreshing,
     error,
@@ -362,280 +234,13 @@ const ConfigurationLayout = (): React.JSX.Element => {
     resetToDefault,
   } = useConfiguration(currentVersionName || null); // Pass version to hook
 
-  // Handle version selection
-  const handleVersionSelect = async (versionName: string): Promise<void> => {
-    logger.info('Selecting version:', versionName);
-    setSelectedVersion(versionName);
-    await fetchConfiguration(versionName); // Load selected version data into form
-  };
-
-  // Handle version selection for comparison
-  const handleVersionSelectForCompare = (versionName: string, selected: boolean): void => {
-    if (selected) {
-      setSelectedVersionsForCompare((prev) => [...prev, versionName]);
-    } else {
-      setSelectedVersionsForCompare((prev) => prev.filter((v) => v !== versionName));
-    }
-  };
-
-  // Version comparison state
-  const [showCompareModal, setShowCompareModal] = useState(false);
-  const [compareData, setCompareData] = useState<{ versions: string[]; configs: Record<string, Record<string, unknown>> } | null>(null);
-  const [_comparingVersions, setComparingVersions] = useState(false);
-
-  // Handle version comparison
-  const handleCompareVersions = async () => {
-    if (selectedVersionsForCompare.length < 2) return;
-
-    setComparingVersions(true);
-    try {
-      // Fetch raw configurations and merge them using same logic as fetchConfiguration
-      const configPromises = selectedVersionsForCompare.map(async (versionName) => {
-        const rawConfig = await fetchVersion(versionName);
-
-        // Parse the configs (same logic as fetchConfiguration)
-        let schemaObj = rawConfig.schema;
-        let defaultObj = rawConfig.default;
-        let customObj = rawConfig.custom;
-
-        // Parse schema if it's a string
-        if (typeof rawConfig.schema === 'string') {
-          schemaObj = parseConfigurationData(rawConfig.schema);
-        }
-
-        // Unwrap nested Schema object if present
-        if (schemaObj && (schemaObj as Record<string, unknown>).Schema) {
-          schemaObj = (schemaObj as Record<string, unknown>).Schema;
-        }
-
-        // Parse default config if it's a string
-        if (typeof rawConfig.default === 'string') {
-          defaultObj = parseConfigurationData(rawConfig.default);
-        }
-
-        // Parse custom config if it's a string
-        if (typeof rawConfig.custom === 'string' && rawConfig.custom) {
-          customObj = parseConfigurationData(rawConfig.custom);
-        } else if (!rawConfig.custom) {
-          customObj = {};
-        }
-
-        // Normalize boolean values (same as fetchConfiguration)
-        const normalizedDefaultObj = normalizeBooleans(defaultObj as Record<string, unknown>, schemaObj as ConfigSchema);
-        const normalizedCustomObj = normalizeBooleans(customObj as Record<string, unknown>, schemaObj as ConfigSchema);
-
-        // Return merged config (same as fetchConfiguration)
-        return deepMerge(normalizedDefaultObj ?? {}, normalizedCustomObj);
-      });
-
-      const configs = await Promise.all(configPromises);
-
-      // Create comparison data
-      const comparisonData = {
-        versions: selectedVersionsForCompare,
-        configs: configs.reduce<Record<string, Record<string, unknown>>>((acc, config, index) => {
-          acc[selectedVersionsForCompare[index]] = config as Record<string, unknown>;
-          return acc;
-        }, {}),
-      };
-
-      setCompareData(comparisonData);
-      setShowCompareModal(true);
-    } catch (err) {
-      console.error('Failed to fetch configurations for comparison:', err);
-    } finally {
-      setComparingVersions(false);
-    }
-  };
-
-  // Handle activate version
-  const handleActivateVersion = async (versionName: string, skipSyncConfirmation = false): Promise<void> => {
-    // Validate versionName
-    if (!versionName) {
-      console.error('Cannot activate version: versionName is null or undefined');
-      return;
-    }
-
-    // Check if the version being activated (not the currently selected one) has BDA enabled
-    // Need to check the actual use_bda flag in config, not just bdaProjectArn existence
-    // (bdaProjectArn can be stale from previous syncs)
-    let targetHasBda = false;
-
-    try {
-      // Fetch the target version's config to check use_bda flag
-      const targetConfig = await fetchVersion(versionName);
-
-      // Parse configs if they're JSON strings (same logic as handleCompareVersions)
-      let schemaObj = targetConfig.schema;
-      let targetDefaultConfig = targetConfig.default;
-      let targetCustomConfig = targetConfig.custom;
-
-      // Parse schema if it's a string
-      if (typeof targetConfig.schema === 'string') {
-        schemaObj = parseConfigurationData(targetConfig.schema);
-      }
-
-      // Unwrap nested Schema object if present
-      if (schemaObj && (schemaObj as Record<string, unknown>).Schema) {
-        schemaObj = (schemaObj as Record<string, unknown>).Schema;
-      }
-
-      if (typeof targetDefaultConfig === 'string') {
-        targetDefaultConfig = JSON.parse(targetDefaultConfig);
-      }
-      if (typeof targetCustomConfig === 'string') {
-        targetCustomConfig = JSON.parse(targetCustomConfig);
-      }
-
-      // Normalize boolean values (same as handleCompareVersions)
-      const normalizedDefaultObj = normalizeBooleans(targetDefaultConfig as Record<string, unknown>, schemaObj as ConfigSchema);
-      const normalizedCustomObj = normalizeBooleans(targetCustomConfig as Record<string, unknown>, schemaObj as ConfigSchema);
-
-      // Merge default and custom configs using deepMerge (same as handleCompareVersions)
-      const targetMergedConfig: Record<string, unknown> = deepMerge(normalizedDefaultObj ?? {}, normalizedCustomObj ?? {});
-
-      targetHasBda = (targetMergedConfig.use_bda as boolean) === true;
-    } catch (err) {
-      console.error('Failed to fetch target version config:', err);
-      // Fallback: if we can't fetch config, don't show modal
-      targetHasBda = false;
-    }
-
-    // Check if BDA-enabled pattern and show confirmation for auto-sync to BDA (unless skipping)
-    if (targetHasBda && !skipSyncConfirmation) {
-      setActivateVersionTarget(versionName);
-      setShowActivateVersionConfirmModal(true);
-      return;
-    }
-
-    // Direct activation for non-BDA or when skipping confirmation
-    await performActivateVersion(versionName);
-  };
-
-  // Perform the actual activation
-  const performActivateVersion = async (versionName: string): Promise<void> => {
-    if (!versionName) {
-      console.error('Cannot activate version: versionName is null or undefined');
-      return;
-    }
-
-    try {
-      await setActiveVersion(versionName);
-
-      // Small delay to ensure backend consistency before fetching config
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      setSelectedVersion(versionName); // Select the activated version (useEffect will fetch config)
-    } catch (err) {
-      console.error('Failed to activate version:', err);
-    }
-  };
-
-  // Perform sync to BDA then activate version
-  const performSyncThenActivate = async (versionName: string): Promise<void> => {
-    if (!versionName) {
-      console.error('Cannot sync and activate: versionName is null or undefined');
-      return;
-    }
-
-    try {
-      // Check if the target version already has a BDA project
-      const targetVersionData = versions.find((v) => v.versionName === versionName);
-      const hadBdaProject = targetVersionData?.bdaProjectArn;
-
-      // Show creating status if this is a new BDA project
-      if (!hadBdaProject) {
-        setBdaProjectCreating(true);
-      }
-
-      // First sync to BDA - pass the target version being activated, not the currently selected one
-      await handleSyncBdaIdp('idp_to_bda', undefined, 'replace', versionName);
-      logger.debug(`Synced to BDA before activating version ${versionName}`);
-
-      // Then activate the version (but don't sync again since we just did)
-      await setActiveVersion(versionName);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      setSelectedVersion(versionName);
-
-      // Clear creating status
-      setBdaProjectCreating(false);
-    } catch (err) {
-      console.error('Failed to sync and activate version:', err);
-      setBdaProjectCreating(false);
-    }
-  };
-
-  // Handle import as new version
-  const handleImportAsNewVersion = () => {
-    setImportError(null); // Clear any previous errors
-    setShowImportSourceModal(true);
-  };
-
-  // Handle creating new version from imported config
-  const handleCreateVersionFromImport = async () => {
-    if (!importedConfigForNewVersion) {
-      return;
-    }
-
-    try {
-      const versionName = newVersionName.trim() || 'New imported version';
-      const description = newVersionDescription.trim();
-
-      logger.info(`Creating version from ${importSource || 'unknown'}: ${versionName} with description: "${description}"`);
-      logger.info('Version creation params:', { versionName, description, hasConfig: !!importedConfigForNewVersion });
-
-      const result = await saveAsNewVersion(importedConfigForNewVersion, versionName, description);
-
-      if (!result.success) {
-        setImportError(result.error || 'Failed to create version from import');
-        return;
-      }
-
-      // Small delay to ensure backend consistency before fetching
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      setSelectedVersion(versionName); // Highlight the new version in table
-      await fetchVersions();
-      logger.info(`Version ${versionName} created successfully from ${importSource}`);
-
-      // Force close modal after all operations complete
-      setImportedConfigForNewVersion(null);
-      setImportSource(null);
-      setNewVersionName('');
-      setNewVersionDescription('');
-      setShowImportSourceModal(false); // Also close import source modal
-    } catch (err) {
-      logger.error('Create version error:', err);
-      console.error('Create version error:', err);
-    }
-  };
-
-  // Handle delete versions
-  const handleDeleteVersions = async (versionNames: string[]): Promise<void> => {
-    try {
-      for (const versionName of versionNames) {
-        await deleteVersion(versionName, true); // Skip individual refresh
-      }
-      await fetchVersions(); // Single refresh after all deletions
-      setSelectedVersionsForCompare([]); // Clear selection
-
-      // If currently selected version was deleted, clear selection
-      if (selectedVersion && versionNames.includes(selectedVersion)) {
-        setSelectedVersion(null);
-      }
-    } catch (err) {
-      console.error('Failed to delete versions:', err);
-    }
-  };
-
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [jsonContent, setJsonContent] = useState('');
   const [yamlContent, setYamlContent] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [importSuccess, setImportSuccess] = useState(false);
   const [validationErrors, setValidationErrors] = useState<{ message: string; path?: string }[]>([]);
-  const [viewMode, setViewMode] = useState('form'); // Form view as default
+  const [viewMode, setViewMode] = useState<ViewMode>('form');
   const [showResetModal, setShowResetModal] = useState(false);
   const [showSaveAsDefaultModal, setShowSaveAsDefaultModal] = useState(false);
   const [showSaveAsVersionModal, setShowSaveAsVersionModal] = useState(false);
@@ -645,7 +250,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
   const [exportFileName, setExportFileName] = useState(currentVersionName || 'configuration');
-  const [importError, setImportError] = useState<string | null>(null);
   const [extractionSchema, setExtractionSchema] = useState<unknown[] | null>(null);
   const [ruleSchema, setRuleSchema] = useState<unknown[] | null>(null);
   const [highlightClassName, setHighlightClassName] = useState<string | null>(() => {
@@ -653,12 +257,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
     const params = new URLSearchParams(hash.split('?')[1] || '');
     return params.get('highlight');
   });
-  const [showMigrationModal, setShowMigrationModal] = useState(false);
-  const [pendingImportConfig, setPendingImportConfig] = useState<Record<string, unknown> | null>(null);
-  const [pendingImportSource, setPendingImportSource] = useState<{ type: string; name: string } | null>(null); // Track import source for version naming
-
-  // Configuration Library state
-  const [showImportSourceModal, setShowImportSourceModal] = useState(false);
 
   // BDA/IDP Sync state
   const [syncingDirection, setSyncingDirection] = useState<string | null>(null); // Track which sync is running
@@ -667,12 +265,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [bdaProjectCreating, setBdaProjectCreating] = useState(false); // Track if BDA project is being created
   const [showSyncToBdaConfirmModal, setShowSyncToBdaConfirmModal] = useState(false);
-  const [showActivateVersionConfirmModal, setShowActivateVersionConfirmModal] = useState(false);
-  const [activateVersionTarget, setActivateVersionTarget] = useState<string | null>(null); // Track which version to activate
 
   // BDA project selection modal state
-  const [bdaSyncMode, setBdaSyncMode] = useState<string>('create'); // 'linked', 'create', or 'existing'
-  const [bdaProjectArnInput, setBdaProjectArnInput] = useState('');
   const [showSyncFromBdaModal, setShowSyncFromBdaModal] = useState(false);
   const [syncFromBdaArnInput, setSyncFromBdaArnInput] = useState('');
   const [syncFromBdaMode, setSyncFromBdaMode] = useState<string>('replace'); // 'replace' or 'merge'
@@ -705,38 +299,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
     await fetchConfiguration(currentVersionName, false);
     setVersionDescription(currentVersion?.description || '');
   }, [currentVersionName, currentVersion?.description, fetchConfiguration]);
-
-  // Hooks for configuration library
-  const { listConfigurations, getFile } = useConfigurationLibrary();
-  const { settings } = useSettingsContext();
-
-  // Helper function to map IDPPattern to directory name
-  const getPatternDirectory = (idpPattern: string | undefined): string | null => {
-    if (!idpPattern) return null;
-
-    // Handle "Unified" pattern
-    if (idpPattern.toLowerCase().includes('unified')) {
-      return 'unified';
-    }
-
-    // Extract the pattern number from a string like "Pattern2 - Description"
-    const match = idpPattern.match(/Pattern(\d+)/i);
-    if (match) {
-      return `pattern-${match[1]}`;
-    }
-
-    return null;
-  };
-
-  // Helper function to detect legacy format
-  const isLegacyFormat = (config: Record<string, unknown>): boolean => {
-    if (!config || !config.classes || !Array.isArray(config.classes)) return false;
-    if (config.classes.length === 0) return false;
-
-    // Check if first class has legacy attributes format (array instead of object with properties)
-    const firstClass = config.classes[0];
-    return firstClass.attributes && Array.isArray(firstClass.attributes);
-  };
 
   // BDA sync actions are only relevant when this is a BDA mode configuration.
   const isBdaConfigActive = Boolean(mergedConfig?.use_bda || formValues?.use_bda);
@@ -1640,7 +1202,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
         setSaveAsVersionDescription('');
 
         // Select the new version and refresh
-        setSelectedVersion(saveAsVersionName);
+        // Open the new profile, which holds these edits now, so there is nothing to confirm leaving.
+        navigate(configurationProfilePath(saveAsVersionName));
         await fetchVersions();
         await fetchConfiguration(saveAsVersionName);
       } else {
@@ -1720,11 +1283,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
   };
 
   // Handler for BDA/IDP sync with direction support and optional BDA project ARN
+  // Handler for BDA/IDP sync with direction support and optional BDA project ARN
   const handleSyncBdaIdp = async (
-    direction = 'bidirectional',
+    direction: BdaSyncDirection = 'bidirectional',
     bdaProjectArn?: string,
     syncMode = 'replace',
-    versionName?: string,
   ): Promise<void> => {
     setSyncingDirection(direction);
     setSyncSuccess(false);
@@ -1743,25 +1306,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
         setBdaProjectCreating(true);
       }
 
-      // Build variables - always pass saveArn: true to persist the project ARN
-      const variables: Record<string, unknown> = {
-        versionName: versionName || currentVersionName,
-        direction,
-        syncMode,
-        saveArn: true,
-      };
-      if (bdaProjectArn) {
-        variables.bdaProjectArn = bdaProjectArn;
-      }
+      const response = await requestBdaSync({ versionName: currentVersionName, direction, syncMode, bdaProjectArn });
 
-      const result = await client.graphql({
-        query: syncBdaIdp,
-        variables,
-      });
-
-      logger.debug('Sync API response:', result);
-
-      const response = result.data.syncBdaIdp;
+      logger.debug('Sync API response:', response);
 
       if (response?.success) {
         setSyncSuccess(true);
@@ -1785,7 +1332,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         }
 
         // Refresh configuration to show any new classes
-        await fetchConfiguration(versionName || currentVersionName);
+        await fetchConfiguration(currentVersionName);
 
         // Refresh versions list to update BDA project ARN metadata
         await fetchVersions();
@@ -1853,203 +1400,25 @@ const ConfigurationLayout = (): React.JSX.Element => {
     }
   };
 
-  const handleImport = (event: React.ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        setImportError(null);
-        const content = e.target?.result as string;
-
-        const importedConfig = file.name.endsWith('.yaml') || file.name.endsWith('.yml') ? yaml.load(content) : JSON.parse(content);
-
-        if (importedConfig && typeof importedConfig === 'object') {
-          // Check if config is in legacy format
-          if (isLegacyFormat(importedConfig)) {
-            // Show migration modal and store config for later
-            setPendingImportConfig(importedConfig);
-            setPendingImportSource({ type: 'file', name: file.name });
-            setShowMigrationModal(true);
-          } else {
-            // Set imported config for new version creation
-            setImportedConfigForNewVersion(importedConfig);
-            setImportSource('file');
-            const baseName = file.name.replace(/\.(json|yaml|yml)$/, '');
-            setNewVersionName(baseName);
-            setNewVersionDescription('');
-          }
-        } else {
-          setImportError('Invalid configuration file format');
-        }
-      } catch (err) {
-        setImportError(`Import failed: ${(err as Error).message}`);
-      }
-    };
-    reader.readAsText(file);
-    // Clear the input value to allow re-importing the same file
-    event.target.value = '';
-  };
-
-  const handleMigrationConfirm = async () => {
-    if (!pendingImportConfig || !pendingImportSource) return;
-
-    // Generate version name based on import source
-    let baseName;
-    if (pendingImportSource.type === 'file') {
-      baseName = pendingImportSource.name.replace(/\.(json|yaml|yml)$/, '');
-    } else {
-      baseName = pendingImportSource.name.split('/').pop() ?? pendingImportSource.name;
-    }
-
-    // Set up for new version creation with migration
-    setImportedConfigForNewVersion(pendingImportConfig);
-    setImportSource('migration');
-    setNewVersionName(baseName);
-    setNewVersionDescription('Migrated from legacy format');
-    setShowMigrationModal(false);
-    setPendingImportConfig(null);
-    setPendingImportSource(null);
-  };
-
-  const handleMigrationCancel = () => {
-    setShowMigrationModal(false);
-    setPendingImportConfig(null);
-    setPendingImportSource(null);
-  };
-
-  // Handler for Import button click - show source selection modal
-  // NOTE: Original JS referenced out-of-scope variables; fixed during TS migration
-  const _handleImportClick = () => {
-    setShowImportSourceModal(true);
-  };
-
-  // Handler for local file import
-  const handleLocalFileImport = () => {
-    document.getElementById('import-file')?.click();
-  };
-
-  // Handler for library import
-  const handleLibraryImport = async () => {
-    setLibraryLoading(true);
-
-    try {
-      const patternDir = getPatternDirectory(settings?.IDPPattern as string | undefined);
-      if (!patternDir) {
-        setImportError('Pattern not configured in settings');
-        setLibraryLoading(false);
-        return;
-      }
-
-      const configs = await listConfigurations(patternDir);
-      setLibraryConfigs(configs as LibraryConfigItem[]);
-      setShowImportSourceModal(false);
-      setShowLibraryBrowserModal(true);
-    } catch (err) {
-      setImportError(`Failed to load library: ${(err as Error).message}`);
-    } finally {
-      setLibraryLoading(false);
-    }
-  };
-
-  // Handler for selecting a library config
-  const handleSelectLibraryConfig = async (config: LibraryConfigItem): Promise<void> => {
-    setSelectedLibraryConfig(config);
-
-    if (config.hasReadme) {
-      // Fetch and show README
-      const patternDir = getPatternDirectory(settings?.IDPPattern as string | undefined);
-      if (!patternDir) return;
-      const file = await getFile(patternDir, config.name, 'README.md');
-
-      if (file) {
-        setReadmeContent(file.content);
-        setShowLibraryBrowserModal(false);
-        setShowReadmeModal(true);
-      } else {
-        // No README or error, import directly
-        await importFromLibrary(config);
-      }
-    } else {
-      // No README, import directly
-      await importFromLibrary(config);
-    }
-  };
-
-  // Handler to import configuration from library
-  const importFromLibrary = async (config: LibraryConfigItem): Promise<void> => {
-    setShowReadmeModal(false);
-    setShowLibraryBrowserModal(false);
-
-    try {
-      const patternDir = getPatternDirectory(settings?.IDPPattern as string | undefined);
-      if (!patternDir) {
-        setImportError('Pattern not configured in settings');
-        return;
-      }
-
-      // Use the detected file type from the config object
-      const fileName = config.configFileType === 'json' ? 'config.json' : 'config.yaml';
-      logger.debug('Importing from library:', { patternDir, configName: config.name, fileName });
-      const file = await getFile(patternDir, config.name, fileName);
-
-      if (!file) {
-        setImportError(`Failed to load configuration file: ${patternDir}/${config.name}/${fileName}`);
-        return;
-      }
-
-      // Parse based on file type
-      const importedConfig = fileName.endsWith('.json') ? JSON.parse(file.content) : yaml.load(file.content);
-
-      if (importedConfig && typeof importedConfig === 'object') {
-        // Check if config is in legacy format
-        if (isLegacyFormat(importedConfig)) {
-          setPendingImportConfig(importedConfig);
-          setPendingImportSource({ type: 'library', name: config.name });
-          setShowMigrationModal(true);
-        } else {
-          // Set imported config for new version creation
-          setImportedConfigForNewVersion(importedConfig);
-          setImportSource('library');
-          const baseName = config.name.split('/').pop() ?? config.name;
-          setNewVersionName(baseName);
-          setNewVersionDescription('');
-        }
-      } else {
-        setImportError('Invalid configuration format');
-      }
-    } catch (err) {
-      setImportError(`Import failed: ${(err as Error).message}`);
-    }
-  };
-
-  if (!currentVersionName && openingProfile.status === 'none') {
+  // A link to a profile that does not exist, or that this user's scope does not include
+  // (the list holds only the profiles in scope). The stack-managed default always exists.
+  const profileMissing =
+    versionsLoaded && !versionsError && currentVersionName !== 'default' && !versions.some((v) => v.versionName === currentVersionName);
+  if (profileMissing) {
     return (
-      <Container header={<Header variant="h2">Configuration</Header>}>
-        <NoConfigProfilesInScopeAlert />
-      </Container>
-    );
-  }
-
-  if (!currentVersionName && openingProfile.status === 'error') {
-    return (
-      <Container header={<Header variant="h2">Configuration</Header>}>
-        <Alert type="error" header="Error loading configuration profiles">
-          <SpaceBetween size="s">
-            <div>{openingProfile.message}</div>
-            <Box>
-              <Button variant="primary" onClick={() => fetchVersions()}>
-                Retry
-              </Button>
-            </Box>
-          </SpaceBetween>
+      <Container header={<Header variant="h1">{intl.formatMessage(messages.profileHeader, { profile: currentVersionName })}</Header>}>
+        <Alert
+          type="error"
+          header={intl.formatMessage(messages.notFoundHeader)}
+          action={<Button href={`#${CONFIGURATION_PATH}`}>{intl.formatMessage(messages.backToProfiles)}</Button>}
+        >
+          {intl.formatMessage(messages.notFoundBody, { profile: currentVersionName })}
         </Alert>
       </Container>
     );
   }
 
-  if (!currentVersionName || loading) {
+  if (loading) {
     return (
       <Container header={<Header variant="h2">Configuration</Header>}>
         <Box textAlign="center" padding="l">
@@ -2096,61 +1465,17 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
   return (
     <SpaceBetween size="s">
-      {/* Configuration Profiles Table */}
-      <ExpandableSection
-        headerText="Configuration Profiles"
-        headingTagOverride="h1"
-        expanded={versionsTableExpanded}
-        onChange={({ detail }) => setVersionsTableExpanded(detail.expanded)}
-      >
-        <ConfigurationVersionsTable
-          versions={versions}
-          loading={versionsLoading}
-          onVersionSelect={handleVersionSelect}
-          selectedVersionsForCompare={selectedVersionsForCompare}
-          currentlyOpenVersion={selectedVersion || activeVersionName}
-          onVersionSelectForCompare={handleVersionSelectForCompare}
-          onCompareVersions={handleCompareVersions}
-          onActivateVersion={handleActivateVersion}
-          onDeleteVersions={handleDeleteVersions}
-          onImportAsNewVersion={handleImportAsNewVersion}
-          onCreateProfile={() => setShowCreateProfileModal(true)}
-          onShowHistory={(profileName) => setHistoryProfile(profileName)}
-          isAdmin={isAdmin}
-        />
-      </ExpandableSection>
-
-      {/* Create a new profile as a copy of an existing one. Preselects the single
-          checked row if there is exactly one, else the profile currently open in
-          the editor — the profile the user was just looking at. */}
-      <CreateConfigProfileModal
-        visible={showCreateProfileModal}
-        onDismiss={() => setShowCreateProfileModal(false)}
-        defaultSourceVersion={selectedVersionsForCompare.length === 1 ? selectedVersionsForCompare[0] : currentVersionName}
-        onCreated={async (versionName) => {
-          setShowCreateProfileModal(false);
-          setSuccessMessage(`Created configuration profile "${versionName}".`);
-          // Open the new profile in the editor — creating one is how you start
-          // editing it.
-          setSelectedVersion(versionName);
-          await fetchVersions();
-          await fetchConfiguration(versionName);
-        }}
-      />
-
       {historyProfile && (
         <ConfigRevisionHistoryPanel
           profileName={historyProfile}
-          adminOnly={historyProfile === 'default' || versions.find((v) => v.versionName === historyProfile)?.managed === true}
+          adminOnly={historyProfile === 'default' || currentVersion?.managed === true}
           visible={historyProfile !== null}
           onDismiss={() => setHistoryProfile(null)}
           onRestored={() => {
-            // The restored configuration is now the profile's current one, so
-            // reload the editor and the profile list (revision counters moved).
+            // The restored configuration is now the profile's current one, so reload the
+            // editor and the profile list (revision counters moved).
             fetchVersions();
-            if (selectedVersion === historyProfile) {
-              handleVersionSelect(historyProfile);
-            }
+            fetchConfiguration(currentVersionName);
           }}
         />
       )}
@@ -2301,148 +1626,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
       </Modal>
 
       <Modal
-        visible={showMigrationModal}
-        onDismiss={handleMigrationCancel}
-        header="Configuration Migration Required"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button variant="link" onClick={handleMigrationCancel}>
-                Cancel
-              </Button>
-              <Button variant="primary" onClick={handleMigrationConfirm} loading={isSaving}>
-                Save and Migrate
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween direction="vertical" size="m">
-          <Box variant="span">
-            The configuration file you are importing uses a legacy format that needs to be migrated to the current JSON Schema format.
-          </Box>
-          <Alert type="info" header="What will happen">
-            <ul>
-              <li>The configuration will be automatically converted to the new format</li>
-              <li>All your settings and document classes will be preserved</li>
-              <li>The migrated configuration will be saved to the database</li>
-              <li>You can review the changes after migration</li>
-            </ul>
-          </Alert>
-          <Box variant="span">
-            Click &quot;Save and Migrate&quot; to proceed with the migration, or &quot;Cancel&quot; to abort the import.
-          </Box>
-        </SpaceBetween>
-      </Modal>
-
-      {/* Import Source Selection Modal */}
-      <Modal
-        visible={showImportSourceModal}
-        onDismiss={() => {
-          setImportError(null);
-          setShowImportSourceModal(false);
-        }}
-        header="Import as New Profile"
-        footer={
-          <Box float="right">
-            <Button variant="link" onClick={() => setShowImportSourceModal(false)}>
-              Cancel
-            </Button>
-          </Box>
-        }
-      >
-        <SpaceBetween size="l">
-          <Button variant="primary" onClick={handleLocalFileImport} iconName="upload" fullWidth>
-            Import from Local File
-          </Button>
-          <Button variant="normal" onClick={handleLibraryImport} iconName="folder" fullWidth loading={libraryLoading}>
-            Import from Configuration Library
-          </Button>
-        </SpaceBetween>
-      </Modal>
-
-      {/* Configuration Library Browser Modal */}
-      <Modal
-        visible={showLibraryBrowserModal}
-        onDismiss={() => setShowLibraryBrowserModal(false)}
-        header={`Configuration Library - ${(settings?.IDPPattern as string) || 'Pattern'}`}
-        size="large"
-        footer={
-          <Box float="right">
-            <Button variant="link" onClick={() => setShowLibraryBrowserModal(false)}>
-              Cancel
-            </Button>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          {libraryConfigs.length === 0 && (
-            <Alert type="info">No configurations found for {settings?.IDPPattern as string} in the Config Library</Alert>
-          )}
-
-          {libraryConfigs.map((config) => (
-            <Container key={config.name}>
-              <SpaceBetween size="xs">
-                <Box fontSize="heading-m" fontWeight="bold">
-                  {config.name}
-                </Box>
-                <SpaceBetween size="xs" direction="horizontal">
-                  <Box fontSize="body-s" color="text-body-secondary">
-                    Format: {config.configFileType?.toUpperCase() || 'YAML'}
-                  </Box>
-                  {config.hasReadme && (
-                    <Box fontSize="body-s" color="text-status-info">
-                      <Icon name="file" /> README available
-                    </Box>
-                  )}
-                </SpaceBetween>
-                <Box float="right">
-                  <Button variant="primary" onClick={() => handleSelectLibraryConfig(config)}>
-                    Select
-                  </Button>
-                </Box>
-              </SpaceBetween>
-            </Container>
-          ))}
-        </SpaceBetween>
-      </Modal>
-
-      {/* README Preview Modal */}
-      <Modal
-        visible={showReadmeModal}
-        onDismiss={() => setShowReadmeModal(false)}
-        header={`Configuration: ${selectedLibraryConfig?.name}`}
-        size="large"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setShowReadmeModal(false);
-                  setShowLibraryBrowserModal(true);
-                }}
-              >
-                Go Back
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (selectedLibraryConfig) importFromLibrary(selectedLibraryConfig);
-                }}
-              >
-                Import This Configuration
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <Box padding="l">
-          <SafeMarkdown rawHtml={false}>{readmeContent}</SafeMarkdown>
-        </Box>
-      </Modal>
-
-      <Modal
         visible={showPromptPreview}
         onDismiss={() => setShowPromptPreview(false)}
         size="max"
@@ -2464,15 +1647,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             variant="h3"
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <SegmentedControl
-                  selectedId={viewMode}
-                  onChange={({ detail }) => setViewMode(detail.selectedId)}
-                  options={[
-                    { id: 'form', text: 'Form View' },
-                    { id: 'json', text: 'JSON View' },
-                    { id: 'yaml', text: 'YAML View' },
-                  ]}
-                />
+                <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 {viewMode === 'json' && (
                   <Button onClick={formatJson} iconName="file">
                     Format JSON
@@ -2483,7 +1658,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     Format YAML
                   </Button>
                 )}
-                <input id="import-file" type="file" accept=".json,.yaml,.yml" style={{ display: 'none' }} onChange={handleImport} />
                 <Button variant="normal" onClick={() => fetchConfiguration(currentVersionName)} loading={refreshing} iconName="refresh">
                   Refresh
                 </Button>
@@ -2566,7 +1740,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
                         setShowSyncFromBdaModal(true);
                         break;
                       case 'sync-to-bda':
-                        setBdaSyncMode(currentVersion?.bdaProjectArn ? 'linked' : 'create');
                         setShowSyncToBdaConfirmModal(true);
                         break;
                       case 'revision-history':
@@ -2614,7 +1787,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
           >
             <SpaceBetween direction="horizontal" size="xs">
               <span>
-                Configuration: {selectedVersion || activeVersionName}
+                Configuration: {currentVersionName}
                 {currentVersion?.description ? ` - ${currentVersion.description}` : ''}
               </span>
               {currentVersion?.managed || currentVersionName === 'default' ? (
@@ -2677,21 +1850,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
             />
           ) : null}
 
-          {importSuccess && (
-            <Alert type="success" dismissible onDismiss={() => setImportSuccess(false)} header="Configuration imported successfully">
-              The configuration has been imported from the library and loaded into the editor.
-            </Alert>
-          )}
-
           {saveError && (
             <Alert type="error" dismissible onDismiss={() => setSaveError(null)} header="Error saving configuration">
               {saveError}
-            </Alert>
-          )}
-
-          {importError && !importedConfigForNewVersion && (
-            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header="Import Error">
-              {importError}
             </Alert>
           )}
 
@@ -2887,6 +2048,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     }
                   }}
                   ruleSchema={ruleSchema}
+                  policyRuleFindings={policyRuleFindings}
                   highlightClassName={highlightClassName}
                   onRuleSchemaChange={(schemaData: unknown, isDirty: boolean) => {
                     setRuleSchema(schemaData as unknown[] | null);
@@ -2975,219 +2137,18 @@ const ConfigurationLayout = (): React.JSX.Element => {
         </Form>
       </Container>
 
-      {/* Version Form Modal */}
-      <Modal
-        visible={!!importedConfigForNewVersion}
-        onDismiss={() => {
-          setImportedConfigForNewVersion(null);
-          setImportSource(null);
-          setNewVersionName('');
-          setNewVersionDescription('');
-        }}
-        header="Create New Profile"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setImportedConfigForNewVersion(null);
-                  setImportSource(null);
-                  setNewVersionName('');
-                  setNewVersionDescription('');
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                onClick={handleCreateVersionFromImport}
-                disabled={
-                  !newVersionName.trim() ||
-                  newVersionName.length > 50 ||
-                  !/^[a-zA-Z0-9._-]+$/.test(newVersionName) ||
-                  !!(newVersionDescription && newVersionDescription.length > 200)
-                }
-              >
-                Create profile
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          {importError && (
-            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header="Import Error">
-              {importError}
-            </Alert>
-          )}
-          <Alert type="success" header="Configuration Loaded">
-            Configuration successfully loaded and ready to be saved as a new version.
-          </Alert>
-          {flatClassificationKeysIn(importedConfigForNewVersion).length > 0 && (
-            <Alert type="info" header="Classification settings will be converted">
-              This file uses the classification layout from v0.6.12 or earlier (
-              {flatClassificationKeysIn(importedConfigForNewVersion).join(', ')}). Each setting is moved into the model call that uses it
-              when the profile is created, and behaves as before
-              {pageLimitBecomesOneDocument(importedConfigForNewVersion)
-                ? ' with one exception: its page limit is combined with boundary detection, so it is converted to one section per document, and a short packet holding several sections becomes one section'
-                : ''}
-              . Download the profile afterwards to get a file in the current layout.
-            </Alert>
-          )}
-          {unknownSectionSplitting !== null && (
-            <Alert type="warning" header="Section splitting value will be rejected">
-              This file sets section splitting to &quot;{unknownSectionSplitting}&quot;, which is not one of{' '}
-              {SECTION_SPLITTING_VALUES.join(', ')}. Saving it will be refused, because the value decides whether section boundaries are
-              detected at all and choosing one for you would change where sections start. Correct it in the file, or clear it to use{' '}
-              {DEFAULT_SECTION_SPLITTING}.
-            </Alert>
-          )}
-
-          <FormField
-            label="Profile Name"
-            errorText={
-              newVersionName &&
-              (newVersionName.length > 50
-                ? 'Version name cannot exceed 50 characters'
-                : !/^[a-zA-Z0-9._-]+$/.test(newVersionName)
-                  ? 'Version name can only contain letters, numbers, periods, hyphens, and underscores'
-                  : '')
-            }
-          >
-            <Input
-              value={newVersionName}
-              onChange={({ detail }) => setNewVersionName(detail.value)}
-              placeholder="Profile name"
-              invalid={!!newVersionName && (newVersionName.length > 50 || !/^[a-zA-Z0-9._-]+$/.test(newVersionName))}
-            />
-          </FormField>
-          <FormField
-            label="Description (Optional)"
-            errorText={newVersionDescription && newVersionDescription.length > 200 ? 'Description cannot exceed 200 characters' : ''}
-          >
-            <Input
-              value={newVersionDescription}
-              onChange={({ detail }) => setNewVersionDescription(detail.value)}
-              placeholder="Optional description"
-              invalid={!!newVersionDescription && newVersionDescription.length > 200}
-            />
-          </FormField>
-        </SpaceBetween>
-      </Modal>
-
-      {/* Configuration Comparison Modal */}
-      <ResizableModal
-        visible={showCompareModal}
-        onDismiss={() => setShowCompareModal(false)}
-        header="Configuration Comparison"
-        footer={
-          <Box float="right">
-            <Button onClick={() => setShowCompareModal(false)}>Close</Button>
-          </Box>
-        }
-      >
-        {showCompareModal && compareData && <ConfigurationComparison versions={compareData.versions} configs={compareData.configs} />}
-      </ResizableModal>
-
-      {/* Sync to BDA Project Selection Modal */}
-      <Modal
+      <BdaSyncConfirmModal
         visible={showSyncToBdaConfirmModal}
-        onDismiss={() => {
+        purpose="sync"
+        profileName={currentVersionName}
+        linkedProjectArn={(currentVersion?.bdaProjectArn as string | undefined) ?? null}
+        loading={syncingDirection === 'idp_to_bda'}
+        onDismiss={() => setShowSyncToBdaConfirmModal(false)}
+        onConfirm={(arn) => {
           setShowSyncToBdaConfirmModal(false);
-          setBdaSyncMode(currentVersion?.bdaProjectArn ? 'linked' : 'create');
-          setBdaProjectArnInput('');
+          void handleSyncBdaIdp('idp_to_bda', arn);
         }}
-        header="Sync to BDA"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setShowSyncToBdaConfirmModal(false);
-                  setBdaSyncMode(currentVersion?.bdaProjectArn ? 'linked' : 'create');
-                  setBdaProjectArnInput('');
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setShowSyncToBdaConfirmModal(false);
-                  let arnToUse: string;
-                  if (bdaSyncMode === 'linked') {
-                    arnToUse = currentVersion?.bdaProjectArn as string;
-                  } else if (bdaSyncMode === 'existing') {
-                    arnToUse = bdaProjectArnInput.trim();
-                  } else {
-                    arnToUse = 'CREATE_NEW';
-                  }
-                  handleSyncBdaIdp('idp_to_bda', arnToUse);
-                  setBdaSyncMode(currentVersion?.bdaProjectArn ? 'linked' : 'create');
-                  setBdaProjectArnInput('');
-                }}
-                loading={syncingDirection === 'idp_to_bda'}
-                disabled={bdaSyncMode === 'existing' && !bdaProjectArnInput.trim()}
-              >
-                Confirm Sync
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          <Alert type="info">
-            This will sync your IDP document classes as BDA blueprints for version <strong>{currentVersionName}</strong>.
-          </Alert>
-          <FormField label="BDA Project" description="Choose how to sync your configuration to BDA.">
-            <RadioGroup
-              value={bdaSyncMode}
-              onChange={({ detail }) => {
-                setBdaSyncMode(detail.value);
-                // If switching to existing and there's already a linked ARN, pre-fill it
-                if (detail.value === 'existing' && currentVersion?.bdaProjectArn && !bdaProjectArnInput) {
-                  setBdaProjectArnInput(currentVersion.bdaProjectArn as string);
-                }
-              }}
-              items={[
-                {
-                  value: 'linked',
-                  label: 'Sync to linked project',
-                  description: currentVersion?.bdaProjectArn
-                    ? `Update blueprints in the linked project: ${currentVersion.bdaProjectArn}`
-                    : 'No BDA project is linked to this version.',
-                  disabled: !currentVersion?.bdaProjectArn,
-                },
-                {
-                  value: 'create',
-                  label: 'Create a new BDA project',
-                  description: 'A new BDA project will be automatically created for this configuration profile.',
-                },
-                {
-                  value: 'existing',
-                  label: 'Use a different BDA project',
-                  description: 'Enter the ARN of an existing BDA project to sync to.',
-                },
-              ]}
-            />
-          </FormField>
-          {bdaSyncMode === 'existing' && (
-            <FormField
-              label="BDA Project ARN"
-              description="Enter the ARN of the existing BDA Data Automation project."
-              errorText={bdaProjectArnInput && !bdaProjectArnInput.startsWith('arn:aws') ? 'ARN must start with arn:aws' : ''}
-            >
-              <Input
-                value={bdaProjectArnInput}
-                onChange={({ detail }) => setBdaProjectArnInput(detail.value)}
-                placeholder="arn:aws:bedrock:us-east-1:123456789012:data-automation-project/..."
-              />
-            </FormField>
-          )}
-        </SpaceBetween>
-      </Modal>
+      />
 
       {/* Sync from BDA — Choose mode and optionally provide ARN */}
       <Modal
@@ -3283,58 +2244,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
               placeholder="arn:aws:bedrock:us-east-1:123456789012:data-automation-project/..."
             />
           </FormField>
-        </SpaceBetween>
-      </Modal>
-
-      {/* Activate Version Confirmation Modal (with BDA sync) */}
-      <Modal
-        visible={showActivateVersionConfirmModal}
-        onDismiss={() => {
-          setShowActivateVersionConfirmModal(false);
-          setActivateVersionTarget(null);
-        }}
-        header="Confirm Activate Profile"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setShowActivateVersionConfirmModal(false);
-                  setActivateVersionTarget(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setShowActivateVersionConfirmModal(false);
-                  if (activateVersionTarget) {
-                    performSyncThenActivate(activateVersionTarget);
-                  }
-                  setActivateVersionTarget(null);
-                }}
-                loading={syncingDirection === 'idp_to_bda'}
-                disabled={!activateVersionTarget}
-              >
-                Confirm Activate
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          <Alert type="warning">
-            {activateVersionTarget ? (
-              <>
-                Activating version <strong>{activateVersionTarget}</strong> will first sync your IDP document classes to BDA blueprints,
-                then set it as the active configuration profile.
-              </>
-            ) : (
-              <>No version selected. Please select a version to activate.</>
-            )}
-          </Alert>
         </SpaceBetween>
       </Modal>
     </SpaceBetween>

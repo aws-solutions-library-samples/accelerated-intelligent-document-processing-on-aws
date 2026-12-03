@@ -24,6 +24,7 @@ import type { BoxProps } from '@cloudscape-design/components';
 import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
+import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
 import RoutingLayout from '../config-routing/RoutingLayout';
 import type { RoutingConfig } from '../config-routing/routing-types';
@@ -640,6 +641,8 @@ interface ConfigBuilderProps {
   ruleSchema?: Record<string, unknown> | unknown[] | null;
   onRuleSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
   onRuleSchemaValidate?: ((isValid: boolean, errors: unknown[]) => void) | null;
+  /** What the server found about the policy rules (document-specific values), for the Policy Schema tab. */
+  policyRuleFindings?: PolicyRuleFindings | null;
   highlightClassName?: string | null;
   versionDescription?: string;
   onDescriptionChange?: ((description: string) => void) | null;
@@ -675,6 +678,7 @@ const ConfigBuilder = ({
   ruleSchema = null,
   onRuleSchemaChange = null,
   onRuleSchemaValidate = null,
+  policyRuleFindings = null,
   highlightClassName = null,
   versionDescription = '',
   onDescriptionChange = null,
@@ -2173,6 +2177,7 @@ const ConfigBuilder = ({
                         onValidate={onRuleSchemaValidate}
                         isRuleSchema={true}
                         highlightClassName={highlightClassName}
+                        policyRuleFindings={policyRuleFindings}
                       />
                     </ExtBox>
                   ),

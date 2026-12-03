@@ -3,9 +3,9 @@
 //
 // The edit page, the same for every mode: it renders one EditModel (see edit-model.ts).
 // The layout and breadcrumbs, the load and error states, the bar (EditScreen), the
-// shared SectionEditor, the Edit | View switch, History, the reason asked by Skip and by
+// shared SectionEditor, the Edit | View switch, History, the reason asked by Release and by
 // Reject, Cancel, Refresh, the Process Changes confirmation (which for a review asks how it
-// ends: complete, or send back, and shows what each ending runs), Edit Page Grouping and
+// ends: complete, reroute or send back, and shows what each ending runs), Edit Page Grouping and
 // the exit once the work is done are all here, once. What applies, what each action does
 // and what it says come from the model, so this file holds no mode-specific code (pinned
 // by edit-page.no-mode-branching.test.ts).
@@ -25,7 +25,7 @@ import type { EditAction } from './EditScreen';
 import EditorHistoryModal from './EditorHistoryModal';
 import EditorNotices from './EditorNotices';
 import { editScreenSharedMessages } from './edit-messages';
-import type { EditExit, EditModel, EditReady } from './edit-model';
+import type { EditExit, EditModel, EditReady, ReviewEnding } from './edit-model';
 import SectionEditor from './SectionEditor';
 import EditScreenToolsPanel from './tools-panel';
 import useDiscardConfirm from './use-discard-confirm';
@@ -73,7 +73,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
   const ready: EditReady | null = model.state.kind === 'ready' ? model.state : null;
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
-  const [askSkipReason, setAskSkipReason] = useState(false);
+  const [askReleaseReason, setAskReleaseReason] = useState(false);
   const [askRejectReason, setAskRejectReason] = useState(false);
   const [confirmProcess, setConfirmProcess] = useState(false);
   // Why the last send-back did not go through; shown in the dialog, which stays open.
@@ -125,29 +125,29 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
     return ok;
   };
 
-  const runProcess = async () => {
-    await runToExit('process', r.process.run);
+  const runProcess = async (ending?: ReviewEnding) => {
+    await runToExit('process', () => r.process.run(ending));
     setConfirmProcess(false);
   };
 
   /** Send the document back from the review-completion dialog, which stays open if that fails. */
-  const runSendBack = async (note: string | undefined) => {
+  const runSendBack = async (reviewNote: string | undefined) => {
     const { sendBack } = r;
     if (!sendBack) return;
     setSendBackError(null);
-    if (await runToExit('send-back', () => sendBack.run(note), setSendBackError)) setConfirmProcess(false);
+    if (await runToExit('send-back', () => sendBack.run(reviewNote), setSendBackError)) setConfirmProcess(false);
   };
 
-  const confirmSkip = async (reason: string, note: string | undefined) => {
-    const { skip } = r;
-    if (!skip) return;
-    await runToExit('skip', () => skip.run(reason, note));
-    setAskSkipReason(false);
+  const confirmRelease = async (reason: string | undefined, note: string | undefined) => {
+    const { release } = r;
+    if (!release || !reason) return;
+    await runToExit('skip', () => release.run(reason, note));
+    setAskReleaseReason(false);
   };
 
-  const confirmReject = async (reason: string, note: string | undefined) => {
+  const confirmReject = async (reason: string | undefined, note: string | undefined) => {
     const { reject } = r;
-    if (!reject) return;
+    if (!reject || !reason) return;
     await runToExit('reject', () => reject.run(reason, note));
     setAskRejectReason(false);
   };
@@ -159,8 +159,8 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       return;
     }
     if (action === 'skip') {
-      // The reason is asked for first; confirmSkip does the skip.
-      setAskSkipReason(true);
+      // Release: the reason is asked for first; confirmRelease does the release.
+      setAskReleaseReason(true);
       return;
     }
     if (action === 'reject') {
@@ -239,7 +239,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       return;
     }
     if (!r.process.confirm) {
-      await runToExit('process', r.process.run);
+      await runToExit('process', () => r.process.run());
       return;
     }
     // The edits are saved first, so processing the changes evaluates them; then it is confirmed.
@@ -303,15 +303,18 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       dialogs={
         <>
           {/* Mounted only while open, so their buttons are not on the screen otherwise. */}
-          {showHistory && (
-            <EditorHistoryModal
-              visible
-              onDismiss={() => setShowHistory(false)}
-              sectionData={session.sectionData}
-              baselineData={history.baseline}
-              reviewHistory={history.reviewActivity}
-            />
-          )}
+          {showHistory &&
+            ('objectKey' in history ? (
+              <EditorHistoryModal visible onDismiss={() => setShowHistory(false)} objectKey={history.objectKey} />
+            ) : (
+              <EditorHistoryModal
+                visible
+                onDismiss={() => setShowHistory(false)}
+                sectionData={session.sectionData}
+                baselineData={history.baseline}
+                reviewHistory={history.reviewActivity}
+              />
+            ))}
           {cancelDialog}
           {discard.dialog}
           {r.process.confirm && r.process.confirm.kind !== 'review-completion' && confirmProcess && (
@@ -330,25 +333,28 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
               objectKey={r.process.confirm.objectKey}
               cycleId={r.process.confirm.cycleId}
               canSendBack={!!r.sendBack}
+              acceptedReasons={r.process.confirm.acceptedReasons}
+              reroutedReasons={r.process.confirm.reroutedReasons}
               busy={session.busy === 'process' ? 'complete' : session.busy === 'send-back' ? 'send-back' : null}
               error={sendBackError}
-              onComplete={() => void runProcess()}
-              onSendBack={(note) => void runSendBack(note)}
+              onComplete={(ending) => void runProcess(ending)}
+              onSendBack={(reviewNote) => void runSendBack(reviewNote)}
               onCancel={() => setConfirmProcess(false)}
             />
           )}
           {board.dialog}
-          {askSkipReason && r.skip && (
+          {askReleaseReason && r.release && (
             <ReasonModal
               visible
-              header={r.skip.header}
-              reasons={r.skip.reasons}
+              header={r.release.header}
+              reasons={r.release.reasons}
+              noteLabel="reviewNote"
               confirmLabel={intl.formatMessage(skipMessage)}
               loading={session.busy === 'skip'}
-              onDismiss={() => setAskSkipReason(false)}
-              onConfirm={(reason, note) => void confirmSkip(reason, note)}
+              onDismiss={() => setAskReleaseReason(false)}
+              onConfirm={(reason, note) => void confirmRelease(reason, note)}
             >
-              {r.skip.body}
+              {r.release.body}
             </ReasonModal>
           )}
           {askRejectReason && r.reject && (
@@ -356,6 +362,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
               visible
               header={r.reject.header}
               reasons={r.reject.reasons}
+              noteLabel="reviewNote"
               confirmLabel={r.reject.confirmLabel}
               loading={session.busy === 'reject'}
               onDismiss={() => setAskRejectReason(false)}
@@ -389,7 +396,6 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
             buildFieldLink={editor.buildFieldLink}
             autosaveMs={editor.autosaveMs}
             confirmSectionSwitch={editor.confirmSectionSwitch}
-            recordEditHistory={editor.recordEditHistory}
             mergedConfig={editor.mergedConfig}
             evaluation={editor.evaluation}
             defaultFilter={editor.defaultFilter}

@@ -2,25 +2,25 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * Which Configuration Profile the View/Edit Configuration page opens for a caller
- * whose `allowedConfigVersions` scope excludes `default`.
+ * Which Configuration Profile the configuration pages open for a caller whose
+ * `allowedConfigVersions` scope may exclude `default`.
  *
- * The profile list, the role and the library hooks are mocked at the module
- * boundary; `useConfiguration` runs for real over a mocked transport that refuses
- * `default` the way the server refuses it to a scoped caller and leaves every
- * other profile pending, so the page under test either asks for a profile it may
- * not read and shows the refusal, or does not.
+ * The Configuration Profiles list (`/documents/config`) opens no profile itself: it
+ * says plainly when the scope holds none, reports a list that could not be read, and
+ * sends a link that names a tab but no profile to the profile it means (the active one
+ * in scope). A profile's page (`/documents/config/:profile`) asks for the profile its
+ * route names, straight away, and for nothing else.
  *
- * The last block holds every request until the test answers it, so it can make
- * an earlier request answer after a later one and assert what the editor is
- * given.
+ * The profile list, the role and the library hooks are mocked at the module boundary;
+ * `useConfiguration` runs for real over a mocked transport that refuses `default` the
+ * way the server refuses it to a scoped caller and leaves every other profile pending.
  */
 
 import React from 'react';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 interface ListedVersion {
   versionName: string;
@@ -82,14 +82,25 @@ vi.mock('../ConfigRevisionHistoryPanel', () => ({ default: () => null }));
 vi.mock('../ConfigurationComparison', () => ({ default: () => null }));
 vi.mock('../../common/CreateConfigProfileModal', () => ({ default: () => null }));
 
-import ConfigurationLayout from '../ConfigurationLayout';
+import { ConfigurationProfileRoute, ConfigurationProfilesRoute } from '../../../routes/ConfigurationRoutes';
 
 const SCOPE = ['tenant-a_*'];
 const IN_SCOPE: ListedVersion[] = [{ versionName: 'tenant-a_dev' }, { versionName: 'tenant-a_prod' }];
 
-const page = () => (
-  <MemoryRouter>
-    <ConfigurationLayout />
+const seen = { path: '' };
+const Where = () => {
+  const location = useLocation();
+  seen.path = `${location.pathname}${location.search}`;
+  return null;
+};
+
+const page = (entry: string) => (
+  <MemoryRouter initialEntries={[entry]}>
+    <Routes>
+      <Route path="/documents/config" element={<ConfigurationProfilesRoute />} />
+      <Route path="/documents/config/:profile" element={<ConfigurationProfileRoute />} />
+    </Routes>
+    <Where />
   </MemoryRouter>
 );
 
@@ -113,38 +124,6 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-const answer = (name: string) => ({
-  data: {
-    getConfigVersion: {
-      success: true,
-      Schema: JSON.stringify({ type: 'object', properties: {} }),
-      Default: JSON.stringify({ profile: name }),
-      Custom: JSON.stringify({}),
-    },
-  },
-});
-
-const refusal = (name: string) => ({
-  data: {
-    getConfigVersion: {
-      success: false,
-      error: { type: 'Unauthorized', message: `Access denied: version '${name}' is not in your allowed scope` },
-    },
-  },
-});
-
-const holdEveryRequest = () => {
-  const held = new Map<string, (value: unknown) => void>();
-  state.graphql.mockImplementation(
-    ({ variables }: { variables: { versionName: string } }) => new Promise((resolve) => held.set(variables.versionName, resolve)),
-  );
-  return (name: string, value: unknown) =>
-    act(async () => {
-      held.get(name)!(value);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-};
-
 beforeEach(() => {
   state.graphql.mockReset();
   state.graphql.mockImplementation(({ variables }: { variables?: { versionName?: string } }) => {
@@ -163,74 +142,91 @@ beforeEach(() => {
   });
   state.fetchVersions.mockReset();
   state.builder = [];
-  window.location.hash = '#/documents/config';
+  seen.path = '';
   listLoading();
   scopedTo(null);
 });
 
-afterEach(() => {
-  window.location.hash = '';
-});
-
-describe('ConfigurationLayout — a scoped caller', () => {
-  it('shows loading, not an error, while the in-scope list is loading', async () => {
+describe('the profile page', () => {
+  it('opens the profile its route names straight away, before the list answers, and never asks for default', async () => {
     scopedTo(SCOPE);
-    renderWithIntl(page());
+    renderWithIntl(page('/documents/config/tenant-a_prod'));
     await settle();
 
+    expect(requestedProfiles()).toEqual(['tenant-a_prod']);
     expect(screen.getByText('Loading configuration...')).toBeInTheDocument();
     expect(screen.queryByText('Error loading configuration')).not.toBeInTheDocument();
-    expect(requestedProfiles()).toEqual([]);
   });
 
-  it('opens the first in-scope profile when the active one is out of scope, and never asks for default', async () => {
+  it('says a profile the list does not hold was not found, with a way back to the list', async () => {
     scopedTo(SCOPE);
-    const { rerender } = renderWithIntl(page());
+    listAnswered(IN_SCOPE);
+    renderWithIntl(page('/documents/config/tenant-b_prod'));
+    await settle();
+
+    expect(screen.getByText('Configuration profile not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to Configuration Profiles' }).getAttribute('href')).toBe('#/documents/config');
+  });
+
+  it('does not call the stack-managed default missing when the list answers without it', async () => {
+    listAnswered([]);
+    renderWithIntl(page('/documents/config/default'));
+    await settle();
+
+    expect(requestedProfiles()).toEqual(['default']);
+    expect(screen.queryByText('Configuration profile not found')).not.toBeInTheDocument();
+  });
+});
+
+describe('the profile list — a scoped caller', () => {
+  it('asks for no profile while the list loads, or once it answers', async () => {
+    scopedTo(SCOPE);
+    const { rerender } = renderWithIntl(page('/documents/config'));
     await settle();
     listAnswered(IN_SCOPE);
-    rerender(page());
+    rerender(page('/documents/config'));
     await settle();
 
-    expect(requestedProfiles()).toEqual(['tenant-a_dev']);
-    expect(screen.getByText('Loading configuration...')).toBeInTheDocument();
-    expect(screen.queryByText('Error loading configuration')).not.toBeInTheDocument();
+    expect(requestedProfiles()).toEqual([]);
+    expect(seen.path).toBe('/documents/config');
   });
 
-  it('opens the active profile when it is in scope', async () => {
+  it('sends a link naming only a tab to the first in-scope profile when the active one is out of scope', async () => {
+    scopedTo(SCOPE);
+    listAnswered(IN_SCOPE);
+    renderWithIntl(page('/documents/config?tab=extraction-schema&highlight=W2'));
+    await settle();
+
+    expect(seen.path).toBe('/documents/config/tenant-a_dev?tab=extraction-schema&highlight=W2');
+    expect(requestedProfiles()).toEqual(['tenant-a_dev']);
+  });
+
+  it('sends such a link to the active profile when it is in scope', async () => {
     scopedTo(SCOPE);
     listAnswered([{ versionName: 'tenant-a_dev' }, { versionName: 'tenant-a_prod', isActive: true }]);
-    renderWithIntl(page());
+    renderWithIntl(page('/documents/config?tab=routing'));
     await settle();
 
-    expect(requestedProfiles()).toEqual(['tenant-a_prod']);
-  });
-
-  it('still opens the profile the URL names straight away, before the list answers', async () => {
-    scopedTo(SCOPE);
-    window.location.hash = '#/documents/config?version=tenant-a_prod';
-    renderWithIntl(page());
-    await settle();
-
-    expect(requestedProfiles()).toEqual(['tenant-a_prod']);
+    expect(seen.path).toBe('/documents/config/tenant-a_prod?tab=routing');
   });
 });
 
-describe('ConfigurationLayout — a scope that holds no profile', () => {
+describe('the profile list — a scope that holds no profile', () => {
   it('says so plainly instead of showing an error', async () => {
     scopedTo(SCOPE);
     listAnswered([]);
-    renderWithIntl(page());
+    renderWithIntl(page('/documents/config'));
     await settle();
 
     expect(screen.getByText('No configuration profiles in your scope')).toBeInTheDocument();
-    expect(screen.queryByText('Error loading configuration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Error loading configuration profiles')).not.toBeInTheDocument();
     expect(requestedProfiles()).toEqual([]);
   });
 
   it('reports a profile list that could not be read as that, with a retry', async () => {
     scopedTo(SCOPE);
     listAnswered([], 'Failed to fetch versions');
-    renderWithIntl(page());
+    renderWithIntl(page('/documents/config'));
     await settle();
 
     expect(screen.getByText('Error loading configuration profiles')).toBeInTheDocument();
@@ -242,70 +238,23 @@ describe('ConfigurationLayout — a scope that holds no profile', () => {
   });
 });
 
-describe('ConfigurationLayout — an unscoped caller', () => {
-  it('opens default while the list loads, then the active profile once it answers', async () => {
-    const { rerender } = renderWithIntl(page());
+describe('the profile list — an unscoped caller', () => {
+  it('waits for the list before sending a link naming only a tab, then sends it to the active profile', async () => {
+    const { rerender } = renderWithIntl(page('/documents/config?tab=routing'));
     await settle();
-    expect(requestedProfiles()).toEqual(['default']);
+    expect(seen.path).toBe('/documents/config?tab=routing');
 
     listAnswered([{ versionName: 'default' }, { versionName: 'lending', isActive: true }]);
-    rerender(page());
+    rerender(page('/documents/config?tab=routing'));
     await settle();
-    expect(requestedProfiles()).toEqual(['default', 'lending']);
+    expect(seen.path).toBe('/documents/config/lending?tab=routing');
   });
 
-  it('still opens default when the list answers empty, and does not report an empty scope', async () => {
+  it('does not report an empty scope when the list answers empty', async () => {
     listAnswered([]);
-    renderWithIntl(page());
+    renderWithIntl(page('/documents/config'));
     await settle();
 
-    expect(requestedProfiles()).toEqual(['default']);
     expect(screen.queryByText('No configuration profiles in your scope')).not.toBeInTheDocument();
-  });
-
-  it('asks for no profile until the scope of the caller has been read', async () => {
-    state.role = { allowedConfigVersions: null, loading: true };
-    renderWithIntl(page());
-    await settle();
-
-    expect(requestedProfiles()).toEqual([]);
-    expect(screen.getByText('Loading configuration...')).toBeInTheDocument();
-  });
-});
-
-describe('ConfigurationLayout — answers that arrive out of order', () => {
-  it('gives the editor the active profile when default, asked for first, answers last', async () => {
-    const release = holdEveryRequest();
-    state.role = { allowedConfigVersions: null, loading: true };
-    const { rerender } = renderWithIntl(page());
-    await settle();
-    state.role = { allowedConfigVersions: null, loading: false };
-    rerender(page());
-    await settle();
-    listAnswered([{ versionName: 'default' }, { versionName: 'lending', isActive: true }]);
-    rerender(page());
-    await settle();
-    expect(requestedProfiles()).toEqual(['default', 'lending']);
-
-    await release('lending', answer('lending'));
-    await release('default', answer('default'));
-
-    expect(state.builder.at(-1)).toEqual({ currentVersionName: 'lending', mergedConfig: { profile: 'lending' } });
-  });
-
-  it('does not report a refusal of default that lands after the in-scope profile was asked for', async () => {
-    const release = holdEveryRequest();
-    const { rerender } = renderWithIntl(page());
-    await settle();
-    listAnswered(IN_SCOPE);
-    rerender(page());
-    await settle();
-    expect(requestedProfiles()).toEqual(['default', 'tenant-a_dev']);
-
-    await release('default', refusal('default'));
-    await release('tenant-a_dev', answer('tenant-a_dev'));
-
-    expect(screen.queryByText('Error loading configuration')).not.toBeInTheDocument();
-    expect(state.builder.at(-1)).toEqual({ currentVersionName: 'tenant-a_dev', mergedConfig: { profile: 'tenant-a_dev' } });
   });
 });

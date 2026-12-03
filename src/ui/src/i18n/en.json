@@ -845,19 +845,23 @@
   },
   "breadcrumbs.configuration.ariaLabel": {
     "defaultMessage": "Breadcrumbs",
-    "description": "Screen-reader name of the breadcrumb navigation landmark on the Configuration page."
-  },
-  "breadcrumbs.configuration.configuration": {
-    "defaultMessage": "Configuration",
-    "description": "Last crumb of the breadcrumb trail on the Configuration page: the page itself."
+    "description": "Screen-reader name of the breadcrumb navigation landmark on the Configuration pages."
   },
   "breadcrumbs.configuration.documents": {
     "defaultMessage": "Documents",
-    "description": "Second crumb of the breadcrumb trail on the Configuration page: the document list."
+    "description": "Second crumb of the breadcrumb trail on the Configuration pages: the document list."
+  },
+  "breadcrumbs.configuration.profile": {
+    "defaultMessage": "Configuration: {profile}",
+    "description": "Last crumb of the breadcrumb trail on a configuration profile's page. {profile} is the profile name."
+  },
+  "breadcrumbs.configuration.profiles": {
+    "defaultMessage": "Configuration Profiles",
+    "description": "Crumb of the breadcrumb trail on the Configuration pages: the list of configuration profiles."
   },
   "breadcrumbs.configuration.root": {
     "defaultMessage": "Document Processing",
-    "description": "First crumb of the breadcrumb trail on the Configuration page: the application home, which opens the document list."
+    "description": "First crumb of the breadcrumb trail on the Configuration pages: the application home, which opens the document list."
   },
   "breadcrumbs.documentDetails.ariaLabel": {
     "defaultMessage": "Breadcrumbs",
@@ -1643,9 +1647,73 @@
     "defaultMessage": "the model",
     "description": "Stands for the model in a prompt-cache note when the summary names no model id, as in \"the model's minimum cacheable prefix\"."
   },
+  "common.reasonListEditor.add": {
+    "defaultMessage": "Add reason",
+    "description": "Button under a list of review reasons in the queue settings that adds a reason."
+  },
+  "common.reasonListEditor.atLeastOne": {
+    "defaultMessage": "Enter at least one reason.",
+    "description": "Shown under a list of review reasons that must have at least one when it has none."
+  },
+  "common.reasonListEditor.atMost": {
+    "defaultMessage": "Keep it to {max, number} reasons.",
+    "description": "Shown under a list of review reasons that is full or too long. {max} is how many reasons a list may have."
+  },
+  "common.reasonListEditor.duplicate": {
+    "defaultMessage": "This is already in the list.",
+    "description": "Error under a review reason, or its key, that the list already has."
+  },
+  "common.reasonListEditor.empty": {
+    "defaultMessage": "No reasons. None is asked for this result.",
+    "description": "Shown in place of a list of review reasons in the queue settings when it has none: reviewers are not asked for one."
+  },
+  "common.reasonListEditor.enteredValue": {
+    "defaultMessage": "Use \"{value}\"",
+    "description": "Option of the Target field of a reroute reason that uses the typed text as the target. {value} is that text."
+  },
+  "common.reasonListEditor.key": {
+    "defaultMessage": "Key",
+    "description": "Column label of a list of review reasons in the queue settings: the reason's stable key, which routing rules test as the review reason. Filled in from the reason; it cannot be changed once saved."
+  },
+  "common.reasonListEditor.keyRule": {
+    "defaultMessage": "Use lowercase letters, digits and _, starting with a letter or digit (at most 64).",
+    "description": "Error under a review reason's key that does not follow the key rule."
+  },
+  "common.reasonListEditor.label": {
+    "defaultMessage": "Reason",
+    "description": "Column label of a list of review reasons in the queue settings: the reason as reviewers read it."
+  },
+  "common.reasonListEditor.remove": {
+    "defaultMessage": "Remove",
+    "description": "Button beside a review reason in the queue settings that removes it from the list."
+  },
+  "common.reasonListEditor.removeAria": {
+    "defaultMessage": "Remove {label}",
+    "description": "Screen-reader name of the Remove button beside a review reason. {label} is the reason as written."
+  },
+  "common.reasonListEditor.required": {
+    "defaultMessage": "Enter a reason.",
+    "description": "Error under an empty review reason in the queue settings."
+  },
+  "common.reasonListEditor.target": {
+    "defaultMessage": "Target",
+    "description": "Column label of the list of reroute reasons in the queue settings: the queue or named team the reason sends the document to."
+  },
+  "common.reasonListEditor.targetPlaceholder": {
+    "defaultMessage": "A queue, or a team name",
+    "description": "Placeholder of the Target field of a reroute reason in the queue settings."
+  },
+  "common.reasonListEditor.targetRequired": {
+    "defaultMessage": "Enter where this reason sends the document.",
+    "description": "Error under the Target field of a reroute reason left empty."
+  },
   "common.reasonModal.cancel": {
     "defaultMessage": "Cancel",
     "description": "Button of the dialog that asks why before a review action (such as Skip All Reviews): closes it and does nothing."
+  },
+  "common.reasonModal.noReasons": {
+    "defaultMessage": "This queue lists no reasons for this action, so none is asked.",
+    "description": "Shown in place of the Reason list when the queue has no reasons for the action: no reason is required."
   },
   "common.reasonModal.note": {
     "defaultMessage": "Note",
@@ -1670,6 +1738,14 @@
   "common.reasonModal.reasonRequired": {
     "defaultMessage": "Choose a reason.",
     "description": "Error under the Reason list when the review action was confirmed without a reason."
+  },
+  "common.reasonModal.reviewNote": {
+    "defaultMessage": "Review note",
+    "description": "Label, and screen-reader name, of the free-text review note in the dialogs that end a review (Release, Reject, Complete, Send back, Skip review). The note is kept with the review result and shown to later reviewers and downstream systems."
+  },
+  "common.reasonModal.reviewNoteDescription": {
+    "defaultMessage": "Optional. Kept with the review result; later reviewers and downstream systems can read it.",
+    "description": "Help text of the Review note field: the note is optional, is kept with the review result, and later reviewers and downstream systems can read it."
   },
   "common.relativeTime.justNow": {
     "defaultMessage": "just now",
@@ -1714,6 +1790,34 @@
   "common.reviewStatus.reason.valuesLookCorrect": {
     "defaultMessage": "Extracted values look correct",
     "description": "A reason in the Reason list of Skip All Reviews and bulk skip: the document's extracted values look correct."
+  },
+  "common.reviewStatus.result.accepted": {
+    "defaultMessage": "Accepted",
+    "description": "A review result: the reviewer completed the review (Complete)."
+  },
+  "common.reviewStatus.result.moved": {
+    "defaultMessage": "Moved",
+    "description": "A review result: an Admin moved the item to another queue."
+  },
+  "common.reviewStatus.result.rejected": {
+    "defaultMessage": "Rejected",
+    "description": "A review result: the reviewer rejected the document (Reject)."
+  },
+  "common.reviewStatus.result.released": {
+    "defaultMessage": "Released",
+    "description": "A review result: the reviewer handed the item back to its queue unfinished (Release)."
+  },
+  "common.reviewStatus.result.rerouted": {
+    "defaultMessage": "Rerouted",
+    "description": "A review result: the reviewer completed the review with a reroute reason, so routing rules send the document on."
+  },
+  "common.reviewStatus.result.sentBack": {
+    "defaultMessage": "Sent back",
+    "description": "A review result: the reviewer sent the document back to be processed again (Send back)."
+  },
+  "common.reviewStatus.result.skipped": {
+    "defaultMessage": "Skipped",
+    "description": "A review result: the review was skipped (Skip review or Skip All Reviews); nobody checked the document."
   },
   "common.reviewStatus.state.claimed": {
     "defaultMessage": "Claimed",
@@ -1802,6 +1906,26 @@
   "common.table.noMatch.title": {
     "defaultMessage": "No matches",
     "description": "Heading a table shows when its filter matches no row."
+  },
+  "common.viewMode.ariaLabel": {
+    "defaultMessage": "View: {view}",
+    "description": "Screen-reader name of the view switch drop-down. {view} is the name of the view shown now, for example \"Form View\"."
+  },
+  "common.viewMode.form": {
+    "defaultMessage": "Form View",
+    "description": "View switch on the configuration profile and Pricing pages: the option, and the button text while chosen, that shows the settings as a guided form."
+  },
+  "common.viewMode.json": {
+    "defaultMessage": "JSON View",
+    "description": "View switch on the configuration profile, Pricing and Model Limits pages: the option, and the button text while chosen, that shows the settings as raw JSON in an editor."
+  },
+  "common.viewMode.table": {
+    "defaultMessage": "Table View",
+    "description": "View switch on the Model Limits page: the option, and the button text while chosen, that shows the limits as an editable table."
+  },
+  "common.viewMode.yaml": {
+    "defaultMessage": "YAML View",
+    "description": "View switch on the configuration profile, Pricing and Model Limits pages: the option, and the button text while chosen, that shows the settings as raw YAML in an editor."
   },
   "configMappings.attributes.add": {
     "defaultMessage": "Add attribute mapping",
@@ -2047,6 +2171,90 @@
     "defaultMessage": "Show all mappings",
     "description": "Button that removes the one-mapping filter from the change history."
   },
+  "configuration.bdaSync.activateBody": {
+    "defaultMessage": "Activating version <strong>{profile}</strong> will first sync your IDP document classes to BDA blueprints, then set it as the active configuration profile.",
+    "description": "Warning in the dialog that confirms activating a configuration profile in BDA mode. {profile} is the profile name; <strong> marks it in bold."
+  },
+  "configuration.bdaSync.activateHeader": {
+    "defaultMessage": "Confirm Activate Profile",
+    "description": "Header of the dialog that confirms activating a configuration profile in BDA mode, which first syncs it to BDA."
+  },
+  "configuration.bdaSync.activateNoProfile": {
+    "defaultMessage": "No version selected. Please select a version to activate.",
+    "description": "Warning in the activation dialog when no configuration profile is chosen."
+  },
+  "configuration.bdaSync.arnDescription": {
+    "defaultMessage": "Enter the ARN of the existing BDA Data Automation project.",
+    "description": "Hint under the BDA Project ARN field in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.arnInvalid": {
+    "defaultMessage": "ARN must start with arn:aws",
+    "description": "Error under the BDA Project ARN field when the value is not an ARN. \"arn:aws\" is literal text."
+  },
+  "configuration.bdaSync.arnLabel": {
+    "defaultMessage": "BDA Project ARN",
+    "description": "Label of the field, in the Sync to BDA dialog, for the ARN of the BDA project to sync to."
+  },
+  "configuration.bdaSync.arnPlaceholder": {
+    "defaultMessage": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
+    "description": "Placeholder of the BDA Project ARN field: the shape of a BDA project ARN. Keep it as is."
+  },
+  "configuration.bdaSync.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the BDA sync confirmation dialog without syncing or activating anything."
+  },
+  "configuration.bdaSync.confirmActivate": {
+    "defaultMessage": "Confirm Activate",
+    "description": "Button that syncs the configuration profile to BDA and then activates it."
+  },
+  "configuration.bdaSync.confirmSync": {
+    "defaultMessage": "Confirm Sync",
+    "description": "Button in the Sync to BDA dialog that syncs the profile's document classes to the chosen BDA project."
+  },
+  "configuration.bdaSync.createDescription": {
+    "defaultMessage": "A new BDA project will be automatically created for this configuration profile.",
+    "description": "Hint of the \"Create a new BDA project\" option in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.createLabel": {
+    "defaultMessage": "Create a new BDA project",
+    "description": "Sync to BDA dialog: the option that creates a new BDA project for the profile."
+  },
+  "configuration.bdaSync.existingDescription": {
+    "defaultMessage": "Enter the ARN of an existing BDA project to sync to.",
+    "description": "Hint of the \"Use a different BDA project\" option in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.existingLabel": {
+    "defaultMessage": "Use a different BDA project",
+    "description": "Sync to BDA dialog: the option that syncs to another existing BDA project, given by its ARN."
+  },
+  "configuration.bdaSync.linkedDescription": {
+    "defaultMessage": "Update blueprints in the linked project: {arn}",
+    "description": "Hint of the \"Sync to linked project\" option. {arn} is the ARN of the linked BDA project."
+  },
+  "configuration.bdaSync.linkedLabel": {
+    "defaultMessage": "Sync to linked project",
+    "description": "Sync to BDA dialog: the option that updates the BDA project already linked to the profile."
+  },
+  "configuration.bdaSync.noLinkedProject": {
+    "defaultMessage": "No BDA project is linked to this version.",
+    "description": "Hint of the disabled \"Sync to linked project\" option when the profile has no linked BDA project."
+  },
+  "configuration.bdaSync.projectDescription": {
+    "defaultMessage": "Choose how to sync your configuration to BDA.",
+    "description": "Hint under the BDA Project choice in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.projectLabel": {
+    "defaultMessage": "BDA Project",
+    "description": "Label of the choice, in the Sync to BDA dialog, of which BDA project to sync to."
+  },
+  "configuration.bdaSync.syncBody": {
+    "defaultMessage": "This will sync your IDP document classes as BDA blueprints for version <strong>{profile}</strong>.",
+    "description": "Information in the Sync to BDA dialog. {profile} is the configuration profile name; <strong> marks it in bold."
+  },
+  "configuration.bdaSync.syncHeader": {
+    "defaultMessage": "Sync to BDA",
+    "description": "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints."
+  },
   "configuration.builder.generateWritersOnly": {
     "defaultMessage": "Generating a test set is available to Admins and Authors.",
     "description": "Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author."
@@ -2054,6 +2262,18 @@
   "configuration.builder.routingTab": {
     "defaultMessage": "Routing Rules",
     "description": "Label of the configuration tab that holds the routing rules of a profile."
+  },
+  "configuration.layout.backToProfiles": {
+    "defaultMessage": "Go to Configuration Profiles",
+    "description": "Button, on the error of a missing configuration profile, that opens the list of configuration profiles."
+  },
+  "configuration.layout.notFoundBody": {
+    "defaultMessage": "There is no configuration profile named \"{profile}\" that you can open. It may have been deleted or renamed.",
+    "description": "Error on a configuration profile's page when the profile is missing or outside the user's scope. {profile} is the name in the link."
+  },
+  "configuration.layout.notFoundHeader": {
+    "defaultMessage": "Configuration profile not found",
+    "description": "Header of the error on a configuration profile's page when no profile of that name is in the user's scope."
   },
   "configuration.layout.policySchemaError": {
     "defaultMessage": "Policy Schema: {path} - {message}",
@@ -2071,9 +2291,237 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.layout.profileHeader": {
+    "defaultMessage": "Configuration: {profile}",
+    "description": "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name."
+  },
   "configuration.layout.unsavedChanges": {
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
     "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
+  },
+  "configuration.profiles.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes a dialog of the Configuration Profiles page without doing anything."
+  },
+  "configuration.profiles.close": {
+    "defaultMessage": "Close",
+    "description": "Button that closes the profile comparison dialog of the Configuration Profiles page."
+  },
+  "configuration.profiles.compareHeader": {
+    "defaultMessage": "Configuration Comparison",
+    "description": "Header of the dialog that compares the selected configuration profiles side by side."
+  },
+  "configuration.profiles.createConfirm": {
+    "defaultMessage": "Create profile",
+    "description": "Button that creates the new configuration profile from the imported configuration."
+  },
+  "configuration.profiles.createFailed": {
+    "defaultMessage": "Failed to create version from import",
+    "description": "Error in the Create New Profile dialog when the profile could not be created and the server gave no reason."
+  },
+  "configuration.profiles.createHeader": {
+    "defaultMessage": "Create New Profile",
+    "description": "Header of the dialog that names a new configuration profile made from an imported configuration."
+  },
+  "configuration.profiles.created": {
+    "defaultMessage": "Created configuration profile \"{profile}\".",
+    "description": "Confirmation after a configuration profile was created as a copy of another. {profile} is the new profile name."
+  },
+  "configuration.profiles.descriptionLabel": {
+    "defaultMessage": "Description (Optional)",
+    "description": "Label of the optional description field of the Create New Profile dialog."
+  },
+  "configuration.profiles.descriptionPlaceholder": {
+    "defaultMessage": "Optional description",
+    "description": "Placeholder of the description field of the Create New Profile dialog."
+  },
+  "configuration.profiles.descriptionTooLong": {
+    "defaultMessage": "Description cannot exceed 200 characters",
+    "description": "Error under the description field when it is longer than 200 characters."
+  },
+  "configuration.profiles.flatKeysBody": {
+    "defaultMessage": "This file uses the classification layout from v0.6.12 or earlier ({keys}). Each setting is moved into the model call that uses it when the profile is created, and behaves as before. Download the profile afterwards to get a file in the current layout.",
+    "description": "Note in the Create New Profile dialog for a file in the earlier classification layout. {keys} lists the earlier setting names, comma-separated; keep them as they are."
+  },
+  "configuration.profiles.flatKeysBodyPageLimit": {
+    "defaultMessage": "This file uses the classification layout from v0.6.12 or earlier ({keys}). Each setting is moved into the model call that uses it when the profile is created, and behaves as before with one exception: its page limit is combined with boundary detection, so it is converted to one section per document, and a short packet holding several sections becomes one section. Download the profile afterwards to get a file in the current layout.",
+    "description": "Note in the Create New Profile dialog for a file in the earlier classification layout whose page limit changes meaning. {keys} lists the earlier setting names, comma-separated; keep them as they are."
+  },
+  "configuration.profiles.flatKeysHeader": {
+    "defaultMessage": "Classification settings will be converted",
+    "description": "Header of the note, in the Create New Profile dialog, that the file uses the earlier classification layout."
+  },
+  "configuration.profiles.header": {
+    "defaultMessage": "Configuration Profiles",
+    "description": "Header of the Configuration Profiles page (Configuration › View/Edit Configuration) while it cannot list the profiles."
+  },
+  "configuration.profiles.importErrorHeader": {
+    "defaultMessage": "Import Error",
+    "description": "Header of the error shown when importing a configuration as a new profile failed."
+  },
+  "configuration.profiles.importFailed": {
+    "defaultMessage": "Import failed: {message}",
+    "description": "Import error when the configuration could not be read. {message} is what went wrong."
+  },
+  "configuration.profiles.importFromFile": {
+    "defaultMessage": "Import from Local File",
+    "description": "Button that imports a new configuration profile from a JSON or YAML file on this computer."
+  },
+  "configuration.profiles.importFromLibrary": {
+    "defaultMessage": "Import from Configuration Library",
+    "description": "Button that imports a new configuration profile from the configuration library shipped with the solution."
+  },
+  "configuration.profiles.importSourceHeader": {
+    "defaultMessage": "Import as New Profile",
+    "description": "Header of the dialog that asks where to import a new configuration profile from."
+  },
+  "configuration.profiles.invalidFile": {
+    "defaultMessage": "Invalid configuration file format",
+    "description": "Import error when the chosen file is not a configuration object."
+  },
+  "configuration.profiles.invalidFormat": {
+    "defaultMessage": "Invalid configuration format",
+    "description": "Import error when the chosen library configuration is not a configuration object."
+  },
+  "configuration.profiles.libraryEmpty": {
+    "defaultMessage": "No configurations found for {pattern} in the Config Library",
+    "description": "Shown in the configuration library browser when it holds nothing for the pattern. {pattern} is the processing pattern."
+  },
+  "configuration.profiles.libraryFileMissing": {
+    "defaultMessage": "Failed to load configuration file: {path}",
+    "description": "Import error when a library configuration file could not be read. {path} is the file path in the library."
+  },
+  "configuration.profiles.libraryFormat": {
+    "defaultMessage": "Format: {format}",
+    "description": "File format of a configuration in the library browser. {format} is JSON or YAML."
+  },
+  "configuration.profiles.libraryHeader": {
+    "defaultMessage": "Configuration Library - {pattern}",
+    "description": "Header of the configuration library browser. {pattern} is the processing pattern the stack runs."
+  },
+  "configuration.profiles.libraryLoadFailed": {
+    "defaultMessage": "Failed to load library: {message}",
+    "description": "Import error when the configuration library could not be listed. {message} is what went wrong."
+  },
+  "configuration.profiles.libraryPatternFallback": {
+    "defaultMessage": "Pattern",
+    "description": "Stands in for the processing pattern name in the library browser header when the stack setting is missing."
+  },
+  "configuration.profiles.libraryReadme": {
+    "defaultMessage": "README available",
+    "description": "Note on a configuration in the library browser that has a README, which opens before it is imported."
+  },
+  "configuration.profiles.librarySelect": {
+    "defaultMessage": "Select",
+    "description": "Button that chooses one configuration in the library browser to import."
+  },
+  "configuration.profiles.loadErrorHeader": {
+    "defaultMessage": "Error loading configuration profiles",
+    "description": "Header of the error on the Configuration Profiles page when the profile list could not be read."
+  },
+  "configuration.profiles.loadedBody": {
+    "defaultMessage": "Configuration successfully loaded and ready to be saved as a new version.",
+    "description": "Note in the Create New Profile dialog that the imported configuration was read."
+  },
+  "configuration.profiles.loadedHeader": {
+    "defaultMessage": "Configuration Loaded",
+    "description": "Header of the note, in the Create New Profile dialog, that the imported configuration was read."
+  },
+  "configuration.profiles.migrationConfirm": {
+    "defaultMessage": "Save and Migrate",
+    "description": "Button that converts a legacy configuration being imported to the current format."
+  },
+  "configuration.profiles.migrationConverted": {
+    "defaultMessage": "The configuration will be automatically converted to the new format",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationDescription": {
+    "defaultMessage": "Migrated from legacy format",
+    "description": "Description prefilled for a profile imported from a legacy-format configuration; the user may change it before the profile is created."
+  },
+  "configuration.profiles.migrationHeader": {
+    "defaultMessage": "Configuration Migration Required",
+    "description": "Header of the dialog shown when an imported configuration uses the legacy format and must be converted."
+  },
+  "configuration.profiles.migrationIntro": {
+    "defaultMessage": "The configuration file you are importing uses a legacy format that needs to be migrated to the current JSON Schema format.",
+    "description": "Explanation in the migration dialog for an imported legacy configuration."
+  },
+  "configuration.profiles.migrationPreserved": {
+    "defaultMessage": "All your settings and document classes will be preserved",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationProceedHint": {
+    "defaultMessage": "Click <strong>Save and Migrate</strong> to proceed with the migration, or <strong>Cancel</strong> to abort the import.",
+    "description": "Last line of the migration dialog. <strong> marks the two button names in bold."
+  },
+  "configuration.profiles.migrationReview": {
+    "defaultMessage": "You can review the changes after migration",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationSaved": {
+    "defaultMessage": "The migrated configuration will be saved to the database",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationWhatHeader": {
+    "defaultMessage": "What will happen",
+    "description": "Header of the list, in the migration dialog, of what converting the imported configuration does."
+  },
+  "configuration.profiles.nameInvalid": {
+    "defaultMessage": "Version name can only contain letters, numbers, periods, hyphens, and underscores",
+    "description": "Error under the profile name field when the name holds a character that is not allowed."
+  },
+  "configuration.profiles.nameLabel": {
+    "defaultMessage": "Profile Name",
+    "description": "Label of the name field of the Create New Profile dialog."
+  },
+  "configuration.profiles.namePlaceholder": {
+    "defaultMessage": "Profile name",
+    "description": "Placeholder of the name field of the Create New Profile dialog."
+  },
+  "configuration.profiles.nameTooLong": {
+    "defaultMessage": "Version name cannot exceed 50 characters",
+    "description": "Error under the profile name field when the name is longer than 50 characters."
+  },
+  "configuration.profiles.patternNotConfigured": {
+    "defaultMessage": "Pattern not configured in settings",
+    "description": "Import error when the stack does not say which processing pattern it runs, so the library cannot be browsed."
+  },
+  "configuration.profiles.readmeBack": {
+    "defaultMessage": "Go Back",
+    "description": "Button in the README dialog that returns to the configuration library browser."
+  },
+  "configuration.profiles.readmeHeader": {
+    "defaultMessage": "Configuration: {name}",
+    "description": "Header of the dialog that shows a library configuration's README before import. {name} is the configuration's name."
+  },
+  "configuration.profiles.readmeImport": {
+    "defaultMessage": "Import This Configuration",
+    "description": "Button in the README dialog that imports the library configuration as a new profile."
+  },
+  "configuration.profiles.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button that reads the configuration profile list again after it failed."
+  },
+  "configuration.profiles.sectionSplittingBody": {
+    "defaultMessage": "This file sets section splitting to \"{value}\", which is not one of {values}. Saving it will be refused, because the value decides whether section boundaries are detected at all and choosing one for you would change where sections start. Correct it in the file, or clear it to use {fallback}.",
+    "description": "Warning in the Create New Profile dialog. {value} is the unknown value in the file, {values} the accepted values comma-separated, {fallback} the default value; keep the values as they are."
+  },
+  "configuration.profiles.sectionSplittingHeader": {
+    "defaultMessage": "Section splitting value will be rejected",
+    "description": "Header of the warning, in the Create New Profile dialog, that the file sets an unknown section splitting value."
+  },
+  "configuration.profiles.syncErrorHeader": {
+    "defaultMessage": "BDA/IDP sync error",
+    "description": "Header of the error shown when activating a BDA profile could not sync its document classes to BDA first."
+  },
+  "configuration.profiles.syncFailed": {
+    "defaultMessage": "Sync failed: {message}",
+    "description": "Error when the sync to BDA before activating a profile failed. {message} is what went wrong."
+  },
+  "configuration.profiles.syncFailedGeneric": {
+    "defaultMessage": "Sync operation failed",
+    "description": "Error when the sync to BDA before activating a profile failed and the server gave no reason."
   },
   "configuration.promptPreview.about.body": {
     "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
@@ -2518,6 +2966,18 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "defaultMessage": "For a rider: the rules you choose are removed and this upload's rules are added. A new rule with a superseded rule's name takes its place; the rest are added alongside.",
     "description": "Explanation of the Supersede chosen rules option."
+  },
+  "discovery.warnings.count": {
+    "defaultMessage": "{count, plural, one {# warning} other {# warnings}}",
+    "description": "Status shown in the Policy Discovery jobs table for a completed job that has warnings."
+  },
+  "discovery.warnings.rulesHeader": {
+    "defaultMessage": "Some rules may hold values from one document",
+    "description": "Header of the warning on a Policy Discovery job when some saved policy rules contain amounts, dates or account numbers that look like the values of one document."
+  },
+  "discovery.warnings.sampleHeader": {
+    "defaultMessage": "This document looks like a sample",
+    "description": "Header of the warning on a Policy Discovery job when the uploaded document looks like a sample document (for example one bank statement) rather than a policy that states rules."
   },
   "discovery.writableProfiles.noneWritable": {
     "defaultMessage": "Discovery saves what it finds into a configuration profile. The default profile and stack-managed profiles can be changed by an Admin only, and only an Admin can create a profile. Ask an Admin to create one for you.",
@@ -3018,6 +3478,126 @@
   "documentActions.unfinishedPageText.saved": {
     "defaultMessage": "Saved page {pageId}'s text of {name}. The sections that hold it are being extracted again.",
     "description": "Success notification after Retry reprocess reprocessed a page whose edited text was saved earlier. {pageId} is the page's number; {name} is the document name."
+  },
+  "documentHistory.detail.fieldCount": {
+    "defaultMessage": "{count, plural, one {# field changed} other {# fields changed}}",
+    "description": "Details of a Fields edited entry in a document's History: how many field values the save changed."
+  },
+  "documentHistory.detail.pages": {
+    "defaultMessage": "Pages: {pages}",
+    "description": "Details of an entry in a document's History: the pages the change was about. {pages} is the list of their numbers."
+  },
+  "documentHistory.detail.runStatus": {
+    "defaultMessage": "Status: {status}",
+    "description": "Details of a Processing run finished entry in a document's History: the status the run ended with, such as Completed or Failed."
+  },
+  "documentHistory.detail.section": {
+    "defaultMessage": "Section {section}",
+    "description": "Details of an entry in a document's History: the section the event was about. {section} is its id, e.g. \"2\"."
+  },
+  "documentHistory.detail.sections": {
+    "defaultMessage": "Sections: {sections}",
+    "description": "Details of an entry in a document's History: the sections the change was about. {sections} is the list of their ids."
+  },
+  "documentHistory.empty.fieldEdits": {
+    "defaultMessage": "No history yet. Saved changes to the field values of any section are listed here.",
+    "description": "Shown in the Field Edits tab of a document's History when no field of the document has been edited."
+  },
+  "documentHistory.empty.reviewResults": {
+    "defaultMessage": "No history yet. When a review of this document ends, its result is listed here.",
+    "description": "Shown in the Review Results tab of a document's History when no review of the document has ended."
+  },
+  "documentHistory.empty.timeline": {
+    "defaultMessage": "No history yet. Uploads, processing runs, reviews and edits of this document are listed here as they happen.",
+    "description": "Shown in the Timeline of a document's History when nothing has been recorded for the document."
+  },
+  "documentHistory.event.changesProcessed": {
+    "defaultMessage": "Changes processed",
+    "description": "Event in a document's history: someone submitted changes to the document (Process Changes), such as new sections or new classes, and it was processed again."
+  },
+  "documentHistory.event.fieldEdited": {
+    "defaultMessage": "Fields edited",
+    "description": "Event in a document's history: someone saved changes to the extracted field values of a section."
+  },
+  "documentHistory.event.leaseExpired": {
+    "defaultMessage": "Claim expired",
+    "description": "Event in a document's history: the reviewer's claim on its review item ran out of time, so the item went back to its queue."
+  },
+  "documentHistory.event.pageClassReset": {
+    "defaultMessage": "Page class reset",
+    "description": "Event in a document's history: someone reset the class of one or more pages, and the document was processed again."
+  },
+  "documentHistory.event.pageGroupingEdited": {
+    "defaultMessage": "Page grouping edited",
+    "description": "Event in a document's history: someone changed which pages make up which section (Edit Page Grouping)."
+  },
+  "documentHistory.event.pageTextEdited": {
+    "defaultMessage": "Page text edited",
+    "description": "Event in a document's history: someone edited the text of one or more pages, and the document was processed again."
+  },
+  "documentHistory.event.reextracted": {
+    "defaultMessage": "Sections extracted again",
+    "description": "Event in a document's history: someone asked for some of its sections to be extracted again (Re-extract Sections)."
+  },
+  "documentHistory.event.reprocessed": {
+    "defaultMessage": "Reprocessed",
+    "description": "Event in a document's history: someone asked for the document to be processed again (Reprocess)."
+  },
+  "documentHistory.event.reuploaded": {
+    "defaultMessage": "Uploaded again",
+    "description": "Event in a document's history: a file with the same name was uploaded again, replacing the document's results."
+  },
+  "documentHistory.event.runFinished": {
+    "defaultMessage": "Processing run finished",
+    "description": "Event in a document's history: a processing run of the document ended (successfully or not)."
+  },
+  "documentHistory.event.uploaded": {
+    "defaultMessage": "Uploaded",
+    "description": "Event in a document's history: the document was uploaded for the first time."
+  },
+  "documentHistory.loadAction": {
+    "defaultMessage": "load the document's history",
+    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when a document's history cannot be loaded."
+  },
+  "documentHistory.loadMore": {
+    "defaultMessage": "Load more",
+    "description": "Button under a table of a document's History that loads the next page of its history."
+  },
+  "documentHistory.loading": {
+    "defaultMessage": "Loading the history",
+    "description": "Shown in a document's History dialog while its history is loading."
+  },
+  "documentHistory.tab.reviewResults": {
+    "defaultMessage": "Review Results",
+    "description": "Tab of a document's History dialog that lists how each review of the document ended, the latest and the earlier ones, with their notes."
+  },
+  "documentHistory.tab.timeline": {
+    "defaultMessage": "Timeline",
+    "description": "Tab of a document's History dialog that lists everything that happened to the document, newest first: uploads, processing runs, reviews and edits."
+  },
+  "documentHistory.timeline.column.by": {
+    "defaultMessage": "By",
+    "description": "Column header of the Timeline in a document's History: who did it (an e-mail address), when someone did."
+  },
+  "documentHistory.timeline.column.details": {
+    "defaultMessage": "Details",
+    "description": "Column header of the Timeline in a document's History: what the event recorded, such as the queue, the reason and the note."
+  },
+  "documentHistory.timeline.column.event": {
+    "defaultMessage": "Event",
+    "description": "Column header of the Timeline in a document's History: what happened, such as Uploaded or Completed."
+  },
+  "documentHistory.timeline.column.runOrCycle": {
+    "defaultMessage": "Run or cycle",
+    "description": "Column header of the Timeline in a document's History: the id of the processing run, or of the review cycle (one stay in a review queue), the event belongs to."
+  },
+  "documentHistory.timeline.column.time": {
+    "defaultMessage": "Time",
+    "description": "Column header of the Timeline in a document's History: when the event happened."
+  },
+  "documentHistory.timeline.legacy": {
+    "defaultMessage": "From the earlier review records",
+    "description": "Shown under an event in a document's History that was read from the review records kept before the document history existed, not from the history itself."
   },
   "documentPanel.callerAttributes.label": {
     "defaultMessage": "Attributes",
@@ -4951,9 +5531,21 @@
     "defaultMessage": "Review queue",
     "description": "Document Details field label for the review queue the document is, or was last, in. The routing rule that sent it there is shown under the name of the queue."
   },
+  "documents.panel.field.reviewReason": {
+    "defaultMessage": "Review Reason",
+    "description": "Document Details field label for the reason the reviewer chose from the queue's list when the latest review ended."
+  },
+  "documents.panel.field.reviewResult": {
+    "defaultMessage": "Review Result",
+    "description": "Document Details field label for how the document's latest review ended, such as Accepted or Rerouted."
+  },
   "documents.panel.field.reviewStatus": {
     "defaultMessage": "Review Status",
     "description": "Document Details field label for the human review status."
+  },
+  "documents.panel.field.reviewTarget": {
+    "defaultMessage": "Review Target",
+    "description": "Document Details field label for where a reroute sent the document: a review queue or a named team."
   },
   "documents.panel.field.routingReason": {
     "defaultMessage": "Routing reason",
@@ -6980,12 +7572,12 @@
     "description": "Button of the edit page's action bar that saves the changes without finishing."
   },
   "editScreen.bar.skip": {
-    "defaultMessage": "Skip",
-    "description": "Button of the edit page's action bar that gives the item back to its queue, and the confirm button of the dialog that asks why."
+    "defaultMessage": "Release",
+    "description": "Button of the edit page's action bar that gives the item back to its queue, unfinished (Release), and the confirm button of the dialog that asks why."
   },
   "editScreen.bar.skipHint": {
     "defaultMessage": "Give this item back to its queue, unassigned and not finished.",
-    "description": "Hover text of Skip while it is available."
+    "description": "Hover text of Release while it is available."
   },
   "editScreen.bar.summary": {
     "defaultMessage": "Summary",
@@ -7087,6 +7679,10 @@
     "defaultMessage": "Saved your changes to {name}.",
     "description": "Notice after Save on a document's edit page saved the open section's changes. {name} is the document's file name."
   },
+  "editScreen.directEdit.staleSaveRefused": {
+    "defaultMessage": "This section was saved by someone else after you opened it. Reload the page to see their changes, then make your edits again.",
+    "description": "Why the section editor of a document's edit page could not save, shown after \"Failed to save:\": the section's result changed on the server since the page loaded it, so saving would have overwritten those changes."
+  },
   "editScreen.directEdit.viewOnly": {
     "defaultMessage": "View only. {reason}",
     "description": "Read-only notice at the top of a document's edit page when the user's roles may not edit it. {reason} is a whole sentence saying which roles may."
@@ -7150,6 +7746,10 @@
   "editScreen.fieldEdits.column.from": {
     "defaultMessage": "From",
     "description": "Column header of History › Field Edits on the edit page: the field's value before the edit."
+  },
+  "editScreen.fieldEdits.column.section": {
+    "defaultMessage": "Section",
+    "description": "Column header of History › Field Edits in a document's History report: the id of the section whose field was changed."
   },
   "editScreen.fieldEdits.column.to": {
     "defaultMessage": "To",
@@ -7272,8 +7872,8 @@
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when sending the document back for reprocessing, from the dialog Process Changes opens, failed on a review queue item's edit page."
   },
   "editScreen.productionItem.action.skip": {
-    "defaultMessage": "skip the item",
-    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Skip failed on a review queue item's edit page."
+    "defaultMessage": "release the item",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Release failed on a review queue item's edit page."
   },
   "editScreen.productionItem.action.submit": {
     "defaultMessage": "submit the review",
@@ -7289,7 +7889,7 @@
   },
   "editScreen.productionItem.answersNotSaved": {
     "defaultMessage": "Your latest answers could not be saved",
-    "description": "Why Skip failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back."
+    "description": "Why Release failed on a review item's edit page, shown as the error inside the shared error sentence: the answers could not be saved first, so the item was not given back."
   },
   "editScreen.productionItem.answersRefused": {
     "defaultMessage": "These answers were not accepted: {questions}",
@@ -7457,11 +8057,11 @@
   },
   "editScreen.productionItem.skipBody": {
     "defaultMessage": "It goes back to its queue, unassigned and not finished. Your saved edits are kept for whoever picks it up next.",
-    "description": "Text of the dialog that Skip opens on a review queue item's edit page: what skipping the item does."
+    "description": "Text of the dialog that Release opens on a review queue item's edit page: what releasing the item does."
   },
   "editScreen.productionItem.skipHeader": {
-    "defaultMessage": "Skip this item",
-    "description": "Title of the dialog that Skip opens on a review queue item's edit page, which asks why the item is skipped."
+    "defaultMessage": "Release this item",
+    "description": "Title of the dialog that Release opens on a review queue item's edit page, which asks why the item is handed back to its queue."
   },
   "editScreen.productionItem.staleAnswers": {
     "defaultMessage": "Newer answers to this questionnaire were saved, perhaps in another tab, so they have been reloaded. Check them before you submit.",
@@ -7504,32 +8104,8 @@
     "description": "Read-only notice at the top of an unassigned review queue item's edit page, beside its Claim button. Home › Tasks is the page that lists the user's work, named by its breadcrumb trail."
   },
   "editScreen.productionItem.viewOnlyQueue": {
-    "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, skip the item or reject the document, and give the reason.",
+    "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
-  },
-  "editScreen.reviewActivity.job": {
-    "defaultMessage": "Job {jobId}",
-    "description": "Part of a Review Activity note: the bulk job that made the review event. {jobId} is the job id."
-  },
-  "editScreen.reviewActivity.notResubmitted": {
-    "defaultMessage": "Not resubmitted for downstream processing",
-    "description": "Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook."
-  },
-  "editScreen.reviewActivity.requestedViaDirectInvoke": {
-    "defaultMessage": "Requested through the SDK or the CLI",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known."
-  },
-  "editScreen.reviewActivity.requestedViaMcp": {
-    "defaultMessage": "Requested through the MCP server",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column."
-  },
-  "editScreen.reviewActivity.section": {
-    "defaultMessage": "Section {sectionId}",
-    "description": "Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. \"2\"."
-  },
-  "editScreen.reviewActivity.supersededReviewBy": {
-    "defaultMessage": "The superseded review was finished by {reviewer}",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name."
   },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
@@ -7920,8 +8496,8 @@
     "description": "Help panel note on the edit page's action bar. <b>Save</b> is the label of a button on the bar, in bold. A Test Studio document is a test-set item; a version is a version of its test set."
   },
   "editScreen.toolsPanel.button.skip": {
-    "defaultMessage": "<b>Skip</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.",
-    "description": "Help panel note on the edit page's action bar. <b>Skip</b> is the label of a button on the bar, in bold."
+    "defaultMessage": "<b>Release</b> (queue items) gives the item back to its queue with a reason. It is not finished, and saved work is kept.",
+    "description": "Help panel note on the edit page's action bar. <b>Release</b> is the label of a button on the bar, in bold."
   },
   "editScreen.toolsPanel.editor.buttons": {
     "defaultMessage": "Its buttons, right of its title: <b>Show Evaluation</b> (where the document has an evaluation baseline), <b>Section</b>, <b>Show Fields</b> and <b>Edit Page Grouping</b>, which moves pages between sections and changes a section's class.",
@@ -7936,8 +8512,8 @@
     "description": "Help panel note on the notice at the top of the edit page when its fields are read-only. Claim and Take over are the labels of buttons that come with that notice."
   },
   "editScreen.toolsPanel.editor.reviewReason": {
-    "defaultMessage": "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or <b>{nextAlert}</b>, to move to its field.",
-    "description": "Help panel note on the Review Reason of a review queue item, the panel above the editor that lists why the item is in review. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert."
+    "defaultMessage": "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or <b>{nextAlert}</b>, to move to its field.",
+    "description": "Help panel note on the Review information panel of a review queue item, the panel above the editor that says why the item is in review. Show details is the label of the section of that panel that lists the failed policy rules and the alerts. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert."
   },
   "editScreen.toolsPanel.editor.section": {
     "defaultMessage": "Choose a section from the Section list. The page image stays in view while you scroll the fields.",
@@ -8680,8 +9256,8 @@
     "description": "Tasks info panel, \"On this page\" item."
   },
   "home.toolsPanels.tasksSkip": {
-    "defaultMessage": "<b>Skip</b> on an item hands it back to its queue unfinished; your saved work is kept.",
-    "description": "Tasks info panel, \"On this page\" item. <b>Skip</b> is the label of a button, shown in bold."
+    "defaultMessage": "<b>Release</b> on an item hands it back to its queue unfinished; your saved work is kept.",
+    "description": "Tasks info panel, \"On this page\" item. <b>Release</b> is the label of a button, shown in bold."
   },
   "home.toolsPanels.tasksTitle": {
     "defaultMessage": "Tasks",
@@ -9803,6 +10379,42 @@
     "defaultMessage": "Test Sets",
     "description": "Side navigation link, in the Test Studio section, to the Test Sets tab."
   },
+  "policySchema.specificity.alertBody": {
+    "defaultMessage": "A policy rule should state a general requirement that any document of this type can be checked against. Reword the rule, or mark it as reviewed if the values are limits the policy states.",
+    "description": "Explanation in the warning about a document-specific policy rule, in the rule inspector of the Policy Schema tab."
+  },
+  "policySchema.specificity.alertHeader": {
+    "defaultMessage": "This rule may hold values from one document",
+    "description": "Header of the warning about a document-specific policy rule, in the rule inspector of the Policy Schema tab."
+  },
+  "policySchema.specificity.badge": {
+    "defaultMessage": "May hold document values",
+    "description": "Warning badge on a policy rule in the Policy Schema tab when the rule may contain amounts, dates or account numbers of one document."
+  },
+  "policySchema.specificity.checkFailed": {
+    "defaultMessage": "The policy rules could not be checked for values from one document. Reload the profile to try again.",
+    "description": "Error shown at the top of the Policy Schema tab when the server could not run the document-specific check."
+  },
+  "policySchema.specificity.markReviewed": {
+    "defaultMessage": "Mark as reviewed",
+    "description": "Button that silences the document-specific warning on a policy rule until its name or description changes. The change is saved with the profile."
+  },
+  "policySchema.specificity.reviewed": {
+    "defaultMessage": "Marked as reviewed",
+    "description": "Status shown on a policy rule whose document-specific warning an admin marked as reviewed."
+  },
+  "policySchema.specificity.summary": {
+    "defaultMessage": "{count, plural, one {# rule may} other {# rules may}} hold values from one document",
+    "description": "Header of the warning at the top of the Policy Schema tab, with the number of flagged policy rules."
+  },
+  "policySchema.specificity.summaryBody": {
+    "defaultMessage": "These rules are marked with a warning below. Open each one to reword it, or mark it as reviewed. Nothing is changed automatically.",
+    "description": "Body of the warning at the top of the Policy Schema tab about policy rules that may hold values from one document."
+  },
+  "policySchema.specificity.triggerLabel": {
+    "defaultMessage": "Found in the rule",
+    "description": "Label before the list of text (amounts, dates, numbers) that made a policy rule look document-specific."
+  },
   "policySchema.uploadHistory.change": {
     "defaultMessage": "Change",
     "description": "Column header: how the upload changed the group (added, replaced, superseded)."
@@ -10752,8 +11364,8 @@
     "description": "Error on the job detail page when the job does not exist or belongs to another user."
   },
   "reviewBulk.jobDetailPage.note": {
-    "defaultMessage": "Note",
-    "description": "Label of the requester note on the job detail page."
+    "defaultMessage": "Review note",
+    "description": "Label of the review note the requester gave with the skipped reviews, on the job detail page."
   },
   "reviewBulk.jobDetailPage.profile": {
     "defaultMessage": "Profile",
@@ -11219,6 +11831,10 @@
     "defaultMessage": "Complete review",
     "description": "Primary button of the review completion dialog when Complete the review is chosen."
   },
+  "reviewQueues.completionModal.confirmReroute": {
+    "defaultMessage": "Reroute",
+    "description": "Primary button of the review completion dialog when Reroute the document is chosen."
+  },
   "reviewQueues.completionModal.confirmSendBack": {
     "defaultMessage": "Send back",
     "description": "Primary button of the review completion dialog when Send back for reprocessing is chosen."
@@ -11235,21 +11851,53 @@
     "defaultMessage": "Finish the review",
     "description": "Header of the dialog that asks how a review ends, opened by Process Changes on a review item."
   },
+  "reviewQueues.completionModal.noReasons": {
+    "defaultMessage": "This queue lists no reasons for completing a review, so none is asked.",
+    "description": "Shown in the review completion dialog, when Complete the review is chosen and the queue has no accepted reasons."
+  },
   "reviewQueues.completionModal.noteDescription": {
-    "defaultMessage": "Why the document is sent back. Kept in the review history.",
-    "description": "Help under the label of the note of a send-back."
+    "defaultMessage": "Kept with the review result; later reviewers and downstream systems can read it.",
+    "description": "Help under the label of the review note of the review completion dialog."
   },
   "reviewQueues.completionModal.noteLabel": {
-    "defaultMessage": "Note (optional)",
-    "description": "Label of the free-text note of a send-back."
+    "defaultMessage": "Review note (optional)",
+    "description": "Label of the free-text review note of the review completion dialog, for every ending (complete, reroute, send back)."
   },
   "reviewQueues.completionModal.noteTooLong": {
     "defaultMessage": "Keep the note to {max, number} characters.",
-    "description": "Error under the note of a send-back that is too long. {max} is the largest number of characters."
+    "description": "Error under the review note of the review completion dialog when it is too long. {max} is the largest number of characters."
   },
   "reviewQueues.completionModal.outcomeLabel": {
     "defaultMessage": "How does this review end?",
     "description": "Label of the choice between completing a review and sending the document back."
+  },
+  "reviewQueues.completionModal.reasonPlaceholder": {
+    "defaultMessage": "Choose a reason",
+    "description": "Placeholder of the reason list of the review completion dialog until a reason is chosen."
+  },
+  "reviewQueues.completionModal.reasonRequired": {
+    "defaultMessage": "Choose a reason.",
+    "description": "Error under the reason list of the review completion dialog when the review is finished without a reason."
+  },
+  "reviewQueues.completionModal.reroute": {
+    "defaultMessage": "Reroute the document",
+    "description": "Review outcome option: the review is completed with a reroute reason, so routing rules can send the document to another queue or team."
+  },
+  "reviewQueues.completionModal.rerouteDescription": {
+    "defaultMessage": "Your corrections are kept. Routing rules decide where the document goes for the reason you choose.",
+    "description": "Help under the Reroute the document option."
+  },
+  "reviewQueues.completionModal.rerouteReason": {
+    "defaultMessage": "Reroute reason",
+    "description": "Label, and screen-reader name, of the list of the queue's reroute reasons, in the dialog that asks how a review ends. Each reason names where the document goes."
+  },
+  "reviewQueues.completionModal.rerouteTarget": {
+    "defaultMessage": "Goes to: {target}",
+    "description": "Shown under a reroute reason in the review completion dialog. {target} is where the reason sends the document: a review queue or a named team, as the Admin wrote it."
+  },
+  "reviewQueues.completionModal.reviewReason": {
+    "defaultMessage": "Review reason",
+    "description": "Label, and screen-reader name, of the list of the queue's reasons for completing a review, in the dialog that asks how a review ends."
   },
   "reviewQueues.completionModal.sendBack": {
     "defaultMessage": "Send back for reprocessing",
@@ -11396,8 +12044,8 @@
     "description": "Shown in the failed policy rules dialog when it has no row."
   },
   "reviewQueues.policyFailures.heading": {
-    "defaultMessage": "Failed policy rules ({count, number})",
-    "description": "Heading of the list of policy rules a document in review failed, under the routing reason. {count} is how many it failed in all."
+    "defaultMessage": "Failed policy rules",
+    "description": "Heading of the list of policy rules a document in review failed, in the Show details section of the Review information panel. It carries no count: the Show details header counts them."
   },
   "reviewQueues.policyFailures.line": {
     "defaultMessage": "<b>{name}</b> · {policy} — <detail>{reason}</detail>",
@@ -11424,7 +12072,7 @@
     "description": "Button under the first failed policy rules of a document in review: opens a dialog that lists all of them. {count} is how many there are."
   },
   "reviewQueues.queuePage.adminDescription": {
-    "defaultMessage": "Select items to assign them to an Annotator or unassign them. More actions moves them to another queue, removes them from the queues or skips their reviews. Edit opens an item without changing its assignment.",
+    "defaultMessage": "Select items to assign them to an Annotator or unassign them. More actions moves them to another queue or skips their reviews. Edit opens an item without changing its assignment.",
     "description": "Description under the Items table header of a review queue, for an Admin. \"More actions\" and \"Edit\" name the table's menu and row action."
   },
   "reviewQueues.queuePage.annotatorDescription": {
@@ -11456,7 +12104,7 @@
     "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when one review item cannot be claimed on a queue's page; \"it\" is the item."
   },
   "reviewQueues.queuePage.claimNext.capReached": {
-    "defaultMessage": "You hold as many items from this queue as you may. Finish or skip one first.",
+    "defaultMessage": "You hold as many items from this queue as you may. Finish or release one first.",
     "description": "Error after an Annotator chose Next item on a review queue's page while already holding as many of the queue's items as it allows one person."
   },
   "reviewQueues.queuePage.claimNext.contended": {
@@ -11584,8 +12232,8 @@
     "description": "Button on a review queue's page that reloads the queue, and its screen-reader label."
   },
   "reviewQueues.queuePage.removeFromQueue": {
-    "defaultMessage": "Remove from queue…",
-    "description": "More actions item that takes the selected items out of the review queues (opens a dialog). The count of removable items is appended in parentheses."
+    "defaultMessage": "Skip review…",
+    "description": "More actions item that skips the review of the selected items (Skip review, opens a dialog): they complete with their machine results, not reviewed. The count of items whose review can be skipped is appended in parentheses."
   },
   "reviewQueues.queuePage.retry": {
     "defaultMessage": "Retry",
@@ -11605,7 +12253,7 @@
   },
   "reviewQueues.queuePage.selectToRemove": {
     "defaultMessage": "Select items waiting for review or assigned",
-    "description": "Why the Remove from queue… item is disabled: no selected item is waiting for review or assigned."
+    "description": "Why the Skip review… item is disabled: no selected item is waiting for review or assigned."
   },
   "reviewQueues.queuePage.selectWaiting": {
     "defaultMessage": "Select items waiting for review",
@@ -11654,6 +12302,22 @@
   "reviewQueues.queueProgress.underway": {
     "defaultMessage": "{count} of {total, plural, one {# document} other {# documents}} assigned or in progress",
     "description": "Text beside the Queue Progress bar of a production review queue. {count} is how many of the queue's {total} documents an Annotator holds, started or not."
+  },
+  "reviewQueues.queueSettings.acceptedReasons.description": {
+    "defaultMessage": "Optional. With reasons listed, a reviewer who completes a review chooses one. Routing rules can test its key as the review reason.",
+    "description": "Description of the Accepted reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.acceptedReasons.info": {
+    "defaultMessage": "When this list has reasons, a reviewer who completes a review is asked to choose one. Routing rules test its key as review_reason. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.",
+    "description": "Info popover beside the Accepted reasons list of the Queue Settings dialog. review_reason is the name of a routing rule input: keep it as it is. \"_\" is the underscore character, the only punctuation a key may hold."
+  },
+  "reviewQueues.queueSettings.acceptedReasons.infoLabel": {
+    "defaultMessage": "About accepted reasons",
+    "description": "Screen-reader label of the info button beside the Accepted reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.acceptedReasons.label": {
+    "defaultMessage": "Accepted reasons",
+    "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review."
   },
   "reviewQueues.queueSettings.annotators.empty": {
     "defaultMessage": "No Annotator users. Add one in User Management.",
@@ -11710,6 +12374,10 @@
   "reviewQueues.queueSettings.defaultQueueNote": {
     "defaultMessage": "The built-in routing rules send documents here, and so does a routing rule whose own queue is missing or disabled. Documents are held for review only while this queue is enabled.",
     "description": "Note at the top of the Default queue's Settings dialog: which documents the routing rules of a configuration profile send to this queue."
+  },
+  "reviewQueues.queueSettings.defaultReasonsApply": {
+    "defaultMessage": "No reasons: the default reasons apply.",
+    "description": "Shown in place of the Reject reasons or Release reasons list of a new queue when it is left empty."
   },
   "reviewQueues.queueSettings.description.label": {
     "defaultMessage": "Description",
@@ -11811,13 +12479,41 @@
     "defaultMessage": "The questionnaire was not saved: {reason}",
     "description": "Error of the Queue Settings dialog when the server refused the questionnaire. {reason} is the reason the server gave, in English, shown as it is."
   },
-  "reviewQueues.queueSettings.reasonRequired": {
-    "defaultMessage": "Enter at least one reason.",
-    "description": "Error under the Skip reasons field of the Queue Settings dialog when an existing queue would have none."
+  "reviewQueues.queueSettings.rejectReasons.description": {
+    "defaultMessage": "A reviewer who rejects a document chooses one; it is kept with the review result.",
+    "description": "Description of the Reject reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.rejectReasons.info": {
+    "defaultMessage": "A reviewer who rejects a document is asked to choose one of these reasons. The reason is kept with the review result.",
+    "description": "Info popover beside the Reject reasons list of the Queue Settings dialog: when a reviewer is asked for a reject reason and what happens to it."
+  },
+  "reviewQueues.queueSettings.rejectReasons.infoLabel": {
+    "defaultMessage": "About reject reasons",
+    "description": "Screen-reader label of the info button beside the Reject reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.rejectReasons.label": {
+    "defaultMessage": "Reject reasons",
+    "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when rejecting a document."
   },
   "reviewQueues.queueSettings.reloadQueueAction": {
     "defaultMessage": "reload the queue",
     "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when Reload queue, in the Queue Settings dialog, cannot read the queue."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.description": {
+    "defaultMessage": "Optional. With reasons listed, a reviewer can reroute a document for one of them. Routing rules decide the queue from its key; the target tells downstream systems where it goes.",
+    "description": "Description of the Reroute reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.info": {
+    "defaultMessage": "When this list has reasons, a reviewer can reroute a document on Complete by choosing one. Routing rules test its key as review_reason, and a routing rule decides the queue the document goes to. The target is data for downstream systems; it does not choose the queue. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.",
+    "description": "Info popover beside the Reroute reasons list of the Queue Settings dialog. Complete is the label of a button. review_reason is the name of a routing rule input: keep it as it is. \"_\" is the underscore character, the only punctuation a key may hold."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.infoLabel": {
+    "defaultMessage": "About reroute reasons",
+    "description": "Screen-reader label of the info button beside the Reroute reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.label": {
+    "defaultMessage": "Reroute reasons",
+    "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give to reroute a document to another queue or team on Complete."
   },
   "reviewQueues.queueSettings.save": {
     "defaultMessage": "Save",
@@ -11837,15 +12533,23 @@
   },
   "reviewQueues.queueSettings.skipReasons.constraint": {
     "defaultMessage": "Leave empty to use the default reasons.",
-    "description": "Text under the Skip reasons field when a queue is being created."
+    "description": "Text under the Reject reasons and Release reasons lists when a queue is being created."
   },
   "reviewQueues.queueSettings.skipReasons.description": {
-    "defaultMessage": "An Annotator who gives an item back unfinished chooses one; it is kept in the item's review history. One per line.",
-    "description": "Description of the Skip reasons field. Annotator is a user role."
+    "defaultMessage": "A reviewer who gives an item back unfinished (Release) chooses one; it is kept with the review result.",
+    "description": "Description of the Release reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.skipReasons.info": {
+    "defaultMessage": "A reviewer who gives an item back to its queue unfinished (Release) is asked to choose one of these reasons. The reason is kept with the review result.",
+    "description": "Info popover beside the Release reasons list of the Queue Settings dialog: when a reviewer is asked for a release reason and what happens to it. Release is the label of a button."
+  },
+  "reviewQueues.queueSettings.skipReasons.infoLabel": {
+    "defaultMessage": "About release reasons",
+    "description": "Screen-reader label of the info button beside the Release reasons list of the Queue Settings dialog."
   },
   "reviewQueues.queueSettings.skipReasons.label": {
-    "defaultMessage": "Skip reasons",
-    "description": "Label of the Queue Settings dialog's field for the reasons an Annotator can give when handing an item back."
+    "defaultMessage": "Release reasons",
+    "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when handing an item back to its queue unfinished (Release)."
   },
   "reviewQueues.queueSettings.tab.general": {
     "defaultMessage": "General",
@@ -11874,10 +12578,6 @@
   "reviewQueues.queueSettings.timeLimitRange": {
     "defaultMessage": "Enter a whole number of minutes from 1 to {max}.",
     "description": "Error under the Time limit field of the Queue Settings dialog. {max} is the longest time limit allowed, in minutes."
-  },
-  "reviewQueues.queueSettings.tooManyReasons": {
-    "defaultMessage": "Keep it to {max} reasons.",
-    "description": "Error under the Skip reasons field of the Queue Settings dialog. {max} is how many reasons a queue may have."
   },
   "reviewQueues.queuesPage.column.actions": {
     "defaultMessage": "Actions",
@@ -12255,9 +12955,25 @@
     "defaultMessage": "Event",
     "description": "Column header of a review item's history table: what happened, such as Claimed or Skipped."
   },
+  "reviewQueues.reviewHistory.column.queue": {
+    "defaultMessage": "Queue",
+    "description": "Column header of the table of earlier reviews: the review queue the review ended in (for a move, the queue the item left)."
+  },
   "reviewQueues.reviewHistory.column.reason": {
     "defaultMessage": "Reason",
     "description": "Column header of a review item's history table: the reason and note given with the event, as written."
+  },
+  "reviewQueues.reviewHistory.column.result": {
+    "defaultMessage": "Review result",
+    "description": "Column header of the table of earlier reviews: how each review ended, such as Accepted or Rerouted."
+  },
+  "reviewQueues.reviewHistory.column.reviewNote": {
+    "defaultMessage": "Review note",
+    "description": "Column header of the table of earlier reviews: the free-text review note the reviewer wrote, as written."
+  },
+  "reviewQueues.reviewHistory.column.reviewReason": {
+    "defaultMessage": "Review reason",
+    "description": "Column header of the table of earlier reviews: the reason the reviewer chose from the queue's list."
   },
   "reviewQueues.reviewHistory.column.when": {
     "defaultMessage": "When",
@@ -12283,6 +12999,10 @@
     "defaultMessage": "Run starts at: {step}",
     "description": "Review history detail of a completed review: the processing step the run that follows the review starts at. {step} is the name of the step."
   },
+  "reviewQueues.reviewHistory.detail.result": {
+    "defaultMessage": "Review result: {result}",
+    "description": "Review history detail of an event that ended a review: the review result it recorded, such as Accepted or Released."
+  },
   "reviewQueues.reviewHistory.detail.routingReason": {
     "defaultMessage": "Routing reason: {reason}",
     "description": "Review history detail of a routing event: the reason the routing rule gave for placing the document in the queue, with the values the document had. {reason} is that text."
@@ -12299,9 +13019,9 @@
     "defaultMessage": "Nothing has happened to this item yet.",
     "description": "Shown in a review item's history table when it has no events."
   },
-  "reviewQueues.reviewHistory.event.assigned": {
-    "defaultMessage": "Assigned",
-    "description": "Event in a review item's history: an Admin assigned the item to an Annotator."
+  "reviewQueues.reviewHistory.event.answersSaved": {
+    "defaultMessage": "Answers saved",
+    "description": "Event in a review item's history: the reviewer first saved answers to the queue's questionnaire as a draft while holding the item."
   },
   "reviewQueues.reviewHistory.event.claimed": {
     "defaultMessage": "Claimed",
@@ -12344,12 +13064,12 @@
     "description": "Event in a review item's history: the reviewer rejected the document."
   },
   "reviewQueues.reviewHistory.event.released": {
-    "defaultMessage": "Skipped",
-    "description": "Event in a review item's history: its Annotator gave the item back to its queue unfinished (Skip)."
+    "defaultMessage": "Released",
+    "description": "Event in a review item's history: its reviewer gave the item back to its queue unfinished (Release)."
   },
   "reviewQueues.reviewHistory.event.removed": {
-    "defaultMessage": "Removed from review",
-    "description": "Event in a review item's history: an Admin took the item out of review, so the document kept its machine results."
+    "defaultMessage": "Review skipped",
+    "description": "Event in a review item's history: an Admin skipped the item's review (Skip review, formerly Remove from queue), so the document kept its machine results."
   },
   "reviewQueues.reviewHistory.event.rerouted": {
     "defaultMessage": "Routed to a queue again after review",
@@ -12376,7 +13096,7 @@
     "description": "Event in a review item's history: someone sent the finished document to a review queue by hand."
   },
   "reviewQueues.reviewHistory.event.skippedAll": {
-    "defaultMessage": "Skipped (Skip All Reviews)",
+    "defaultMessage": "Review skipped (Skip All Reviews)",
     "description": "Event in a review item's history: its review was finished without checking, with Skip All Reviews. Skip All Reviews names an action of the app."
   },
   "reviewQueues.reviewHistory.event.superseded": {
@@ -12394,6 +13114,14 @@
   "reviewQueues.reviewHistory.event.withdrawn": {
     "defaultMessage": "Withdrawn",
     "description": "Event in a review item's history: the item left review without a result, for example because its document was processed again."
+  },
+  "reviewQueues.reviewHistory.noEarlierReviews": {
+    "defaultMessage": "No earlier reviews",
+    "description": "Shown in the table of earlier reviews when the document has had no review before this one."
+  },
+  "reviewQueues.reviewHistory.reasonWithTarget": {
+    "defaultMessage": "{reason} → {target}",
+    "description": "A reroute reason in the table of earlier reviews, with where it sent the document. {reason} is the reason as the queue words it, {target} a review queue or a named team."
   },
   "reviewQueues.reviewHistory.title": {
     "defaultMessage": "Review history ({count})",
@@ -12469,27 +13197,27 @@
   },
   "reviewQueues.supervisorActions.notWaiting": {
     "defaultMessage": "This item is not waiting for review",
-    "description": "Why the Assign… or Remove from queue… item of a review item's row menu is disabled: the item is neither waiting nor assigned."
+    "description": "Why the Assign… or Skip review… item of a review item's row menu is disabled: the item is neither waiting nor assigned."
   },
   "reviewQueues.supervisorActions.reassign": {
     "defaultMessage": "Reassign…",
     "description": "Row menu item of an assigned review item that assigns it to another Annotator (opens a dialog)."
   },
   "reviewQueues.supervisorActions.remove": {
-    "defaultMessage": "Remove from queue…",
-    "description": "Row menu item of a review item that takes it out of review (opens a dialog)."
+    "defaultMessage": "Skip review…",
+    "description": "Row menu item of a review item that skips its review (Skip review, opens a dialog): the document completes with its machine results, not reviewed."
   },
   "reviewQueues.supervisorActions.removeFailed": {
-    "defaultMessage": "Couldn't remove {count, plural, one {# item} other {# items}}: {failures}",
-    "description": "Error after an Admin removed review items from review and some failed. {count} is how many failed; {failures} lists each one as its file name followed by the reason in parentheses, separated by semicolons."
+    "defaultMessage": "Couldn't skip the review of {count, plural, one {# item} other {# items}}: {failures}",
+    "description": "Error after an Admin skipped the review of review items (Skip review) and some failed. {count} is how many failed; {failures} lists each one as its file name followed by the reason in parentheses, separated by semicolons."
   },
   "reviewQueues.supervisorActions.removeItemAction": {
-    "defaultMessage": "remove it",
-    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when one review item cannot be taken out of review; \"it\" is the item."
+    "defaultMessage": "skip its review",
+    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when the review of one review item cannot be skipped (Skip review); \"its\" is the item's."
   },
   "reviewQueues.supervisorActions.removed": {
-    "defaultMessage": "Removed {count, plural, one {# item} other {# items}} from review.",
-    "description": "Notice after an Admin took review items out of review. {count} is how many."
+    "defaultMessage": "Skipped the review of {count, plural, one {# item} other {# items}}.",
+    "description": "Notice after an Admin skipped the review of review items (Skip review). {count} is how many."
   },
   "reviewQueues.supervisorActions.unassign": {
     "defaultMessage": "Unassign",
@@ -12509,7 +13237,7 @@
   },
   "reviewQueues.supervisorModals.cancel": {
     "defaultMessage": "Cancel",
-    "description": "Button of the Unassign, Move to another queue and Remove from queue dialogs that closes the dialog without acting."
+    "description": "Button of the Unassign and Move to another queue dialogs that closes the dialog without acting."
   },
   "reviewQueues.supervisorModals.chooseQueue": {
     "defaultMessage": "Choose a queue",
@@ -12536,32 +13264,36 @@
     "description": "Shown in the Target queue list of the Move to another queue dialog when there is no other review queue."
   },
   "reviewQueues.supervisorModals.note": {
-    "defaultMessage": "Note",
-    "description": "Label of the Remove from queue dialog's field for an optional note about why the items are removed."
+    "defaultMessage": "Review note",
+    "description": "Label of the Move to another queue dialog's field for an optional review note about why the items are moved. It is kept with the review result."
   },
   "reviewQueues.supervisorModals.noteDescription": {
-    "defaultMessage": "Optional. Kept in the item's history.",
-    "description": "Description of the Note field of the Remove from queue dialog."
+    "defaultMessage": "Optional. Kept with the review result; later reviewers and downstream systems can read it.",
+    "description": "Description of the Review note field of the Move to another queue dialog."
+  },
+  "reviewQueues.supervisorModals.noteTooLong": {
+    "defaultMessage": "Keep the note to {max, number} characters.",
+    "description": "Error under the Review note field of the Move to another queue dialog when the note is too long. {max} is the most characters."
   },
   "reviewQueues.supervisorModals.queueRequired": {
     "defaultMessage": "Choose a queue.",
     "description": "Error under the Target queue field of the Move to another queue dialog when the user moves without choosing one."
   },
   "reviewQueues.supervisorModals.remove": {
-    "defaultMessage": "Remove",
-    "description": "Button of the Remove from queue dialog that takes the items out of review."
+    "defaultMessage": "Skip review",
+    "description": "Button of the Skip review dialog that takes the items out of review, not reviewed."
   },
   "reviewQueues.supervisorModals.removeMany": {
-    "defaultMessage": "Remove {count, plural, one {# item} other {# items}} from review. The document completes with its machine results and leaves review. Draft corrections are not applied, and an assigned Annotator is told.",
-    "description": "Body of the Remove from queue dialog for several items. {count} is how many."
+    "defaultMessage": "Skip the review of {count, plural, one {# item} other {# items}}. Each document completes with its machine results and its review status says not reviewed. Draft corrections are not applied, and an assigned Annotator is told.",
+    "description": "Body of the Skip review dialog for several items. {count} is how many."
   },
   "reviewQueues.supervisorModals.removeOne": {
-    "defaultMessage": "Remove {document} from review. The document completes with its machine results and leaves review. Draft corrections are not applied, and an assigned Annotator is told.",
-    "description": "Body of the Remove from queue dialog for one item. {document} is its file name."
+    "defaultMessage": "Skip the review of {document}. The document completes with its machine results and its review status says not reviewed. Draft corrections are not applied, and an assigned Annotator is told.",
+    "description": "Body of the Skip review dialog for one item. {document} is its file name."
   },
   "reviewQueues.supervisorModals.removeTitle": {
-    "defaultMessage": "Remove from queue",
-    "description": "Title of the dialog that takes review items out of review."
+    "defaultMessage": "Skip review",
+    "description": "Title of the dialog that skips the review of review items (Skip review): they leave review and complete with their machine results, not reviewed."
   },
   "reviewQueues.supervisorModals.targetQueue": {
     "defaultMessage": "Target queue",
@@ -12587,14 +13319,6 @@
     "defaultMessage": "Confidence {score}, threshold {threshold}",
     "description": "Popover text on a low-confidence review reason. {score} is the extracted value's confidence and {threshold} the threshold it fell below, both already formatted with two decimals."
   },
-  "reviewQueues.taskContext.counter": {
-    "defaultMessage": "({count, number})",
-    "description": "Counter beside the Review Reason heading. {count} is how many things the panel lists: the routing notice, the alerts and the failed policy rules."
-  },
-  "reviewQueues.taskContext.escalated": {
-    "defaultMessage": "Escalated",
-    "description": "Header of the info alert on an escalated review item; the alert's text is the escalation note, as written."
-  },
   "reviewQueues.taskContext.extractionFailed": {
     "defaultMessage": "Extraction failed for this section, so it has no extracted data to check.",
     "description": "Popover text on an \"Extraction failed\" review reason: the section was held for review because its extraction did not succeed (for example, a content filter withheld the model reply), not because of a field confidence."
@@ -12608,8 +13332,8 @@
     "description": "Popover text on a Missing required review reason: extraction left a field empty that the document class schema requires."
   },
   "reviewQueues.taskContext.moreAlerts": {
-    "defaultMessage": "+{count, plural, one {# more alert} other {# more alerts}}",
-    "description": "After the first review reason chips: how many more reasons the item has. A button that shows the rest, or a grey badge when the rest are not listed. {count} is at least 1."
+    "defaultMessage": "{count, plural, one {# more alert} other {# more alerts}}",
+    "description": "Grey badge after the review reason chips: how many more reasons the item has that are not listed. {count} is at least 1."
   },
   "reviewQueues.taskContext.onlyLowest": {
     "defaultMessage": "Only the {count} lowest-confidence alerts are listed.",
@@ -12631,17 +13355,21 @@
     "defaultMessage": "Sent to review: {reason}",
     "description": "Header of the alert on a review task whose document was sent to review by hand. {reason} is the reason chosen when sending it."
   },
+  "reviewQueues.taskContext.showDetails": {
+    "defaultMessage": "Show details ({count, number})",
+    "description": "Header of the expandable section of the Review information panel that holds the failed policy rules and the alert chips. {count} is how many failed policy rules and alerts the item has in all; it is the only count on the panel."
+  },
   "reviewQueues.taskContext.showFewer": {
-    "defaultMessage": "Show fewer",
+    "defaultMessage": "Show fewer alerts",
     "description": "Button that collapses the review reason chips back to the first few."
   },
   "reviewQueues.taskContext.showMoreAlerts": {
     "defaultMessage": "Show {count, plural, one {# more alert} other {# more alerts}}",
-    "description": "Screen-reader label of the button that shows the rest of the review reason chips. {count} is at least 1."
+    "description": "Button after the first review reason chips that shows the rest of them. {count} is how many more alerts the item has, at least 1."
   },
   "reviewQueues.taskContext.title": {
-    "defaultMessage": "Review Reason",
-    "description": "Heading of the panel above the editor of a review item that says why the document is in review: the routing notice first, then one chip per reason."
+    "defaultMessage": "Review information",
+    "description": "Heading of the panel above the editor of a review item that says why the document is in review: the routing rule and its reason first, then the failed policy rules and the alerts behind Show details."
   },
   "reviewQueues.toolsPanel.annotators": {
     "defaultMessage": "<b>Annotators</b> (Admin): each listed Annotator, with the documents assigned to them.",
@@ -13003,6 +13731,10 @@
     "defaultMessage": "Match",
     "description": "Field label: how a condition on a list of values is read (any value, all values, or their count)."
   },
+  "routing.conditions.column": {
+    "defaultMessage": "The error is at column {column, number} of the test.",
+    "description": "Line of the error after Validate: where in the expression the problem is. {column} is the 1-based character position."
+  },
   "routing.conditions.duplicate": {
     "defaultMessage": "Duplicate",
     "description": "Menu item that adds a copy of a routing condition under it."
@@ -13014,6 +13746,10 @@
   "routing.conditions.examples": {
     "defaultMessage": "For example {first} or {second}",
     "description": "Help under the value of a routing condition edited as an expression. {first} and {second} are two example expressions for the type of the chosen input."
+  },
+  "routing.conditions.failedHeader": {
+    "defaultMessage": "The condition was not validated",
+    "description": "Header of the error after Validate when the call to the server failed: nothing is known about the condition yet. The body says why the call failed."
   },
   "routing.conditions.inputAria": {
     "defaultMessage": "Input of condition {position, number}",
@@ -13030,6 +13766,10 @@
   "routing.conditions.inputRequired": {
     "defaultMessage": "Choose an input.",
     "description": "Error under the input list of a routing condition with no input chosen."
+  },
+  "routing.conditions.invalidHeader": {
+    "defaultMessage": "Save would refuse this condition",
+    "description": "Header of the error after Validate when the server's routing validator refuses the condition. The body is the server's message, as Save shows it."
   },
   "routing.conditions.limit": {
     "defaultMessage": "A routing rule has at most {max, number} conditions.",
@@ -13091,9 +13831,33 @@
     "defaultMessage": "Enter a value.",
     "description": "Error under a routing condition whose value is empty or incomplete."
   },
+  "routing.conditions.testsDocs": {
+    "defaultMessage": "How tests are written",
+    "description": "External link under the value of a routing condition written as an expression, to the documentation page that explains condition tests (DMN S-FEEL unary tests)."
+  },
   "routing.conditions.title": {
     "defaultMessage": "Condition {position, number}",
     "description": "Title of the box of one condition of a routing rule. {position} is the number of the condition, from 1: the number a placeholder of the reason names."
+  },
+  "routing.conditions.valid": {
+    "defaultMessage": "Valid",
+    "description": "Shown with a green tick after Validate when the server would accept the routing condition on Save."
+  },
+  "routing.conditions.validate": {
+    "defaultMessage": "Validate",
+    "description": "Button under a routing condition written as an expression: asks the server whether Save would accept the condition, without saving. Shown to Admins only."
+  },
+  "routing.conditions.validateAction": {
+    "defaultMessage": "validate the condition",
+    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when Validate cannot reach the routing validator."
+  },
+  "routing.conditions.validateAria": {
+    "defaultMessage": "Validate condition {position, number}",
+    "description": "Accessible name of the Validate button of one routing condition. {position} is the number of the condition, from 1."
+  },
+  "routing.conditions.validating": {
+    "defaultMessage": "Validating",
+    "description": "Shown with a spinner while the server checks a routing condition after Validate."
   },
   "routing.conditions.valueLabel": {
     "defaultMessage": "Value",
@@ -13318,6 +14082,14 @@
   "routing.input.processingMode": {
     "defaultMessage": "Processing mode",
     "description": "Routing input: BDA mode or Pipeline mode."
+  },
+  "routing.input.reviewReason": {
+    "defaultMessage": "Review reason",
+    "description": "Routing input: the key of the reason the reviewer chose from the queue's list when the review ended."
+  },
+  "routing.input.reviewResult": {
+    "defaultMessage": "Review result",
+    "description": "Routing input: how the review that just ended finished (accepted, or rerouted with a reroute reason). Read on the run after a completed review."
   },
   "routing.input.reviewed": {
     "defaultMessage": "Reviewed",
@@ -14176,8 +14948,8 @@
     "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Save failed on a test-set item's edit page."
   },
   "testStudio.itemEdit.action.skip": {
-    "defaultMessage": "skip this document",
-    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Skip failed on a test-set item's edit page."
+    "defaultMessage": "release this document",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Release failed on a test-set item's edit page."
   },
   "testStudio.itemEdit.alertCount": {
     "defaultMessage": "{count, plural, one {# field is below the confidence threshold.} other {# fields are below the confidence threshold.}}",
@@ -14185,11 +14957,11 @@
   },
   "testStudio.itemEdit.alreadyReviewed": {
     "defaultMessage": "This document is already reviewed",
-    "description": "Why Skip and Process Changes are unavailable on a test-set item's edit page: the document is already reviewed."
+    "description": "Why Release and Process Changes are unavailable on a test-set item's edit page: the document is already reviewed."
   },
   "testStudio.itemEdit.alreadySkipped": {
     "defaultMessage": "This document was already skipped",
-    "description": "Why Skip and Process Changes are unavailable on a test-set item's edit page: the document was already skipped."
+    "description": "Why Release and Process Changes are unavailable on a test-set item's edit page: the document was already skipped."
   },
   "testStudio.itemEdit.authoredGroundTruth": {
     "defaultMessage": "Authored ground truth: check its labels, correct them if needed, then choose {processChanges}.",
@@ -14225,23 +14997,23 @@
   },
   "testStudio.itemEdit.loadingShort": {
     "defaultMessage": "Loading…",
-    "description": "Why Skip, Refresh or Process Changes is unavailable on a test-set item's edit page while the document is being read."
+    "description": "Why Release, Refresh or Process Changes is unavailable on a test-set item's edit page while the document is being read."
   },
   "testStudio.itemEdit.noLabelsSkipCompletes": {
-    "defaultMessage": "This document has no labels yet; Skip completes it",
-    "description": "Why Process Changes is unavailable on a test-set item's edit page: the document has no labels yet. Skip is the button on the same bar."
+    "defaultMessage": "This document has no labels yet; Release completes it",
+    "description": "Why Process Changes is unavailable on a test-set item's edit page: the document has no labels yet. Release is the button on the same bar."
   },
   "testStudio.itemEdit.noSections": {
     "defaultMessage": "No ground truth (baseline) sections found for {objectKey}.",
     "description": "Shown in the section editor's place on a test-set item's edit page when the document has no sections. {objectKey} is the document's key in the test set."
   },
   "testStudio.itemEdit.noSectionsSkipCompletes": {
-    "defaultMessage": "This document has no sections; Skip completes it",
-    "description": "Why Process Changes is unavailable on a test-set item's edit page: the document has no sections. Skip is the button on the same bar."
+    "defaultMessage": "This document has no sections; Release completes it",
+    "description": "Why Process Changes is unavailable on a test-set item's edit page: the document has no sections. Release is the button on the same bar."
   },
   "testStudio.itemEdit.notAssignedToYou": {
     "defaultMessage": "This document is not assigned to you",
-    "description": "Why Skip and Process Changes are unavailable on an unassigned test-set item's edit page."
+    "description": "Why Release and Process Changes are unavailable on an unassigned test-set item's edit page."
   },
   "testStudio.itemEdit.notAvailableBody": {
     "defaultMessage": "Editing ground truth requires an Annotator, Author or Admin role.",
@@ -14293,7 +15065,7 @@
   },
   "testStudio.itemEdit.saveFirst": {
     "defaultMessage": "Save your changes first",
-    "description": "Why Skip is unavailable on a test-set item's edit page: the open section has unsaved changes."
+    "description": "Why Release is unavailable on a test-set item's edit page: the open section has unsaved changes."
   },
   "testStudio.itemEdit.savedDraft": {
     "defaultMessage": "Saved your changes to {name} as a draft. {processChanges} writes them as reviewed ground truth.",
@@ -14301,11 +15073,11 @@
   },
   "testStudio.itemEdit.skipBody": {
     "defaultMessage": "It goes back to its queue, unassigned and not reviewed, for another Annotator to claim.",
-    "description": "Text of the dialog that Skip opens on a test-set item's edit page: what skipping the document does."
+    "description": "Text of the dialog that Release opens on a test-set item's edit page: what releasing the document does."
   },
   "testStudio.itemEdit.skipHeader": {
-    "defaultMessage": "Skip this document",
-    "description": "Title of the dialog that Skip opens on a test-set item's edit page, which asks why the document is skipped."
+    "defaultMessage": "Release this document",
+    "description": "Title of the dialog that Release opens on a test-set item's edit page, which asks why the document is handed back to its queue."
   },
   "testStudio.itemEdit.staleDraft": {
     "defaultMessage": "Someone saved newer changes to this section. It has been reloaded; reapply your last change.",

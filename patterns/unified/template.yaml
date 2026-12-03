@@ -5482,6 +5482,9 @@ Resources:
           # test run is pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries for the review queue writes this function
+          # makes are written to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref BDAProcessResultsFunctionLogGroup
       Policies:
@@ -6779,6 +6782,9 @@ Resources:
           # test run is pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries for the review queue writes this function
+          # makes are written to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref ProcessResultsFunctionLogGroup
       Policies:
@@ -6919,6 +6925,9 @@ Resources:
           # pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries (routed, rerouted, ...) are written to the
+          # tracking table in the queue's own transaction.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref RoutingFunctionLogGroup
       Policies:
@@ -6942,11 +6951,14 @@ Resources:
           - !Ref AWS::NoValue
         - !Ref LambdaECRAccessPolicy
         # The document's tracking row: its review attributes are written, never
-        # the row created or deleted.
+        # the row created or deleted. PutItem writes only the document history
+        # entries (SK hist#...); a DynamoDB policy cannot restrict a sort-key
+        # prefix, so it is table-wide.
         - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTable}"
         # The configuration is read at the revision the document is pinned to.
@@ -7073,6 +7085,9 @@ Resources:
           # pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries (completed review, field edits recorded at
+          # finalize) are written to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref ApplyReviewChangesFunctionLogGroup
       Policies:
@@ -7093,11 +7108,14 @@ Resources:
           - !Ref AWS::NoValue
         - !Ref LambdaECRAccessPolicy
         # The document's tracking row: its review attributes are written, never
-        # the row created or deleted.
+        # the row created or deleted. PutItem writes only the document history
+        # entries (SK hist#...); a DynamoDB policy cannot restrict a sort-key
+        # prefix, so it is table-wide.
         - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTable}"
         # The configuration is read at the revision the document is pinned to.

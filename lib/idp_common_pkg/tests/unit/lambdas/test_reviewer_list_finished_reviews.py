@@ -66,6 +66,8 @@ REVIEWER = {"username": "rev", "email": "rev@example.com"}
 FINISHED = {
     "complete",
     "rejected",
+    # A skipped review's status-object status (the row keeps "complete").
+    "not_reviewed",
     "Completed",
     "Review Completed",
     "Skipped",

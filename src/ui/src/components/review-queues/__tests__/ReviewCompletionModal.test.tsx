@@ -3,8 +3,11 @@
 
 /**
  * The dialog that asks how a review ends. What has to hold: completing is the default
- * and carries no warning; sending back says the corrections and any page regrouping are
- * discarded and where the document is processed again from, and takes an optional note;
+ * and carries no warning; rerouting is offered only when the queue has reroute reasons
+ * and then needs one, shown with its target; Complete asks for one of the queue's
+ * accepted reasons when it lists some, and says none is asked otherwise; every ending
+ * takes an optional review note; sending back says the corrections and any page
+ * regrouping are discarded and where the document is processed again from;
  * neither ending asks for a step, because the server decides where the run starts; for
  * the ending chosen the dialog shows what the server says the run will do (the start
  * step, each step with its state, the sections extracted again), read once for both
@@ -115,19 +118,50 @@ beforeEach(() => {
 });
 
 describe('completing a review', () => {
-  it('is the default: no warning and no note, and the button says Complete review', async () => {
+  it('is the default: no warning, an empty review note, and the button says Complete review', async () => {
     const { onComplete, onSendBack } = await opened();
 
     expect(modal().findHeader().getElement().textContent).toBe('Finish the review');
     expect(outcomes().findInputByValue('complete')!.getElement().checked).toBe(true);
     expect(content().findAlert()).toBeNull();
-    expect(content().findTextarea()).toBeNull();
+    expect(content().findTextarea()!.findNativeTextarea().getElement().value).toBe('');
     expect(primary().getElement().textContent).toBe('Complete review');
 
     primary().click();
 
     expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ result: 'accepted', reason: undefined, reviewNote: undefined });
     expect(onSendBack).not.toHaveBeenCalled();
+  });
+
+  it('sends the review note with Complete', async () => {
+    const { onComplete } = await opened();
+    act(() => content().findTextarea()!.setTextareaValue('  totals checked by hand  '));
+
+    primary().click();
+
+    expect(onComplete).toHaveBeenCalledWith({ result: 'accepted', reason: undefined, reviewNote: 'totals checked by hand' });
+  });
+
+  it('asks no reason when the queue lists no accepted reasons, and says so', async () => {
+    await opened();
+
+    expect(content().findSelect()).toBeNull();
+    expect(text()).toContain('This queue lists no reasons for completing a review, so none is asked.');
+  });
+
+  it("requires one of the queue's accepted reasons when it lists some", async () => {
+    const { onComplete } = await opened({ acceptedReasons: [{ key: 'verified', label: 'Verified against source' }] });
+
+    primary().click();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(text()).toContain('Choose a reason.');
+
+    act(() => content().findSelect()!.openDropdown());
+    act(() => content().findSelect()!.selectOptionByValue('verified'));
+    primary().click();
+
+    expect(onComplete).toHaveBeenCalledWith({ result: 'accepted', reason: 'verified', reviewNote: undefined });
   });
 
   it('is the only choice when the document cannot be sent back', async () => {
@@ -311,7 +345,7 @@ describe('sending a document back', () => {
 
     const field = content()
       .findAllFormFields()
-      .find((f) => f.findLabel()?.getElement().textContent === 'Note (optional)')!;
+      .find((f) => f.findLabel()?.getElement().textContent === 'Review note (optional)')!;
     const textarea = field.findControl()!.findTextarea()!.findNativeTextarea().getElement();
     const label = field.findLabel()!.getElement();
     expect(textarea.getAttribute('aria-labelledby')).toContain(label.id);
@@ -366,6 +400,55 @@ describe('while an outcome is carried out', () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(onComplete).not.toHaveBeenCalled();
     expect(onSendBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('rerouting a document', () => {
+  const REROUTED = [
+    { key: 'fraud_team', label: 'Reroute to Fraud team', target: 'Fraud team' },
+    { key: 'second_look', label: 'Needs a second look', target: 'second_look' },
+  ];
+  const chooseReroute = () => act(() => outcomes().findInputByValue('reroute')!.click());
+
+  it('is not offered when the queue has no reroute reasons', async () => {
+    await opened();
+
+    expect(outcomes().findInputByValue('reroute')).toBeNull();
+  });
+
+  it('requires a reroute reason, shows where each one goes, and sends it with the note', async () => {
+    const { onComplete, onSendBack } = await opened({ reroutedReasons: REROUTED });
+    chooseReroute();
+    // The primary button names the ending chosen.
+    expect(primary().getElement().textContent).toBe('Reroute');
+
+    primary().click();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(text()).toContain('Choose a reason.');
+
+    act(() => content().findSelect()!.openDropdown());
+    const options = content().findSelect()!.findDropdown().findOptions();
+    expect(options.map((o) => o.getElement().textContent)).toEqual([
+      'Reroute to Fraud teamGoes to: Fraud team',
+      'Needs a second lookGoes to: second_look',
+    ]);
+    act(() => content().findSelect()!.selectOptionByValue('fraud_team'));
+    act(() => content().findTextarea()!.setTextareaValue('Payee name does not match the account'));
+    primary().click();
+
+    expect(onComplete).toHaveBeenCalledWith({
+      result: 'rerouted',
+      reason: 'fraud_team',
+      reviewNote: 'Payee name does not match the account',
+    });
+    expect(onSendBack).not.toHaveBeenCalled();
+  });
+
+  it('shows what Complete runs, since a reroute completes the review', async () => {
+    await opened({ reroutedReasons: REROUTED });
+    chooseReroute();
+
+    expect(text()).toContain('Starts at Extraction');
   });
 });
 

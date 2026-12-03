@@ -163,7 +163,7 @@ describe('the edit page’s help panel under en', () => {
     const processChanges = item('Process Changes saves, then processes the changes:');
     expect(boldIn(processChanges)).toEqual(['Process Changes']);
     const reviewReason = item(
-      "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or Next alert, to move to its field.",
+      "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or Next alert, to move to its field.",
     );
     expect(boldIn(reviewReason)).toEqual(['Next alert']);
   });

@@ -75,6 +75,8 @@ _DISCOVERY_OPTIONAL_FIELDS = [
     "discoveredClassName",
     "statusMessage",
     "multiInstanceHint",
+    # Policy Discovery's structured warnings, a JSON string (AWSJSON).
+    "warnings",
     "jobType",
     "currentStep",
     "totalDocuments",

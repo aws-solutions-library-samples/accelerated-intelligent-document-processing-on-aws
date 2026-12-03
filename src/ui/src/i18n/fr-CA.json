@@ -847,13 +847,17 @@
     "message": "Chemin de navigation",
     "sourceHash": "73667278486b9c9d"
   },
-  "breadcrumbs.configuration.configuration": {
-    "message": "Configuration",
-    "sourceHash": "b332c3492d5eb10a"
-  },
   "breadcrumbs.configuration.documents": {
     "message": "Documents",
     "sourceHash": "b4e929d8bcfe0418"
+  },
+  "breadcrumbs.configuration.profile": {
+    "message": "Configuration : {profile}",
+    "sourceHash": "3db87faf4115ea44"
+  },
+  "breadcrumbs.configuration.profiles": {
+    "message": "Profils de configuration",
+    "sourceHash": "92173241fa8518b2"
   },
   "breadcrumbs.configuration.root": {
     "message": "Traitement de documents",
@@ -1643,12 +1647,76 @@
     "message": "le modèle",
     "sourceHash": "36cc7e3d6f620075"
   },
+  "common.reasonListEditor.add": {
+    "message": "Ajouter un motif",
+    "sourceHash": "b239cd9917416b5d"
+  },
+  "common.reasonListEditor.atLeastOne": {
+    "message": "Saisissez au moins un motif.",
+    "sourceHash": "743ed5769274a93a"
+  },
+  "common.reasonListEditor.atMost": {
+    "message": "Limitez-vous à {max, number} motifs.",
+    "sourceHash": "d59426f70c979b71"
+  },
+  "common.reasonListEditor.duplicate": {
+    "message": "Cette valeur figure déjà dans la liste.",
+    "sourceHash": "6bdb55bec7c6ee21"
+  },
+  "common.reasonListEditor.empty": {
+    "message": "Aucun motif. Aucun n’est demandé pour ce résultat.",
+    "sourceHash": "a409e1f8a03289a5"
+  },
+  "common.reasonListEditor.enteredValue": {
+    "message": "Utiliser « {value} »",
+    "sourceHash": "b293e8c7fc532e99"
+  },
+  "common.reasonListEditor.key": {
+    "message": "Clé",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "common.reasonListEditor.keyRule": {
+    "message": "Utilisez des lettres minuscules, des chiffres et _, en commençant par une lettre ou un chiffre (64 au maximum).",
+    "sourceHash": "be9a70435699bf18"
+  },
+  "common.reasonListEditor.label": {
+    "message": "Motif",
+    "sourceHash": "f81ab834de5f8491"
+  },
+  "common.reasonListEditor.remove": {
+    "message": "Retirer",
+    "sourceHash": "c3812fc4acb861d5"
+  },
+  "common.reasonListEditor.removeAria": {
+    "message": "Retirer {label}",
+    "sourceHash": "57ce3c2ced60637f"
+  },
+  "common.reasonListEditor.required": {
+    "message": "Saisissez un motif.",
+    "sourceHash": "60d494eeb0763778"
+  },
+  "common.reasonListEditor.target": {
+    "message": "Destination",
+    "sourceHash": "978354db0c00fc78"
+  },
+  "common.reasonListEditor.targetPlaceholder": {
+    "message": "Une file d’attente ou le nom d’une équipe",
+    "sourceHash": "894a8e51488a1c37"
+  },
+  "common.reasonListEditor.targetRequired": {
+    "message": "Indiquez où ce motif envoie le document.",
+    "sourceHash": "54cf8bd8bd18b5ae"
+  },
   "common.reasonModal.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
   },
+  "common.reasonModal.noReasons": {
+    "message": "Cette file d’attente ne propose aucun motif pour cette action; aucun n’est donc demandé.",
+    "sourceHash": "7ce9a4397c347fb3"
+  },
   "common.reasonModal.note": {
-    "message": "Remarque",
+    "message": "Note",
     "sourceHash": "d8da2c49df39d91d"
   },
   "common.reasonModal.noteDescription": {
@@ -1670,6 +1738,14 @@
   "common.reasonModal.reasonRequired": {
     "message": "Choisissez une raison.",
     "sourceHash": "afb1e2e2d695ea36"
+  },
+  "common.reasonModal.reviewNote": {
+    "message": "Note de révision",
+    "sourceHash": "c2d4c598bbf18c16"
+  },
+  "common.reasonModal.reviewNoteDescription": {
+    "message": "Facultative. Conservée avec le résultat de la révision; les réviseurs suivants et les systèmes en aval peuvent la lire.",
+    "sourceHash": "bcd7ff0d7051113e"
   },
   "common.relativeTime.justNow": {
     "message": "à l’instant",
@@ -1714,6 +1790,34 @@
   "common.reviewStatus.reason.valuesLookCorrect": {
     "message": "Les valeurs extraites semblent correctes",
     "sourceHash": "f0adfadc6ec701a0"
+  },
+  "common.reviewStatus.result.accepted": {
+    "message": "Accepté",
+    "sourceHash": "a00fb0c50741f81b"
+  },
+  "common.reviewStatus.result.moved": {
+    "message": "Déplacé",
+    "sourceHash": "b11c9047f3512271"
+  },
+  "common.reviewStatus.result.rejected": {
+    "message": "Rejeté",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "common.reviewStatus.result.released": {
+    "message": "Libéré",
+    "sourceHash": "f33deea9b1009db3"
+  },
+  "common.reviewStatus.result.rerouted": {
+    "message": "Réacheminé",
+    "sourceHash": "aca0cbb401ba9009"
+  },
+  "common.reviewStatus.result.sentBack": {
+    "message": "Renvoyé",
+    "sourceHash": "753d654847b2e45b"
+  },
+  "common.reviewStatus.result.skipped": {
+    "message": "Ignoré",
+    "sourceHash": "12698ce1ea5cd4ab"
   },
   "common.reviewStatus.state.claimed": {
     "message": "Pris en charge",
@@ -1802,6 +1906,26 @@
   "common.table.noMatch.title": {
     "message": "Aucun résultat",
     "sourceHash": "2df01a03ff43400b"
+  },
+  "common.viewMode.ariaLabel": {
+    "message": "Vue : {view}",
+    "sourceHash": "01dc0a15fe2af5fc"
+  },
+  "common.viewMode.form": {
+    "message": "Vue formulaire",
+    "sourceHash": "80f9b170be9b0628"
+  },
+  "common.viewMode.json": {
+    "message": "Vue JSON",
+    "sourceHash": "0de153a96af5e372"
+  },
+  "common.viewMode.table": {
+    "message": "Vue tableau",
+    "sourceHash": "e8636d7c556110e5"
+  },
+  "common.viewMode.yaml": {
+    "message": "Vue YAML",
+    "sourceHash": "430e0e007c8c83f6"
   },
   "configMappings.attributes.add": {
     "message": "Ajouter un mappage d’attribut",
@@ -2047,6 +2171,90 @@
     "message": "Afficher tous les mappages",
     "sourceHash": "2fff39d09ab7745f"
   },
+  "configuration.bdaSync.activateBody": {
+    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans BDA, puis en fera le profil de configuration actif.",
+    "sourceHash": "4afd779d3b677c02"
+  },
+  "configuration.bdaSync.activateHeader": {
+    "message": "Confirmer l’activation du profil",
+    "sourceHash": "11cf0748231cbf5b"
+  },
+  "configuration.bdaSync.activateNoProfile": {
+    "message": "Aucune version n’est sélectionnée. Sélectionnez une version à activer.",
+    "sourceHash": "af621dfc40168240"
+  },
+  "configuration.bdaSync.arnDescription": {
+    "message": "Entrez l’ARN du projet BDA Data Automation existant.",
+    "sourceHash": "4d55dcd6aad036c7"
+  },
+  "configuration.bdaSync.arnInvalid": {
+    "message": "L’ARN doit commencer par arn:aws",
+    "sourceHash": "dfee048fcf036884"
+  },
+  "configuration.bdaSync.arnLabel": {
+    "message": "ARN du projet BDA",
+    "sourceHash": "7b25c17f2ac78fbe"
+  },
+  "configuration.bdaSync.arnPlaceholder": {
+    "message": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
+    "sourceHash": "8c581d31d97fa0f6"
+  },
+  "configuration.bdaSync.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.bdaSync.confirmActivate": {
+    "message": "Confirmer l’activation",
+    "sourceHash": "0cef9f844d4efb4e"
+  },
+  "configuration.bdaSync.confirmSync": {
+    "message": "Confirmer la synchronisation",
+    "sourceHash": "674bfd708a237edd"
+  },
+  "configuration.bdaSync.createDescription": {
+    "message": "Un nouveau projet BDA sera créé automatiquement pour ce profil de configuration.",
+    "sourceHash": "f1b1f656315b679f"
+  },
+  "configuration.bdaSync.createLabel": {
+    "message": "Créer un nouveau projet BDA",
+    "sourceHash": "93c5407b95aef106"
+  },
+  "configuration.bdaSync.existingDescription": {
+    "message": "Entrez l’ARN d’un projet BDA existant avec lequel synchroniser.",
+    "sourceHash": "c3b1471394194bce"
+  },
+  "configuration.bdaSync.existingLabel": {
+    "message": "Utiliser un autre projet BDA",
+    "sourceHash": "07051443dc35f242"
+  },
+  "configuration.bdaSync.linkedDescription": {
+    "message": "Mettre à jour les plans du projet lié : {arn}",
+    "sourceHash": "887ae76590995224"
+  },
+  "configuration.bdaSync.linkedLabel": {
+    "message": "Synchroniser avec le projet lié",
+    "sourceHash": "d319f47773f33d20"
+  },
+  "configuration.bdaSync.noLinkedProject": {
+    "message": "Aucun projet BDA n’est lié à cette version.",
+    "sourceHash": "e559b2fd6443c4ce"
+  },
+  "configuration.bdaSync.projectDescription": {
+    "message": "Choisissez comment synchroniser votre configuration avec BDA.",
+    "sourceHash": "33e0c14c704ac806"
+  },
+  "configuration.bdaSync.projectLabel": {
+    "message": "Projet BDA",
+    "sourceHash": "7dc65527312cc60c"
+  },
+  "configuration.bdaSync.syncBody": {
+    "message": "Vos classes de document IDP seront synchronisées comme plans BDA pour la version <strong>{profile}</strong>.",
+    "sourceHash": "3a05831f56584bdc"
+  },
+  "configuration.bdaSync.syncHeader": {
+    "message": "Synchroniser avec BDA",
+    "sourceHash": "bca9acd39bf9963e"
+  },
   "configuration.builder.generateWritersOnly": {
     "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
     "sourceHash": "ee70cdace3b66300"
@@ -2054,6 +2262,18 @@
   "configuration.builder.routingTab": {
     "message": "Règles d’acheminement",
     "sourceHash": "2cf589794a6f8d04"
+  },
+  "configuration.layout.backToProfiles": {
+    "message": "Aller aux profils de configuration",
+    "sourceHash": "ff3661bc657320f3"
+  },
+  "configuration.layout.notFoundBody": {
+    "message": "Aucun profil de configuration nommé « {profile} » ne peut être ouvert. Il a peut-être été supprimé ou renommé.",
+    "sourceHash": "faf9ede395b92b2e"
+  },
+  "configuration.layout.notFoundHeader": {
+    "message": "Profil de configuration introuvable",
+    "sourceHash": "6d6cf82ff28c1621"
   },
   "configuration.layout.policySchemaError": {
     "message": "Schéma de politique : {path} - {message}",
@@ -2071,9 +2291,237 @@
     "message": "Ouvrez d’abord un profil de configuration",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.layout.profileHeader": {
+    "message": "Configuration : {profile}",
+    "sourceHash": "3db87faf4115ea44"
+  },
   "configuration.layout.unsavedChanges": {
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
+  },
+  "configuration.profiles.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.profiles.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "configuration.profiles.compareHeader": {
+    "message": "Comparaison des configurations",
+    "sourceHash": "8ea7683b6936b8d8"
+  },
+  "configuration.profiles.createConfirm": {
+    "message": "Créer le profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "configuration.profiles.createFailed": {
+    "message": "Impossible de créer la version à partir de l’importation",
+    "sourceHash": "f7a941d8b2456a53"
+  },
+  "configuration.profiles.createHeader": {
+    "message": "Créer un nouveau profil",
+    "sourceHash": "18dcdcf3467fd4f8"
+  },
+  "configuration.profiles.created": {
+    "message": "Profil de configuration « {profile} » créé.",
+    "sourceHash": "26b82a076288fccf"
+  },
+  "configuration.profiles.descriptionLabel": {
+    "message": "Description (facultative)",
+    "sourceHash": "c3524d9f7abeed88"
+  },
+  "configuration.profiles.descriptionPlaceholder": {
+    "message": "Description facultative",
+    "sourceHash": "c7b7b7f01360f6a5"
+  },
+  "configuration.profiles.descriptionTooLong": {
+    "message": "La description ne peut pas dépasser 200 caractères",
+    "sourceHash": "5634167624ddfbbd"
+  },
+  "configuration.profiles.flatKeysBody": {
+    "message": "Ce fichier utilise la disposition de classification de la version 0.6.12 ou d’une version antérieure ({keys}). À la création du profil, chaque paramètre est déplacé dans l’appel de modèle qui l’utilise et se comporte comme avant. Téléchargez ensuite le profil pour obtenir un fichier dans la disposition actuelle.",
+    "sourceHash": "4ee68d5cb34469ad"
+  },
+  "configuration.profiles.flatKeysBodyPageLimit": {
+    "message": "Ce fichier utilise la disposition de classification de la version 0.6.12 ou d’une version antérieure ({keys}). À la création du profil, chaque paramètre est déplacé dans l’appel de modèle qui l’utilise et se comporte comme avant, à une exception près : sa limite de pages est combinée avec la détection des limites, elle est donc convertie en une section par document, et un court paquet contenant plusieurs sections devient une seule section. Téléchargez ensuite le profil pour obtenir un fichier dans la disposition actuelle.",
+    "sourceHash": "36de1281f62fee28"
+  },
+  "configuration.profiles.flatKeysHeader": {
+    "message": "Les paramètres de classification seront convertis",
+    "sourceHash": "c37e07d4e486132f"
+  },
+  "configuration.profiles.header": {
+    "message": "Profils de configuration",
+    "sourceHash": "92173241fa8518b2"
+  },
+  "configuration.profiles.importErrorHeader": {
+    "message": "Erreur d’importation",
+    "sourceHash": "b61b91eeb68fb47a"
+  },
+  "configuration.profiles.importFailed": {
+    "message": "Échec de l’importation : {message}",
+    "sourceHash": "0f5c3ff221813fed"
+  },
+  "configuration.profiles.importFromFile": {
+    "message": "Importer à partir d’un fichier local",
+    "sourceHash": "9f7e36388207d025"
+  },
+  "configuration.profiles.importFromLibrary": {
+    "message": "Importer à partir de la bibliothèque de configurations",
+    "sourceHash": "966d5f73223df8ec"
+  },
+  "configuration.profiles.importSourceHeader": {
+    "message": "Importer comme nouveau profil",
+    "sourceHash": "c37701abd6e8b34d"
+  },
+  "configuration.profiles.invalidFile": {
+    "message": "Format de fichier de configuration non valide",
+    "sourceHash": "f0801604fbbea1d1"
+  },
+  "configuration.profiles.invalidFormat": {
+    "message": "Format de configuration non valide",
+    "sourceHash": "16b8c32b60c7e6ce"
+  },
+  "configuration.profiles.libraryEmpty": {
+    "message": "Aucune configuration trouvée pour {pattern} dans la bibliothèque de configurations",
+    "sourceHash": "c00c546fb1ce7a19"
+  },
+  "configuration.profiles.libraryFileMissing": {
+    "message": "Impossible de charger le fichier de configuration : {path}",
+    "sourceHash": "5a3caced9a3bd7fb"
+  },
+  "configuration.profiles.libraryFormat": {
+    "message": "Format : {format}",
+    "sourceHash": "3a83628ddb7e7dd9"
+  },
+  "configuration.profiles.libraryHeader": {
+    "message": "Bibliothèque de configurations - {pattern}",
+    "sourceHash": "cf1c228b5c1baba2"
+  },
+  "configuration.profiles.libraryLoadFailed": {
+    "message": "Impossible de charger la bibliothèque : {message}",
+    "sourceHash": "c5fb8bedaea94a43"
+  },
+  "configuration.profiles.libraryPatternFallback": {
+    "message": "Modèle",
+    "sourceHash": "4288ade73ff9d328"
+  },
+  "configuration.profiles.libraryReadme": {
+    "message": "README disponible",
+    "sourceHash": "38bd8d4a344a0920"
+  },
+  "configuration.profiles.librarySelect": {
+    "message": "Sélectionner",
+    "sourceHash": "2a78025de6aae5e7"
+  },
+  "configuration.profiles.loadErrorHeader": {
+    "message": "Erreur lors du chargement des profils de configuration",
+    "sourceHash": "23ad09a57af04a6b"
+  },
+  "configuration.profiles.loadedBody": {
+    "message": "La configuration a été chargée et peut être enregistrée comme nouvelle version.",
+    "sourceHash": "cd61ac72c36a9715"
+  },
+  "configuration.profiles.loadedHeader": {
+    "message": "Configuration chargée",
+    "sourceHash": "1a1a2e4c1cbcea97"
+  },
+  "configuration.profiles.migrationConfirm": {
+    "message": "Enregistrer et migrer",
+    "sourceHash": "216fc56ec653da4d"
+  },
+  "configuration.profiles.migrationConverted": {
+    "message": "La configuration sera convertie automatiquement au nouveau format",
+    "sourceHash": "d4bc41885b79d240"
+  },
+  "configuration.profiles.migrationDescription": {
+    "message": "Migrée à partir de l’ancien format",
+    "sourceHash": "cd3aa922a1dc3cc7"
+  },
+  "configuration.profiles.migrationHeader": {
+    "message": "Migration de la configuration requise",
+    "sourceHash": "7fc57fe8a7a72994"
+  },
+  "configuration.profiles.migrationIntro": {
+    "message": "Le fichier de configuration que vous importez utilise un ancien format qui doit être migré vers le format JSON Schema actuel.",
+    "sourceHash": "46623f16e568a0f0"
+  },
+  "configuration.profiles.migrationPreserved": {
+    "message": "Tous vos paramètres et vos classes de document seront conservés",
+    "sourceHash": "c022bfebe04c1131"
+  },
+  "configuration.profiles.migrationProceedHint": {
+    "message": "Cliquez sur <strong>Enregistrer et migrer</strong> pour procéder à la migration, ou sur <strong>Annuler</strong> pour abandonner l’importation.",
+    "sourceHash": "d191c9fcc6d2bba9"
+  },
+  "configuration.profiles.migrationReview": {
+    "message": "Vous pourrez examiner les modifications après la migration",
+    "sourceHash": "b955eb1d3b4fe545"
+  },
+  "configuration.profiles.migrationSaved": {
+    "message": "La configuration migrée sera enregistrée dans la base de données",
+    "sourceHash": "fd4fb76c0e4a7d38"
+  },
+  "configuration.profiles.migrationWhatHeader": {
+    "message": "Ce qui va se passer",
+    "sourceHash": "d5b898262c7c784f"
+  },
+  "configuration.profiles.nameInvalid": {
+    "message": "Le nom de version ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement",
+    "sourceHash": "ee7c6a584bf2cb35"
+  },
+  "configuration.profiles.nameLabel": {
+    "message": "Nom du profil",
+    "sourceHash": "a423b47777783386"
+  },
+  "configuration.profiles.namePlaceholder": {
+    "message": "Nom du profil",
+    "sourceHash": "d3663280e101b56d"
+  },
+  "configuration.profiles.nameTooLong": {
+    "message": "Le nom de version ne peut pas dépasser 50 caractères",
+    "sourceHash": "2e6ff025d2ab99c5"
+  },
+  "configuration.profiles.patternNotConfigured": {
+    "message": "Modèle non configuré dans les paramètres",
+    "sourceHash": "eea447d21382e805"
+  },
+  "configuration.profiles.readmeBack": {
+    "message": "Retour",
+    "sourceHash": "b8d99df1066e6562"
+  },
+  "configuration.profiles.readmeHeader": {
+    "message": "Configuration : {name}",
+    "sourceHash": "e9eb1525506715b3"
+  },
+  "configuration.profiles.readmeImport": {
+    "message": "Importer cette configuration",
+    "sourceHash": "9e4f481cff8d2cef"
+  },
+  "configuration.profiles.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "configuration.profiles.sectionSplittingBody": {
+    "message": "Ce fichier règle le découpage en sections sur « {value} », qui ne fait pas partie de {values}. Son enregistrement sera refusé, car cette valeur décide si les limites de section sont détectées ou non, et en choisir une à votre place changerait le début des sections. Corrigez-la dans le fichier ou effacez-la pour utiliser {fallback}.",
+    "sourceHash": "a8adcdd5b4e86229"
+  },
+  "configuration.profiles.sectionSplittingHeader": {
+    "message": "La valeur de découpage en sections sera refusée",
+    "sourceHash": "caac75677dca32c1"
+  },
+  "configuration.profiles.syncErrorHeader": {
+    "message": "Erreur de synchronisation BDA/IDP",
+    "sourceHash": "f836086ad018c780"
+  },
+  "configuration.profiles.syncFailed": {
+    "message": "Échec de la synchronisation : {message}",
+    "sourceHash": "ba347d2dd1ea14db"
+  },
+  "configuration.profiles.syncFailedGeneric": {
+    "message": "L’opération de synchronisation a échoué",
+    "sourceHash": "f59a29cd0798626d"
   },
   "configuration.promptPreview.about.body": {
     "message": "Cet aperçu montre les invites réellement envoyées au grand modèle de langage (LLM). <green>Le texte surligné en vert</green> indique les valeurs dérivées de la configuration (noms de classe, schémas d’attributs) substituées à partir de votre configuration. <yellow>Le texte surligné en jaune</yellow> indique les espaces réservés d’exécution, remplis avec le contenu réel du document pendant le traitement.",
@@ -2518,6 +2966,18 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "message": "Pour un avenant : les règles que vous choisissez sont supprimées et les règles de ce téléversement sont ajoutées. Une nouvelle règle portant le nom d’une règle remplacée prend sa place; les autres sont ajoutées en plus.",
     "sourceHash": "8d94c398a5a055a4"
+  },
+  "discovery.warnings.count": {
+    "message": "{count, plural, one {# avertissement} other {# avertissements}}",
+    "sourceHash": "e329ad5e49cb0c98"
+  },
+  "discovery.warnings.rulesHeader": {
+    "message": "Certaines règles peuvent contenir des valeurs d’un seul document",
+    "sourceHash": "f89f585b112000a0"
+  },
+  "discovery.warnings.sampleHeader": {
+    "message": "Ce document ressemble à un document exemple",
+    "sourceHash": "6dc97bc2bb8be0cc"
   },
   "discovery.writableProfiles.noneWritable": {
     "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur, et seul un administrateur peut créer un profil. Demandez à un administrateur d’en créer un pour vous.",
@@ -3018,6 +3478,126 @@
   "documentActions.unfinishedPageText.saved": {
     "message": "Texte de la page {pageId} de {name} enregistré. Les sections qui le contiennent sont en cours de réextraction.",
     "sourceHash": "8d1471c0ad6438e3"
+  },
+  "documentHistory.detail.fieldCount": {
+    "message": "{count, plural, one {# champ modifié} other {# champs modifiés}}",
+    "sourceHash": "2139cd63c8627659"
+  },
+  "documentHistory.detail.pages": {
+    "message": "Pages : {pages}",
+    "sourceHash": "2467e992e38c5240"
+  },
+  "documentHistory.detail.runStatus": {
+    "message": "Statut : {status}",
+    "sourceHash": "8b586fc084ef8f06"
+  },
+  "documentHistory.detail.section": {
+    "message": "Section {section}",
+    "sourceHash": "ea1a1fb310fec739"
+  },
+  "documentHistory.detail.sections": {
+    "message": "Sections : {sections}",
+    "sourceHash": "a47725ce493e5a5e"
+  },
+  "documentHistory.empty.fieldEdits": {
+    "message": "Aucun historique pour l’instant. Les modifications enregistrées des valeurs de champ de toute section sont listées ici.",
+    "sourceHash": "31f061432d899a06"
+  },
+  "documentHistory.empty.reviewResults": {
+    "message": "Aucun historique pour l’instant. Lorsqu’une révision de ce document se termine, son résultat est listé ici.",
+    "sourceHash": "aedb6355a0b4c63e"
+  },
+  "documentHistory.empty.timeline": {
+    "message": "Aucun historique pour l’instant. Les téléversements, les exécutions de traitement, les révisions et les modifications de ce document sont listés ici au fur et à mesure.",
+    "sourceHash": "d577286f4701ffe2"
+  },
+  "documentHistory.event.changesProcessed": {
+    "message": "Modifications traitées",
+    "sourceHash": "34b24243091b78da"
+  },
+  "documentHistory.event.fieldEdited": {
+    "message": "Champs modifiés",
+    "sourceHash": "c1c93051e0b38ce6"
+  },
+  "documentHistory.event.leaseExpired": {
+    "message": "Prise en charge expirée",
+    "sourceHash": "7e64e0df41487b3d"
+  },
+  "documentHistory.event.pageClassReset": {
+    "message": "Classe de page réinitialisée",
+    "sourceHash": "2c11bca910aa4334"
+  },
+  "documentHistory.event.pageGroupingEdited": {
+    "message": "Regroupement de pages modifié",
+    "sourceHash": "a98dc6ac45fe0875"
+  },
+  "documentHistory.event.pageTextEdited": {
+    "message": "Texte de page modifié",
+    "sourceHash": "4a8fc65745a35e13"
+  },
+  "documentHistory.event.reextracted": {
+    "message": "Sections extraites de nouveau",
+    "sourceHash": "09bc4309bb77b2ee"
+  },
+  "documentHistory.event.reprocessed": {
+    "message": "Retraité",
+    "sourceHash": "b89204eeb0f00663"
+  },
+  "documentHistory.event.reuploaded": {
+    "message": "Téléversé de nouveau",
+    "sourceHash": "4b95fc6e1fde0eeb"
+  },
+  "documentHistory.event.runFinished": {
+    "message": "Exécution de traitement terminée",
+    "sourceHash": "f9d3a4ab2bbd1c71"
+  },
+  "documentHistory.event.uploaded": {
+    "message": "Téléversé",
+    "sourceHash": "3cc3767e7032c703"
+  },
+  "documentHistory.loadAction": {
+    "message": "charger l’historique du document",
+    "sourceHash": "60270d12f271b82c"
+  },
+  "documentHistory.loadMore": {
+    "message": "Charger plus",
+    "sourceHash": "ac8991ef01019cf5"
+  },
+  "documentHistory.loading": {
+    "message": "Chargement de l’historique",
+    "sourceHash": "47228bee020bbdc5"
+  },
+  "documentHistory.tab.reviewResults": {
+    "message": "Résultats de la révision",
+    "sourceHash": "7b86f1f0a461d9b2"
+  },
+  "documentHistory.tab.timeline": {
+    "message": "Chronologie",
+    "sourceHash": "9dcff98e275f0cb9"
+  },
+  "documentHistory.timeline.column.by": {
+    "message": "Par",
+    "sourceHash": "125466b821c6448a"
+  },
+  "documentHistory.timeline.column.details": {
+    "message": "Détails",
+    "sourceHash": "45989de49fb7f66d"
+  },
+  "documentHistory.timeline.column.event": {
+    "message": "Événement",
+    "sourceHash": "4e1f49a9c8ae8a15"
+  },
+  "documentHistory.timeline.column.runOrCycle": {
+    "message": "Exécution ou cycle",
+    "sourceHash": "af059566484b24f9"
+  },
+  "documentHistory.timeline.column.time": {
+    "message": "Heure",
+    "sourceHash": "33b93476cf597a33"
+  },
+  "documentHistory.timeline.legacy": {
+    "message": "Tiré des anciens dossiers de révision",
+    "sourceHash": "da098037631f299a"
   },
   "documentPanel.callerAttributes.label": {
     "message": "Attributs",
@@ -4951,9 +5531,21 @@
     "message": "File d’attente de révision",
     "sourceHash": "3e1654beab977bad"
   },
+  "documents.panel.field.reviewReason": {
+    "message": "Motif de la révision",
+    "sourceHash": "9e7c4f54df84c1f4"
+  },
+  "documents.panel.field.reviewResult": {
+    "message": "Résultat de la révision",
+    "sourceHash": "4fb211663fdd2116"
+  },
   "documents.panel.field.reviewStatus": {
     "message": "Statut de la révision",
     "sourceHash": "23a9a1e5a6a621c8"
+  },
+  "documents.panel.field.reviewTarget": {
+    "message": "Destination de la révision",
+    "sourceHash": "2f026f2367806223"
   },
   "documents.panel.field.routingReason": {
     "message": "Motif d’acheminement",
@@ -6980,8 +7572,8 @@
     "sourceHash": "1509f561f2416598"
   },
   "editScreen.bar.skip": {
-    "message": "Ignorer",
-    "sourceHash": "28d03596d24eeb4e"
+    "message": "Libérer",
+    "sourceHash": "e020e3c67bd0c312"
   },
   "editScreen.bar.skipHint": {
     "message": "Remettre cet élément dans sa file d’attente, non attribué et non terminé.",
@@ -7087,6 +7679,10 @@
     "message": "Vos modifications apportées à {name} ont été enregistrées.",
     "sourceHash": "99d23ad0b3ac9251"
   },
+  "editScreen.directEdit.staleSaveRefused": {
+    "message": "Cette section a été enregistrée par quelqu’un d’autre après que vous l’avez ouverte. Rechargez la page pour voir ses modifications, puis refaites les vôtres.",
+    "sourceHash": "ca80b4589b8ce8c1"
+  },
   "editScreen.directEdit.viewOnly": {
     "message": "Consultation seulement. {reason}",
     "sourceHash": "a6461457f1e35bb9"
@@ -7150,6 +7746,10 @@
   "editScreen.fieldEdits.column.from": {
     "message": "Avant",
     "sourceHash": "218197693424e015"
+  },
+  "editScreen.fieldEdits.column.section": {
+    "message": "Section",
+    "sourceHash": "dfca5da56b8cdb62"
   },
   "editScreen.fieldEdits.column.to": {
     "message": "Après",
@@ -7272,8 +7872,8 @@
     "sourceHash": "d5641291d49ed770"
   },
   "editScreen.productionItem.action.skip": {
-    "message": "ignorer l’élément",
-    "sourceHash": "1abcb8c8ac5370f3"
+    "message": "libérer l’élément",
+    "sourceHash": "e20acff60df75261"
   },
   "editScreen.productionItem.action.submit": {
     "message": "soumettre la révision",
@@ -7460,8 +8060,8 @@
     "sourceHash": "1a08ac33ac978441"
   },
   "editScreen.productionItem.skipHeader": {
-    "message": "Ignorer cet élément",
-    "sourceHash": "beb1f1ac024a0e35"
+    "message": "Libérer cet élément",
+    "sourceHash": "863db8f7e3042e16"
   },
   "editScreen.productionItem.staleAnswers": {
     "message": "Des réponses plus récentes à ce questionnaire ont été enregistrées, peut-être dans un autre onglet; elles ont donc été rechargées. Vérifiez-les avant de soumettre.",
@@ -7504,32 +8104,8 @@
     "sourceHash": "796c65cb7ffb2df1"
   },
   "editScreen.productionItem.viewOnlyQueue": {
-    "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, ignorez l’élément ou rejetez le document, et indiquez la raison.",
-    "sourceHash": "88bfe4bbdaf8ae21"
-  },
-  "editScreen.reviewActivity.job": {
-    "message": "Travail {jobId}",
-    "sourceHash": "33a188b1d592f69a"
-  },
-  "editScreen.reviewActivity.notResubmitted": {
-    "message": "Non soumis à nouveau pour traitement en aval",
-    "sourceHash": "8bd13245f775615d"
-  },
-  "editScreen.reviewActivity.requestedViaDirectInvoke": {
-    "message": "Demandé au moyen du SDK ou de l’interface de ligne de commande",
-    "sourceHash": "e0b75e1d499a3d0b"
-  },
-  "editScreen.reviewActivity.requestedViaMcp": {
-    "message": "Demandé au moyen du serveur MCP",
-    "sourceHash": "e4e565af18bfe7fc"
-  },
-  "editScreen.reviewActivity.section": {
-    "message": "Section {sectionId}",
-    "sourceHash": "dd091722d1e9a519"
-  },
-  "editScreen.reviewActivity.supersededReviewBy": {
-    "message": "La révision remplacée avait été terminée par {reviewer}",
-    "sourceHash": "55d221ae73aff1a1"
+    "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, libérez l’élément ou rejetez le document, et indiquez le motif.",
+    "sourceHash": "6e1d071bdc6f9f88"
   },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
@@ -7920,8 +8496,8 @@
     "sourceHash": "54a622387b33f816"
   },
   "editScreen.toolsPanel.button.skip": {
-    "message": "<b>Ignorer</b> (éléments de file d’attente) ramène l’objet à sa file d’attente avec une raison. Ce n’est pas terminé, et le travail sauvegardé est conservé.",
-    "sourceHash": "20f7511094c9c8d0"
+    "message": "<b>Libérer</b> (éléments de file d’attente) rend l’élément à sa file d’attente avec un motif. Il n’est pas terminé, et le travail sauvegardé est conservé.",
+    "sourceHash": "d3ef43a81cfdaece"
   },
   "editScreen.toolsPanel.editor.buttons": {
     "message": "Ses boutons, à droite de son titre : <b>Afficher l’évaluation</b> (lorsque le document a une référence d’évaluation), <b>Section</b>, <b>Afficher les champs</b> et <b>Modifier le regroupement de pages</b>, qui déplace des pages entre les sections et change la classe d’une section.",
@@ -7936,8 +8512,8 @@
     "sourceHash": "21395d242a78cccc"
   },
   "editScreen.toolsPanel.editor.reviewReason": {
-    "message": "Le motif de révision d’un élément de file d’attente indique pourquoi il est en révision, du plus grave au moins grave. Choisissez un motif, ou <b>{nextAlert}</b>, pour passer à son champ.",
-    "sourceHash": "c338be3a40f9cd18"
+    "message": "Les informations de révision d’un élément de file d’attente indiquent pourquoi il est en révision : la règle d’acheminement et son motif d’abord, puis Afficher les détails pour les règles de politique non respectées et les alertes, de la plus grave à la moins grave. Choisissez une alerte, ou <b>{nextAlert}</b>, pour passer à son champ.",
+    "sourceHash": "6e01145a6d51b52b"
   },
   "editScreen.toolsPanel.editor.section": {
     "message": "Choisissez une section dans la liste des sections. L’image de la page reste visible pendant que vous faites défiler les champs.",
@@ -8680,8 +9256,8 @@
     "sourceHash": "4f4bfb99dbb08374"
   },
   "home.toolsPanels.tasksSkip": {
-    "message": "<b>Ignorer</b> sur un élément le remet dans sa file d’attente sans qu’il soit terminé; votre travail enregistré est conservé.",
-    "sourceHash": "de67369ecf4b5541"
+    "message": "<b>Libérer</b> sur un élément le remet dans sa file d’attente sans qu’il soit terminé; votre travail enregistré est conservé.",
+    "sourceHash": "234460e488f5d48e"
   },
   "home.toolsPanels.tasksTitle": {
     "message": "Tâches",
@@ -9803,6 +10379,42 @@
     "message": "Jeux de tests",
     "sourceHash": "559683ef410c3f27"
   },
+  "policySchema.specificity.alertBody": {
+    "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",
+    "sourceHash": "7763704080d60519"
+  },
+  "policySchema.specificity.alertHeader": {
+    "message": "Cette règle peut contenir des valeurs d’un seul document",
+    "sourceHash": "976e10d58c44e8f2"
+  },
+  "policySchema.specificity.badge": {
+    "message": "Peut contenir des valeurs de document",
+    "sourceHash": "c101cb6833187423"
+  },
+  "policySchema.specificity.checkFailed": {
+    "message": "Les règles de politique n’ont pas pu être vérifiées pour des valeurs d’un seul document. Rechargez le profil pour réessayer.",
+    "sourceHash": "84f68196c73ff905"
+  },
+  "policySchema.specificity.markReviewed": {
+    "message": "Marquer comme vérifiée",
+    "sourceHash": "bd433677903cccaa"
+  },
+  "policySchema.specificity.reviewed": {
+    "message": "Marquée comme vérifiée",
+    "sourceHash": "7e80ef36d074ca74"
+  },
+  "policySchema.specificity.summary": {
+    "message": "{count, plural, one {# règle peut contenir} other {# règles peuvent contenir}} des valeurs d’un seul document",
+    "sourceHash": "f15057ed5b7e577e"
+  },
+  "policySchema.specificity.summaryBody": {
+    "message": "Ces règles sont signalées par un avertissement ci-dessous. Ouvrez chacune pour la reformuler ou la marquer comme vérifiée. Rien n’est modifié automatiquement.",
+    "sourceHash": "dc38d270d320bbbb"
+  },
+  "policySchema.specificity.triggerLabel": {
+    "message": "Trouvé dans la règle",
+    "sourceHash": "0c77632e98837055"
+  },
   "policySchema.uploadHistory.change": {
     "message": "Modification",
     "sourceHash": "c0bf75bd78bf9572"
@@ -10752,8 +11364,8 @@
     "sourceHash": "a09e861c3c91020b"
   },
   "reviewBulk.jobDetailPage.note": {
-    "message": "Remarque",
-    "sourceHash": "d8da2c49df39d91d"
+    "message": "Note de révision",
+    "sourceHash": "c2d4c598bbf18c16"
   },
   "reviewBulk.jobDetailPage.profile": {
     "message": "Profil",
@@ -11219,6 +11831,10 @@
     "message": "Terminer la révision",
     "sourceHash": "a13f0cc8ed6b3aa4"
   },
+  "reviewQueues.completionModal.confirmReroute": {
+    "message": "Réacheminer",
+    "sourceHash": "5745d279192648a1"
+  },
   "reviewQueues.completionModal.confirmSendBack": {
     "message": "Renvoyer",
     "sourceHash": "a7b87f6843ab4ba3"
@@ -11235,13 +11851,17 @@
     "message": "Conclure la révision",
     "sourceHash": "d959f5e66a81be95"
   },
+  "reviewQueues.completionModal.noReasons": {
+    "message": "Cette file d’attente ne propose aucun motif pour terminer une révision; aucun n’est donc demandé.",
+    "sourceHash": "11a2850496a17bee"
+  },
   "reviewQueues.completionModal.noteDescription": {
-    "message": "La raison du renvoi du document. Conservée dans l’historique des révisions.",
-    "sourceHash": "1ba1dcdfc0713e39"
+    "message": "Conservée avec le résultat de la révision; les réviseurs suivants et les systèmes en aval peuvent la lire.",
+    "sourceHash": "54a78705cf412222"
   },
   "reviewQueues.completionModal.noteLabel": {
-    "message": "Note (facultative)",
-    "sourceHash": "f9b73e1abc37cf5b"
+    "message": "Note de révision (facultative)",
+    "sourceHash": "7f4e10f7860c2a01"
   },
   "reviewQueues.completionModal.noteTooLong": {
     "message": "Limitez la note à {max, number} caractères.",
@@ -11250,6 +11870,34 @@
   "reviewQueues.completionModal.outcomeLabel": {
     "message": "Comment cette révision se termine-t-elle?",
     "sourceHash": "c98758f3382ef8de"
+  },
+  "reviewQueues.completionModal.reasonPlaceholder": {
+    "message": "Choisissez un motif",
+    "sourceHash": "f9479b869e1045ab"
+  },
+  "reviewQueues.completionModal.reasonRequired": {
+    "message": "Choisissez un motif.",
+    "sourceHash": "afb1e2e2d695ea36"
+  },
+  "reviewQueues.completionModal.reroute": {
+    "message": "Réacheminer le document",
+    "sourceHash": "2ef890b9f9d61dea"
+  },
+  "reviewQueues.completionModal.rerouteDescription": {
+    "message": "Vos corrections sont conservées. Les règles d’acheminement décident où va le document selon le motif choisi.",
+    "sourceHash": "6585e959fbba298d"
+  },
+  "reviewQueues.completionModal.rerouteReason": {
+    "message": "Motif de réacheminement",
+    "sourceHash": "c357972dc969a5c1"
+  },
+  "reviewQueues.completionModal.rerouteTarget": {
+    "message": "Destination : {target}",
+    "sourceHash": "eb61d0ac245ec636"
+  },
+  "reviewQueues.completionModal.reviewReason": {
+    "message": "Motif de la révision",
+    "sourceHash": "046bf9bffb47f29a"
   },
   "reviewQueues.completionModal.sendBack": {
     "message": "Renvoyer pour retraitement",
@@ -11396,8 +12044,8 @@
     "sourceHash": "9b25c4c9c267c52d"
   },
   "reviewQueues.policyFailures.heading": {
-    "message": "Règles de politique non respectées ({count, number})",
-    "sourceHash": "3b298948cd475faa"
+    "message": "Règles de politique non respectées",
+    "sourceHash": "9b28770f49c88ab6"
   },
   "reviewQueues.policyFailures.line": {
     "message": "<b>{name}</b> · {policy} — <detail>{reason}</detail>",
@@ -11424,8 +12072,8 @@
     "sourceHash": "2638fc940dc72199"
   },
   "reviewQueues.queuePage.adminDescription": {
-    "message": "Sélectionnez des éléments pour les attribuer à un annotateur ou retirer leur attribution. Plus d’actions les déplace vers une autre file d’attente, les retire des files d’attente ou passe leur révision. Modifier ouvre un élément sans changer son attribution.",
-    "sourceHash": "89f3f938f629e451"
+    "message": "Sélectionnez des éléments pour les attribuer à un annotateur ou retirer leur attribution. Plus d’actions les déplace vers une autre file d’attente ou ignore leur révision. Modifier ouvre un élément sans changer son attribution.",
+    "sourceHash": "b2870c1552439208"
   },
   "reviewQueues.queuePage.annotatorDescription": {
     "message": "Ouvrez un élément pour le consulter. Réclamez un élément en attente de révision pour le traiter dans Accueil › Tâches, ou choisissez Élément suivant pour réclamer le suivant.",
@@ -11456,8 +12104,8 @@
     "sourceHash": "efb87e779ec7a709"
   },
   "reviewQueues.queuePage.claimNext.capReached": {
-    "message": "Vous détenez le nombre maximal d’éléments permis pour cette file d’attente. Terminez-en ou passez-en un d’abord.",
-    "sourceHash": "7123f66e41061776"
+    "message": "Vous détenez le nombre maximal d’éléments permis pour cette file d’attente. Terminez-en ou libérez-en un d’abord.",
+    "sourceHash": "6073f95b307e026d"
   },
   "reviewQueues.queuePage.claimNext.contended": {
     "message": "D’autres annotateurs ont d’abord réclamé les éléments en attente. Essayez à nouveau.",
@@ -11584,8 +12232,8 @@
     "sourceHash": "0e91610117029a62"
   },
   "reviewQueues.queuePage.removeFromQueue": {
-    "message": "Retirer de la file d’attente…",
-    "sourceHash": "cd7a970ed27aa236"
+    "message": "Ignorer la révision…",
+    "sourceHash": "55abdc8692534fe3"
   },
   "reviewQueues.queuePage.retry": {
     "message": "Réessayer",
@@ -11655,6 +12303,22 @@
     "message": "{total,plural,one{{count} de # document attribué ou en cours} other{{count} de # documents attribués ou en cours}}",
     "sourceHash": "ee2e0218a748355d"
   },
+  "reviewQueues.queueSettings.acceptedReasons.description": {
+    "message": "Facultatif. Si des motifs sont listés, un réviseur qui termine une révision en choisit un. Les règles d’acheminement peuvent tester sa clé comme motif de la révision.",
+    "sourceHash": "d8dfb533bcec3bdf"
+  },
+  "reviewQueues.queueSettings.acceptedReasons.info": {
+    "message": "Lorsque cette liste contient des motifs, le réviseur qui termine une révision doit en choisir un. Les règles d’acheminement testent sa clé comme review_reason. Une clé est composée de lettres minuscules, de chiffres et de _, et ne peut plus changer une fois la file d’attente enregistrée.",
+    "sourceHash": "9e1a64acdd9155ad"
+  },
+  "reviewQueues.queueSettings.acceptedReasons.infoLabel": {
+    "message": "À propos des motifs d’acceptation",
+    "sourceHash": "2beded9548897ea2"
+  },
+  "reviewQueues.queueSettings.acceptedReasons.label": {
+    "message": "Motifs d’acceptation",
+    "sourceHash": "61ec0167e1cccd8c"
+  },
   "reviewQueues.queueSettings.annotators.empty": {
     "message": "Aucun utilisateur annotateur. Ajoutez-en un dans Gestion des utilisateurs.",
     "sourceHash": "bb213baf6f350657"
@@ -11710,6 +12374,10 @@
   "reviewQueues.queueSettings.defaultQueueNote": {
     "message": "Les règles d’acheminement intégrées envoient des documents ici, tout comme une règle d’acheminement dont la file d’attente est manquante ou désactivée. Les documents sont retenus pour révision uniquement lorsque cette file d’attente est activée.",
     "sourceHash": "ed4a7df78b9ed56d"
+  },
+  "reviewQueues.queueSettings.defaultReasonsApply": {
+    "message": "Aucun motif : les motifs par défaut s’appliquent.",
+    "sourceHash": "01b52b9c8e06cb0c"
   },
   "reviewQueues.queueSettings.description.label": {
     "message": "Description",
@@ -11811,13 +12479,41 @@
     "message": "Le questionnaire n’a pas été enregistré : {reason}",
     "sourceHash": "9f487d223cc7a335"
   },
-  "reviewQueues.queueSettings.reasonRequired": {
-    "message": "Entrez au moins une raison.",
-    "sourceHash": "743ed5769274a93a"
+  "reviewQueues.queueSettings.rejectReasons.description": {
+    "message": "Un réviseur qui rejette un document en choisit un; il est conservé avec le résultat de la révision.",
+    "sourceHash": "e35d18dbc521ef38"
+  },
+  "reviewQueues.queueSettings.rejectReasons.info": {
+    "message": "Le réviseur qui rejette un document doit choisir l’un de ces motifs. Le motif est conservé avec le résultat de la révision.",
+    "sourceHash": "71d13f9bf07eba0a"
+  },
+  "reviewQueues.queueSettings.rejectReasons.infoLabel": {
+    "message": "À propos des motifs de rejet",
+    "sourceHash": "3ee5e0c0ec6d5bfc"
+  },
+  "reviewQueues.queueSettings.rejectReasons.label": {
+    "message": "Motifs de rejet",
+    "sourceHash": "8aa40ee679758f62"
   },
   "reviewQueues.queueSettings.reloadQueueAction": {
     "message": "recharger la file d’attente",
     "sourceHash": "22d3fcf365a3434b"
+  },
+  "reviewQueues.queueSettings.reroutedReasons.description": {
+    "message": "Facultatif. Si des motifs sont listés, un réviseur peut réacheminer un document pour l’un d’eux. Les règles d’acheminement choisissent la file d’attente selon sa clé; la destination indique aux systèmes en aval où il va.",
+    "sourceHash": "50f27ac2faed1126"
+  },
+  "reviewQueues.queueSettings.reroutedReasons.info": {
+    "message": "Lorsque cette liste contient des motifs, le réviseur peut réacheminer un document au moment de terminer en choisissant l’un d’eux. Les règles d’acheminement testent sa clé comme review_reason, et c’est une règle d’acheminement qui décide de la file d’attente où va le document. La cible est une donnée destinée aux systèmes en aval; elle ne choisit pas la file d’attente. Une clé est composée de lettres minuscules, de chiffres et de _, et ne peut plus changer une fois la file d’attente enregistrée.",
+    "sourceHash": "93af9e6d0fd65593"
+  },
+  "reviewQueues.queueSettings.reroutedReasons.infoLabel": {
+    "message": "À propos des motifs de réacheminement",
+    "sourceHash": "155b6d9c536c4dab"
+  },
+  "reviewQueues.queueSettings.reroutedReasons.label": {
+    "message": "Motifs de réacheminement",
+    "sourceHash": "ef9369df2f8e44d4"
   },
   "reviewQueues.queueSettings.save": {
     "message": "Enregistrer",
@@ -11840,12 +12536,20 @@
     "sourceHash": "38a49f43ad2afe65"
   },
   "reviewQueues.queueSettings.skipReasons.description": {
-    "message": "Un annotateur qui rend un élément inachevé en choisit une; elle est conservée dans l’historique des révisions de l’élément. Une par ligne.",
-    "sourceHash": "980984a74cdee329"
+    "message": "Un réviseur qui rend un élément inachevé (Libérer) en choisit un; il est conservé avec le résultat de la révision.",
+    "sourceHash": "372be59590929d1f"
+  },
+  "reviewQueues.queueSettings.skipReasons.info": {
+    "message": "Le réviseur qui remet un élément inachevé dans sa file d’attente (Libérer) doit choisir l’un de ces motifs. Le motif est conservé avec le résultat de la révision.",
+    "sourceHash": "4fd578e371440ea8"
+  },
+  "reviewQueues.queueSettings.skipReasons.infoLabel": {
+    "message": "À propos des motifs de libération",
+    "sourceHash": "153d4d77684b678b"
   },
   "reviewQueues.queueSettings.skipReasons.label": {
-    "message": "Raisons de l’abandon",
-    "sourceHash": "f988944924f8bb85"
+    "message": "Motifs de libération",
+    "sourceHash": "3830c2dc3aa37b44"
   },
   "reviewQueues.queueSettings.tab.general": {
     "message": "Général",
@@ -11874,10 +12578,6 @@
   "reviewQueues.queueSettings.timeLimitRange": {
     "message": "Entrez un nombre entier de minutes de 1 à {max}.",
     "sourceHash": "041fc80084f74c32"
-  },
-  "reviewQueues.queueSettings.tooManyReasons": {
-    "message": "Indiquez au plus {max} raisons.",
-    "sourceHash": "c6e10f64f40323bb"
   },
   "reviewQueues.queuesPage.column.actions": {
     "message": "Actions",
@@ -12255,9 +12955,25 @@
     "message": "Événement",
     "sourceHash": "4e1f49a9c8ae8a15"
   },
+  "reviewQueues.reviewHistory.column.queue": {
+    "message": "File d’attente",
+    "sourceHash": "3b2fe03e36893916"
+  },
   "reviewQueues.reviewHistory.column.reason": {
     "message": "Raison",
     "sourceHash": "f81ab834de5f8491"
+  },
+  "reviewQueues.reviewHistory.column.result": {
+    "message": "Résultat de la révision",
+    "sourceHash": "d67dd3c4888586f4"
+  },
+  "reviewQueues.reviewHistory.column.reviewNote": {
+    "message": "Note de révision",
+    "sourceHash": "c2d4c598bbf18c16"
+  },
+  "reviewQueues.reviewHistory.column.reviewReason": {
+    "message": "Motif de la révision",
+    "sourceHash": "046bf9bffb47f29a"
   },
   "reviewQueues.reviewHistory.column.when": {
     "message": "Quand",
@@ -12283,6 +12999,10 @@
     "message": "L’exécution commence à : {step}",
     "sourceHash": "ea58023612bd6700"
   },
+  "reviewQueues.reviewHistory.detail.result": {
+    "message": "Résultat de la révision : {result}",
+    "sourceHash": "4ed9bf02835b2d94"
+  },
   "reviewQueues.reviewHistory.detail.routingReason": {
     "message": "Motif d’acheminement : {reason}",
     "sourceHash": "8e67e0f2de38979d"
@@ -12299,9 +13019,9 @@
     "message": "Aucun événement n’a encore eu lieu pour cet élément.",
     "sourceHash": "2db004f382947a47"
   },
-  "reviewQueues.reviewHistory.event.assigned": {
-    "message": "Attribué",
-    "sourceHash": "8191888dd97cae12"
+  "reviewQueues.reviewHistory.event.answersSaved": {
+    "message": "Réponses enregistrées",
+    "sourceHash": "82068799596be28a"
   },
   "reviewQueues.reviewHistory.event.claimed": {
     "message": "Pris en charge",
@@ -12344,12 +13064,12 @@
     "sourceHash": "aea4a04a80426ed8"
   },
   "reviewQueues.reviewHistory.event.released": {
-    "message": "Passé",
-    "sourceHash": "12698ce1ea5cd4ab"
+    "message": "Libéré",
+    "sourceHash": "f33deea9b1009db3"
   },
   "reviewQueues.reviewHistory.event.removed": {
-    "message": "Retiré de la révision",
-    "sourceHash": "58ed654d7305d1cb"
+    "message": "Révision ignorée",
+    "sourceHash": "f561f2ac53126202"
   },
   "reviewQueues.reviewHistory.event.rerouted": {
     "message": "Acheminé de nouveau vers une file d’attente après la révision",
@@ -12376,8 +13096,8 @@
     "sourceHash": "fb056236ee986ac5"
   },
   "reviewQueues.reviewHistory.event.skippedAll": {
-    "message": "Passé (Passer toutes les révisions)",
-    "sourceHash": "157d95353f7f8598"
+    "message": "Révision ignorée (Ignorer toutes les révisions)",
+    "sourceHash": "badb89fdc04b0325"
   },
   "reviewQueues.reviewHistory.event.superseded": {
     "message": "Remplacé",
@@ -12394,6 +13114,14 @@
   "reviewQueues.reviewHistory.event.withdrawn": {
     "message": "Retiré",
     "sourceHash": "00c0b03fcfa2ac02"
+  },
+  "reviewQueues.reviewHistory.noEarlierReviews": {
+    "message": "Aucune révision précédente",
+    "sourceHash": "aa16de6806a5465c"
+  },
+  "reviewQueues.reviewHistory.reasonWithTarget": {
+    "message": "{reason} → {target}",
+    "sourceHash": "d28ff7a4d04034c6"
   },
   "reviewQueues.reviewHistory.title": {
     "message": "Historique des révisions ({count})",
@@ -12476,20 +13204,20 @@
     "sourceHash": "0c9d5f5102afd0b1"
   },
   "reviewQueues.supervisorActions.remove": {
-    "message": "Retirer de la file d’attente…",
-    "sourceHash": "cd7a970ed27aa236"
+    "message": "Ignorer la révision…",
+    "sourceHash": "55abdc8692534fe3"
   },
   "reviewQueues.supervisorActions.removeFailed": {
-    "message": "{count, plural, one {Impossible de retirer # élément : {failures}} other {Impossible de retirer # éléments : {failures}}}",
-    "sourceHash": "39288fbcbc11c106"
+    "message": "{count, plural, one {Impossible d’ignorer la révision de # élément : {failures}} other {Impossible d’ignorer la révision de # éléments : {failures}}}",
+    "sourceHash": "b2893ae605014540"
   },
   "reviewQueues.supervisorActions.removeItemAction": {
-    "message": "le retirer de la révision",
-    "sourceHash": "44878aacbf86bcdb"
+    "message": "ignorer sa révision",
+    "sourceHash": "fe497caa7473ed8f"
   },
   "reviewQueues.supervisorActions.removed": {
-    "message": "{count, plural, one {# élément retiré de la révision.} other {# éléments retirés de la révision.}}",
-    "sourceHash": "0328af45392d22a9"
+    "message": "{count, plural, one {Révision de # élément ignorée.} other {Révisions de # éléments ignorées.}}",
+    "sourceHash": "9bd084786dc44132"
   },
   "reviewQueues.supervisorActions.unassign": {
     "message": "Désattribuer",
@@ -12536,32 +13264,36 @@
     "sourceHash": "5d942b3f92ba8a45"
   },
   "reviewQueues.supervisorModals.note": {
-    "message": "Remarque",
-    "sourceHash": "d8da2c49df39d91d"
+    "message": "Note de révision",
+    "sourceHash": "c2d4c598bbf18c16"
   },
   "reviewQueues.supervisorModals.noteDescription": {
-    "message": "Facultative. Conservée dans l’historique de l’élément.",
-    "sourceHash": "e81ea86963fc57b0"
+    "message": "Facultative. Conservée avec le résultat de la révision; les réviseurs suivants et les systèmes en aval peuvent la lire.",
+    "sourceHash": "bcd7ff0d7051113e"
+  },
+  "reviewQueues.supervisorModals.noteTooLong": {
+    "message": "Limitez la note à {max, number} caractères.",
+    "sourceHash": "a1b4fd8832aa0437"
   },
   "reviewQueues.supervisorModals.queueRequired": {
     "message": "Choisissez une file d’attente.",
     "sourceHash": "021dbc1e8383e166"
   },
   "reviewQueues.supervisorModals.remove": {
-    "message": "Supprimer",
-    "sourceHash": "c3812fc4acb861d5"
+    "message": "Ignorer la révision",
+    "sourceHash": "62be15961b9d52d4"
   },
   "reviewQueues.supervisorModals.removeMany": {
-    "message": "{count, plural, one {Retirez # élément de la révision. Le document se termine avec ses résultats automatiques et quitte la révision. Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.} other {Retirez # éléments de la révision. Les documents se terminent avec leurs résultats automatiques et quittent la révision. Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.}}",
-    "sourceHash": "118cc47117e7153c"
+    "message": "{count, plural, one {Ignorez la révision de # élément. Le document se termine avec ses résultats automatiques et son statut de révision indique « non révisé ». Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.} other {Ignorez la révision de # éléments. Chaque document se termine avec ses résultats automatiques et son statut de révision indique « non révisé ». Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.}}",
+    "sourceHash": "a8ff91d35916ed13"
   },
   "reviewQueues.supervisorModals.removeOne": {
-    "message": "Retirez {document} de la révision. Le document se termine avec ses résultats automatiques et quitte la révision. Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.",
-    "sourceHash": "8d7ab8e5308bb79d"
+    "message": "Ignorez la révision de {document}. Le document se termine avec ses résultats automatiques et son statut de révision indique « non révisé ». Les corrections provisoires ne sont pas appliquées, et l’annotateur attribué en est informé.",
+    "sourceHash": "0646af8a58c23e30"
   },
   "reviewQueues.supervisorModals.removeTitle": {
-    "message": "Supprimer de la file d’attente",
-    "sourceHash": "c0b9d9e9ac1df5dc"
+    "message": "Ignorer la révision",
+    "sourceHash": "62be15961b9d52d4"
   },
   "reviewQueues.supervisorModals.targetQueue": {
     "message": "File d’attente cible",
@@ -12587,14 +13319,6 @@
     "message": "Confiance {score}, seuil {threshold}",
     "sourceHash": "4a531b009b0eb018"
   },
-  "reviewQueues.taskContext.counter": {
-    "message": "({count, number})",
-    "sourceHash": "129bbf4d20671ba7"
-  },
-  "reviewQueues.taskContext.escalated": {
-    "message": "Transmis à un niveau supérieur",
-    "sourceHash": "b710aaaaa7ba3947"
-  },
   "reviewQueues.taskContext.extractionFailed": {
     "message": "L’extraction a échoué pour cette section, donc elle n’a pas de données extraites à vérifier.",
     "sourceHash": "3e18a70c10353391"
@@ -12608,8 +13332,8 @@
     "sourceHash": "ab104be5853903fd"
   },
   "reviewQueues.taskContext.moreAlerts": {
-    "message": "{count, plural, one {+# autre alerte} other {+# autres alertes}}",
-    "sourceHash": "d9d1f7e320e85d67"
+    "message": "{count, plural, one {# autre alerte} other {# autres alertes}}",
+    "sourceHash": "3a16cca8443389d0"
   },
   "reviewQueues.taskContext.onlyLowest": {
     "message": "Seules les {count} alertes dont la confiance est la plus faible sont affichées.",
@@ -12631,17 +13355,21 @@
     "message": "Envoyé en révision : {reason}",
     "sourceHash": "98ceb01f50007cde"
   },
+  "reviewQueues.taskContext.showDetails": {
+    "message": "Afficher les détails ({count, number})",
+    "sourceHash": "8381867fe41cf678"
+  },
   "reviewQueues.taskContext.showFewer": {
-    "message": "Afficher moins",
-    "sourceHash": "255beb6510e7827d"
+    "message": "Afficher moins d’alertes",
+    "sourceHash": "3735c396b63b5e95"
   },
   "reviewQueues.taskContext.showMoreAlerts": {
     "message": "{count, plural, one {Afficher # autre alerte} other {Afficher # autres alertes}}",
     "sourceHash": "210357891f16232d"
   },
   "reviewQueues.taskContext.title": {
-    "message": "Motif de la révision",
-    "sourceHash": "9e7c4f54df84c1f4"
+    "message": "Informations de révision",
+    "sourceHash": "454de0c1ed936e16"
   },
   "reviewQueues.toolsPanel.annotators": {
     "message": "<b>Annotateurs</b> (administrateur) : chaque annotateur répertorié, avec les documents qui lui sont attribués.",
@@ -13003,6 +13731,10 @@
     "message": "Correspondance",
     "sourceHash": "03c0e806becb1425"
   },
+  "routing.conditions.column": {
+    "message": "L’erreur se trouve à la colonne {column, number} du test.",
+    "sourceHash": "28cdd035a37f8c15"
+  },
   "routing.conditions.duplicate": {
     "message": "Dupliquer",
     "sourceHash": "02cdaabfca805d6a"
@@ -13014,6 +13746,10 @@
   "routing.conditions.examples": {
     "message": "Par exemple {first} ou {second}",
     "sourceHash": "9bd438583ed4b4e4"
+  },
+  "routing.conditions.failedHeader": {
+    "message": "La condition n’a pas été validée",
+    "sourceHash": "3a3a63c68f2a1324"
   },
   "routing.conditions.inputAria": {
     "message": "Entrée de la condition {position, number}",
@@ -13030,6 +13766,10 @@
   "routing.conditions.inputRequired": {
     "message": "Choisissez une entrée.",
     "sourceHash": "f0dcad75bdd15e8c"
+  },
+  "routing.conditions.invalidHeader": {
+    "message": "L’enregistrement refuserait cette condition",
+    "sourceHash": "f8fd00fd1fe51836"
   },
   "routing.conditions.limit": {
     "message": "Une règle d’acheminement comporte au plus {max, number} conditions.",
@@ -13091,9 +13831,33 @@
     "message": "Entrez une valeur.",
     "sourceHash": "8b347a23ecbb7b44"
   },
+  "routing.conditions.testsDocs": {
+    "message": "Comment écrire les tests",
+    "sourceHash": "52405f02c9cb8fd2"
+  },
   "routing.conditions.title": {
     "message": "Condition {position, number}",
     "sourceHash": "26846c46e5473750"
+  },
+  "routing.conditions.valid": {
+    "message": "Valide",
+    "sourceHash": "f5162206318ee964"
+  },
+  "routing.conditions.validate": {
+    "message": "Valider",
+    "sourceHash": "40611abbdda22526"
+  },
+  "routing.conditions.validateAction": {
+    "message": "valider la condition",
+    "sourceHash": "9a0ba0072c299d2c"
+  },
+  "routing.conditions.validateAria": {
+    "message": "Valider la condition {position, number}",
+    "sourceHash": "10dd72231c30e2fe"
+  },
+  "routing.conditions.validating": {
+    "message": "Validation en cours",
+    "sourceHash": "5a1a167e3d90301d"
   },
   "routing.conditions.valueLabel": {
     "message": "Valeur",
@@ -13318,6 +14082,14 @@
   "routing.input.processingMode": {
     "message": "Mode de traitement",
     "sourceHash": "25aaa653a57aace3"
+  },
+  "routing.input.reviewReason": {
+    "message": "Motif de la révision",
+    "sourceHash": "046bf9bffb47f29a"
+  },
+  "routing.input.reviewResult": {
+    "message": "Résultat de la révision",
+    "sourceHash": "d67dd3c4888586f4"
   },
   "routing.input.reviewed": {
     "message": "Révisé",
@@ -14176,8 +14948,8 @@
     "sourceHash": "31e8816cad508c88"
   },
   "testStudio.itemEdit.action.skip": {
-    "message": "ignorer ce document",
-    "sourceHash": "51d776bb7bee0fd2"
+    "message": "libérer ce document",
+    "sourceHash": "0d060fafe8a1ef68"
   },
   "testStudio.itemEdit.alertCount": {
     "message": "{count, plural, one {# champ est sous le seuil de confiance.} other {# champs sont sous le seuil de confiance.}}",
@@ -14228,16 +15000,16 @@
     "sourceHash": "ba3bbbe10d8bef66"
   },
   "testStudio.itemEdit.noLabelsSkipCompletes": {
-    "message": "Ce document n’a pas encore d’étiquettes; « Ignorer » le termine",
-    "sourceHash": "5556b40ce24ecbab"
+    "message": "Ce document n’a pas encore d’étiquettes; « Libérer » le termine",
+    "sourceHash": "d7fd6c41ea4af04c"
   },
   "testStudio.itemEdit.noSections": {
     "message": "Aucune section de vérité terrain (référence) trouvée pour {objectKey}.",
     "sourceHash": "25f94b1c14008b4f"
   },
   "testStudio.itemEdit.noSectionsSkipCompletes": {
-    "message": "Ce document n’a pas de sections; « Ignorer » le termine",
-    "sourceHash": "3ef697d1e2218c51"
+    "message": "Ce document n’a pas de sections; « Libérer » le termine",
+    "sourceHash": "677e14e8fea447c7"
   },
   "testStudio.itemEdit.notAssignedToYou": {
     "message": "Ce document ne vous est pas attribué",
@@ -14304,8 +15076,8 @@
     "sourceHash": "f6eaa83f0c2de746"
   },
   "testStudio.itemEdit.skipHeader": {
-    "message": "Ignorer ce document",
-    "sourceHash": "87fbdeb239b9a62e"
+    "message": "Libérer ce document",
+    "sourceHash": "7c812c349aa62b4f"
   },
   "testStudio.itemEdit.staleDraft": {
     "message": "Quelqu’un a enregistré des modifications plus récentes de cette section. Elle a été rechargée; réappliquez votre dernière modification.",

@@ -70,7 +70,7 @@ const messages = defineMessages<{
 });
 
 const failureMessages = defineMessages<{
-  heading: { readonly count: number };
+  heading: NoMessageValues;
   line: { readonly name: string; readonly policy: string; readonly reason: string; readonly b: MessageTag; readonly detail: MessageTag };
   noReason: NoMessageValues;
   pages: { readonly pages: string };
@@ -86,9 +86,9 @@ const failureMessages = defineMessages<{
 }>({
   heading: {
     id: 'reviewQueues.policyFailures.heading',
-    defaultMessage: 'Failed policy rules ({count, number})',
+    defaultMessage: 'Failed policy rules',
     description:
-      'Heading of the list of policy rules a document in review failed, under the routing reason. {count} is how many it failed in all.',
+      'Heading of the list of policy rules a document in review failed, in the Show details section of the Review information panel. It carries no count: the Show details header counts them.',
   },
   line: {
     id: 'reviewQueues.policyFailures.line',
@@ -331,7 +331,8 @@ export const PolicyFailuresModal = ({ failures, count, onDismiss }: PolicyFailur
 };
 
 /**
- * The policy rules the document failed, under the routing reason: the first
+ * The policy rules the document failed, in the Show details section of the Review
+ * information panel (ReviewTaskContext): the first
  * POLICY_FAILURE_PREVIEW of them, one line each, and a button that opens all of them in
  * a dialog when there are more. Nothing for a document that failed none.
  */
@@ -343,7 +344,7 @@ export const PolicyFailureList = ({ failures, count }: PolicyFailuresProps): Rea
   const listed = keyed(failures).slice(0, POLICY_FAILURE_PREVIEW);
   return (
     <SpaceBetween size="xxs">
-      <Box variant="awsui-key-label">{intl.formatMessage(failureMessages.heading, { count: total })}</Box>
+      <Box variant="awsui-key-label">{intl.formatMessage(failureMessages.heading)}</Box>
       {listed.map(({ key, failure }) => (
         <PolicyFailureLine key={key} failure={failure} />
       ))}

@@ -521,7 +521,7 @@ class TestTheStatusObjectCarriesTheResults:
         assert written["schema_version"] == "1.2"
         assert written["results"] == [{"queue": "check", "cycle_id": earlier}]
 
-    def test_a_document_with_none_writes_1_1_with_no_results_key(self, store):
+    def test_a_document_with_none_writes_no_results_key(self, store):
         written = self._written(store, _document(FINALIZE_OWN))
-        assert written["schema_version"] == "1.1"
+        assert written["schema_version"] == "1.2"
         assert "results" not in written
