@@ -776,6 +776,7 @@
         "idp_cli/chat.py": 100.0,
         "idp_cli/cli.py": 98.76,
         "idp_cli/display.py": 100.0,
+        "idp_cli/document_history.py": 96.67,
         "idp_cli/fit_check.py": 100.0,
         "idp_cli/mcp.py": 82.47,
         "idp_cli/parameters.py": 100.0,
