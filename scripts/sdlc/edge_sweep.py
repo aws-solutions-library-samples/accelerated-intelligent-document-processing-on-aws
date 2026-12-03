@@ -36,20 +36,26 @@ Memory (carry-forward)
 ----------------------
 ``state.json`` also remembers each edge's last review under ``edges``: the head it
 read, when, its verdict, and its text when it found something. Every remembered edge
-none of whose sides changed between that head and ``head`` (:func:`touched` over that
-range, the test the nightly range itself uses) is **carried**, whether or not tonight's
+none of whose sides, docs pages or cited story and flow catalogues changed between that
+head and ``head`` (:func:`touched` over that range with :func:`with_reviewed_inputs`,
+the test the nightly range itself uses) is **carried**, whether or not tonight's
 range touched it: not reviewed again, listed in the report under "Still open from
 earlier sweeps" every night while its review's findings stand (with no row in the
 Edges table unless the range touched it), and counted as covered. A carried text
 goes through :func:`kept_text` again before it is written. An edge that changed since
 is reviewed again and its new review replaces the entry; never-reviewed and changed
-edges are ranked before the carried ones, so none waits behind the cap. The weekly
+edges are ranked before the carried ones, so none waits behind the cap. A change to
+an edge's docs pages or cited catalogue counts as a change to the edge, both for the
+nightly range and for the carry, because the review judges those too. The weekly
 full sweep reviews every edge whatever the memory says, carried edges last. A state
 written before the memory existed has no ``edges`` and means no memory; review texts
 are dropped oldest first when the memory would not fit the state's size bound.
 
 A night that cannot read the earlier states writes ``memoryRead: false``, says so in
-its report and summary line, and carries nothing. The next night reads past such a
+its report and summary line, and carries nothing. One that reads them only in part,
+because a state on the way to the newest fully read one could not be read, carries
+what it found, says it read the memory only in part, and also writes
+``memoryRead: false``. The next night reads past such a
 state to the newest one whose memory was read, keeping the newer nights' own reviews
 on top, so one bad night does not erase the memory.
 
@@ -393,6 +399,43 @@ def rank_key(touch: Touch) -> tuple[int, int, str]:
     return (-touch.weight, -len(touch.sides), touch.edge)
 
 
+#: The participant a change to an edge's docs pages or cited catalogue is reported
+#: under. The review judges those as well as the sides (its UX-drift question), so a
+#: change to one is a change to the edge, both for the nightly range and for whether
+#: a remembered review still holds.
+REVIEWED_INPUTS = "docs and catalogues"
+
+
+def reviewed_inputs(edge: Mapping[str, Any]) -> list[str]:
+    """The paths besides its ``sides`` that an edge's review judges: each ``docs``
+    page, without its anchor, and the story or flow catalogue when the edge cites a
+    story or a flow. A catalogue is one file, so a change anywhere in it counts for
+    every edge that cites one of its entries."""
+    entry = dict(edge)
+    paths = {
+        str(doc).split("#", 1)[0].strip() for doc in edge_gate._list(entry, "docs")
+    }
+    if edge_gate._list(entry, "stories"):
+        paths.add(edge_gate.STORIES)
+    if edge_gate._list(entry, "flows"):
+        paths.add(edge_gate.FLOWS)
+    return sorted(path for path in paths if path)
+
+
+def with_reviewed_inputs(
+    edges: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """``edges`` with each one's :func:`reviewed_inputs` as one more side."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, edge in edges.items():
+        extra = reviewed_inputs(edge)
+        entry = dict(edge)
+        if extra:
+            entry["sides"] = {**dict(edge.get("sides") or {}), REVIEWED_INPUTS: extra}
+        out[name] = entry
+    return out
+
+
 def touched(
     edges: Mapping[str, Mapping[str, Any]],
     changes: Sequence[Change],
@@ -545,11 +588,15 @@ def memory_from(
 ) -> tuple[dict[str, Memory], bool]:
     """The memory earlier sweeps left, and whether it was read in full.
 
-    ``states`` is newest first, ``None`` when the history could not be read at all.
+    ``states`` is newest first, ``None`` when the history could not be read at all,
+    and an item is ``None`` when that one sweep's state could not be read.
     A state written by a night that could not read its own predecessors
     (``memoryRead`` false) holds only that night's reviews, so older states are read
     as well, the newest entry for each edge winning, down to the first state whose
-    memory was read. No earlier sweep at all is a full read of an empty memory.
+    memory was read. A state that could not be read on the way there is passed over,
+    and makes the read partial: the night it belonged to may have reviewed an edge
+    whose entry no older state holds. No earlier sweep at all is a full read of an
+    empty memory.
     """
     if states is None:
         return {}, False
@@ -557,13 +604,15 @@ def memory_from(
         return {}, True
     names = list(edge_names)
     found: dict[str, Memory] = {}
+    passed_over = False
     for state in states:
         if state is None:
+            passed_over = True
             continue
         for name, entry in memory_of(state, names).items():
             found.setdefault(name, entry)
         if state.get("memoryRead", True) is not False:
-            return found, True
+            return found, not passed_over
     return found, False
 
 
@@ -818,11 +867,11 @@ def unchanged_since_review(
     head: str,
     touched_now: Iterable[str],
 ) -> tuple[set[str], dict[str, Memory]]:
-    """The remembered edges none of whose sides changed since the head their review
-    read, and the memory worth keeping.
+    """The remembered edges none of whose sides, docs pages or cited catalogues
+    changed since the head their review read, and the memory worth keeping.
 
-    "Changed" is :func:`touched` over the range from that head to ``head``, the same
-    test the nightly range uses. An edge that changed and is touched now keeps its
+    "Changed" is :func:`touched` over the range from that head to ``head``, with
+    :func:`with_reviewed_inputs` applied, the same test the nightly range uses. An edge that changed and is touched now keeps its
     entry until a review replaces it. An entry whose head is not an ancestor of
     ``head``, or whose edge changed outside this range, describes code that is no
     longer there, and is dropped.
@@ -837,7 +886,7 @@ def unchanged_since_review(
     for reviewed_at, names in sorted(by_head.items()):
         if not is_ancestor(reviewed_at, head):
             continue
-        subset = {name: edges[name] for name in names}
+        subset = with_reviewed_inputs({name: edges[name] for name in names})
         changes = changes_between(reviewed_at, head)
         moved = {
             touch.edge
@@ -862,8 +911,9 @@ def carried_outcomes(
     """One ``carried`` outcome per edge the plan carries, and the memory to keep.
 
     A carried text is model output read back out of an earlier artifact, so it goes
-    through :func:`kept_text` again, under tonight's rules. One those rules withhold
-    is carried as the withheld notice, and the memory keeps the notice, not the text.
+    through :func:`kept_text` again, under tonight's rules, and what is written and
+    remembered is the screened text: redacted where those rules redact, and the
+    withheld notice where they withhold.
     """
     outcomes: list[Outcome] = []
     kept = dict(memory)
@@ -876,9 +926,10 @@ def carried_outcomes(
         if text.strip():
             screened, refusals = kept_text(text)
             if refusals:
-                text = screened
                 detail += f"; its text is withheld now ({', '.join(refusals)})"
+            if screened != text.strip():
                 kept[name] = Memory(entry.head, entry.at, entry.verdict, screened)
+            text = screened
         outcomes.append(
             Outcome(name, "carried", detail, text=text, known_verdict=entry.verdict)
         )
@@ -1157,13 +1208,15 @@ SWEEP_LIMITS = (
     "`scripts/tests/test_feature_edges.py` derives featureId mentions, host-library "
     "imports, feature-tag grants, pipeline hooks and host API operations; every other "
     "kind of edge exists only because someone wrote it.",
-    "A changed path that matches no edge's `sides` was not reviewed, even when it "
-    "belongs to a feature that has an edge.",
+    "A changed path that matches no edge's `sides`, `docs` pages or cited story or "
+    "flow catalogue was not reviewed, even when it belongs to a feature that has an "
+    "edge.",
     "Each review states what it did not check; an edge with no findings is not an "
     "edge shown to be correct.",
     "A finding listed as still open is an earlier review's reading, not checked "
-    "again: it stays listed until a side of its edge changes or the weekly full "
-    "sweep reviews the edge.",
+    "again: it stays listed until a side, a docs page or a cited catalogue of its "
+    "edge changes, or the weekly full sweep reviews the edge. A change elsewhere "
+    "that fixes it, such as in a file the edge does not name, waits for one of those.",
 )
 
 
@@ -1591,8 +1644,9 @@ def main(
         edge_map = yaml.safe_load(map_text) or {}
         edges = edges_of(edge_map)
         changes = changes_between(base, head)
+        judged = with_reviewed_inputs(edges)
         touches = touched(
-            edges, changes, resource_changes(edges, changes, read_blob, base, head)
+            judged, changes, resource_changes(judged, changes, read_blob, base, head)
         )
         earlier, memory_read = memory_from(states, edges)
         unchanged, memory = unchanged_since_review(
