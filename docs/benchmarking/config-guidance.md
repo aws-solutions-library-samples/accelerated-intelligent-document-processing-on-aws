@@ -214,7 +214,7 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
   carries a unique `SEQnnnnn` tag, so completeness and accuracy are measured exactly, and
   size, row width, list count, text length and OCR noise are controlled variables.
 - **Reference corpora (real, labelled):** `RealKIE-FCC-Verified` (20 documents, one class)
-  and `OmniAI-OCR-Benchmark` (20 documents, nine classes), run as Test Studio test sets and
+  and `OmniAI-OCR-Benchmark` (20 documents, all bank checks), run as Test Studio test sets and
   scored by the product's own evaluation against their labels. **Both were run for this
   release** (`core` suite), at the control model only.
 - **Classification corpus (real, labelled per page):** the first 20 packets of
@@ -527,7 +527,7 @@ rather than a fix.
 | `split-llm` | 20 | 20 | 0.764 | 1.000 | 0 | $0.1943 | 39 s |
 | `split-disabled` | 20 | 20 | 0.771 | 1.000 | 0 | $0.1737 | 43 s |
 
-### OmniAI-OCR-Benchmark (20 docs, 9 classes) — extraction Sonnet 5 (shipped default), v0.6.8
+### OmniAI-OCR-Benchmark (20 bank checks) — extraction Sonnet 5 (shipped default), v0.6.8
 | cell | docs | completed | weighted accuracy | class accuracy | parse failures | cost/doc | wall |
 |---|---|---|---|---|---|---|---|
 | `core-tt-simple-sep` | 20 | 20 | 0.997 | 1.000 | 0 | $0.0411 | 26 s |
@@ -573,7 +573,7 @@ rather than a fix.
 | `split-llm` | 20 | 20 | 0.805 | 1.000 | 0 | 0.903 | $0.1433 | 40 s |
 | `split-disabled` | 20 | 20 | 0.842 | 1.000 | 0 | 0.929 | $0.1260 | 44 s |
 
-### OmniAI-OCR-Benchmark (20 docs, 9 classes) — extraction Sonnet 4.6 (control), v0.6.8
+### OmniAI-OCR-Benchmark (20 bank checks) — extraction Sonnet 4.6 (control), v0.6.8
 | cell | docs | completed | weighted accuracy | class accuracy | parse failures | mean conf | cost/doc | wall |
 |---|---|---|---|---|---|---|---|---|
 | `core-tt-simple-sep` | 20 | 20 | 0.997 | 1.000 | 0 | 0.960 | $0.0334 | 24 s |
@@ -1645,7 +1645,7 @@ denominator stated in the same cell, among arms whose cost can be quoted.
 
 | Document profile | Cheapest arm at ceiling | Mode | Measured basis | Notes |
 |---|---|---|---|---|
-| Small forms, ≤ 1 page, few fields | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, and cell accuracy 1.0000 over 190 cells for every arm but Astra (0.9737, its `enforce-off` cell); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | Genuinely free. Nova Lite at $0.013/doc and the default at $0.035/doc produce the same result; pick on price |
+| One-page statement, 5 rows (`tiny_form`) | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, and cell accuracy 1.0000 over 190 cells for every arm but Astra (0.9737, its `enforce-off` cell); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | ⚠️ `tiny_form` is a generated 5-row bank statement, not a form, so this row says nothing about real forms. For forms, see [Extraction model](../benchmark-guidance/extraction.md#extraction-model) in Benchmarks by Problem Set, measured on real invoices. On this statement Nova Lite at $0.013/doc and the default at $0.035/doc produce the same result |
 | Statements ≤ ~100 rows / ≤ 4 pages | **the shipped default** (Sonnet 5) | simple | `small_narrow` and `longdesc_100`: Sonnet 5 at recall 1.0000, cell accuracy 1.0000 over **3,800 cells each**, $0.13 and $0.21/doc. Every Claude arm and Astra are at recall 1.0000 here bar Opus 5.5's one content-filter refusal (§5.1) | **Not** the cheap end: Nova Lite and Nova Pro return every row and get up to 12% of values wrong (§5.1). Haiku 5.5 and Sonnet 5.5 are also at 1.0000 / 1.0000 over 3,800 cells each; Haiku 5.5's cost cannot be quoted as a saving, and Sonnet 5.5 is unsafe one size up |
 | Statements ~400 rows / ~9 pages | **the shipped default** | simple, or advanced | `med_narrow`, `wide_400`, `manylists_400`: Sonnet 5 19/19 each at recall 1.0000 over 15,200 cells, cell accuracy 0.9994–0.9998, $0.47–0.67/doc. Opus 5.5 is 1.0000 / 1.0000 over the same 15,200 at $0.70–0.93/doc | ⚠️ **Do not use Claude Sonnet 5.5 here** — recall 0.54–0.75 on two of the three documents, one short run unreported (§5.1, [#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)). Haiku 5.5 dips to 0.95–0.96 on `wide_400` and `manylists_400`. Advanced mode costs about half of simple mode here (§4) |
 | **Statements ~800 rows / ~17 pages** | **any model — but in `advanced` mode** | **advanced** | `large_narrow`: all seven arms 6/6 at 800/800 rows, 9,600 cells, accuracy 1.0000 in advanced; three of the seven fall well short in simple | **This is the configuration decision, not a model decision.** In simple mode the default returned the whole list on 6 of 13 runs |

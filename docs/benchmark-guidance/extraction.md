@@ -72,7 +72,7 @@ Full definitions: Stickler's [Thresholds and Metrics](https://awslabs.github.io/
 
 *One point per invoice per extraction mode and model; each line is its running median.*
 
-**Finding:** Single-pass is a good place to start for most documents. Agentic extraction may do better on exceptionally long or complex extractions, such as invoices or receipts with many line items. On [RealKIE](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified) invoices with more than about 100 line items, single-pass got almost no line items right, and agentic with Claude Haiku 5.5 got 44% to 79%. Below that, single-pass scored as well or better, for about the same cost or less. Agentic costs here are a floor: we can't price its calls over 100,000 tokens, which Claude Haiku 5.5 charges more for. Test it on your own documents.
+**Finding:** Single-pass is a good place to start for most documents. Agentic extraction may do better on exceptionally long or complex extractions, such as invoices or receipts with many line items. On [RealKIE](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified) invoices with more than 100 line items, 4 of the 75, single-pass got almost no line items right, and agentic with Claude Haiku 5.5 got 44% to 79%. Below that, single-pass scored as well or better, for about the same cost or less. Agentic costs here are a floor: we can't price its calls over 100,000 tokens, which Claude Haiku 5.5 charges more for. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
@@ -132,7 +132,7 @@ Test Studio could not score 1 invoice for Agentic · Claude Haiku 5.5: its evalu
 
 Test Studio could not score 1 invoice for Agentic · Claude Sonnet 5.5: its evaluation step timed out, although extraction finished (1,490 line items, 3 of 3 runs). Left out of every column.
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 ![Averaged over whole datasets, the two modes score within the noise: weighted accuracy against cost per 1,000 documents, one point per extraction mode and model](../../images/benchmark-guidance/EX-01-fields.svg)
 
@@ -149,7 +149,7 @@ Failed documents per run: Agentic · Claude Haiku 5.5: 1, 1, 1; Agentic · Claud
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -171,7 +171,7 @@ Failed documents per run: Agentic · Claude Haiku 5.5: 1, 1, 1; Agentic · Claud
 | GPT-6 Astra | +$578 | no measurable difference | no measurable gain |
 | Grok 4.6 | +$36.2 | no measurable difference | no measurable gain |
 
-*RealKIE invoices, N = 20 documents × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*RealKIE invoices, N = 20 documents × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02.*
 
 <details>
 <summary>Details</summary>
@@ -184,7 +184,7 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 |---|---|
 | **Changes** | Extraction model |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: varies (the setting under test) · Scoring: Claude Haiku 5.5. |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -196,16 +196,16 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 | RealKIE | Claude Opus 5.5 | 0.83 ± 0.07 | 0.07 ± 0.03 | 6,901 ± 11 | 21,564 ± 1,184 | $150 ± $0.55 | 46 ± 6.84 | no measurable gain |
 | RealKIE | OpenAI GPT-6 Astra | 0.85 ± 0.07 | **0.13 ± 0.03** | 9,577 ± 5.47 | 24,949 ± 1,996 | $601 ± $1.55 | 53 ± 3.61 | no measurable gain |
 | RealKIE | xAI Grok 4.6 | 0.83 ± 0.07 | 0.03 ± 0.03 | 3,441 ± 21 | 18,649 ± 1,411 | $59.2 ± $1.21 | 64 ± 11 | no measurable gain |
-| Fake-W2 | Amazon Nova 2 Lite | 0.86 ± 0.03 | 0 ± 0 | **4,306 ± 0.79** | 15,778 ± 110 | $8.51 ± $0.06 | 29 ± 0.3 | no measurable gain |
-| Fake-W2 | **Claude Haiku 5.5 (baseline)** | 1 ± 0 | 0.8 ± 0.06 | 7,422 ± 61 | 18,400 ± 276 | **$7.42 ± $0.04** | 31 ± 0.69 | — |
-| Fake-W2 | Claude Sonnet 5.5 | 1 ± 0 | 0.8 ± 0 | 6,256 ± 4.5 | 16,962 ± 18 | $20.7 ± $0.53 | **26 ± 0.71** | no measurable gain |
-| Fake-W2 | Claude Opus 5.5 | 1 ± 0 | **0.88 ± 0.03** | 6,398 ± 1.87 | 17,206 ± 196 | $37.6 ± $2.12 | 30 ± 0.75 | no measurable gain |
-| Fake-W2 | OpenAI GPT-6 Astra | 1 ± 0 | 0.83 ± 0.03 | 4,594 ± 1.1 | **15,372 ± 68** | $96.9 ± $0.04 | 30 ± 0.5 | no measurable gain |
-| Fake-W2 | xAI Grok 4.6 | 1 ± 0 | 0.75 ± 0.06 | 5,704 ± 16 | 16,565 ± 316 | $22.0 ± $0.16 | 543 ± 184 | no measurable gain |
+| Fake-W2 (synthetic) | Amazon Nova 2 Lite | 0.86 ± 0.03 | 0 ± 0 | **4,306 ± 0.79** | 15,778 ± 110 | $8.51 ± $0.06 | 29 ± 0.3 | no measurable gain |
+| Fake-W2 (synthetic) | **Claude Haiku 5.5 (baseline)** | 1 ± 0 | 0.8 ± 0.06 | 7,422 ± 61 | 18,400 ± 276 | **$7.42 ± $0.04** | 31 ± 0.69 | — |
+| Fake-W2 (synthetic) | Claude Sonnet 5.5 | 1 ± 0 | 0.8 ± 0 | 6,256 ± 4.5 | 16,962 ± 18 | $20.7 ± $0.53 | **26 ± 0.71** | no measurable gain |
+| Fake-W2 (synthetic) | Claude Opus 5.5 | 1 ± 0 | **0.88 ± 0.03** | 6,398 ± 1.87 | 17,206 ± 196 | $37.6 ± $2.12 | 30 ± 0.75 | no measurable gain |
+| Fake-W2 (synthetic) | OpenAI GPT-6 Astra | 1 ± 0 | 0.83 ± 0.03 | 4,594 ± 1.1 | **15,372 ± 68** | $96.9 ± $0.04 | 30 ± 0.5 | no measurable gain |
+| Fake-W2 (synthetic) | xAI Grok 4.6 | 1 ± 0 | 0.75 ± 0.06 | 5,704 ± 16 | 16,565 ± 316 | $22.0 ± $0.16 | 543 ± 184 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -215,9 +215,9 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 
 *Bands show ±2 standard errors.*
 
-*Fake-W2: every value scored 0.99 or higher, too easy to separate.*
+*Fake-W2 (synthetic): every value scored 0.99 or higher, too easy to separate.*
 
-**Finding:** Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or W-2 forms, and high cost more on both. Test it on your own documents.
+**Finding:** Low effort is a good place to start. With Claude Sonnet 5.5, medium and high effort scored no better than low on RealKIE invoices or on synthetic W-2 forms, and high cost more on both. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
@@ -228,7 +228,7 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 |---|---|
 | **Changes** | `extraction.reasoning_effort`, on Claude Sonnet 5.5 (Claude Haiku 5.5 takes no effort setting) |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: Claude Sonnet 5.5, single-pass · Scoring: Claude Haiku 5.5. |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -237,13 +237,13 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 | RealKIE | **Low (preset default)** | 0.83 ± 0.07 | 0 ± 0 | **6,780 ± 49** | **17,946 ± 1,665** | $85.7 ± $2.36 | 38 ± 3.32 | — |
 | RealKIE | Medium | 0.83 ± 0.07 | 0 ± 0 | 6,835 ± 7.46 | 20,982 ± 1,563 | $87.1 ± $0.34 | 38 ± 2.93 | no measurable gain |
 | RealKIE | High | 0.82 ± 0.07 | 0 ± 0 | 6,914 ± 50 | 20,968 ± 1,355 | $90.5 ± $2.56 | 36 ± 3.22 | no measurable gain |
-| Fake-W2 | **Low (preset default)** | 1 ± 0 | 0.78 ± 0.03 | 6,254 ± 4.5 | 17,042 ± 268 | $19.9 ± $0.08 | **26 ± 0.49** | — |
-| Fake-W2 | Medium | 1 ± 0 | 0.8 ± 0 | 6,256 ± 8.92 | 17,019 ± 32 | $19.9 ± $0.08 | 27 ± 0.28 | — |
-| Fake-W2 | High | 1 ± 0 | 0.8 ± 0 | 6,715 ± 62 | 17,522 ± 326 | $24.9 ± $0.71 | 30 ± 0.67 | — |
+| Fake-W2 (synthetic) | **Low (preset default)** | 1 ± 0 | 0.78 ± 0.03 | 6,254 ± 4.5 | 17,042 ± 268 | $19.9 ± $0.08 | **26 ± 0.49** | — |
+| Fake-W2 (synthetic) | Medium | 1 ± 0 | 0.8 ± 0 | 6,256 ± 8.92 | 17,019 ± 32 | $19.9 ± $0.08 | 27 ± 0.28 | — |
+| Fake-W2 (synthetic) | High | 1 ± 0 | 0.8 ± 0 | 6,715 ± 62 | 17,522 ± 326 | $24.9 ± $0.71 | 30 ± 0.67 | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -253,7 +253,7 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding:** Page image plus OCR text is a good place to start. On W-2 forms and bank checks, OCR text alone scored lowest (W-2s 0.91 against 0.997; checks 0.89 against 0.994), and the page image alone got every field right on fewer forms (50% of W-2s against 82%). On RealKIE invoices all three scored about the same (0.77 to 0.79). Our image-only runs still paid for OCR; skipping it would save about $10 per 1,000 pages. Test it on your own documents.
+**Finding:** Page image plus OCR text is a good place to start. On bank checks, OCR text alone scored lowest (0.89 against 0.994), and the page image alone scored a little lower (0.98). On RealKIE invoices all three scored about the same (0.77 to 0.79). Synthetic W-2 forms agree: OCR text alone scored 0.91 against 0.997. Our image-only runs still paid for OCR; skipping it would save about $10 per 1,000 pages. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
@@ -264,18 +264,18 @@ On W-2 forms every Claude, OpenAI and xAI model scored 0.996 or better, and Amaz
 |---|---|
 | **Changes** | What the extraction model reads: the page image, the OCR text, or both |
 | **Everything else** | OCR text from Amazon Bedrock Data Automation standard output; single-pass extraction on Claude Haiku 5.5; the rest as in the [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields); [OmniAI-OCR-Benchmark, bank checks (20)](datasets.md#omniai-ocr-benchmark-bank-checks-20) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields); [OmniAI-OCR-Benchmark, bank checks (20)](datasets.md#omniai-ocr-benchmark-bank-checks-20) |
 | **Models** | OCR: bda · Extraction: Claude Haiku 5.5, single-pass · Scoring: Claude Haiku 5.5. Classification by dataset: OmniAI, bank checks — Claude Haiku 5.5, holistic. |
-| **Runs** | 3 per document, per value; N: RealKIE — 20 documents × 3 runs; Fake-W2 — 20 documents × 3 runs; OmniAI, bank checks — 19–20 documents × 3 runs; a document that failed in a run is left out of that run |
+| **Runs** | 3 per document, per value; N: RealKIE — 20 documents × 3 runs; Fake-W2 (synthetic) — 20 documents × 3 runs; OmniAI, bank checks — 19–20 documents × 3 runs; a document that failed in a run is left out of that run |
 
 | Dataset | What the extraction model reads: the page image, the OCR text, or both | Weighted accuracy | Documents with every field right | Extraction tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | Median seconds per document | [Cost per error prevented](marginal-cost-of-error.md) vs cheapest |
 |---|---|---|---|---|---|---|---|---|
 | RealKIE | **Page image and OCR text (baseline)** | 0.79 ± 0.07 | 0 ± 0 | 7,167 ± 44 | 19,769 ± 2,401 | $51.0 ± $0.72 | 61 ± 2.4 | no measurable gain |
 | RealKIE | OCR text only | 0.79 ± 0.07 | 0 ± 0 | **2,524 ± 57** | 15,365 ± 3,022 | $49.2 ± $1.13 | 68 ± 13 | no measurable gain |
 | RealKIE | Page image only | 0.77 ± 0.07 | 0 ± 0 | 5,771 ± 45 | 15,308 ± 311 | $49.2 ± $0.54 | 61 ± 6.04 | — |
-| Fake-W2 | **Page image and OCR text (baseline)** | 1 ± 0 | **0.82 ± 0.07** | 7,818 ± 8.75 | 18,545 ± 212 | $14.0 ± $0.16 | 39 ± 2.41 | no measurable gain |
-| Fake-W2 | OCR text only | 0.91 ± 0.02 | 0.02 ± 0.03 | 7,991 ± 78 | 19,064 ± 90 | $14.3 ± $0.17 | 44 ± 8.78 | no measurable gain |
-| Fake-W2 | Page image only | 0.99 ± 0 | 0.5 ± 0.06 | **6,292 ± 32** | **17,051 ± 346** | **$13.6 ± $0.05** | **35 ± 0.39** | — |
+| Fake-W2 (synthetic) | **Page image and OCR text (baseline)** | 1 ± 0 | **0.82 ± 0.07** | 7,818 ± 8.75 | 18,545 ± 212 | $14.0 ± $0.16 | 39 ± 2.41 | no measurable gain |
+| Fake-W2 (synthetic) | OCR text only | 0.91 ± 0.02 | 0.02 ± 0.03 | 7,991 ± 78 | 19,064 ± 90 | $14.3 ± $0.17 | 44 ± 8.78 | no measurable gain |
+| Fake-W2 (synthetic) | Page image only | 0.99 ± 0 | 0.5 ± 0.06 | **6,292 ± 32** | **17,051 ± 346** | **$13.6 ± $0.05** | **35 ± 0.39** | — |
 | OmniAI, bank checks | **Page image and OCR text (baseline)** | **0.99 ± 0** | 0.38 ± 0.07 | 8,086 ± 51 | 22,032 ± 877 | $14.0 ± $0.32 | 27 ± 0.63 | $0.01 |
 | OmniAI, bank checks | OCR text only | 0.89 ± 0.08 | 0.02 ± 0.03 | **5,203 ± 90** | **18,785 ± 435** | $13.2 ± $0.18 | 26 ± 1.25 | — |
 | OmniAI, bank checks | Page image only | 0.98 ± 0.01 | 0.3 ± 0.1 | 7,546 ± 190 | 21,146 ± 281 | $13.4 ± $0.22 | 27 ± 0.59 | same cost |
@@ -284,7 +284,7 @@ Failed documents per run: OmniAI, bank checks — OCR text only: 0, 0, 1.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -320,7 +320,7 @@ Failed documents per run: On: 1, 1, 1; Off: 1, 1, 1.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -330,7 +330,7 @@ Failed documents per run: On: 1, 1, 1; Off: 1, 1, 1.
 
 *One small point per document per run, for each extraction mode and table parsing; the large mark is the mean of those runs at each size, matching the table, and each line joins the means.*
 
-**Finding:** Agentic extraction is a good place to start for long lists. On synthetic statements with Claude Haiku 5.5, single-pass returned every row at 100 rows, but from 400 rows some statements came back with only the first page's rows (64% of rows at 400 rows, 2% at 1,600), and Amazon Bedrock rejected the 3,200-row requests as too long. Agentic extraction returned every row at every size with table parsing on, and 98% to 100% with it off. On these clean tables, table parsing also made agentic extraction cheaper: from 800 rows it cost less than single-pass even if every call billed at the long-context rate. Real invoices agree on agentic extraction, which found 67% of the line items against 17% for single-pass ([Agentic or single-pass extraction](#agentic-or-single-pass-extraction)), but not on table parsing, which didn't help on long real invoices ([Deterministic table parsing](#deterministic-table-parsing)). Test it on your own documents.
+**Finding:** Agentic extraction is a good place to start for long lists. On real RealKIE invoices with Claude Haiku 5.5, single-pass scored as well or better up to 100 line items, but on the 4 invoices with more than 100 it got almost none right (line-item score 0.00 to 0.02), where agentic got 0.44 to 0.79 ([Agentic or single-pass extraction](#agentic-or-single-pass-extraction)). Four invoices is a small sample. These synthetic statements show the same break on clean tables, but later: single-pass returned every row at 100 rows, but from 400 rows some statements came back with only the first page's rows (64% of rows at 400 rows, 2% at 1,600), and Amazon Bedrock rejected the 3,200-row requests as too long. Agentic extraction returned 98% to 100% of the rows at every size. Table parsing made agentic extraction cheaper on these clean tables, but didn't help on long real invoices ([Deterministic table parsing](#deterministic-table-parsing)). Test it on your own documents.
 
 **The economics:** On 800-row statements, agentic extraction with table parsing instead of single-pass saves $128 of extraction per 1,000 documents and gets 302,800 more rows right.
 
@@ -339,7 +339,7 @@ Failed documents per run: On: 1, 1, 1; Off: 1, 1, 1.
 | Agentic, table parsing on | −$128 | +302,800 | more right, for less |
 | Agentic, table parsing off | −$68.4 | +302,800 | more right, for less |
 
-*800-row statements, N = 5 documents × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18.*
+*800-row statements, N = 5 documents × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02.*
 
 <details>
 <summary>Details</summary>
@@ -355,10 +355,10 @@ From 400 to 1,600 rows, single-pass returned part of the list on 27 of 45 statem
 | **Changes** | Extraction mode (`extraction.mode`), and for agentic extraction, deterministic table parsing (`extraction.agentic.table_parsing.enabled`) |
 | **Everything else** | Amazon Textract with Tables and Layout for every value; extraction on Claude Haiku 5.5; the rest as in the [baseline setup](index.md#baseline-setup) |
 | **Datasets** | [Synthetic statement, 100 rows (3 pages)](datasets.md#synthetic-statement-100-rows-3-pages); [Synthetic statement, 400 rows (9 pages)](datasets.md#synthetic-statement-400-rows-9-pages); [Synthetic statement, 800 rows (17 pages)](datasets.md#synthetic-statement-800-rows-17-pages); [Synthetic statement, 1,600 rows (33 pages)](datasets.md#synthetic-statement-1600-rows-33-pages); [Synthetic statement, 3,200 rows (66 pages)](datasets.md#synthetic-statement-3200-rows-66-pages) |
-| **Models** | OCR: Amazon Textract (Tables, Layout) · Scoring: Claude Haiku 5.5. Extraction by dataset: Statement, 100 rows — varies (the setting under test); Statement, 400 rows — varies (the setting under test); Statement, 800 rows — varies (the setting under test); Statement, 1,600 rows — varies (the setting under test); Statement, 3,200 rows — Claude Haiku 5.5, agentic. |
+| **Models** | OCR: Amazon Textract (Tables, Layout) · Scoring: Claude Haiku 5.5. Extraction by dataset: Synthetic statement, 100 rows — varies (the setting under test); Synthetic statement, 400 rows — varies (the setting under test); Synthetic statement, 800 rows — varies (the setting under test); Synthetic statement, 1,600 rows — varies (the setting under test); Synthetic statement, 3,200 rows — Claude Haiku 5.5, agentic. |
 | **Runs** | 3 per document, per value; N = 5 documents × 3 runs |
 
-*N = 25 documents × 3 runs. Datasets: [Statement, 100 rows](datasets.md#synthetic-statement-100-rows-3-pages), [Statement, 400 rows](datasets.md#synthetic-statement-400-rows-9-pages), [Statement, 800 rows](datasets.md#synthetic-statement-800-rows-17-pages), [Statement, 1,600 rows](datasets.md#synthetic-statement-1600-rows-33-pages), [Statement, 3,200 rows](datasets.md#synthetic-statement-3200-rows-66-pages). Completeness is the share of the ground truth's rows that came back, each returned row joined to its true row by the SEQ tag in its description.*
+*N = 25 documents × 3 runs. Datasets: [Synthetic statement, 100 rows](datasets.md#synthetic-statement-100-rows-3-pages), [Synthetic statement, 400 rows](datasets.md#synthetic-statement-400-rows-9-pages), [Synthetic statement, 800 rows](datasets.md#synthetic-statement-800-rows-17-pages), [Synthetic statement, 1,600 rows](datasets.md#synthetic-statement-1600-rows-33-pages), [Synthetic statement, 3,200 rows](datasets.md#synthetic-statement-3200-rows-66-pages). Completeness is the share of the ground truth's rows that came back, each returned row joined to its true row by the SEQ tag in its description.*
 
 ![From 800 rows, single-pass costs more than agentic with table parsing: completeness against extraction cost per 1,000 documents, one point per extraction mode and table parsing](../../images/benchmark-guidance/EX-08-list.svg)
 
@@ -366,27 +366,27 @@ From 400 to 1,600 rows, single-pass returned part of the list on 27 of 45 statem
 
 | Dataset | Extraction mode (`extraction.mode`), and for agentic extraction, deterministic table parsing (`extraction.agentic.table_parsing.enabled`) | Completeness | Accuracy over rows returned | Median seconds per document | Extraction cost per 1,000 documents (USD) | [Extraction cost per wrong row prevented](marginal-cost-of-error.md) vs Agentic, table parsing on |
 |---|---|---|---|---|---|---|
-| Statement, 100 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 1 ± 0 | 1 ± 0 | 108 ± 13 | $6.73 ± $0.01 | no measurable gain |
-| Statement, 100 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **70 ± 5.22** | **$1.80 ± $0.81** | — |
-| Statement, 100 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 102 ± 8.56 | $11.5 ± $1.64 | no measurable gain |
-| Statement, 400 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.64 ± 0.21 | 1 ± 0 | 192 ± 55 | $16.0 ± $3.30 | no measurable gain |
-| Statement, 400 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **113 ± 11** | **$4.38 ± $1.81** | — |
-| Statement, 400 rows | Agentic, table parsing off · Claude Haiku 5.5 | 0.98 ± 0.03 | 1 ± 0 | 188 ± 17 | $36.1 ± $7.24 | no measurable gain |
-| Statement, 800 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.62 ± 0.22 | 1 ± 0 | 373 ± 185 | $137 ± $29.2 | no measurable gain |
-| Statement, 800 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **114 ± 5.13** | **$8.52 ± $3.64** | — |
-| Statement, 800 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 190 ± 9.66 | $68.4 ± $11.3 | no measurable gain |
-| Statement, 1,600 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.02 ± 0 | 1 ± 0 | **169 ± 17** | $117 ± $1.50 | no measurable gain |
-| Statement, 1,600 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 286 ± 21 | **$15.6 ± $3.70** | — |
-| Statement, 1,600 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 439 ± 37 | $131 ± $12.8 | no measurable gain |
-| Statement, 3,200 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | Not sent | Not sent | Not sent | Not sent | — |
-| Statement, 3,200 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **630 ± 25** | **$25.0 ± $7.01** | — |
-| Statement, 3,200 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 910 ± 68 | $284 ± $22.1 | no measurable gain |
+| Synthetic statement, 100 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 1 ± 0 | 1 ± 0 | 108 ± 13 | $6.73 ± $0.01 | no measurable gain |
+| Synthetic statement, 100 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **70 ± 5.22** | **$1.80 ± $0.81** | — |
+| Synthetic statement, 100 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 102 ± 8.56 | $11.5 ± $1.64 | no measurable gain |
+| Synthetic statement, 400 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.64 ± 0.21 | 1 ± 0 | 192 ± 55 | $16.0 ± $3.30 | no measurable gain |
+| Synthetic statement, 400 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **113 ± 11** | **$4.38 ± $1.81** | — |
+| Synthetic statement, 400 rows | Agentic, table parsing off · Claude Haiku 5.5 | 0.98 ± 0.03 | 1 ± 0 | 188 ± 17 | $36.1 ± $7.24 | no measurable gain |
+| Synthetic statement, 800 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.62 ± 0.22 | 1 ± 0 | 373 ± 185 | $137 ± $29.2 | no measurable gain |
+| Synthetic statement, 800 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **114 ± 5.13** | **$8.52 ± $3.64** | — |
+| Synthetic statement, 800 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 190 ± 9.66 | $68.4 ± $11.3 | no measurable gain |
+| Synthetic statement, 1,600 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | 0.02 ± 0 | 1 ± 0 | **169 ± 17** | $117 ± $1.50 | no measurable gain |
+| Synthetic statement, 1,600 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 286 ± 21 | **$15.6 ± $3.70** | — |
+| Synthetic statement, 1,600 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 439 ± 37 | $131 ± $12.8 | no measurable gain |
+| Synthetic statement, 3,200 rows | **Single-pass · Claude Haiku 5.5 (baseline)** | Not sent | Not sent | Not sent | Not sent | — |
+| Synthetic statement, 3,200 rows | Agentic, table parsing on · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | **630 ± 25** | **$25.0 ± $7.01** | — |
+| Synthetic statement, 3,200 rows | Agentic, table parsing off · Claude Haiku 5.5 | 1 ± 0 | 1 ± 0 | 910 ± 68 | $284 ± $22.1 | no measurable gain |
 
-Not sent: Statement, 3,200 rows — Single-pass · Claude Haiku 5.5: Amazon Bedrock refused every document's request in all 3 runs (15 in all) as too large for one request (`ExtractionInputTooLarge`), so nothing was extracted.
+Not sent: Synthetic statement, 3,200 rows — Single-pass · Claude Haiku 5.5: Amazon Bedrock refused every document's request in all 3 runs (15 in all) as too large for one request (`ExtractionInputTooLarge`), so nothing was extracted.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Extraction cost counts only the extraction step's Amazon Bedrock calls. OCR, classification, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Extraction cost counts only the extraction step's Amazon Bedrock calls. OCR, classification, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -441,7 +441,7 @@ Not sent: Statement, 3,200 rows — Single-pass · Claude Haiku 5.5: Amazon Bedr
 
 *The [baseline setup](index.md#baseline-setup) is *Validation and coercion on* with *Claude Haiku 5.5*. A bold figure beats every other in its table by more than twice the combined standard error.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -451,7 +451,7 @@ Not sent: Statement, 3,200 rows — Single-pass · Claude Haiku 5.5: Amazon Bedr
 
 *Bands show ±2 standard errors.*
 
-*Fake-W2: every value scored 0.99 or higher, too easy to separate.*
+*Fake-W2 (synthetic): every value scored 0.99 or higher, too easy to separate.*
 
 **Finding:** Warn, which only records validation failures, is a good place to start. We couldn't measure the retry: validation never failed on these documents, so escalating to Claude Sonnet 5.5 never ran. Test it on your own documents.
 
@@ -466,20 +466,20 @@ Differences in the table are run-to-run noise.
 |---|---|
 | **Changes** | `extraction.validation.fail_action`, escalating to Claude Sonnet 5.5 (`reject` only flags the section, so it cannot change a value) |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: varies (the setting under test) · Scoring: Claude Haiku 5.5. |
-| **Runs** | 3 per document, per value; N: RealKIE — 20 documents × 3 runs; Fake-W2 — 20 documents × 1–2 runs |
+| **Runs** | 3 per document, per value; N: RealKIE — 20 documents × 3 runs; Fake-W2 (synthetic) — 20 documents × 1–2 runs |
 
 | Dataset | `extraction.validation.fail_action`, escalating to Claude Sonnet 5.5 (`reject` only flags the section, so it cannot change a value) | Weighted accuracy | Documents with every field right | Extraction tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | Median seconds per document | [Cost per error prevented](marginal-cost-of-error.md) vs Warn (recommended) |
 |---|---|---|---|---|---|---|---|---|
 | RealKIE | **Warn (recommended)** | 0.8 ± 0.07 | 0 ± 0 | 6,780 ± 13 | 16,581 ± 601 | $22.3 ± $0.16 | 41 ± 5.57 | — |
 | RealKIE | Escalate to Claude Sonnet 5.5 | 0.81 ± 0.07 | 0 ± 0 | 6,777 ± 13 | 17,193 ± 1,104 | $22.4 ± $0.25 | 46 ± 9.58 | no measurable gain |
-| Fake-W2 | **Warn (recommended)** | 1 ± 0 | 0.82 ± 0.05 | **7,423 ± 0.85** | 18,494 ± 109 | **$7.41 ± $0.06** | 43 ± 8.99 | — |
-| Fake-W2 | Escalate to Claude Sonnet 5.5 | 1 ± 0 | — | 7,481 ± 0 | **18,362 ± 0** | $7.59 | **34 ± 0** | — |
+| Fake-W2 (synthetic) | **Warn (recommended)** | 1 ± 0 | 0.82 ± 0.05 | **7,423 ± 0.85** | 18,494 ± 109 | **$7.41 ± $0.06** | 43 ± 8.99 | — |
+| Fake-W2 (synthetic) | Escalate to Claude Sonnet 5.5 | 1 ± 0 | — | 7,481 ± 0 | **18,362 ± 0** | $7.59 | **34 ± 0** | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -489,7 +489,7 @@ Differences in the table are run-to-run noise.
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding:** Structured output, or the schema in the prompt, is a good place to start; structured output isn't in a release yet ([#1785](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1785)). Avoid the forced tool: with Claude Haiku 5.5 it lowered W-2 accuracy from 0.995 to 0.92. Test it on your own documents.
+**Finding:** The schema in the prompt, or structured output, is a good place to start; structured output isn't in a release yet ([#1785](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1785)). On RealKIE invoices no way of enforcing the schema scored measurably better or worse, with any model. On synthetic W-2 forms the forced tool lowered Claude Haiku 5.5's accuracy from 0.997 to 0.92, and it got every field right on 2% of forms against 78%. We haven't seen that on real documents, so check the forced tool on your own documents before you use it.
 
 <details>
 <summary>Details</summary>
@@ -502,7 +502,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 |---|---|
 | **Changes** | Schema enforcement (`extraction.schema_enforcement.mode`) |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: varies (the setting under test) · Scoring: Claude Haiku 5.5. |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -530,7 +530,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 | Forced tool | $22.1 ± $0.09 | — | $22.0 ± $0.10 |
 | Structured output | $22.0 ± $0.09 | $85.4 ± $1.37 | — |
 
-**Fake-W2: weighted accuracy**
+**Fake-W2 (synthetic): weighted accuracy**
 
 | | Claude Haiku 5.5 | Claude Sonnet 5.5 | Amazon Nova 2 Lite |
 |---|---|---|---|
@@ -538,7 +538,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 | Forced tool | 0.92 ± 0.01 | — | 0.83 ± 0.01 |
 | Structured output | 1.00 ± 0.00 | 1.00 ± 0.00 | — |
 
-**Fake-W2: documents with every field right**
+**Fake-W2 (synthetic): documents with every field right**
 
 | | Claude Haiku 5.5 | Claude Sonnet 5.5 | Amazon Nova 2 Lite |
 |---|---|---|---|
@@ -546,7 +546,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 | Forced tool | 0.02 ± 0.02 | — | 0.00 |
 | Structured output | 0.75 ± 0.03 | 0.78 ± 0.02 | — |
 
-**Fake-W2: cost per 1,000 documents (USD)**
+**Fake-W2 (synthetic): cost per 1,000 documents (USD)**
 
 | | Claude Haiku 5.5 | Claude Sonnet 5.5 | Amazon Nova 2 Lite |
 |---|---|---|---|
@@ -556,7 +556,7 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 
 *The [baseline setup](index.md#baseline-setup) is *Structured output* with *Claude Haiku 5.5*.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
