@@ -278,15 +278,29 @@ word "click". No findings and no hedging — a demo shows what the product does;
 something needs a caveat, it goes in `not_shown` and the docs entry, not the voice
 track.
 
-Write the narration the way a person would say it aloud. **One idea per sentence:**
-never join two unrelated statements with "and", as in "It's a prototype, and the
-customer is made up." People don't talk like that, so it reads as machine-written.
-If both facts matter, give each its own sentence, or join them with a word that
-states how they relate ("because", "so", "but"). If one of them doesn't help the
-viewer, cut it. "And" is fine when the two halves belong together: two steps in
-sequence, or two parts of the same thing. Read each `say` line aloud before
-recording, and rewrite any line where the "and" could be swapped for a full stop
-without changing the meaning.
+Write the narration the way a person would say it aloud. **One idea per sentence,
+and an explicit bridge when two ideas share one.** Lines that pack two separate
+statements into one sentence with a weak join read as machine-written, because
+people don't talk like that. The two common shapes:
+
+- **"And" between unrelated facts.** "It's a prototype, and the customer is made
+  up." These are two separate points, so they need two sentences.
+- **A bare comma phrase tacked onto a name.** "We start in the review queue, the
+  page a reviewer opens before a document is released." The phrase after the
+  comma is a second sentence with its verb removed. Either say it as two
+  sentences ("We'll start in the review queue. Reviewers open it before a
+  document is released.") or give it a real bridge ("We'll start in the review
+  queue, which is where a reviewer checks a document before it's released.").
+
+If both ideas matter, give each its own sentence, or join them with a word that
+says how they relate ("which", "because", "so", "but"). If one of them doesn't help
+the viewer, cut it. "And" is fine when the two halves belong together, such as two
+steps in order or two parts of one thing. Spell out who does what in plain words
+instead of team or internal shorthand the viewer may not know.
+
+Read each `say` line aloud before recording. Rewrite it if a full stop could
+replace the "and" or the comma without changing the meaning, or if you would have
+to take a breath and add words to say it naturally.
 
 ---
 
