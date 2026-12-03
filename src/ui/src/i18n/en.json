@@ -2067,6 +2067,10 @@
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
   },
+  "configuration.layout.unsavedChanges": {
+    "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
+    "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
+  },
   "configuration.promptPreview.about.body": {
     "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
     "description": "Body of the information box in the Preview prompts dialog. The <green> and <yellow> tags render their text on a green and on a yellow background, matching the highlighting in the prompts."

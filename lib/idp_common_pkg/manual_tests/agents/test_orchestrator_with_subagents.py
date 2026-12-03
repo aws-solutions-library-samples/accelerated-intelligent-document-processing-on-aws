@@ -25,6 +25,19 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def operator_scope():
+    """Record each turn as the operator's, as the SDK's chat does.
+
+    The agents' tools run with this process's own AWS credentials, and a tool that
+    refuses a turn with no recorded caller (the Analytics agent's Athena tool, the
+    Error Analyzer's tools) runs only when a caller is recorded. Imported here so
+    the script's other imports stay inside each test, as they are.
+    """
+    from idp_common.agents.common.caller_context import operator_scope as scope
+
+    return scope()
+
+
 def test_orchestrator_with_analytics_agent():
     """Test that orchestrator properly delegates to analytics agent."""
     # logger.info("=" * 60)
@@ -59,7 +72,8 @@ def test_orchestrator_with_analytics_agent():
         logger.info(f"\nSending question: {analytics_question}")
         logger.info("This should route to Analytics Agent...")
 
-        response = orchestrator(analytics_question)
+        with operator_scope():
+            response = orchestrator(analytics_question)
 
         # Convert AgentResult to string if needed
         response_text = str(response) if not isinstance(response, str) else response
@@ -121,7 +135,8 @@ def test_orchestrator_with_error_analyzer_agent():
         logger.info(f"\nSending question: {error_question}")
         logger.info("This should route to Error Analyzer Agent...")
 
-        response = orchestrator(error_question)
+        with operator_scope():
+            response = orchestrator(error_question)
 
         # Convert AgentResult to string if needed
         response_text = str(response) if not isinstance(response, str) else response
@@ -192,7 +207,8 @@ def test_orchestrator_with_code_intelligence_agent():
         logger.info("This should route to Code Intelligence Agent...")
 
         query_start = time.time()
-        response = orchestrator(code_question)
+        with operator_scope():
+            response = orchestrator(code_question)
         query_time = time.time() - query_start
 
         # Convert AgentResult to string if needed
@@ -263,7 +279,8 @@ def test_orchestrator_routing():
         logger.info(f"\nSending question: {general_question}")
         logger.info("This should be answered by orchestrator directly...")
 
-        response = orchestrator(general_question)
+        with operator_scope():
+            response = orchestrator(general_question)
 
         # Convert AgentResult to string if needed
         response_text = str(response) if not isinstance(response, str) else response
@@ -324,7 +341,8 @@ def test_subagent_tool_invocation():
         logger.info(f"\nSending question: {tool_question}")
         logger.info("This should trigger Analytics Agent to use database tools...")
 
-        response = orchestrator(tool_question)
+        with operator_scope():
+            response = orchestrator(tool_question)
 
         # Convert AgentResult to string if needed
         response_text = str(response) if not isinstance(response, str) else response
