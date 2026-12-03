@@ -39,3 +39,9 @@
 
 # Web UI translations: the French (Canada) glossary, where the terms are decided.
 /src/ui/src/i18n/glossary.fr-CA.csv               @rabieaws @rstrahan
+
+# Web UI translations: the Korean glossary, where the terms are decided, and the
+# Korean catalogs the translation tools write.
+/src/ui/src/i18n/glossary.ko.csv                  @hmkim @rstrahan
+/src/ui/src/i18n/ko.json                          @hmkim @rstrahan
+/src/ui/src/i18n/amplify.ko.json                  @hmkim @rstrahan
