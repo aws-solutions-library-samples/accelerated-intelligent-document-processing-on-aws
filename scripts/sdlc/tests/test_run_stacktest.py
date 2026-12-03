@@ -34,6 +34,14 @@ def test_list_returns_zero(rp, monkeypatch, capsys):
     assert "zapdast" in out and "jobsapi" in out and "tenancy" in out
 
 
+def test_list_names_continuum_but_the_runner_does_not_run_it(rp, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "--list"])
+    assert rp.main() == 0
+    assert "continuum" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "continuum"])
+    assert rp.main() == 2
+
+
 def test_unknown_probe_errs(rp, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "nope"])
     assert rp.main() == 2

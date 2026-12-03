@@ -2023,12 +2023,14 @@ artifact, `edge-sweep/`.
 - **Credentials** are `ai_mr_review`'s: the job assumes `idp-sdlc-GitLabReview` with
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model.
-- **Cost** is bounded by the script, not the job: a day that touches no edge runs no
-  model, and otherwise an edge cap and a dollar cap (separate ones for the full
-  sweep), a per-review timeout, and a deadline that stops new reviews well inside
-  the job's 3-hour timeout, so the report names every edge it did not reach. A
-  review that reports no cost stops the run. The caps' defaults are in
-  `edge_sweep.py --help`; what a review costs has not been measured yet.
+- **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
+  an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
+  reviews well inside the job's 3-hour timeout, so the report names every edge it
+  did not reach. A review that reports no cost stops the run. The nightly job sets
+  its edge and dollar caps on its command line, at the weekly full sweep's values,
+  so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
+  script's own, much smaller defaults, which apply only when it runs without them.
+  The first nightly run (2026-12-02), which reviewed four edges, cost $14.72.
 - **No summary line in a digest.** The only nightly digest is the first-time-user
   stories' (⁴), whose document has a validated schema of its own and whose Slack
   post lists flows; a foreign line there means changing that harness. The sweep
@@ -3391,7 +3393,10 @@ additions.
       run does NOT prove GovCloud behaviour (partition ARNs, model
       availability, the BDA project rejection) — that needs
       `REGION=us-gov-west-1` against a GovCloud account, which the runner
-      supports unchanged.
+      supports unchanged. The real-GovCloud `--govcloud` run is wired into
+      GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
+      `govcloud_test`, `govcloud_teardown`), split because those runners'
+      credentials last one hour and a whole run takes longer. Not a gate.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit

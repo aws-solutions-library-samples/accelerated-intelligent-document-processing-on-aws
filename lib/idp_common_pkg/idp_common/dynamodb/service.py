@@ -17,6 +17,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
+from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -149,11 +150,18 @@ def summarize_failed_attempts(
     return FailedAttemptUsage(total, keys, stale_keys)
 
 
-# TypeDateIndex hash-key values. A document submitted by a non-production caller
-# (currently only Test Studio) gets its own ItemType so it never appears in the
-# production Document List, while staying efficiently queryable on its own.
+# TypeDateIndex hash-key values. A test-run document, by the shared rule
+# (``testrun_documents.has_test_run_marker``: a ``TestSetId``, or a
+# ``SubmissionSource`` of ``test-studio``), gets its own ItemType so it never
+# appears in the production Document List, while staying efficiently queryable on
+# its own; the readers that leave test-run documents out by partition (the
+# Analytics agent's run list) must see every such row. Any other submission source,
+# such as the PII anonymizer's redacted copies, is production work and is written
+# as ``document``.
+# ``testrun`` is the ItemType of the ``testrun#<id>`` record the test runner writes.
 ITEM_TYPE_DOCUMENT = "document"
 ITEM_TYPE_TEST_DOCUMENT = "test-document"
+ITEM_TYPE_TEST_RUN = "testrun"
 
 #: ``WorkflowStatus`` for each document status that ENDS a document's life.
 #: The document service derives ``WorkflowStatus`` from ``ObjectStatus``, and the
@@ -749,15 +757,18 @@ class DocumentDynamoDBService:
             # projected attribute: DynamoDB applies FilterExpression *after* Limit,
             # so where most documents are test artifacts a page of 50 can return 1
             # with no indication the rest were dropped.
-            "ItemType": ITEM_TYPE_TEST_DOCUMENT
-            if document.submission_source
-            else ITEM_TYPE_DOCUMENT,
+            "ItemType": ITEM_TYPE_DOCUMENT,
         }
 
         if document.submission_source:
             item["SubmissionSource"] = document.submission_source
         if document.test_set_id:
             item["TestSetId"] = document.test_set_id
+        # The partition follows the shared test-run rule, read from the markers just
+        # written, so the row is hidden by ItemType exactly when the document APIs
+        # hide it by its attributes.
+        if testrun_documents.has_test_run_marker(item):
+            item["ItemType"] = ITEM_TYPE_TEST_DOCUMENT
         # Caller-supplied attributes, snapshotted at intake (#1851). Written only
         # when present, so a document without any gets exactly the item it always
         # did. Floats go in as Decimal; a whole-valued float reads back as an int.

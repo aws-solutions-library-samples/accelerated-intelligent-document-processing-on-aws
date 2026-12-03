@@ -346,6 +346,89 @@ def media_type(content_type: Optional[str]) -> Optional[str]:
     return f"{match.group(1)}/{match.group(2)}".lower()
 
 
+# How a browser may be handed a stored object. An ALLOW-list, because the property
+# that matters is "rendering this cannot run script", and a list of types that CAN
+# is never complete: `text/xml`, `application/xml`, `image/svg+xml`, `text/xsl`,
+# `application/xhtml+xml`, `application/xslt+xml` and every `+xml` suffix all render
+# as active documents, and a new spelling would be served inline the day it appeared.
+#
+#   INLINE_SAFE_MEDIA_TYPES   rendered in-page by the document viewer: a PDF, a
+#                             raster image, plain or tabular text, JSON. None of
+#                             these executes anything when a browser displays it.
+#   DOWNLOAD_MEDIA_TYPES      document formats the pipeline accepts that a browser
+#                             does not render (Office files) plus the generic binary
+#                             type. Stored and served as they are, always as a
+#                             download.
+#
+# Anything else is stored as `application/octet-stream` by the upload paths and
+# served as an attachment by the read paths.
+INLINE_SAFE_MEDIA_TYPES = frozenset(
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "application/json",
+    }
+)
+DOWNLOAD_MEDIA_TYPES = frozenset(
+    {
+        "application/octet-stream",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/zip",
+    }
+)
+GENERIC_BINARY_TYPE = "application/octet-stream"
+
+# The one parameter kept on a stored or served type. Any other parameter is dropped,
+# because a browser does not read a Content-Type the way `media_type` does: a value
+# such as `text/plain;x,text/html` is read as `text/html`.
+_CHARSET_PARAMETER = re.compile(r"^\s*charset=([A-Za-z0-9._-]+)\s*$", re.IGNORECASE)
+
+
+def is_inline_safe(content_type: Optional[str]) -> bool:
+    """Whether a browser may be told to render ``content_type`` in-page."""
+    return media_type(content_type) in INLINE_SAFE_MEDIA_TYPES
+
+
+def safe_content_type(content_type: Optional[str]) -> str:
+    """The Content-Type to store or serve for an object declared as ``content_type``.
+
+    The declared type, reduced to ``type/subtype`` plus at most a ``charset``, when it
+    is one of :data:`INLINE_SAFE_MEDIA_TYPES` or :data:`DOWNLOAD_MEDIA_TYPES`;
+    :data:`GENERIC_BINARY_TYPE` for anything else, including a value that does not
+    parse. Both write paths store this rather than what the request named, and the
+    read path serves it, so no stored object reaches a browser labelled as a type
+    that runs script.
+    """
+    parsed = media_type(content_type)
+    if parsed not in INLINE_SAFE_MEDIA_TYPES and parsed not in DOWNLOAD_MEDIA_TYPES:
+        return GENERIC_BINARY_TYPE
+    _, _, parameters = str(content_type).partition(";")
+    charset = _CHARSET_PARAMETER.match(parameters) if parameters else None
+    if charset and parsed.startswith("text/"):
+        return f"{parsed}; charset={charset.group(1).lower()}"
+    return parsed
+
+
+def response_content_disposition(content_type: Optional[str]) -> str:
+    """``inline`` for an inline-safe type, ``attachment`` for everything else.
+
+    Always one or the other: with no disposition the browser decides from the
+    Content-Type alone, so declining to say ``inline`` is not saying ``attachment``.
+    """
+    return "inline" if is_inline_safe(content_type) else "attachment"
+
+
 def assert_destination_bucket(
     bucket: str,
     destination_names: Iterable[str],

@@ -30,6 +30,16 @@ README for the curation process).
 | **RBAC static** — authorization scan | Offline (no AWS, CI-safe) cross-check of the API op universe vs. schema `@aws_cognito_user_pools` directives vs. the expectations file, catching drift and missing server-side checks. | `make api-test-static` | `scripts/sdlc/scan_api_rbac.py`; expectations `scripts/api_rbac_expectations.yaml` | [`api-rbac-test.md`](../.claude/skills/api-rbac-test/SKILL.md) |
 | **RBAC dynamic** — live authorization tests | Against a deployed stack: temporary Cognito users (one per group + config-version-scoped Author + a second user for IDOR) exercise every op × every role + unauthenticated + malformed/expired tokens, plus the AppSec mandatory-cases checklist (IDOR, token lifecycle, TLS, input validation, deleted-resource). Gate = any hard failure. | `make api-test STACK_NAME=…` | `scripts/test_api_rbac.py` | [`api-rbac-test.md`](../.claude/skills/api-rbac-test/SKILL.md) |
 
+### Additionally: AWS Continuum penetration test
+
+A fifth, manual test is published in the same snapshot. `make stacktest-continuum` has the
+AWS Continuum service probe a throwaway stack as signed-in Admin, Author and Viewer users
+([`run-stack-tests.md`](../.claude/skills/run-stack-tests/SKILL.md)). It bills per task-hour,
+so it is run once per release and has no gate: its findings are triaged by a maintainer
+and fixed directly. The snapshot's `continuum.md` records only counts, a coarse category
+and a disposition for each finding; the export itself stays in gitignored `scratch/`. See
+[`test-results/README.md`](./test-results/README.md).
+
 ### Additionally: Seller Entitlement Service tests
 
 The [Seller Entitlement Service](../feature-platform/seller-entitlement-service/README.md)

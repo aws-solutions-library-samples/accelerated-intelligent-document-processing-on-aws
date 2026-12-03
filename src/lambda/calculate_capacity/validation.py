@@ -37,6 +37,12 @@ MAX_DOCS_PER_HOUR = 10_000_000
 MAX_AVG_PAGES = 100_000
 MAX_TOKENS_PER_DOCUMENT = 1_000_000_000
 MAX_EVALUATION_COMPARISONS = 100_000
+# The longest text a numeric field may be sent as. Form fields arrive as text, so a
+# number may be a string, but the calculator multiplies these values, and a string
+# multiplied by an integer is that string repeated: its length, not its value, would
+# decide how much memory one estimate takes. Every value the limits above allow fits
+# in far fewer characters.
+MAX_NUMERIC_TEXT_LENGTH = 32
 
 # documentConfigs[] numeric fields and the largest value each may take.
 DOCUMENT_CONFIG_NUMERIC_LIMITS = {
@@ -61,11 +67,25 @@ def _finite_number(value: Any) -> Optional[float]:
     """
     if isinstance(value, bool):
         return None
+    if isinstance(value, str) and len(value) > MAX_NUMERIC_TEXT_LENGTH:
+        return None
     try:
         number = float(value)
     except (ValueError, TypeError, OverflowError):
         return None
     return number if math.isfinite(number) else None
+
+
+def _whole_number(value: Any) -> int:
+    """``int(value)`` for a value no longer than ``MAX_NUMERIC_TEXT_LENGTH``.
+
+    Raises ``ValueError`` for longer text, so a caller's existing ``int()`` error
+    arm reports it; ``int()`` of a long digit string costs time quadratic in its
+    length.
+    """
+    if isinstance(value, str) and len(value) > MAX_NUMERIC_TEXT_LENGTH:
+        raise ValueError('numeric text is too long')
+    return int(value)
 
 
 def _depth_exceeds(value: Any, limit: int) -> bool:
@@ -365,6 +385,9 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
         except json.JSONDecodeError:
             errors.append('timeSlots must be valid JSON if provided as string')
             time_slots = []
+        except RecursionError:
+            errors.append(f'timeSlots nests deeper than {MAX_INPUT_DEPTH} levels')
+            time_slots = []
 
     if isinstance(time_slots, list) and len(time_slots) > MAX_TIME_SLOTS:
         errors.append(f'timeSlots cannot have more than {MAX_TIME_SLOTS} entries')
@@ -379,7 +402,7 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
             # Validate hour
             if 'hour' in slot:
                 try:
-                    hour = int(slot['hour'])
+                    hour = _whole_number(slot['hour'])
                     if hour < 0 or hour > 23:
                         errors.append(f'timeSlots[{idx}].hour must be between 0 and 23')
                 except (ValueError, TypeError, OverflowError):
@@ -392,7 +415,7 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
             # Validate docsPerHour
             if 'docsPerHour' in slot:
                 try:
-                    docs = int(slot['docsPerHour'])
+                    docs = _whole_number(slot['docsPerHour'])
                     if docs < 0:
                         errors.append(f'timeSlots[{idx}].docsPerHour cannot be negative')
                     elif docs > MAX_DOCS_PER_HOUR:
@@ -407,13 +430,69 @@ def validate_capacity_input(input_data: Dict[str, Any]) -> None:
     if user_config and isinstance(user_config, str):
         if user_config.strip() and user_config.strip() != '{}':
             try:
-                json.loads(user_config)
+                parsed_user_config = json.loads(user_config)
             except json.JSONDecodeError as e:
                 errors.append(f'userConfig must be valid JSON: {e}')
+            except RecursionError:
+                errors.append(f'userConfig nests deeper than {MAX_INPUT_DEPTH} levels')
+            else:
+                if _depth_exceeds(parsed_user_config, MAX_INPUT_DEPTH):
+                    errors.append(f'userConfig nests deeper than {MAX_INPUT_DEPTH} levels')
 
     if errors:
         error_msg = 'Input validation failed:\n' + '\n'.join(f'  - {e}' for e in errors)
         raise ValidationError(error_msg)
+
+
+def _as_number(value: Any) -> Any:
+    """A validated numeric field as an ``int`` when whole, else a ``float``.
+
+    Absent (``None`` or ``''``) reads as ``0``, which is the calculator's default
+    for a field that is not supplied.
+    """
+    if value is None or value == '':
+        return 0
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
+def normalize_capacity_input(input_data: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of validated input with every numeric field held as a number.
+
+    Call after :func:`validate_capacity_input` has accepted ``input_data``. The
+    validator accepts a number sent as text, because form fields arrive as text;
+    this converts it, so the calculator never multiplies a string, and parses a
+    ``timeSlots`` string into its list.
+    """
+    normalized = dict(input_data)
+
+    configs = []
+    for config in input_data.get('documentConfigs') or []:
+        config = dict(config)
+        for field in DOCUMENT_CONFIG_NUMERIC_LIMITS:
+            if field in config:
+                config[field] = _as_number(config[field])
+        configs.append(config)
+    normalized['documentConfigs'] = configs
+
+    time_slots = input_data.get('timeSlots', [])
+    if isinstance(time_slots, str):
+        time_slots = json.loads(time_slots) if time_slots.strip() else []
+    slots = []
+    for slot in time_slots or []:
+        slot = dict(slot)
+        for field in ('hour', 'docsPerHour'):
+            if field in slot:
+                slot[field] = _whole_number(slot[field])
+        slots.append(slot)
+    if 'timeSlots' in input_data:
+        normalized['timeSlots'] = slots
+
+    metrics_hours = input_data.get('latencyMetricsHours')
+    if metrics_hours is not None and metrics_hours != '':
+        normalized['latencyMetricsHours'] = int(float(metrics_hours))
+
+    return normalized
 
 
 # Global variable to store validated environment variables (loaded once at cold start)
