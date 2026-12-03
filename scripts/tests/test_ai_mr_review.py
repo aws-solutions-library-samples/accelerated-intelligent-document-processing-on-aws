@@ -4052,6 +4052,22 @@ def test_a_review_that_cannot_run_posts_no_marker(mod, monkeypatch, tmp_path) ->
 
 
 @pytest.mark.unit
+def test_a_marker_quoted_inside_a_review_does_not_count_for_its_head(mod) -> None:
+    """Only the marker a note opens with names what was reviewed."""
+    older = "abcdef" + "2" * 34
+    quoted = f"<!-- ai-review: sha={_GATE_HEAD} rev={mod.PROMPT_REVISION} -->"
+    body = (
+        f"<!-- ai-review: sha={older} rev={mod.PROMPT_REVISION} -->\n"
+        f"The diff adds the line `{quoted}` to a fixture."
+    )
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, body)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+    assert [sha for sha, _, _ in forge.review_markers(5)] == [older]
+    unopened = _gate_forge(mod, [_note_by(_REVIEWER_ID, f"Re-run of {quoted}")])
+    assert mod.review_gate(unopened, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+
+
+@pytest.mark.unit
 def test_the_gate_passes_whatever_the_review_says(mod) -> None:
     """The verdict is never read: a review that asks for changes still passes."""
     review = "### Recommendation\n**Request changes**\n\n🔴 **Must fix** — x"

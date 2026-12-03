@@ -22,13 +22,16 @@ and ``ai_pr_review`` in ``.github/workflows/ai-pr-review.yml``.
 
 What this is NOT
 ----------------
-**It is not a gate.** It produces an advisory review for a human to act on, and
-the CI jobs that run it are advisory on both platforms: ``allow_failure: true``
-on GitLab, and on GitHub a status-check context deliberately kept out of the
-required set. A model's opinion must not decide whether code merges; the gates
-in ``make lint-cicd`` / ``make test`` do that. Exit 1 here means the *tooling*
-failed (no token, Bedrock unreachable, ``claude`` absent), never that a review
-found something.
+**Its review is not a gate.** It produces an advisory review for a human to act
+on, and the CI jobs that run it are advisory on both platforms: ``allow_failure:
+true`` on GitLab, and on GitHub a status-check context deliberately kept out of
+the required set. Nothing reads its verdict to decide a merge; a model's opinion
+must not decide whether code merges, and the gates in ``make lint-cicd`` /
+``make test`` do that. The one thing that gates, on GitLab only, is that a review
+*exists*: ``ai_review_gate`` runs this script with ``--gate``, which fails while
+the MR's head commit has no review note from the reviewer's own token. Exit 1
+here means the *tooling* failed (no token, Bedrock unreachable, ``claude``
+absent), never that a review found something.
 
 Three properties it is built around
 -----------------------------------
@@ -212,7 +215,7 @@ PROMPT_REVISION = 1
 #: anything else is a re-run that should do nothing.
 #:
 #: For idempotency it is read from ANY note on the MR, so any project member can
-#: suppress a review by posting a comment containing one. Accepted for an advisory
+#: suppress a review by posting a comment that opens with one. Accepted for an advisory
 #: tool: suppressing a review you did not want is not an attack. :func:`review_gate`
 #: is where a marker is load-bearing, and it counts only markers in notes the review
 #: token's own user wrote, so a typed marker cannot satisfy the gate. A typed marker
@@ -221,6 +224,12 @@ PROMPT_REVISION = 1
 MARKER_RE = re.compile(
     r"<!--\s*ai-review:\s*sha=(?P<sha>[0-9a-f]{7,40})\s+rev=(?P<rev>\d+)\s*-->"
 )
+
+
+def opening_marker(body: object) -> re.Match[str] | None:
+    """The marker a review note opens with, or None. Only the opening counts."""
+    return MARKER_RE.match(body.lstrip()) if isinstance(body, str) else None
+
 
 DEFAULT_MODEL = "us.anthropic.claude-opus-5"
 DEFAULT_TARGET_BRANCH = "develop"
@@ -605,11 +614,16 @@ class Gitlab:
         return {(sha, rev) for sha, rev, _ in self.review_markers(iid)}
 
     def review_markers(self, iid: int) -> list[tuple[str, int, int | None]]:
-        """(sha, prompt revision, note author id) for every marker on the MR."""
+        """(sha, prompt revision, note author id) for every review note on the MR.
+
+        A review note opens with its marker; a marker anywhere else in a body is a
+        quotation (of a diff, or of another note) and names nothing this tool posted.
+        """
         found: list[tuple[str, int, int | None]] = []
         for note in self._every_page(f"/merge_requests/{iid}/notes", {}):
             author = (note.get("author") or {}).get("id")
-            for match in MARKER_RE.finditer(note.get("body") or ""):
+            match = opening_marker(note.get("body"))
+            if match:
                 found.append(
                     (
                         match.group("sha"),
@@ -809,7 +823,8 @@ class Github:
         for comment in self._paginate(
             self._url(f"/issues/{iid}/comments?per_page=100")
         ):
-            for match in MARKER_RE.finditer(comment.get("body") or ""):
+            match = opening_marker(comment.get("body"))
+            if match:
                 seen.add((match.group("sha"), int(match.group("rev"))))
         return seen
 
