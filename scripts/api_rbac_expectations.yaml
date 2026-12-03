@@ -925,12 +925,18 @@ operations:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/delete_tests/index.py
+    # A run is scoped by the profile it ran under, as for the reads above: every
+    # named run is held to the caller's allowedConfigVersions before any is deleted.
+    scope_checked: true
     # schema: deleteTests(testRunIds: [String!]!) — arg is testRunIds, not testIds
     args: { testRunIds: ["__x__"] }
   abortTestRuns:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/abort_test_runs/index.py
+    # Every named run is held to the caller's allowedConfigVersions before any of
+    # its documents is told to stop or its status is changed.
+    scope_checked: true
     args: { testRunIds: ["__x__"] }
   getTestSets:
     groups: [Admin, Author]

@@ -192,6 +192,21 @@ class TestInputBucketPattern:
         assert row["status"] == "FAILED"
         assert _keys(s3, "my-set/") == []
 
+    def test_an_aws_failure_is_recorded_as_a_request_id(self, env):
+        """The set's record is read back by the UI. An S3 error's text names the
+        bucket and the role, so the record holds a generic message and the id the
+        detail is logged under, while a refusal like "No files found" is kept."""
+        copier, s3 = env
+        _put_input(s3, "a.pdf")
+        s3.delete_bucket(Bucket=BASELINE)
+
+        row = _run(copier, filePattern="*.pdf")
+
+        assert row["status"] == "FAILED"
+        assert row["error"].startswith("An unexpected server error occurred.")
+        assert BASELINE not in row["error"]
+        assert "NoSuchBucket" not in row["error"]
+
     def test_a_reapplied_pattern_leaves_existing_unlabeled_members_alone(self, env):
         """The append dialog pre-fills the set's own pattern, so it matches the
         set's unlabeled members again. Labels drafted or reviewed in the set were

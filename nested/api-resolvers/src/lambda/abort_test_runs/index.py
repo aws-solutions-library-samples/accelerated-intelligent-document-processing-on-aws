@@ -24,6 +24,8 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from idp_common import document_scope
+
 
 def _caller_safe(error):
     """What of an unexpected exception the caller's result may carry.
@@ -76,6 +78,9 @@ lambda_client = boto3.client(
     ),
 )
 sqs_client = boto3.client('sqs')
+
+# Per-container cache of callers' configuration scopes (see config_scope).
+_user_scope_cache: dict = {}
 
 # The abort workflow's refusal of a document whose status it cannot abort. The
 # wording is abort_workflow_resolver's; test_abort_test_run_stops_documents.py
@@ -254,6 +259,23 @@ def lambda_handler(event, context):
             raise ValueError("Required environment variables not set")
 
         tracking_table = dynamodb.Table(tracking_table_name)  # type: ignore[attr-defined]
+
+        # The caller's configuration scope, applied to every named run before any
+        # of them is acted on, as the other test-run operations do: a run is scoped
+        # by the profile it ran under. A run that is missing or out of scope refuses
+        # the whole request with one message, so the refusal does not say which ids
+        # exist or what state they are in. A direct invocation carries no identity
+        # and is gated by IAM, the same carve-out the group check makes.
+        if is_appsync_invoke:
+            scope = document_scope.resolve_caller_scope(
+                document_scope.caller_claims(event),
+                users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+                dynamodb=dynamodb,
+                cache=_user_scope_cache,
+            )
+            document_scope.assert_test_runs_in_scope(
+                scope, test_run_ids, tracking_table=tracking_table
+            )
 
         # One wait budget for the whole request; see ABORT_WAIT_BUDGET_SECONDS.
         deadline = time.time() + ABORT_WAIT_BUDGET_SECONDS

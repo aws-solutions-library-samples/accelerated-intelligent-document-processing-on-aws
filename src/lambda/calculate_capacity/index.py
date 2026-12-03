@@ -22,13 +22,16 @@ from log_sanitizer import sanitize_event_for_logging
 from validation import (
     ValidationError,
     get_validated_env_vars,
+    normalize_capacity_input,
     sanitize_json_input,
     validate_capacity_input,
 )
 
-# Cache for processing times to avoid repeated DynamoDB queries
+# Cache for processing times to avoid repeated DynamoDB queries. Keyed by the
+# pattern AND the resolved history window, because the analysis is a function of
+# both: a container serves every caller, so an entry keyed by pattern alone handed
+# one request's window to the next caller. Each entry carries its own expiry.
 _processing_times_cache = {}
-_cache_expiry = 0
 CACHE_DURATION_SECONDS = 300  # 5 minutes
 from decimal import Decimal
 from typing import Any, Dict
@@ -162,13 +165,22 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
             six-hour view silently became everybody's until the container aged
             out.
     """
-    global _processing_times_cache, _cache_expiry
-    
+    # The window is resolved before the cache is consulted, so an omitted window
+    # and an explicit one equal to the default share an entry, and no two windows
+    # ever do. The per-request value from the UI's time range selector wins;
+    # otherwise the deployed default, otherwise 24 hours.
+    if latency_metrics_hours is None:
+        latency_metrics_hours = int(os.environ.get("LATENCY_METRICS_HOURS", "24"))
+    else:
+        latency_metrics_hours = int(latency_metrics_hours)
+    cache_key = (pattern, latency_metrics_hours)
+
     # Check cache first
     current_time = time.time()
-    if current_time < _cache_expiry and pattern in _processing_times_cache:
-        print(f"✅ Using cached processing times for {pattern}")
-        return _processing_times_cache[pattern]
+    cached = _processing_times_cache.get(cache_key)
+    if cached is not None and current_time < cached["expires"]:
+        print(f"✅ Using cached processing times for {pattern} ({latency_metrics_hours}h)")
+        return cached["result"]
     
     # Get real processing times from recent documents
     try:
@@ -181,13 +193,8 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
         
         # Query recent documents with pagination support
         # Use attribute_exists with correct attribute name (Metering, not meteringData)
-        # Time filter: only use recent documents for latency metrics (default 24 hours)
-        # The per-request value threaded down from the UI time range selector wins;
-        # otherwise the deployed default, otherwise 24 hours.
-        if latency_metrics_hours is None:
-            latency_metrics_hours = int(os.environ.get("LATENCY_METRICS_HOURS", "24"))
-        else:
-            latency_metrics_hours = int(latency_metrics_hours)
+        # Time filter: only use recent documents for latency metrics, over the
+        # window resolved above.
         min_recent_docs = int(os.environ.get("LATENCY_METRICS_MIN_DOCS", "5"))
         cutoff_time = datetime.utcnow() - timedelta(hours=latency_metrics_hours)
         cutoff_iso = cutoff_time.strftime('%Y-%m-%dT%H:%M:%S')
@@ -519,9 +526,17 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
             "data_source": data_source,
         }
         
-        # Cache the result
-        _processing_times_cache[pattern] = result
-        _cache_expiry = current_time + CACHE_DURATION_SECONDS
+        # Cache the result under this pattern and window only. Expired entries are
+        # dropped first, so the number held is bounded by the windows requested
+        # within one cache lifetime.
+        for key in [
+            k for k, v in _processing_times_cache.items() if v["expires"] <= current_time
+        ]:
+            del _processing_times_cache[key]
+        _processing_times_cache[cache_key] = {
+            "expires": current_time + CACHE_DURATION_SECONDS,
+            "result": result,
+        }
         
         print(f"✅ Using real processing times from {len(items)} recent documents")
         return result
@@ -2286,6 +2301,9 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # Validate capacity calculation input parameters
         try:
             validate_capacity_input(input_data)
+            # From here on every numeric field is a number: a value sent as text
+            # would otherwise be repeated, not multiplied, by the arithmetic below.
+            input_data = normalize_capacity_input(input_data)
             print("✅ Input parameters validated successfully")
         except ValidationError as e:
             print(f"❌ Input parameter validation failed: {e}")
@@ -2580,11 +2598,8 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         latency_metrics_hours = None
         if latency_metrics_hours_input:
             latency_metrics_hours = int(latency_metrics_hours_input)
-            # The cache is keyed by pattern alone, so entries computed over the
-            # previous window would otherwise be returned for this one.
-            global _processing_times_cache, _cache_expiry
-            _processing_times_cache = {}
-            _cache_expiry = 0
+            # No cache reset: entries are keyed by window, so this request's
+            # choice neither clears nor replaces what other callers are served.
             print(f"🔍 Using latency metrics time range from UI: {latency_metrics_hours_input}h")
 
         # Calculate latency distribution based on processing pattern and load

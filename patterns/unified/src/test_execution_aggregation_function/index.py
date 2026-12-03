@@ -759,6 +759,27 @@ def aggregate_test_run_with_stickler(
         return empty
 
 
+def _run_member_keys(table: Any, test_run_id: str) -> set[str]:
+    """The object keys of the documents a test run submitted.
+
+    Read from the ``Files`` list on the run's ``testrun#<id>`` record, which the
+    test runner and the copier write and no upload can, each document being at
+    ``<test_run_id>/<file>``. A run with no record or no list has no members, so
+    nothing is scored rather than whatever happens to share its prefix. A read
+    failure propagates, so no figure is computed over an unknown set.
+    """
+    item = (
+        table.get_item(
+            Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
+            ProjectionExpression="Files",
+            ConsistentRead=True,
+        ).get("Item")
+        or {}
+    )
+    files = item.get("Files") or []
+    return {f"{test_run_id}/{name}" for name in files if name}
+
+
 def _load_comparison_results(
     test_run_id: str, tracking_table_name: str
 ) -> tuple[
@@ -829,11 +850,22 @@ def _load_comparison_results(
 
     logger.info(f"Found {len(items)} documents for test run {test_run_id}")
 
+    # The scan's prefix is a candidate set, not the run: a document anyone stored
+    # under the run's folder, or under a key that merely starts with the run id,
+    # matches it too. Only the documents the run's own record lists are scored.
+    members = _run_member_keys(table, test_run_id)
+
     # Filter for completed documents
     docs_to_load = []
     for item in items:
         doc_key = item.get("ObjectKey")
         if not doc_key:
+            continue
+        if doc_key not in members:
+            logger.warning(
+                "Skipping a document under the test run's prefix that the run did "
+                "not submit"
+            )
             continue
 
         eval_status = item.get("EvaluationStatus")

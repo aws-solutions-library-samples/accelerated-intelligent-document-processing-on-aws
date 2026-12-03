@@ -285,8 +285,9 @@ For a caller without Test Studio:
 - **Reads refuse them**, with the refusal an out-of-scope document gets:
   `getDocument`, `listDocumentVersions`, `getDocumentVersion`,
   `compareDocumentVersions`, `getStepFunctionExecution`, chat with the document
-  (`sendChatDocumentMessage` and the streaming route), and the three object-read
-  operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
+  (`sendChatDocumentMessage` and the streaming route), the Error Analyzer agent's
+  document tools (see [Agent tools answer as the caller](#agent-tools-answer-as-the-caller)),
+  and the three object-read operations (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) for
   any Input, Output or Evaluation Baseline object the document owns, which includes
   its evaluation report and its staged ground truth. An object under a run's folder
   whose document row is gone is refused on its key. `getDocument` refuses a missing
@@ -706,9 +707,10 @@ document-list resolvers.
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
 | **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
 | **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered, and for the same reason they are declared for Admin, Author and Annotator only (see [Test Studio run documents](#test-studio-run-documents)). The web UI does not call them |
+| **Agent Tools** (server-side) | The Error Analyzer agent's tools apply the rules of the operations above to the user the agent answers, on both Agent Chat routes and on `submitAgentQuery`: a document's record, execution history, trace and logs take the single-document rule, a read across every document takes the raw-index rule, and a named profile takes the `getConfigVersion` rule. See [Agent tools answer as the caller](#agent-tools-answer-as-the-caller) |
 | **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. Admins are never looked up |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, or with the set's own named, that profile is used and the set itself is governed by `allowedTestSets` |
-| **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus` and `compareTestRuns` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
+| **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus`, `compareTestRuns`, `abortTestRuns` and `deleteTests` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
 | **Config Profile List** (server-side) | `getConfigVersions` Lambda resolver filters returned profiles |
 | **Config Profile Access** (server-side) | `getConfigVersion` Lambda resolver rejects requests for out-of-scope profiles |
 | **Revision Operations** (server-side) | All five `*ConfigProfileRevision*` operations reject out-of-scope profiles before doing any work |
@@ -1227,7 +1229,7 @@ enforcement itself is Layer 2.
 | `listFinetuningJobs`, `getFinetuningJob` | All authenticated — whole-deployment job, model and deployment state, with no per-caller scope (the rows record no owner). The UI surfaces them to Admin and Author only. The projection deliberately carries no dataset location, and `finetuning_jobs_resolver/test_projected_keys.py` pins its key set so that cannot change silently |
 | `validateTestSetForFinetuning`, `listAvailableModels` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, so default-deny refuses them to every caller including Admin |
 | `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one |
-| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, and forward the caller's verified claims, from which the processor enforces `allowedConfigVersions` scope on the target document; a scope it cannot evaluate denies the turn |
+| `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, and forward the caller's verified claims, from which the processor enforces `allowedConfigVersions` scope on the target document; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
 | `onChatDocumentMessageUpdate` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, and the manifest the dispatcher authorizes against carries no subscription fields at all, so default-deny refuses it to every caller including Admin. Its one UI call site is gated off under the `httpapi` transport; replies arrive over the streaming Function URL instead |
 | `listUsers` | **Admin** — it returns every user's email and role. A non-admin reads their own record through `getMyProfile` instead |
 | `getMyProfile` | All authenticated |
@@ -1508,6 +1510,98 @@ and the ownership check it relies on. What the scan cannot see — among others 
 handed between functions, a session id not named as one, a dict built by another
 function call, and an indirect call — is listed in the same docstring.
 
+### Agent tools answer as the caller
+
+An agent's tools run with the processor's service role, which can read every
+document, log group and trace of the stack. So that Agent Chat and Document
+Analytics return nothing the REST API would refuse the same user, the processor
+records the verified claims of the user a turn answers around the whole agent run
+(`idp_common.agents.common.caller_context`), and every Error Analyzer tool that
+reads a document or the stack's logs and traces checks them with the shared
+`document_scope` and `config_scope` helpers:
+
+| Tool | Rule applied | Same rule as |
+|------|--------------|--------------|
+| `fetch_document_record`, `retrieve_document_context`, `analyze_workflow_execution`, `analyze_document_trace`, `search_cloudwatch_logs` with a document | The document's profile must be in the caller's `allowedConfigVersions`, and a Test Studio run's document is refused to a caller with none of Admin, Author and Annotator. One refusal for out of scope, unstamped and untracked | `getDocument`, `getStepFunctionExecution` |
+| `fetch_recent_records`, `search_cloudwatch_logs` with no document, `search_performance_issues` | Admin, Author or Annotator, and no configuration scope: these return rows or log lines for every document of the stack, Test Studio runs' included, and cannot filter them | `listDocumentsDateHour`, `listDocumentsDateShard` |
+| `fetch_pipeline_configuration` | The named profile must be in the caller's scope; a scoped caller naming none is refused | `getConfigVersion` |
+
+The claims come from the invoking transport only: `sendAgentChatMessage` and
+`submitAgentQuery` forward the groups, `email` and `sub` the dispatcher verified,
+and `POST /chat/agent` forwards those of the ID token it verifies. A turn with no
+recorded caller (a direct Lambda invocation with no `identity`) is refused by every
+one of those tools. Because Agent Chat is Admin, Author and Viewer only, a Viewer
+gets the document tools for documents they may read and none of the reads across
+every document.
+
+The logs and traces are this stack's own: the log groups searched are those in the
+stack's settings parameter, a document's trace id is read from this stack's
+tracking row (an X-Ray annotation query would match every deployment in the
+account), and `analyze_system_performance` analyses the stack it runs in and keeps
+only the service-map nodes named for it. A caller-supplied look-back, log-group
+count or event count is clamped to the advertised maximum (168 hours, 50 groups, 50
+events).
+
+### Analytics queries return only the caller's rows
+
+The Analytics agent answers a question by writing SQL that its Athena tool runs
+over the reporting database, which holds a row for every document the stack
+processed. The tool limits every query to the rows the caller's document access
+allows before Athena is called (`idp_common.agents.analytics.query_scope`), using
+the limits `caller_context` records for the turn:
+
+- **Configuration-profile scope.** For a caller with an `allowedConfigVersions`
+  scope, every reporting table the query reads is replaced by a subquery that keeps
+  only the rows whose profile the scope allows, matched as the document APIs match
+  it: exact names and `*`/`?` patterns, and never a row with no profile.
+- **Test Studio runs.** For a caller with none of Admin, Author and Annotator (of
+  the roles that reach the agent, a Viewer), the subquery also leaves out the rows of every document a
+  Test Studio run submitted: those under a run's `<run_id>/` prefix, and those the
+  tracking table records as test-run documents. Both are read from the tracking
+  table's `TypeDateIndex`, and reused for up to 30 seconds within one function
+  instance. The index is complete only once the backfill an upgrade starts has
+  finished, so the list is read only when the newest execution of the stack's
+  `GSIBackfill` state machine succeeded (or there is none); while it runs, or if
+  it failed, these callers' queries are refused.
+
+The query is parsed with sqlglot's Athena (Trino) dialect, and what Athena receives
+is the statement generated from the rewritten parse, which is parsed again to check
+that every table reference carries its limit. The profile column is
+`config_version`, or `profile` on `document_reviews`; the reporting writer records an
+unstamped document under the profile `default`, so a scope that allows `default`
+also reads those documents' rows.
+
+A query the rewrite cannot limit is refused with a message and nothing runs:
+
+| Refused to a limited caller | Why |
+|-----------------------------|-----|
+| A statement that does not parse, more than one statement, or anything but one `SELECT` query (`SHOW` and `DESCRIBE` included) | The rewrite can only limit a query it has read |
+| A table that is not a reporting table: `information_schema`, another database or catalog, a table function, an unknown name | No limit is defined for it |
+| A `WITH` query named like a reporting table, and `TABLESAMPLE` or time-travel clauses on a reporting table | The name or clause would make one reference mean two things |
+| `rule_validation_summary`, `rule_validation_details`, `control_plane_hourly` and `data_plane_lambda_hourly`, to a scoped caller | These tables record no profile |
+| The rollups `metering_hourly`, `metering_daily`, `metering_docs_hourly` and `metering_docs_daily`, to a caller without Test Studio | One row totals many documents, so Test Studio runs' documents cannot be taken out; the raw `metering` table answers the same questions |
+| A scope entry with a `[...]` character class | It has no `LIKE` equivalent |
+
+Every limit fails closed: a turn with no recorded caller, a scope that cannot be
+resolved, a failed read of the Test Studio runs, or an index backfill that has not
+finished refuses the query. An Admin, and
+an Author with no scope, are unlimited, and their queries run as written. The MCP
+`search` tool records the caller the gateway interceptor verified, so its queries
+leave out Test Studio run documents for a Viewer; it remains refused to any caller
+with a configuration scope (`unscoped_only` in `idp_common.mcp_access`). Under `TenantIsolationMode=Strict` or
+an external grant source, Agent Chat remains Admin-only.
+
+### Document chat runs on an offered model
+
+`sendChatDocumentMessage` and `POST /chat/document` take an optional `modelId`.
+It must be one of the models the chat panel offers: the `chat.model` list of the
+configuration schema, or the document's configuration profile's own chat model
+(`chat.model`, else `summarization.model`). Any other value, including an offered
+id with a service-tier or context suffix the list does not carry, and a retired
+model, is refused with a 400 before the turn starts; the chat processor applies the
+same check before it calls Bedrock (`idp_common.chat_models`). An empty `modelId`
+uses the profile's model.
+
 ### Layer 3: UI Adaptation (UX Convenience)
 
 The UI adapts based on the user's role and scope:
@@ -1652,7 +1746,7 @@ To add a new role:
 - **User deletion removes the table row before the Cognito account**, warning rather than failing if the second step does not complete. The orphaned Cognito account then has no row, which means unrestricted.
 - **`allowedTestSets` has no `sub` join.** The Annotator test-set axis (`idp_common/testset_scope.py`) still resolves its row from `EmailIndex` alone, and from a fallback chain of claims rather than the `email` claim by itself. Its polarity is the opposite of `allowedConfigVersions` — `assert_can_access_test_set` requires an *explicit* scope, so an Annotator whose row cannot be found is **denied** rather than granted everything — which makes a diverged address an availability problem (a locked annotation queue) rather than a widening one. `scripts/tests/test_scope_lookup_fail_closed.py` discovers this module and carries it in `PENDING_FIX` with its two rules named, so the suppression is visible and removable; giving that axis the same two-key lookup is the follow-up.
 - **Knowledge Base queries** do not currently enforce configuration-profile scope. KB results may include documents from out-of-scope profiles.
-- **Agent Companion Chat** analytics queries (Athena) do not filter by configuration-profile scope.
+- **Analytics queries limit rows, not the questions that can be asked.** The Analytics agent's queries return only the caller's rows (see [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)), but some tables cannot be limited and are refused instead: a scoped caller cannot read the rule-validation tables or the stack's Lambda cost tables, and a caller without Test Studio cannot read the metering rollups. A document whose tracking row marks it as a Test Studio document only through `TestSetId`, outside a run's prefix, and that the index does not list as a test-run document, is not recognised. A run started in the last 30 seconds can be missing from a function instance's cached run list. The reporting tables record an unstamped document under the profile `default`, so a scope that allows `default` (or `*`) reads those documents' rows, while the document APIs hide unstamped documents from every scoped caller.
 - **Documents with no `ConfigVersion`** are now hidden from scoped users rather than shown (the filters fail closed). If a scoped user reports documents disappearing after an upgrade, those documents were processed before profile stamping; reprocessing them under a profile in that user's scope restores visibility.
 - **Custom Model Fine-tuning** jobs are global — not scoped by `allowedConfigVersions`. A scoped Author can see all fine-tuning jobs and create jobs from any test set. However, when applying a custom model to create a configuration profile (via the "Create Configuration Profile with Custom Model" modal), the profile scope IS enforced — the Author can only target profiles within their scope.
 - **A principal with `s3:PutObject` on the Input bucket chooses its own Configuration Profile.** `uploadDocument` and `uploadSampleDocument` now scope-check the **resolved** profile — covering both the `version` argument and the destination prefix once [prefix mappings](configuration-profiles.md) are in use — but that check lives in the API layer, and a write that does not go through the API never reaches it. An S3 replication rule, a partner role, an appliance, or the SDK running with its own credentials picks its own prefix and its own `x-amz-meta-config-version`, and nothing in this product sees the request. Bound this with the IAM policy on whatever writes to that bucket; the admin UI's mapping table is a routing policy, not an ingest boundary.
