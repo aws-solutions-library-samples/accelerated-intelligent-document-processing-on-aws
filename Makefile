@@ -1013,6 +1013,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@echo "Running Terraform translator and bridge tests..."
 	cd terraform/translator && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
 	cd terraform/bridge && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
+	@echo "Running the solution profile's build-starter tests..."
+	cd solution-profile/skills/idp-build/starter && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
 	cd feature-platform/feature-template/feature-api && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@echo "Running pii-anonymizer UI deployer tests..."
 	@# These three ran in NO CI gate until #974. The feature API and hook suites are

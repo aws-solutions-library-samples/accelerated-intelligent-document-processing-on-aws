@@ -548,6 +548,16 @@
                   "required": ["text"],
                   "properties": {
                     "text": { "type": "string", "minLength": 1 },
+                    "kind": {
+                      "description": "action: something to do; expect: a change to expect, with nothing to do; recovery: a repair for a deployment an earlier release left in a bad state.",
+                      "enum": ["action", "expect", "recovery"]
+                    },
+                    "applies_if": {
+                      "description": "When the note applies: always, or a short condition (a feature, setting, extension or integration).",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    },
                     "affects": { "$ref": "#/$defs/refList" }
                   }
                 }

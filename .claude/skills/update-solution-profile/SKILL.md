@@ -82,6 +82,8 @@ Add one entry at the **top** of `releases` (newest first):
     summary: <one or two sentences: the headline changes>
     action_required:            # every non-"none" Action item in the CHANGELOG section
       - text: <what a user must do when upgrading>
+        kind: action            # action | expect | recovery
+        applies_if: always      # always, or the condition under which it matters
         affects: [capability:<id>]
     affects: [capability:<id>, deployment:<id>]
     evidence: [CHANGELOG.md]
@@ -89,7 +91,12 @@ Add one entry at the **top** of `releases` (newest first):
 
 `action_required` mirrors the CHANGELOG's `**Action:**` and `⚠️ **Action:**` items.
 Leave out an item whose action is simply "none"; keep one that says "none, except …"
-and write the exception as the text. Keep at least the latest ten releases; the
+and write the exception as the text. Give every note a `kind` and an `applies_if`:
+`action` for something to do, `expect` for a change with nothing to do, and `recovery`
+for a repair to a deployment an earlier release left in a bad state; `always` only when
+a standard stack that is simply updated needs it, and otherwise the feature, setting,
+extension or integration it depends on, so a consumer can show a standard update only
+what applies to it. Keep at least the latest ten releases; the
 cross-check fails if one of the latest ten in `CHANGELOG.md` has no entry, or has an
 action item in the CHANGELOG and an empty `action_required`.
 

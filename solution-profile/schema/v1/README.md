@@ -312,14 +312,16 @@ releases:
   - version: 0.6.15
     date: 2026-11-13
     summary: Terraform and OpenTofu deployment (experimental), ...
-    action_required:                 # anything a user must act on when upgrading
+    action_required:                 # the release's upgrade notes
       - text: EnableMCP now defaults to false; set it to true to keep the MCP server.
+        kind: action                 # optional: action | expect | recovery
+        applies_if: the MCP server is used   # optional: always, or a short condition
         affects: [capability:mcp-server]
     affects: [deployment:terraform]
     evidence: [CHANGELOG.md]
 ```
 
-`action_required` mirrors the solution's own "action required" CHANGELOG items. Keep at least the last ten releases.
+`action_required` mirrors the solution's own "action required" CHANGELOG items. Most of them do not apply to every deployment, so each can say what it is and when it applies (both optional). `kind` is `action` (something to do), `expect` (a change to expect, with nothing to do) or `recovery` (a repair for a deployment an earlier release left in a bad state). `applies_if` is `always`, or a short condition such as a feature, setting, extension or custom integration. A consumer can then show, for a standard update, only the notes whose `applies_if` is `always`, plus those whose condition matches the engagement. A note without `applies_if` should be read as possibly applying to every deployment. Keep at least the last ten releases.
 
 ## Skills
 
