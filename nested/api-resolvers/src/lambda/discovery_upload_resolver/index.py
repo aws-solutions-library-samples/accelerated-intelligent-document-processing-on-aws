@@ -601,6 +601,9 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
         content_type = 'application/octet-stream'
     if s3_targets.media_type(content_type) is None:
         raise ValueError("contentType is not a valid media type")
+    # An active type (HTML, XML, SVG, script) is stored as application/octet-stream,
+    # the same rule uploadDocument applies (see s3_targets.safe_content_type).
+    content_type = s3_targets.safe_content_type(content_type)
 
     # Constrain the target here, at the one choke point every presigned POST in this
     # module goes through, rather than at each caller. (The multi-document zip's

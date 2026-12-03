@@ -747,9 +747,17 @@ Resources:
       Description: Lightweight AppSync resolver for Chat-with-Document mutation
       MemorySize: 256
       Timeout: 30
+      # idp_common.chat_models: the modelId of a turn is checked against the
+      # chat models the configuration offers before the processor is invoked.
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+          # The configuration schema's chat models, and the document's profile
+          # and its configured chat model, decide which modelId a turn may name.
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          TRACKING_TABLE_NAME: !Ref TrackingTableName
           # Read only: where this resolver recorded owners before
           # ChatSessionOwnersTable existed.
           CHAT_DOCUMENT_SESSIONS_TABLE: !Ref ChatDocumentSessionsTable
@@ -763,6 +771,12 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
+        # Read only: the Schema record and the document's profile (model check).
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
+        # Read only: the document's tracking row, for its profile name.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrackingTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatSessionOwnersTableName
         - DynamoDBReadPolicy:
@@ -1148,6 +1162,13 @@ Resources:
               Action:
                 - s3:GetObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            # A questionnaire result records the S3 version of the document the
+            # item showed (HeadObject, which needs GetObject; nothing narrower
+            # exists). Read only, and only when a result is submitted.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
             - Effect: Allow
               Action:
                 - s3:PutObject
@@ -2001,13 +2022,31 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           DELETE_DOCUMENT_FUNCTION_NAME: !Ref DeleteDocumentResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - S3CrudPolicy:
@@ -2067,10 +2106,28 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           ABORT_WORKFLOW_FUNCTION_NAME: !Ref AbortWorkflowResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueueUrl
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref AbortTestRunsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - Statement:
@@ -4016,6 +4073,14 @@ Resources:
             BucketName: !Ref ConfigurationBucketName
         - S3WritePolicy:
             BucketName: !Ref OutputBucketName
+        # List only, on the Output bucket: a new document's key is refused when the
+        # Output bucket already holds another document's outputs at that path
+        # (_assert_new_document_placement). No read of any object.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
         - S3WritePolicy:
             BucketName: !If
               - ShouldCreateEvaluationBaselineBucket
@@ -5174,7 +5239,8 @@ Outputs:
     Description: ARN of the Reprocess Document Resolver Lambda function
     Value: !GetAtt ReprocessDocumentResolverFunction.Arn
 
-  # Invoked directly by the SDK and the CLI for review queue administration.
+  # Invoked directly by the SDK and the CLI for review queue administration and
+  # result reads.
   ReviewQueuesResolverFunctionArn:
     Description: ARN of the Review Queues Resolver Lambda function
     Value: !GetAtt ReviewQueuesResolverFunction.Arn

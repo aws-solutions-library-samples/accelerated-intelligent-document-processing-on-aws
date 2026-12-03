@@ -119,7 +119,7 @@ class IDPClient:
         attributes: AttributeOperation - Document-attribute lookups, the indexed
             keys and the index backfill
         review_queues: ReviewQueueOperation - Production review queues (list,
-            create, update, delete)
+            create, update, delete) and their questionnaire results (read only)
     """
 
     def __init__(

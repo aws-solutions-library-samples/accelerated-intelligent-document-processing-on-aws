@@ -595,3 +595,51 @@ def test_a_failed_lookup_sync_does_not_fail_the_create(tables, monkeypatch, capl
     assert _partition(tracking, "a.pdf") == ["none"]
     # The log names the error class, never the message (it could echo a value).
     assert "RuntimeError" in caplog.text and "ACME-0042" not in caplog.text
+
+
+def test_a_failed_lookup_sync_is_reported_to_the_caller(tables, monkeypatch):
+    """The callback is how intake and reprocess publish `AttributeLookupSyncFailed`."""
+    tracking, _ = tables
+
+    def broken(*_a, **_k):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(al, "sync_document_lookups", broken)
+    reported = []
+    key = _service(tracking).create_document(
+        _document(attributes={"account_id": "A"}),
+        indexed_attribute_keys=["account_id"],
+        on_lookup_sync_failure=lambda: reported.append(True),
+    )
+    assert key == "a.pdf"
+    assert reported == [True]
+
+
+def test_a_successful_lookup_sync_is_not_reported(tables):
+    tracking, _ = tables
+    reported = []
+    _service(tracking).create_document(
+        _document(attributes={"account_id": "A"}),
+        indexed_attribute_keys=["account_id"],
+        on_lookup_sync_failure=lambda: reported.append(True),
+    )
+    assert reported == []
+    assert _partition(tracking, "a.pdf") == ["attr#account_id#s:A", "none"]
+
+
+def test_a_raising_failure_callback_does_not_fail_the_create(tables, monkeypatch):
+    tracking, _ = tables
+
+    def broken(*_a, **_k):
+        raise RuntimeError("throttled")
+
+    def callback():
+        raise RuntimeError("cloudwatch down")
+
+    monkeypatch.setattr(al, "sync_document_lookups", broken)
+    key = _service(tracking).create_document(
+        _document(attributes={"account_id": "A"}),
+        indexed_attribute_keys=["account_id"],
+        on_lookup_sync_failure=callback,
+    )
+    assert key == "a.pdf"

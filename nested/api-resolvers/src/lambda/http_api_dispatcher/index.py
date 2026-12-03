@@ -407,6 +407,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "renewReviewLease": "getMyReviewQueues",
     "releaseReviewItem": "getMyReviewQueues",
     "saveReviewDraft": "getMyReviewQueues",
+    "saveReviewAnswers": "getMyReviewQueues",
     "completeReviewItem": "getMyReviewQueues",
     "rejectReviewItem": "getMyReviewQueues",
     "removeReviewItem": "getMyReviewQueues",
@@ -422,6 +423,9 @@ FIELD_ALIASES: Dict[str, str] = {
     "deleteReviewQueue": "getMyReviewQueues",
     "sendBackReviewItem": "getMyReviewQueues",
     "testRoutingTable": "getMyReviewQueues",
+    "getReviewResult": "getMyReviewQueues",
+    "getReviewQuestionnaire": "getMyReviewQueues",
+    "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
 }

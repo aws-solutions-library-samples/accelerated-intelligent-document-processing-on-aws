@@ -568,6 +568,14 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     ),
     (
         "components/edit-screen/ProductionItemEdit.tsx::ProductionItemEdit",
+        "saveReviewAnswers",
+        ("Author", "Viewer"),
+    ): (
+        "Mounts only in queue mode, which decideEditMode (edit-mode.ts) gives only to "
+        "a role that works review queues (canWorkReviewQueues)."
+    ),
+    (
+        "components/edit-screen/ProductionItemEdit.tsx::ProductionItemEdit",
         "saveReviewDraft",
         ("Author", "Viewer"),
     ): (

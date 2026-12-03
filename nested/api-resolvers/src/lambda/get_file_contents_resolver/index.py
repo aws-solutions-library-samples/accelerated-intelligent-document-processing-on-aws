@@ -477,59 +477,21 @@ def _parse_and_validate_one(s3_uri, version_id, event, scope):
     return bucket, key, version_id
 
 
-# Content types a browser renders natively; anything else is left to download.
-_INLINE_RENDERABLE_TYPES = ("application/pdf",)
-_INLINE_RENDERABLE_PREFIXES = ("image/", "text/")
+def _response_headers(content_type):
+    """The presign overrides for an object of ``content_type``.
 
-# Types a browser renders by EXECUTING them. Served inline from the bucket origin,
-# an uploaded evil.html or evil.svg would run script there instead of downloading —
-# so these are forced to download even though their prefixes are renderable. The
-# bucket is a separate origin from the app and an authenticated uploader is
-# required, which is why this is defence in depth rather than a live hole.
-_NEVER_INLINE_TYPES = frozenset(
-    {
-        "text/html",
-        "text/xml",
-        "application/xhtml+xml",
-        "image/svg+xml",
-        "text/javascript",
+    The Content-Type and Content-Disposition a presigned GET is told to send back,
+    both from ``s3_targets``: ``inline`` only for a type on its inline-safe
+    allow-list, ``attachment`` for everything else, and an active type such as XML,
+    SVG or HTML served as ``application/octet-stream``. An allow-list rather than a
+    list of dangerous types, so a spelling nobody listed is downloaded, not rendered.
+    """
+    return {
+        "ResponseContentType": s3_targets.safe_content_type(content_type),
+        "ResponseContentDisposition": s3_targets.response_content_disposition(
+            content_type
+        ),
     }
-)
-
-
-def _is_executable_type(content_type):
-    """True when a browser would run script while rendering this type.
-
-    Also true for a value that does not parse as one media type (`text/html,`, a
-    list, junk): a browser sniffs what it cannot parse, so a near-miss of a blocked
-    type must be treated as the type itself, not as "some other type".
-    """
-    if not content_type:
-        return False
-    parsed = s3_targets.media_type(content_type)
-    return parsed is None or parsed in _NEVER_INLINE_TYPES
-
-
-def _is_inline_renderable(content_type):
-    """True when a browser can display this type in-page without executing it."""
-    if not content_type or _is_executable_type(content_type):
-        return False
-    parsed = s3_targets.media_type(content_type)
-    return parsed in _INLINE_RENDERABLE_TYPES or parsed.startswith(
-        _INLINE_RENDERABLE_PREFIXES
-    )
-
-
-def _response_content_type(content_type):
-    """The Content-Type a presigned GET is told to send back.
-
-    The stored value when it parses as one media type, and
-    `application/octet-stream` otherwise, so the browser is never handed a value it
-    has to guess about.
-    """
-    if s3_targets.media_type(content_type) is None:
-        return "application/octet-stream"
-    return content_type
 
 
 def _handle_presigned_url(event):
@@ -562,14 +524,7 @@ def _handle_presigned_url(event):
     # uploaded without a ContentType are binary/octet-stream, which a browser
     # downloads rather than renders. Overriding here also repairs objects already
     # stored with the wrong type.
-    presign_params["ResponseContentType"] = _response_content_type(content_type)
-    if _is_inline_renderable(content_type):
-        presign_params["ResponseContentDisposition"] = "inline"
-    elif _is_executable_type(content_type):
-        # Must be explicit: with no disposition the browser decides from the
-        # Content-Type alone, so text/html would still render — merely declining to
-        # say "inline" is not the same as saying "attachment".
-        presign_params["ResponseContentDisposition"] = "attachment"
+    presign_params.update(_response_headers(content_type))
 
     presigned_url = s3_client.generate_presigned_url(
         "get_object",
@@ -718,14 +673,8 @@ def _handle_presigned_urls(event):
         presign_params = {"Bucket": bucket, "Key": key}
         if version_id:
             presign_params["VersionId"] = version_id
-        presign_params["ResponseContentType"] = content_type
-        if _is_inline_renderable(content_type):
-            presign_params["ResponseContentDisposition"] = "inline"
-        elif _is_executable_type(content_type):
-            # Same explicit `attachment` the single form sets, and for the same
-            # reason: declining to say "inline" is not the same as saying
-            # "attachment", and a `.svg` or `.html` key reaches this branch.
-            presign_params["ResponseContentDisposition"] = "attachment"
+        # The same overrides the single form sets.
+        presign_params.update(_response_headers(content_type))
         results.append(
             {
                 's3Uri': s3_uri,
@@ -734,7 +683,7 @@ def _handle_presigned_urls(event):
                     Params=presign_params,
                     ExpiresIn=_PRESIGNED_URL_EXPIRY_SECONDS,
                 ),
-                'contentType': content_type,
+                'contentType': presign_params["ResponseContentType"],
             }
         )
     return {'results': results}

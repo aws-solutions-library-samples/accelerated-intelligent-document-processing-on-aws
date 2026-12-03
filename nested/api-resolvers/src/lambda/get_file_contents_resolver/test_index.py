@@ -232,19 +232,24 @@ def test_presigned_url_does_not_force_inline_for_non_renderable_types(resolver):
         _event("getFilePresignedUrl", f"s3://{OUTPUT_BUCKET}/doc/report.xlsx"), None
     )
 
-    assert "response-content-disposition" not in _response_params(result["presignedUrl"])
+    params = _response_params(result["presignedUrl"])
+    # Explicitly a download: every type off the inline-safe allow-list is.
+    assert params.get("response-content-disposition") == ["attachment"]
+    assert params.get("response-content-type") == [
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ]
 
 
 @pytest.mark.unit
 def test_is_inline_renderable_classification(resolver):
     index, _ = resolver
-    assert index._is_inline_renderable("application/pdf")
-    assert index._is_inline_renderable("APPLICATION/PDF")
-    assert index._is_inline_renderable("text/plain; charset=utf-8")
-    assert index._is_inline_renderable("image/png")
-    assert not index._is_inline_renderable("application/octet-stream")
-    assert not index._is_inline_renderable("")
-    assert not index._is_inline_renderable(None)
+    assert index.s3_targets.is_inline_safe("application/pdf")
+    assert index.s3_targets.is_inline_safe("APPLICATION/PDF")
+    assert index.s3_targets.is_inline_safe("text/plain; charset=utf-8")
+    assert index.s3_targets.is_inline_safe("image/png")
+    assert not index.s3_targets.is_inline_safe("application/octet-stream")
+    assert not index.s3_targets.is_inline_safe("")
+    assert not index.s3_targets.is_inline_safe(None)
 
 
 @pytest.mark.unit
@@ -261,6 +266,16 @@ def test_script_bearing_types_are_forced_to_download(resolver):
         ("doc/evil.svg", "image/svg+xml"),
         # Uploaded without a type, so the resolver guesses from the extension.
         ("doc/guessed.html", "binary/octet-stream"),
+        # XML renders as an active document (an xml-stylesheet instruction runs
+        # XSLT and the script it emits), under every spelling of the type.
+        ("doc/evil.xml", "application/xml"),
+        ("doc/evil2.xml", "text/xml"),
+        ("doc/evil.xsl", "text/xsl"),
+        ("doc/evil.xslt", "application/xslt+xml"),
+        ("doc/evil.xhtml", "application/xhtml+xml"),
+        ("doc/evil.rss", "application/rss+xml"),
+        ("doc/guessed.xml", "binary/octet-stream"),
+        ("doc/evil.js", "text/javascript"),
     ):
         s3.put_object(
             Bucket=OUTPUT_BUCKET,
@@ -273,19 +288,21 @@ def test_script_bearing_types_are_forced_to_download(resolver):
         )
         params = _response_params(result["presignedUrl"])
         assert params.get("response-content-disposition") == ["attachment"], key
+        assert params.get("response-content-type") == ["application/octet-stream"], key
+        assert result["contentType"] == "application/octet-stream", key
 
 
 @pytest.mark.unit
 def test_executable_type_classification(resolver):
     index, _ = resolver
-    assert not index._is_inline_renderable("text/html")
-    assert not index._is_inline_renderable("image/svg+xml")
-    assert not index._is_inline_renderable("TEXT/HTML; charset=utf-8")
-    assert index._is_executable_type("text/html")
+    assert not index.s3_targets.is_inline_safe("text/html")
+    assert not index.s3_targets.is_inline_safe("image/svg+xml")
+    assert not index.s3_targets.is_inline_safe("TEXT/HTML; charset=utf-8")
+    assert not index.s3_targets.is_inline_safe("application/xml")
+    assert not index.s3_targets.is_inline_safe("text/xsl")
     # Plain text and raster images stay renderable.
-    assert index._is_inline_renderable("text/plain")
-    assert index._is_inline_renderable("image/png")
-    assert not index._is_executable_type("image/png")
+    assert index.s3_targets.is_inline_safe("text/plain")
+    assert index.s3_targets.is_inline_safe("image/png")
 
 
 # ---------------------------------------------------------------------------
@@ -625,7 +642,6 @@ def test_a_near_miss_of_an_executable_type_is_forced_to_download(resolver, store
 @pytest.mark.unit
 def test_an_unparseable_type_is_neither_renderable_nor_trusted(resolver):
     index, _ = resolver
-    assert not index._is_inline_renderable("text/html,")
-    assert index._is_executable_type("text/html,")
-    assert index._is_executable_type("image/svg+xml;")
-    assert index._is_inline_renderable("text/plain;charset=utf-8")
+    assert not index.s3_targets.is_inline_safe("text/html,")
+    assert not index.s3_targets.is_inline_safe("image/svg+xml;")
+    assert index.s3_targets.is_inline_safe("text/plain;charset=utf-8")

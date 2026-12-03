@@ -46,7 +46,10 @@ from idp_common.config.prefix_mappings import (
 )
 from idp_common.config_scope import scope_allows
 from idp_common.document_versions import delete_current_output_objects
-from idp_common.dynamodb.service import REVIEW_HISTORY_ATTRIBUTE
+from idp_common.dynamodb.service import (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_RESULTS_ATTRIBUTE,
+)
 from idp_common.models import Document, Status, attributes_dropped_issue
 from idp_common.review_queues.exceptions import ReviewConflict
 from idp_common.review_queues.statuses import is_review_finished
@@ -898,8 +901,10 @@ class ReprocessService:
         logger.info("Reprocess of %s: %s", object_key, assignment.reason)
         if assignment.mapping_prefix:
             self._emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
-        else:
-            self._emit("AttributeMappingApplied", {})
+        if assignment.mapping_attribute:
+            # Same condition as `queue_sender`: an attribute mapping's claim
+            # decided the profile. Dimensionless, as at ingest.
+            self._emit("AttributeMappingApplied")
         # Both, or neither: the mapping's revision, never the caller's.
         return (
             assignment.profile,
@@ -1196,6 +1201,11 @@ class ReprocessService:
         indexed_keys = self._indexed_attribute_keys()
         if indexed_keys:
             options["indexed_attribute_keys"] = indexed_keys
+            # Same metric as intake: the row is written, and the document is
+            # missing from attribute lookups until it is re-synced.
+            options["on_lookup_sync_failure"] = lambda: self._emit(
+                "AttributeLookupSyncFailed"
+            )
         self._documents.create_document(document, **options)
         logger.info("Created fresh document object for reprocessing: %s", object_key)
         return document
@@ -1214,6 +1224,7 @@ class ReprocessService:
             logger.error(
                 "Could not read the indexed attribute keys (%s)", type(e).__name__
             )
+            self._emit("AttributeIndexSettingsLookupFailed")
             return []
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:
@@ -1232,7 +1243,14 @@ class ReprocessService:
         document.completion_time = None
         document.workflow_execution_arn = None
         document.config_revision = pins.revision
+        # A reprocess, a Send back included, starts a new processing: the review
+        # results of the last one are no longer the document's (#1980). The
+        # results themselves stay with their review items.
+        had_results = bool(document.review_results)
+        document.review_results = []
         self._documents.update_document(document)
+        if had_results:
+            removed = [*removed, REVIEW_RESULTS_ATTRIBUTE]
         if removed:
             # `update_document` sets attributes and removes none, so what was
             # cleared would stay on the row.

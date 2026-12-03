@@ -213,8 +213,9 @@ regenerate the manifest.
 
 ## Files
 
-- `scripts/api_rbac_expectations.yaml` — single source of truth (191 ops + gap
-  register). Entry schema is documented at the top of the file.
+- `scripts/api_rbac_expectations.yaml` — single source of truth (one entry per
+  API operation under `operations:`, plus the gap register; count them with
+  `python3 -c "import yaml; print(len(yaml.safe_load(open('scripts/api_rbac_expectations.yaml'))['operations']))"`). Entry schema is documented at the top of the file.
 - `scripts/sdlc/scan_api_rbac.py` — static scanner (`--strict` fails on known
   gaps, use to confirm a gap was fixed; `--json PATH` for machine output).
 - `scripts/sdlc/generate_api_rbac_manifest.py` — writes the dispatcher's
@@ -485,7 +486,7 @@ on an operation, so it declares `assigned_by:` in the register; the static scann
 > widening this warns against: `ANY` means the dispatcher checks authentication
 > only, so a forgotten resolver check on an `ANY` operation is still reachable by
 > any authenticated caller — including one in no group, which self-signup produces.
-> 8 of the 194 declared operations are `ANY`, each with a note in the expectations file
+> 8 of the 198 declared operations are `ANY`, each with a note in the expectations file
 > saying why that is the intended answer for **that operation**, not for the section
 > it sits in. In full: `getMyProfile`, `listChatSessions`,
 > `getLatestPublishedVersion`, `listFinetuningJobs`, `getFinetuningJob`,

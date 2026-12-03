@@ -7,8 +7,9 @@ An admin may declare **attribute mappings** beside config prefix mappings
 (:mod:`idp_common.config.prefix_mappings`): a caller-supplied document attribute
 (:mod:`idp_common.document_attributes`) and value → a Configuration Profile.
 ``document_type = bordereau`` → ``bordereaux``. A mapping follows the profile's
-published revision and does not pin one: no API operation sets ``configRevision``,
-which the store keeps only so its entries share the prefix mappings' shape.
+published revision and never pins one, so an entry has no ``configRevision``. A
+stored entry that carries one still loads, and the field is dropped, so it cannot
+pin a revision that retention does not know a mapping depends on.
 
 How an attribute mapping is weighed, which is the whole contract
 -----------------------------------------------------------------
@@ -80,7 +81,6 @@ from idp_common.config.prefix_mappings import (
     _truncate_bytes,
     description_rejection_reason,
 )
-from idp_common.ddb_numbers import coerce_int
 from idp_common.document_attributes import key_problem
 
 logger = logging.getLogger(__name__)
@@ -117,13 +117,16 @@ def mapping_identity(entry: Mapping[str, Any]) -> str:
 
 
 def normalize_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
-    """One stored attribute mapping, every field at its declared type."""
-    revision = entry.get("configRevision")
+    """One stored attribute mapping, every field at its declared type.
+
+    Only the declared fields are kept, so a ``configRevision`` on a stored entry
+    is dropped: attribute mappings follow the published revision (module
+    docstring).
+    """
     return {
         "attributeKey": str(entry.get("attributeKey") or ""),
         "attributeValue": _native(entry.get("attributeValue")),
         "configProfile": str(entry.get("configProfile") or ""),
-        "configRevision": coerce_int(revision) if revision is not None else None,
         "enabled": bool(entry.get("enabled", True)),
         "description": _truncate_bytes(
             str(entry.get("description") or ""), _MAX_DESCRIPTION_LEN
@@ -203,7 +206,6 @@ class AttributeMappingStore(PrefixMappingStore):
         attribute_value: Any,
         config_profile: str,
         *,
-        config_revision: Optional[int] = None,
         enabled: bool = True,
         description: Optional[str] = None,
         actor: Optional[str] = None,
@@ -233,7 +235,6 @@ class AttributeMappingStore(PrefixMappingStore):
                     "attributeKey": attribute_key,
                     "attributeValue": attribute_value,
                     "configProfile": config_profile,
-                    "configRevision": config_revision,
                     "enabled": enabled,
                     "description": description,
                     "createdAt": (previous or {}).get("createdAt") or _now(),

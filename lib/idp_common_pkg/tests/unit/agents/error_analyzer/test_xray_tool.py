@@ -35,6 +35,7 @@ from idp_common.agents.error_analyzer.tools.xray_tool import (
     _analyze_service_performance,
     _analyze_stack_traces,
     _analyze_trace_segments,
+    _belongs_to_stack,
     _build_service_timeline,
     _build_trace_analysis_response,
     _create_trace_not_found_response,
@@ -42,13 +43,13 @@ from idp_common.agents.error_analyzer.tools.xray_tool import (
     _find_trace_id_for_document,
     _generate_recommendations,
     _get_trace_id_from_dynamodb,
-    _get_trace_id_from_xray_annotations,
     _get_trace_segments,
     _parse_segment_document,
     _parse_segment_for_lambda,
     analyze_document_trace,
     analyze_system_performance,
     extract_lambda_request_ids,
+    xray_filter_string,
 )
 
 MODULE = "idp_common.agents.error_analyzer.tools.xray_tool"
@@ -277,40 +278,14 @@ class TestTraceIdLookup:
             resource.return_value.Table.return_value.get_item.return_value = {}
             assert _get_trace_id_from_dynamodb("report.pdf") is None
 
-    def test_a_dynamodb_failure_is_swallowed_so_the_fallback_can_run(self, monkeypatch):
-        # This half deliberately does not propagate: a missing table or a denied
-        # read should fall through to the annotation query rather than fail the tool.
+    def test_a_dynamodb_failure_reads_as_no_trace(self, monkeypatch):
+        # Deliberately does not propagate: a missing table or a denied read is
+        # reported as "no trace found" rather than failing the tool.
         monkeypatch.setenv("TRACKING_TABLE_NAME", "tracking")
         with patch(
             f"{MODULE}.boto3.resource", side_effect=RuntimeError("AccessDenied")
         ):
             assert _get_trace_id_from_dynamodb("report.pdf") is None
-
-    def test_the_annotation_query_filters_on_the_document_id(self):
-        client = MagicMock()
-        client.get_trace_summaries.return_value = {"TraceSummaries": [{"Id": TRACE_ID}]}
-        assert _get_trace_id_from_xray_annotations("report.pdf", client) == TRACE_ID
-        expression = client.get_trace_summaries.call_args.kwargs["FilterExpression"]
-        assert expression == 'annotation.document_id = "report.pdf"'
-
-    def test_the_annotation_query_looks_back_twenty_four_hours(self):
-        client = MagicMock()
-        client.get_trace_summaries.return_value = {"TraceSummaries": []}
-        _get_trace_id_from_xray_annotations("report.pdf", client)
-        kwargs = client.get_trace_summaries.call_args.kwargs
-        assert kwargs["EndTime"] - kwargs["StartTime"] == timedelta(hours=24)
-
-    def test_the_annotation_query_returns_the_first_of_several_traces(self):
-        client = MagicMock()
-        client.get_trace_summaries.return_value = {
-            "TraceSummaries": [{"Id": TRACE_ID}, {"Id": "other"}]
-        }
-        assert _get_trace_id_from_xray_annotations("report.pdf", client) == TRACE_ID
-
-    def test_no_matching_traces_yields_nothing(self):
-        client = MagicMock()
-        client.get_trace_summaries.return_value = {"TraceSummaries": []}
-        assert _get_trace_id_from_xray_annotations("report.pdf", client) is None
 
     def test_dynamodb_is_preferred_and_the_annotation_query_is_not_run(self):
         client = MagicMock()
@@ -318,12 +293,15 @@ class TestTraceIdLookup:
             assert _find_trace_id_for_document("report.pdf", client) == TRACE_ID
         client.get_trace_summaries.assert_not_called()
 
-    def test_the_annotation_query_runs_when_dynamodb_has_nothing(self):
+    def test_no_annotation_query_runs_when_dynamodb_has_nothing(self):
+        # annotation.document_id is written by every deployment in the account, so
+        # a match on it can be another stack's trace of a document with the same
+        # key. Only this stack's tracking row names the document's trace.
         client = MagicMock()
         client.get_trace_summaries.return_value = {"TraceSummaries": [{"Id": TRACE_ID}]}
         with patch(f"{MODULE}._get_trace_id_from_dynamodb", return_value=None):
-            assert _find_trace_id_for_document("report.pdf", client) == TRACE_ID
-        client.get_trace_summaries.assert_called_once()
+            assert _find_trace_id_for_document("report.pdf", client) is None
+        client.get_trace_summaries.assert_not_called()
 
 
 @pytest.mark.unit
@@ -697,7 +675,9 @@ class TestAnalyzeServicePerformance:
         client.get_service_graph.return_value = {"Services": services}
         return client
 
-    def _service(self, *, name="OCR", error_rate=0.0, total_time=0.0, requests=100):
+    def _service(
+        self, *, name="MyStack-OCR", error_rate=0.0, total_time=0.0, requests=100
+    ):
         return {
             "Name": name,
             "Type": "AWS::Lambda",
@@ -715,6 +695,7 @@ class TestAnalyzeServicePerformance:
                 self._client([]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result == {
             "services_found": 0,
@@ -727,9 +708,10 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(total_time=0.25)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         analysis = result["service_analysis"][0]
-        assert analysis["name"] == "OCR"
+        assert analysis["name"] == "MyStack-OCR"
         assert analysis["request_count"] == 100
         assert analysis["response_time_ms"] == pytest.approx(250.0)
         assert analysis["edges"] == 2
@@ -743,8 +725,9 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(error_rate=0.03)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
-        assert result["high_error_services"] == ["OCR"]
+        assert result["high_error_services"] == ["MyStack-OCR"]
 
     def test_a_service_under_the_error_rate_threshold_is_not_flagged(self):
         with _fixed_thresholds(xray_error_rate_threshold=0.02):
@@ -752,6 +735,7 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(error_rate=0.01)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result["high_error_services"] == []
 
@@ -763,8 +747,9 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(total_time=5.0)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
-        assert result["slow_services"] == ["OCR"]
+        assert result["slow_services"] == ["MyStack-OCR"]
 
     def test_a_service_exactly_at_the_error_rate_threshold_is_not_flagged(self):
         # Strictly greater than. Pinned because flipping it to >= would flag every
@@ -774,6 +759,7 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(error_rate=0.02)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result["high_error_services"] == []
 
@@ -783,6 +769,7 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(total_time=4.0)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result["slow_services"] == []
 
@@ -792,6 +779,7 @@ class TestAnalyzeServicePerformance:
                 self._client([self._service(total_time=1.0)]),
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result["slow_services"] == []
 
@@ -831,6 +819,7 @@ class TestAnalyzeServicePerformance:
                 client,
                 datetime.now(timezone.utc) - timedelta(hours=1),
                 datetime.now(timezone.utc),
+                stack_name="MyStack",
             )
         assert result["services_found"] == 0
         assert "Throttled" in result["error"]
@@ -949,8 +938,69 @@ class TestAnalyzeDocumentTrace:
 
 
 @pytest.mark.unit
+class TestServiceMapIsThisStacksOwn:
+    """The service map is the whole account's; only this stack's nodes are kept."""
+
+    def _client(self, names):
+        client = MagicMock()
+        client.get_service_graph.return_value = {
+            "Services": [
+                {"Name": name, "Type": "AWS::Lambda", "SummaryStatistics": {}}
+                for name in names
+            ]
+        }
+        return client
+
+    def test_other_applications_nodes_are_left_out(self):
+        end = datetime.now(timezone.utc)
+        with _fixed_thresholds():
+            result = _analyze_service_performance(
+                self._client(
+                    ["MyStack-PATTERNSTACK-1-OCRFunction", "OtherApp-Api", "DynamoDB"]
+                ),
+                end - timedelta(hours=1),
+                end,
+                stack_name="MyStack",
+            )
+        assert [a["name"] for a in result["service_analysis"]] == [
+            "MyStack-PATTERNSTACK-1-OCRFunction"
+        ]
+        assert result["services_found"] == 1
+
+    def test_with_no_stack_name_no_node_is_kept(self):
+        end = datetime.now(timezone.utc)
+        with _fixed_thresholds():
+            result = _analyze_service_performance(
+                self._client(["MyStack-OCR", "OtherApp-Api"]),
+                end - timedelta(hours=1),
+                end,
+            )
+        assert result["services_found"] == 0
+
+    def test_belongs_to_stack_reads_the_name_prefix(self):
+        assert _belongs_to_stack({"Name": "MyStack-OCR"}, "MyStack")
+        assert not _belongs_to_stack({"Name": "OtherStack-OCR"}, "MyStack")
+        assert not _belongs_to_stack({"Name": "MyStack-OCR"}, "")
+
+
+@pytest.mark.unit
+class TestXrayFilterString:
+    def test_a_plain_value_is_quoted(self):
+        assert xray_filter_string("MyStack") == '"MyStack"'
+
+    @pytest.mark.parametrize("value", ['x" OR annotation.a = "b', "x\\"])
+    def test_a_value_that_could_end_the_literal_is_refused(self, value):
+        with pytest.raises(ValueError):
+            xray_filter_string(value)
+
+
+@pytest.mark.unit
 class TestAnalyzeSystemPerformance:
-    """analyze_system_performance: stack-focused, with an infrastructure fallback."""
+    """analyze_system_performance: always this deployment's stack."""
+
+    @pytest.fixture(autouse=True)
+    def _stack(self, monkeypatch):
+        monkeypatch.setenv("AWS_STACK_NAME", "MyStack")
 
     def test_a_stack_with_traces_gives_a_stack_focused_analysis(self):
         with (
@@ -961,13 +1011,14 @@ class TestAnalyzeSystemPerformance:
                 return_value={"services_found": 5},
             ),
         ):
-            result = analyze_system_performance(stack_name="MyStack")
+            result = analyze_system_performance(stack_name="OtherStack")
+        # The argument is ignored: the stack is this deployment's.
         assert result["analysis_type"] == "stack_focused"
         assert result["stack_name"] == "MyStack"
         assert result["traces_found"] == 3
         assert result["services_found"] == 5
 
-    def test_a_stack_with_no_traces_falls_back_to_the_infrastructure_view(self):
+    def test_a_stack_with_no_traces_falls_back_to_its_service_map(self):
         # Reporting "0 traces for your stack" and stopping would leave the agent
         # with nothing, when the service map may still explain the problem.
         with (
@@ -976,25 +1027,21 @@ class TestAnalyzeSystemPerformance:
             patch(
                 f"{MODULE}._analyze_service_performance",
                 return_value={"services_found": 5},
-            ),
-        ):
-            result = analyze_system_performance(stack_name="MyStack")
-        assert result["analysis_type"] == "infrastructure_wide"
-        assert result["stack_name"] == "MyStack"
-
-    def test_no_stack_name_skips_the_stack_query_entirely(self):
-        with (
-            patch(f"{MODULE}.boto3.client"),
-            patch(f"{MODULE}._analyze_stack_traces") as stack,
-            patch(
-                f"{MODULE}._analyze_service_performance",
-                return_value={"services_found": 2},
-            ),
+            ) as service,
         ):
             result = analyze_system_performance()
-        stack.assert_not_called()
-        assert result["analysis_type"] == "infrastructure_wide"
-        assert result["stack_name"] == "not_provided"
+        assert result["analysis_type"] == "stack_service_map"
+        assert result["stack_name"] == "MyStack"
+        assert service.call_args.kwargs["stack_name"] == "MyStack"
+
+    def test_no_configured_stack_name_queries_nothing(self, monkeypatch):
+        # Without it nothing can be scoped to this deployment, and an unscoped
+        # service map is the whole account's.
+        monkeypatch.delenv("AWS_STACK_NAME")
+        with patch(f"{MODULE}.boto3.client") as client:
+            result = analyze_system_performance()
+        client.assert_not_called()
+        assert result["success"] is False
 
     def test_the_hours_back_argument_sets_the_window(self):
         with (

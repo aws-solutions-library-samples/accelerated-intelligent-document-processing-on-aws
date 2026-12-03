@@ -578,7 +578,7 @@ def test_selectable_model_enumeration_is_not_vacuous():
     # us.anthropic.claude-3-5-sonnet-20240620-v1:0, stopped being preset-sourced
     # when that model reached end of life and was removed from the five
     # ocr-benchmark presets.
-    assert "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0" in ids  # config_library
+    assert "us-gov.anthropic.claude-haiku-5-5" in ids  # config_library
 
 
 @pytest.mark.unit

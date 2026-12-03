@@ -1341,7 +1341,10 @@ type, through the class attributes `INDEX_KEY`, `ENTRIES_ATTRIBUTE`, `HISTORY_HE
 `ConfigAttrMap#__index`, its own change log under `ConfigAttrMapHistory#`, the same
 optimistic concurrency and transactional history, at most 200 entries. An entry's
 identity is `attribute_lookup.lookup_key(key, value)`, so values are typed and
-NFC-normalised. An attribute mapping does not pin a revision. The profile-delete guard
+NFC-normalised. An attribute mapping does not pin a revision: `normalize_entry` keeps
+only the declared fields, so a `configRevision` on a stored entry is dropped and the
+claim reaches `resolve_config_assignment` unpinned, like upload metadata naming only a
+profile. The profile-delete guard
 in the configuration resolver refuses while an attribute mapping names the profile.
 
 ## Tenant declarations — `tenants.py`

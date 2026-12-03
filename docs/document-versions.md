@@ -66,7 +66,14 @@ Document keys can nest: `loan-12345` and `loan-12345/package.pdf` can both be
 documents, and the second one's outputs sit under the first one's output prefix.
 Each document's manifest, reprocess, version delete and full delete covers only
 its own outputs. Objects that belong to a document stored beneath its key are
-left alone; which keys those are is read from the input bucket.
+left alone; which keys those are is read from the input bucket. Two rules keep
+the two apart:
+
+- An upload is refused when its key already holds another document's outputs in
+  the output bucket, for example `loan-12345/sections` while `loan-12345`'s
+  section results are there. Re-uploading an existing document is unaffected.
+- A run's manifest always pins the objects that run wrote, even where a document
+  stored beneath the key would otherwise claim them.
 
 ```
 s3://<output-bucket>/loan-12345/package.pdf/
@@ -172,7 +179,9 @@ can:
 - **Compare any two versions** — select two rows and choose *Compare selected*
   to see a section-by-section, field-level diff of their extraction results
   (values are read from each run's pinned S3 versions, so the comparison is
-  exact).
+  exact). A section whose result a run's manifest does not pin is left out of the
+  comparison and listed under `unavailableSections` in the API response; the
+  current object at that key is never read in its place.
 - **Delete a version** (Admin only) — permanently removes that run's pinned
   output object versions and its record. The current version cannot be deleted.
   Deletion is reference-counted: any output object version also pinned by

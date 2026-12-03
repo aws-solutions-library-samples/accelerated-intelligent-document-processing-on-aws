@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timezone
 
 import boto3
+
 from idp_common.api_adapter import (
     ResourceAccessDenied,
     ResourceNotFound,
@@ -14,6 +15,7 @@ from idp_common.api_adapter import (
 )
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 
 # Import IDP Common modules
 from idp_common.models import Section, Status
@@ -1425,6 +1427,11 @@ def handler(event, context):
         document.start_time = None
         document.completion_time = None
         document.workflow_execution_arn = None
+        # Saved edits supersede the document's finished review, so the run starts
+        # a new processing: the review results of the last one are no longer its
+        # (#1980). The results stay with their review items.
+        had_review_results = bool(document.review_results)
+        document.review_results = []
 
         # What the run produces again is cleared before it is queued. The tracking
         # row attributes that held it are removed with the status write below.
@@ -1490,6 +1497,11 @@ def handler(event, context):
             status_service = create_document_service(mode="dynamodb")
             document.status = Status.QUEUED  # Ensure status is QUEUED for UI
             status_service.update_document(document)
+            if had_review_results:
+                cleared_row_attributes = (
+                    *cleared_row_attributes,
+                    REVIEW_RESULTS_ATTRIBUTE,
+                )
             if cleared_row_attributes:
                 # update_document sets attributes and removes none.
                 status_service.remove_attributes(object_key, cleared_row_attributes)
