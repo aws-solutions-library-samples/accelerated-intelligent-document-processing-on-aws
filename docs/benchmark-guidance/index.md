@@ -85,7 +85,8 @@ A benchmark shows:
   and extraction rarely misreads them. They show whether a failure can happen and where a
   hard limit sits, such as the longest list single-pass returns whole, but not how often the
   failure happens on real documents or which setting is best. On real invoices single-pass
-  starts losing line items at about 100, well before synthetic statements of 400 rows.
+  broke down above 100 line items, on 4 invoices, well before synthetic statements of 400
+  rows.
 - **Combined changes.** Changing one setting at a time does not show how two changes
   interact.
 - **The whole process.** No dataset we use covers every problem set at once. We measure
