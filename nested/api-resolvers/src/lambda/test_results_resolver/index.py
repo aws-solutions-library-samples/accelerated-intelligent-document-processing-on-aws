@@ -1465,6 +1465,54 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
         }
 
 
+# What ``_build_test_run_list`` and ``_display_status`` read from a run row, and
+# nothing else. A row also holds the cached aggregate metrics (``testRunResult``,
+# up to ~400 KB) and the captured configuration (``_compressed_config``), so 100
+# full rows came to 12-17 MB and took longer than the dispatcher's 20 s (#2364).
+#
+# ``testRunResult`` is read only for whether it exists (``awaiting_metrics``), so
+# three of its small keys stand in for it: a run with a cache returns a
+# non-empty ``testRunResult``, a run without one returns none. Every cache ever
+# stored has at least one of them. ``handle_cache_update_request`` always writes
+# ``overallAccuracy`` and ``totalCost``. The first writers (October 2025) stored a
+# whole results response, which has ``testRunId``, and one of those had neither
+# of the other two. A field added to the list or to the status test has to be
+# added here too, or it reads as absent.
+_TEST_RUN_LIST_FIELDS = (
+    "PK",
+    "SK",
+    "TestRunId",
+    "TestSetId",
+    "TestSetName",
+    "Status",
+    "FilesCount",
+    "CompletedFiles",
+    "FailedFiles",
+    "CreatedAt",
+    "CompletedAt",
+    "Context",
+    "Purpose",
+    "ConfigVersion",
+    "ConfigRevision",
+    "TestSetVersion",
+    "TestSetDraftVersion",
+)
+_TEST_RUN_LIST_PROJECTION = {
+    # Every name is aliased: ``Status`` and ``Context`` are DynamoDB reserved words.
+    "ProjectionExpression": ", ".join(
+        [f"#f{i}" for i in range(len(_TEST_RUN_LIST_FIELDS))]
+        + ["#tr.#oa", "#tr.#tc", "#tr.#id"]
+    ),
+    "ExpressionAttributeNames": {
+        **{f"#f{i}": name for i, name in enumerate(_TEST_RUN_LIST_FIELDS)},
+        "#tr": "testRunResult",
+        "#oa": "overallAccuracy",
+        "#tc": "totalCost",
+        "#id": "testRunId",
+    },
+}
+
+
 def _batch_get_test_run_items(keys, table_name):
     """BatchGetItem for testrun metadata rows, with UnprocessedKeys retry.
 
@@ -1475,6 +1523,8 @@ def _batch_get_test_run_items(keys, table_name):
     exponential backoff rather than dropped; the pre-cap code returned
     partial results silently under throttling, making the list appear
     shorter than it actually was.
+
+    Reads only ``_TEST_RUN_LIST_PROJECTION``, not the full rows.
     """
     if not keys:
         return []
@@ -1498,7 +1548,7 @@ def _batch_get_test_run_items(keys, table_name):
     # See the client construction comment for the two-clients story.
     ddb_client = ddb_bounded_marshalling
     collected = []
-    pending = {"Keys": keys}
+    pending = {"Keys": keys, **_TEST_RUN_LIST_PROJECTION}
     for attempt in range(6):
         try:
             response = ddb_client.batch_get_item(RequestItems={table_name: pending})
@@ -1516,9 +1566,10 @@ def _batch_get_test_run_items(keys, table_name):
             )
             return collected
         collected.extend(response.get("Responses", {}).get(table_name, []))
-        pending = response.get("UnprocessedKeys", {}).get(table_name)
-        if not pending or not pending.get("Keys"):
+        unprocessed = response.get("UnprocessedKeys", {}).get(table_name)
+        if not unprocessed or not unprocessed.get("Keys"):
             return collected
+        pending = {"Keys": unprocessed["Keys"], **_TEST_RUN_LIST_PROJECTION}
         # Skip the trailing sleep on the final attempt — the loop is about
         # to exit via range exhaustion anyway, so sleeping there just
         # burns latency on the compareTestRuns critical path.
@@ -1554,7 +1605,7 @@ _GET_TEST_RUNS_ABSOLUTE_MAX = 100
 def _query_test_runs_from_gsi(table, start_iso, end_iso, max_items):
     """Query test runs from TypeDateIndex GSI instead of scanning the full table.
 
-    Uses GSI to find testrun keys efficiently, then BatchGetItem for full records
+    Uses GSI to find testrun keys efficiently, then BatchGetItem for the list fields
     (GSI projection doesn't include all fields like Context, ConfigVersion, etc.).
     Falls back to scan if GSI query returns no results (backfill may not be complete).
 
@@ -1594,7 +1645,7 @@ def _query_test_runs_from_gsi(table, start_iso, end_iso, max_items):
             f"GSI query returned {len(gsi_items)} test run keys (capped at {max_items})"
         )
 
-        # If GSI returned results, fetch full records via BatchGetItem.
+        # If GSI returned results, fetch their list fields via BatchGetItem.
         # With the cap, this is guaranteed to fit in a single BatchGetItem
         # call (100 keys max per call). ``table.query`` returned untyped
         # Python values; ``_batch_get_test_run_items`` uses
@@ -1605,7 +1656,7 @@ def _query_test_runs_from_gsi(table, start_iso, end_iso, max_items):
             keys = [{"PK": item["PK"], "SK": item["SK"]} for item in gsi_items]
             table_name = table.table_name
             items = _batch_get_test_run_items(keys, table_name)
-            logger.info(f"BatchGetItem returned {len(items)} full test run records")
+            logger.info(f"BatchGetItem returned {len(items)} test run records")
             return items
 
         # Fallback: GSI may not have ItemType yet (backfill pending).

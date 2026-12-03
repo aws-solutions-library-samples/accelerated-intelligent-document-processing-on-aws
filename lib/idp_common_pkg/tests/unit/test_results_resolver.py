@@ -522,6 +522,228 @@ def test_batch_get_test_run_items_retries_unprocessed_keys():
 
 
 @pytest.mark.unit
+def test_batch_get_test_run_items_reads_only_the_list_fields():
+    """#2364: full rows, with their cached metrics and captured configuration,
+    came to 12-17 MB for 100 runs and took ``getTestRuns`` past the dispatcher's
+    20 s. Every BatchGetItem call, the retry of unprocessed keys included, must
+    ask for the list projection."""
+    fake_client = Mock()
+    fake_client.batch_get_item.side_effect = [
+        {
+            "Responses": {"T": [{"PK": "testrun#a"}]},
+            # DynamoDB returns the projection with the keys; the fake does not, so
+            # the retry has to add it itself.
+            "UnprocessedKeys": {"T": {"Keys": [{"PK": "testrun#b", "SK": "metadata"}]}},
+        },
+        {"Responses": {"T": [{"PK": "testrun#b"}]}, "UnprocessedKeys": {}},
+    ]
+    keys = [
+        {"PK": "testrun#a", "SK": "metadata"},
+        {"PK": "testrun#b", "SK": "metadata"},
+    ]
+    with (
+        patch.object(index, "ddb_bounded_marshalling", fake_client),
+        patch.object(index.time, "sleep"),
+    ):
+        index._batch_get_test_run_items(keys, "T")
+
+    assert fake_client.batch_get_item.call_count == 2
+    for call in fake_client.batch_get_item.call_args_list:
+        request = call.kwargs["RequestItems"]["T"]
+        assert (
+            request["ProjectionExpression"]
+            == (index._TEST_RUN_LIST_PROJECTION["ProjectionExpression"])
+        )
+        assert (
+            request["ExpressionAttributeNames"]
+            == (index._TEST_RUN_LIST_PROJECTION["ExpressionAttributeNames"])
+        )
+
+
+class _RecordingRow(dict):
+    """A run row that records which attributes are read from it."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.read = set()
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        return super().__getitem__(key)
+
+
+@pytest.mark.unit
+def test_test_run_list_projection_covers_every_field_the_list_reads():
+    """A field the list or the status badge reads must be in the projection, or
+    it reads as absent on every row (#2364)."""
+    # A status that reaches the ``testRunResult`` test, and no ``Purpose``, so
+    # both the ``Purpose`` and the ``Context`` reads happen.
+    status = sorted(trs.METRICS_ELIGIBLE_STATUSES)[0]
+    row = _RecordingRow(
+        TestRunId="run-1", Status=status, CreatedAt="2026-01-01T00:00:00Z"
+    )
+
+    index._build_test_run_list([row])
+
+    projected = set(index._TEST_RUN_LIST_FIELDS) | {"testRunResult"}
+    assert row.read <= projected, (
+        f"read but not projected: {sorted(row.read - projected)}"
+    )
+
+
+def _project(row, projection):
+    """``row`` as DynamoDB returns it under ``projection``.
+
+    A path returns its value only if every step exists, and a map holding none of
+    the projected keys is left out, as DynamoDB does. A NULL value is returned.
+    Also fails on what DynamoDB rejects, which ``_batch_get_test_run_items`` would
+    swallow into an empty list: a name that is not a placeholder, an undefined
+    placeholder, or a defined one the expression does not use.
+    """
+    names = projection["ExpressionAttributeNames"]
+    paths = [
+        p.strip().split(".") for p in projection["ProjectionExpression"].split(",")
+    ]
+    used = {step for path in paths for step in path}
+    assert all(step.startswith("#") for step in used)
+    assert used == set(names), f"undefined or unused: {used ^ set(names)}"
+
+    out = {}
+    for path in paths:
+        steps = [names[step] for step in path]
+        value = row
+        for name in steps:
+            if not isinstance(value, dict) or name not in value:
+                break
+            value = value[name]
+        else:
+            target = out
+            for name in steps[:-1]:
+                target = target.setdefault(name, {})
+            target[steps[-1]] = value
+    return out
+
+
+def _cache_the_current_writer_stores():
+    """The ``testRunResult`` ``handle_cache_update_request`` stores for an
+    aggregation that found nothing, the emptiest cache it writes."""
+    mock_table = Mock()
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=mock_table),
+        patch.object(index, "_aggregate_test_run_metrics", return_value={}),
+    ):
+        index.handle_cache_update_request(
+            {"Records": [{"body": json.dumps({"testRunId": "run-1"})}]}, None
+        )
+    return mock_table.update_item.call_args.kwargs["ExpressionAttributeValues"][
+        ":metrics"
+    ]
+
+
+# Every other shape ``testRunResult`` has been stored in, by the commit that
+# introduced it. A run cached then and not opened since still holds it. Values are
+# what an aggregation that found nothing gave.
+_EARLIER_CACHES = {
+    # The first writer stored the whole getTestResults response.
+    "aac11f45c": {
+        "testRunId": "run-1",
+        "testSetName": "set",
+        "status": "COMPLETE",
+        "filesCount": 1,
+        "completedFiles": 1,
+        "failedFiles": 0,
+        "overallAccuracy": None,
+        "averageConfidence": None,
+        "totalCost": None,
+        "costBreakdown": "{}",
+        "usageBreakdown": "{}",
+        "createdAt": "2025-10-10T00:00:00Z",
+        "completedAt": None,
+    },
+    # The same, with similarity scores in place of accuracy and cost.
+    "f742b5615": {
+        "testRunId": "run-1",
+        "testSetName": "set",
+        "status": "COMPLETE",
+        "filesCount": 1,
+        "completedFiles": 1,
+        "failedFiles": 0,
+        "accuracySimilarity": None,
+        "confidenceSimilarity": None,
+        "baseline": {},
+        "test": {},
+        "createdAt": "2025-10-13T00:00:00Z",
+        "completedAt": None,
+    },
+    # The aggregated metrics only, as every writer since has stored.
+    "73cbed473": {
+        "overallAccuracy": None,
+        "averageConfidence": None,
+        "accuracyBreakdown": {},
+        "totalCost": 0,
+        "costBreakdown": {},
+        "usageBreakdown": {},
+    },
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cache", "status"),
+    [
+        ("current", "COMPLETE"),
+        *[(name, "COMPLETE") for name in _EARLIER_CACHES],
+        ("empty", "EVALUATING"),
+        ("none", "EVALUATING"),
+    ],
+)
+def test_test_run_list_projection_lists_a_run_as_its_full_row_does(cache, status):
+    """The projected row lists exactly as the full row does (#2364).
+
+    ``testRunResult`` is projected down to a few small keys, so a cache holding
+    none of them reads as no cache, and its run would show EVALUATING forever.
+    """
+    row = {
+        "PK": "testrun#run-1",
+        "SK": "metadata",
+        "TestRunId": "run-1",
+        "TestSetId": "set-1",
+        "TestSetName": "set",
+        "Status": "COMPLETE",
+        "FilesCount": 1,
+        "CompletedFiles": 1,
+        "FailedFiles": 0,
+        "CreatedAt": "2026-01-01T00:00:00Z",
+        "CompletedAt": "2026-01-01T01:00:00Z",
+        "Context": "nightly",
+        "Purpose": "scoring",
+        "ConfigVersion": "default",
+        "ConfigRevision": 3,
+        "TestSetVersion": "v2",
+        "TestSetDraftVersion": 1,
+        "_config_storage": "compressed",
+        "_compressed_config": gzip.compress(b"{}"),
+    }
+    if cache == "current":
+        row["testRunResult"] = _cache_the_current_writer_stores()
+    elif cache == "empty":
+        row["testRunResult"] = {}
+    elif cache != "none":
+        row["testRunResult"] = _EARLIER_CACHES[cache]
+
+    projected = _project(row, index._TEST_RUN_LIST_PROJECTION)
+
+    assert "_compressed_config" not in projected
+    assert index._build_test_run_list([projected]) == index._build_test_run_list([row])
+    assert index._build_test_run_list([projected])[0]["status"] == status
+
+
+@pytest.mark.unit
 def test_get_test_runs_clamps_max_items():
     """``getTestRuns`` accepts a caller-supplied ``maxItems`` and must
     clamp it to the server-side hard ceiling. Passing a huge value must
