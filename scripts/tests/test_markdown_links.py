@@ -872,6 +872,121 @@ def test_an_emoji_anchor_is_rewritable_for_the_site() -> None:
     assert gate.SITE_REWRITABLE.match("./v0.6.6.md#️-deviation-from-the-thing")
 
 
+#: Where the docs site serves the pages the cases below link from and to, under
+#: an arbitrary origin and base path. The base matters: a link with one ``../``
+#: too many climbs out of it, which is how the published site broke.
+SITE = "https://docs.example.test/base/"
+
+#: (page under docs/, link written on it, where the link must land on the site).
+SITE_LINK_CASES = [
+    ("testing.md", "./classification.md", "classification/"),
+    ("testing.md", "./classification.md#a-b", "classification/#a-b"),
+    ("testing.md", "./benchmarking/index.md", "benchmarking/"),
+    ("testing.md", "benchmarking/index.md#scope", "benchmarking/#scope"),
+    ("extensions/auto-optimizer.md", "./sibling.md", "extensions/sibling/"),
+    ("extensions/auto-optimizer.md", "../quick-start.md", "quick-start/"),
+    ("benchmarking/config-guidance.md", "./index.md#scope", "benchmarking/#scope"),
+    ("benchmarking/index.md", "./config-guidance.md", "benchmarking/config-guidance/"),
+    (
+        "benchmarking/index.md",
+        "./config-guidance.md#5-1",
+        "benchmarking/config-guidance/#5-1",
+    ),
+    ("benchmarking/index.md", "../quick-start.md", "quick-start/"),
+    ("benchmarking/index.md", "./index.md#scope", "benchmarking/#scope"),
+    (
+        "idp-fundamentals/index.md",
+        "../idp-fundamentals/extraction.md",
+        "idp-fundamentals/extraction/",
+    ),
+]
+
+
+def _served_url(page: str) -> str:
+    """The URL Starlight serves a ``docs/`` page at: a folder's index at the folder."""
+    stem = page[: -len(".md")].lower()
+    if stem == "index" or stem.endswith("/index"):
+        stem = stem[: -len("index")].rstrip("/")
+    return SITE + (f"{stem}/" if stem else "")
+
+
+def _rewrite_with_the_plugin(cases: list[tuple[str, str]]) -> list[str]:
+    """Run ``remark-rewrite-docs-links.mjs`` itself on each (page, link) pair.
+
+    The plugin imports ``unist-util-visit``, which lives in ``docs-site/node_modules``
+    and is not installed where this suite runs. A copy of the plugin is run next to
+    a minimal stand-in for that one function, so the URL arithmetic under test is
+    the plugin's own code, unchanged.
+    """
+    plugin = REPO_ROOT / "docs-site/plugins/remark-rewrite-docs-links.mjs"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        shutil.copy(plugin, root / "plugin.mjs")
+        visit = root / "node_modules/unist-util-visit"
+        visit.mkdir(parents=True)
+        (visit / "package.json").write_text(
+            '{"name":"unist-util-visit","type":"module","exports":"./index.js"}',
+            encoding="utf-8",
+        )
+        (visit / "index.js").write_text(
+            "export function visit(node, type, fn) {"
+            " if (node.type === type) fn(node);"
+            " for (const child of node.children || []) visit(child, type, fn); }",
+            encoding="utf-8",
+        )
+        (root / "run.mjs").write_text(
+            "import plugin from './plugin.mjs';"
+            "let rows='';process.stdin.on('data',d=>rows+=d).on('end',()=>{"
+            "const out=JSON.parse(rows).map(([page,url])=>{"
+            "const tree={type:'root',children:[{type:'link',url,children:[]}]};"
+            "plugin()(tree,{path:'/checkout/docs-site/src/content/docs/'+page});"
+            "return tree.children[0].url;});"
+            "process.stdout.write(JSON.stringify(out));});",
+            encoding="utf-8",
+        )
+        done = subprocess.run(
+            ["node", str(root / "run.mjs")],
+            input=json.dumps(cases),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if done.returncode != 0:
+        pytest.fail(f"could not run the rewrite plugin: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_rewritten_links_land_on_the_page_the_site_serves() -> None:
+    """Each rewritten link, resolved from the page's own URL, reaches its target.
+
+    Two cases broke the published site: a link *to* a folder's ``index.md`` pointed
+    at ``/<dir>/index/``, which is not served, and a link *from* one climbed one
+    level too many, out of the site's base path, because an index page is served at
+    its folder's URL rather than one level below it.
+    """
+    from urllib.parse import urljoin
+
+    rewritten = _rewrite_with_the_plugin(
+        [(page, url) for page, url, _ in SITE_LINK_CASES]
+    )
+    wrong = [
+        f"{page}: {url} -> {got} lands on {urljoin(_served_url(page), got)}, not {SITE + want}"
+        for (page, url, want), got in zip(SITE_LINK_CASES, rewritten)
+        if urljoin(_served_url(page), got) != SITE + want
+    ]
+    assert not wrong, "\n".join(wrong)
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_a_link_that_leaves_docs_goes_to_github_from_an_index_page_too() -> None:
+    """Leaving ``docs/`` is decided from the page's folder, index page or not."""
+    (got,) = _rewrite_with_the_plugin([("benchmarking/index.md", "../../README.md")])
+    assert got.endswith("/blob/main/README.md")
+
+
 # ---------------------------------------------------------------- how it is run
 
 

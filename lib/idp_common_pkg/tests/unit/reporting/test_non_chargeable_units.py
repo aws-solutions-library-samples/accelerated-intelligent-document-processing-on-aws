@@ -207,8 +207,8 @@ DECLARED_ENTRY_COUNT = 4
 #: model it was read against, so the shielded set is closed by construction and a
 #: number to keep in step would be redundant.
 EXPECTED_SHIELDED_SITES = {
-    ("bedrock", "totalTokens"): 104,
-    ("bedrock", "requests"): 104,
+    ("bedrock", "totalTokens"): 106,
+    ("bedrock", "requests"): 106,
     ("lambda_hook", "totalTokens"): 2,
     ("lambda_hook", "requests"): 2,
 }

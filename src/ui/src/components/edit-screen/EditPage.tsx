@@ -232,7 +232,12 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       if (ok && mayOpen) board.open();
       return;
     }
-    // Process Changes.
+    // Process Changes. What the model says must come first (a required answer) is said before anything runs.
+    const held = r.process.precheck?.();
+    if (held) {
+      setError(held);
+      return;
+    }
     if (!r.process.confirm) {
       await runToExit('process', r.process.run);
       return;
@@ -294,6 +299,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       }}
       notices={notices}
       context={r.context}
+      aside={r.aside}
       dialogs={
         <>
           {/* Mounted only while open, so their buttons are not on the screen otherwise. */}
@@ -361,8 +367,8 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
         </>
       }
     >
-      {editor &&
-        (editor.sections.length === 0 ? (
+      {editor ? (
+        editor.sections.length === 0 ? (
           <EditDocumentEmpty body={sourceView}>{editor.emptyText}</EditDocumentEmpty>
         ) : (
           <SectionEditor
@@ -406,7 +412,10 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
                 : undefined
             }
           />
-        ))}
+        )
+      ) : (
+        r.content
+      )}
     </EditScreen>,
   );
 };

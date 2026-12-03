@@ -298,7 +298,12 @@ def _batch_get_documents(table_name, object_keys):
     """
     Fetch full document records using BatchGetItem for efficiency.
     Returns a dict of ObjectKey -> document item.
+
+    Each key is requested once, however often it appears in ``object_keys``:
+    BatchGetItem refuses a request naming the same key twice, and a document
+    submitted more than once has a list entry, and so a key, per submission.
     """
+    object_keys = list(dict.fromkeys(object_keys))
     if not object_keys:
         return {}
 
@@ -724,7 +729,9 @@ def handler(event, context):
 
     logger.info(f"Collected {len(collected_entries)} list entries")
 
-    # Extract ObjectKeys from list entries
+    # Extract ObjectKeys from list entries. A document submitted or reprocessed
+    # more than once has an entry per submission; _batch_get_documents reads each
+    # document once.
     object_keys = [
         entry.get("ObjectKey") for entry in collected_entries if entry.get("ObjectKey")
     ]
@@ -744,7 +751,9 @@ def handler(event, context):
     for entry in collected_entries:
         obj_key = entry.get("ObjectKey")
         if obj_key and obj_key in documents_map:
-            doc = documents_map[obj_key]
+            # A copy per entry: two entries for one document are two rows, each
+            # with its own ListPK/ListSK, not one record written twice.
+            doc = dict(documents_map[obj_key])
             # RBAC filter
             if not _should_include_document(
                 doc, caller, reviewer_only, allowed_versions, test_runs=test_runs

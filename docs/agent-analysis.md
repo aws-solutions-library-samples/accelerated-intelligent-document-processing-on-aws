@@ -76,6 +76,7 @@ For data analysis queries, the Analytics Agent follows this workflow:
 The Agent Analysis feature implements a security-first design:
 
 - **Sandboxed Execution**: All Python code runs in the AWS-managed Bedrock AgentCore Code Interpreter. A session holds no AWS credentials and cannot reach public internet hosts, but it can reach Amazon S3 in its own region; see [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)
+- **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
 - **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
