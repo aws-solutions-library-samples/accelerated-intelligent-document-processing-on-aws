@@ -3,7 +3,7 @@
   "measured": "November 2026",
   "region": "us-east-1",
   "source": "Test Studio runs RealKIE-FCC-Verified-20261116-181226, RealKIE-FCC-Verified-20261116-181239, RealKIE-FCC-Verified-20261116-181216, RealKIE-FCC-Verified-20261116-181323, RealKIE-FCC-Verified-20261116-181334, RealKIE-FCC-Verified-20261116-181556, RealKIE-FCC-Verified-20261116-181250, RealKIE-FCC-Verified-20261116-181313, RealKIE-FCC-Verified-20261116-181301, RealKIE-FCC-Verified-20261116-181651, RealKIE-FCC-Verified-20261116-181759, RealKIE-FCC-Verified-20261116-181730, Fake-W2-Tax-Forms-20261116-182120, Fake-W2-Tax-Forms-20261116-182302, Fake-W2-Tax-Forms-20261116-182043, Fake-W2-Tax-Forms-20261116-182350, Fake-W2-Tax-Forms-20261116-182325, Fake-W2-Tax-Forms-20261116-182400, Fake-W2-Tax-Forms-20261116-182435, Fake-W2-Tax-Forms-20261116-182811, Fake-W2-Tax-Forms-20261116-182652, Fake-W2-Tax-Forms-20261116-182846, Fake-W2-Tax-Forms-20261116-182824, Fake-W2-Tax-Forms-20261116-182859",
-  "verdict": "Layout only is a good place to start: it got every field right on 82% of W-2 forms, against 55% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.",
+  "verdict": "Layout only is a good place to start. On RealKIE invoices no set of Textract features scored measurably better, and Layout only cost the least: $22 per 1,000 invoices, against $67 to $270. On synthetic W-2 forms it also got every field right most often, on 82% of forms against 55% with the preset's tables, layout and signatures. Test it on your own documents.",
   "cells": {
     "realkie|Layout only (recommended)|weighted_accuracy": {
       "mean": 0.798936,

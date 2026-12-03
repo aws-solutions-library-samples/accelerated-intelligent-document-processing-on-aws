@@ -23,7 +23,10 @@ and [Token Use and Cost](token-use.md).
    answers: every field's value and, for packets, every section's pages and document class.
    Every stack loads several public test sets
    ([Pre-Deployed Test Sets](../test-studio.md#pre-deployed-test-sets)), and
-   [Benchmark Datasets](datasets.md) lists the ones these pages use. To build your own, see
+   [Benchmark Datasets](datasets.md) lists the ones these pages use. Each Finding rests on
+   real documents. Some benchmarks also run synthetic documents, which a program generated;
+   their rows are labelled synthetic, and they support a Finding but never decide one. To
+   build your own, see
    [Creating Test Sets](../test-studio.md#creating-test-sets) and
    [Draft labeling](../test-studio.md#draft-labeling-unlabeled-documents--ground-truth).
 2. **One change from a baseline.** Each benchmark starts from the [baseline setup](#baseline-setup)
@@ -78,6 +81,11 @@ A benchmark shows:
 - **Comparisons across benchmarks.** Each benchmark runs its own documents at its own time,
   so the same configuration can differ by a few dollars per 1,000 documents, or a point of
   accuracy, between two benchmarks. Compare values within one benchmark.
+- **Synthetic documents.** Generated documents are cleaner and more regular than real ones,
+  and extraction rarely misreads them. They show whether a failure can happen and where a
+  hard limit sits, such as the longest list single-pass returns whole, but not how often the
+  failure happens on real documents or which setting is best. On real invoices single-pass
+  starts losing line items at about 100, well before synthetic statements of 400 rows.
 - **Combined changes.** Changing one setting at a time does not show how two changes
   interact.
 - **The whole process.** No dataset we use covers every problem set at once. We measure

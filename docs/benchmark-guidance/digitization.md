@@ -86,7 +86,7 @@ Failed documents per run: OmniAI, bank checks — Textract, layout only (recomme
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -119,7 +119,7 @@ Failed documents per run: OmniAI, bank checks — Textract, layout only (recomme
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -129,7 +129,7 @@ Failed documents per run: OmniAI, bank checks — Textract, layout only (recomme
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding:** Layout only is a good place to start: it got every field right on 82% of W-2 forms, against 55% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.
+**Finding:** Layout only is a good place to start. On RealKIE invoices no set of Textract features scored measurably better, and Layout only cost the least: $22 per 1,000 invoices, against $67 to $270. On synthetic W-2 forms it also got every field right most often, on 82% of forms against 55% with the preset's tables, layout and signatures. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
@@ -140,7 +140,7 @@ Failed documents per run: OmniAI, bank checks — Textract, layout only (recomme
 |---|---|
 | **Changes** | `ocr.features` |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: varies (the setting under test) · Extraction: Claude Haiku 5.5, single-pass · Scoring: Claude Haiku 5.5. |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -150,14 +150,14 @@ Failed documents per run: OmniAI, bank checks — Textract, layout only (recomme
 | RealKIE | Tables, layout, signatures (preset default) | 0.76 ± 0.08 | 0 ± 0 | — | 20,208 ± 0 | $69.4 | no measurable gain |
 | RealKIE | Tables only | 0.8 ± 0.07 | **0.05 ± 0** | — | 17,512 ± 1,460 | $67.0 ± $0.39 | no measurable gain |
 | RealKIE | Tables, layout, signatures, forms | 0.76 ± 0.07 | 0 ± 0 | — | 17,941 ± 351 | $270 ± $0.62 | no measurable gain |
-| Fake-W2 | **Layout only (recommended)** | **1 ± 0** | **0.82 ± 0.03** | — | **18,256 ± 197** | **$7.40 ± $0.02** | — |
-| Fake-W2 | Tables, layout, signatures (preset default) | 0.96 ± 0.01 | 0.55 ± 0.06 | — | 18,835 ± 375 | $18.5 ± $0.09 | no measurable gain |
-| Fake-W2 | Tables only | 0.93 ± 0.02 | 0.37 ± 0.15 | — | 18,895 ± 429 | $18.5 ± $0.06 | no measurable gain |
-| Fake-W2 | Tables, layout, signatures, forms | 0.97 ± 0.01 | 0.57 ± 0.03 | — | 18,696 ± 59 | $68.5 ± $0.03 | no measurable gain |
+| Fake-W2 (synthetic) | **Layout only (recommended)** | **1 ± 0** | **0.82 ± 0.03** | — | **18,256 ± 197** | **$7.40 ± $0.02** | — |
+| Fake-W2 (synthetic) | Tables, layout, signatures (preset default) | 0.96 ± 0.01 | 0.55 ± 0.06 | — | 18,835 ± 375 | $18.5 ± $0.09 | no measurable gain |
+| Fake-W2 (synthetic) | Tables only | 0.93 ± 0.02 | 0.37 ± 0.15 | — | 18,895 ± 429 | $18.5 ± $0.06 | no measurable gain |
+| Fake-W2 (synthetic) | Tables, layout, signatures, forms | 0.97 ± 0.01 | 0.57 ± 0.03 | — | 18,696 ± 59 | $68.5 ± $0.03 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 

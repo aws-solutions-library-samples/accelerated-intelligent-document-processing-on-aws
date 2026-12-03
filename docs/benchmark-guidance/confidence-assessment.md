@@ -87,7 +87,7 @@ Amazon Nova Lite, the preset's scoring model, caught 18%, fewer than reviewing a
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -110,7 +110,7 @@ Integrated scoring lowered W-2 accuracy from 1.00 to 0.96 to save $0.81 per 1,00
 |---|---|
 | **Changes** | Confidence mode |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
-| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
+| **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-synthetic-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: Claude Haiku 5.5, single-pass · Scoring: varies (the setting under test). |
 | **Runs** | 3 per document, per value; N = 20 documents × 3 runs |
 
@@ -119,13 +119,13 @@ Integrated scoring lowered W-2 accuracy from 1.00 to 0.96 to save $0.81 per 1,00
 | RealKIE | **Separate (recommended)** | 0.8 ± 0.07 | 0.83 ± 0.07 | 2.2× ± 0.5× | 6,774 ± 11 | 10,041 ± 423 | 16,815 ± 431 | $22.2 ± $0.14 | 37 ± 6.14 | no measurable gain |
 | RealKIE | Integrated | 0.82 ± 0.07 | 0.83 ± 0.09 | 2.2× ± 0.1× | 6,774 ± 6.42 | 10,763 ± 1,068 | 17,537 ± 1,061 | $22.3 ± $0.13 | 38 ± 4.41 | no measurable gain |
 | RealKIE | Off | 0.82 ± 0.07 | — | — | 6,774 ± 25 | — | **6,774 ± 25** | **$19.4 ± $0.06** | **21 ± 2.07** | — |
-| Fake-W2 | **Separate (recommended)** | 1 ± 0 | **1 ± 0** | 3.3× ± 0.0× | **7,412 ± 16** | 10,828 ± 291 | 18,240 ± 307 | $7.42 ± $0.03 | 31 ± 0.95 | no measurable gain |
-| Fake-W2 | Integrated | 0.96 ± 0.01 | 0.9 ± 0.02 | 3.2× ± 0.2× | 9,782 ± 352 | — | 9,782 ± 352 | $6.61 ± $0.22 | 23 ± 2.91 | no measurable gain |
-| Fake-W2 | Off | 1 ± 0 | — | — | 7,453 ± 21 | — | **7,453 ± 21** | **$5.37 ± $0.01** | **17 ± 0.41** | — |
+| Fake-W2 (synthetic) | **Separate (recommended)** | 1 ± 0 | **1 ± 0** | 3.3× ± 0.0× | **7,412 ± 16** | 10,828 ± 291 | 18,240 ± 307 | $7.42 ± $0.03 | 31 ± 0.95 | no measurable gain |
+| Fake-W2 (synthetic) | Integrated | 0.96 ± 0.01 | 0.9 ± 0.02 | 3.2× ± 0.2× | 9,782 ± 352 | — | 9,782 ± 352 | $6.61 ± $0.22 | 23 ± 2.91 | no measurable gain |
+| Fake-W2 (synthetic) | Off | 1 ± 0 | — | — | 7,453 ± 21 | — | **7,453 ± 21** | **$5.37 ± $0.01** | **17 ± 0.41** | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 
@@ -160,7 +160,7 @@ The decision model is the Strands Decider 2B (StrandsAgents/strands-decider-2B-q
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-11-18. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-02. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
 
 </details>
 

@@ -20,13 +20,19 @@ document class.
 Every stack loads the public datasets into [Test Studio](../test-studio.md) as test sets,
 so you can run the same comparisons in your own account.
 
+Two of the datasets are **synthetic**: a program generated their documents. Synthetic
+documents are clean and regular, and extraction rarely misreads them. They show whether a
+failure can happen and where a hard limit sits, such as the longest list a setting returns
+whole, but not how often a failure happens on real documents or which setting is best. The
+benchmark Findings rest on real documents, and label synthetic results where they appear.
+
 | Dataset | Files | Ground truth | Problem sets it measures | In Test Studio |
 |---|---|---|---|---|
-| [Synthetic bank statements](#synthetic-bank-statements) | Generated statements, 1 to 66 pages | Every row and value, exact | Splitting (one or two statements per file), extraction of long lists, field confidence | Generate with the benchmark suite |
+| [Synthetic bank statements](#synthetic-bank-statements) | Generated statements, 1 to 66 pages | Every row and value, exact | Splitting (one or two statements per file), extraction of long lists | Generate with the benchmark suite |
 | [RealKIE-FCC-Verified](#realkie-fcc-verified) | Real invoices | Header fields and line items | Digitization, extraction | Yes |
-| [DocSplit-Poly-Seq](#docsplit-poly-seq) | Real multi-document packets | Document class of every page, page range of every section | Splitting and classification, document class confidence | Yes |
+| [DocSplit-Poly-Seq](#docsplit-poly-seq) | Real pages, assembled into multi-document packets | Document class of every page, page range of every section | Splitting and classification, document class confidence | Yes |
 | [OmniAI-OCR-Benchmark](#omniai-ocr-benchmark) | Real single-page images | Structured values for each image | Digitization, extraction (bank checks only in our runs) | Yes |
-| [Fake-W2-Tax-Forms](#fake-w2-tax-forms) | Synthetic W-2 forms | 45 fields per form | None yet; ready to run | Yes |
+| [Fake-W2-Tax-Forms](#fake-w2-tax-forms) | Synthetic W-2 forms | 45 fields per form | Digitization, extraction from fixed-field forms | Yes |
 
 None of these datasets measures extraction from handwriting, identity documents or long
 narrative text, and none measures rule validation. For those, build a test set from your own documents; see
@@ -44,8 +50,7 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **Ground truth:** exact. Every transaction row carries a unique tag, so the scorer knows
   which rows came back and checks the values in each one.
 - **Measures:** how completely and accurately extraction returns long lists as files grow,
-  how well field confidence separates right values from wrong ones, and how many sections
-  the accelerator finds in one- and two-statement files.
+  and how many sections the accelerator finds in one- and two-statement files.
 - **How far it carries:** clean, regular tables of one document class. Extraction rarely
   misreads a value on them, which makes them ideal for measuring completeness and too clean
   for measuring how confidence ranks errors on hard documents.
@@ -69,11 +74,13 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **Source:** [amazon/doc_split](https://huggingface.co/datasets/amazon/doc_split): packets
   built from the pages of [RVL-CDIP-N-MP](https://huggingface.co/datasets/jordyvl/rvl_cdip_n_mp).
 - **Size:** 500 packets of 5 to 20 pages, 7,330 pages in all, across 13 document classes.
-  Each packet joins whole documents end to end. The benchmark uses the first 20 packets,
-  which hold 298 pages.
+  Each packet joins whole documents end to end. The benchmarks use the first 20 packets,
+  which hold 298 pages, or the first 100.
 - **Ground truth:** the document class of every page and the page range of every section.
 - **Measures:** page classification, section boundaries, and document class confidence.
-- **How far it carries:** the packets carry no field values, so the dataset measures
+- **How far it carries:** the pages are real scans, but the packets are assembled: whole
+  documents from a small pool, joined end to end, so the same document appears in many
+  packets. The packets carry no field values, so the dataset measures
   splitting and classification but not extraction. A document class can appear more than
   once in a packet but never twice in a row, so the dataset does not test runs of
   same-class documents, such as several pay stubs in a row.
@@ -99,8 +106,10 @@ narrative text, and none measures rule validation. For those, build a test set f
   synthetic US W-2 forms filled with fake personal data.
 - **Size:** 2,000 form images.
 - **Ground truth:** 45 fields per form, covering every W-2 box.
-- **Measures:** extraction from fixed-field forms. Our benchmark runs do not use the dataset
-  yet, and you can run it in Test Studio today.
+- **Measures:** digitization and extraction from fixed-field forms.
+- **How far it carries:** the forms are generated, with clean printing and one layout.
+  Extraction rarely misreads them, so they show whether a setting can break extraction on a
+  form, not how often it does on real forms.
 - **In Test Studio:** [Fake-W2-Tax-Forms](../test-studio.md#fake-w2-tax-forms).
 
 ## Run the datasets yourself
