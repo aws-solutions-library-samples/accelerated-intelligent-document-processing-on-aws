@@ -22,6 +22,13 @@ Two consumers read it and must agree, which is why it is one module:
 
 Pure and dependency-free on purpose: no boto3 and no pyarrow, so the agent can
 import it without the reporting extra.
+
+The comments survive only because the scheduled ``DocumentSectionsCrawler`` in
+``template.yaml``, which crawls the same tables, merges new columns rather than
+replacing the column list (``"Tables": {"AddOrUpdateBehavior":
+"MergeNewColumns"}``). A crawler that replaced columns would wipe the comments,
+and the writer would refill them, one table version per crawl.
+``scripts/tests/test_section_crawler_keeps_columns.py`` pins that setting.
 """
 
 from __future__ import annotations

@@ -112,7 +112,10 @@ agent-unit, and a new account has a one-time trial allowance. See
   uploaded, and a document can carry text written to steer whatever model reads
   it. That matters most on the `mcp` path, which puts the rows in front of a
   coding agent that can run commands: do not let such a session act on
-  instructions found in the data, and keep its tool permissions narrow.
+  instructions found in the data, and keep its tool permissions narrow. The
+  same goes for the table and column descriptions: when a class was created by
+  Discovery, its descriptions were written by a model from an uploaded document,
+  and an agent reads catalog descriptions as schema documentation.
 - **Extracted data is often personal data.** Lending, healthcare and tax
   documents produce names, account numbers and identifiers. Check your data
   handling requirements before connecting the reporting database to another

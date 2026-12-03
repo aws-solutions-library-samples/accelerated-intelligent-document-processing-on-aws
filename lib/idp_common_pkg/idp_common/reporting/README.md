@@ -57,6 +57,13 @@ two versions' descriptions and archive a table version on each switch; it would
 also overwrite a comment curated in the catalog. A table that predates this is
 backfilled by the next document of its class, in one `UpdateTable`.
 
+⚠️ That depends on the scheduled `DocumentSectionsCrawler` in `template.yaml`,
+which crawls the same tables: it is configured to merge new columns
+(`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
+existing columns and their comments alone. A crawler that replaced the column list
+would wipe the comments and the writer would refill them on every crawl.
+`scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
+
 ### SaveReportingData Class
 
 The `SaveReportingData` class is the main component of the reporting module. It provides methods to save different types of document data to a reporting bucket in Parquet format, including automated cost calculation capabilities.

@@ -437,6 +437,8 @@ Descriptions are **filled in, never rewritten**. The reporting step sets a colum
 
 A table created by a release that did not write descriptions is backfilled by the next document of its class, in one table update.
 
+A description is configuration text, and a class created by [Discovery](./discovery.md) has descriptions a model wrote from an uploaded document. Treat them like any other document-derived text when an agent reads the catalog.
+
 To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
