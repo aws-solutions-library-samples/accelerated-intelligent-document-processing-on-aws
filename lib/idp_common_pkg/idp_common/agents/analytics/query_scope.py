@@ -571,8 +571,8 @@ def scope_query(
         raise QueryNotAllowedError(
             "With your access limits applied the query is longer than Athena "
             "accepts, because of the number of configuration profiles or Test "
-            "Studio documents the limits name, so it was not run. Ask an "
-            "administrator about narrowing your configuration scope."
+            "Studio documents the limits name, so it was not run. Report this to "
+            "an administrator."
         )
     _verify(sqlglot, exp, traverse_scope, rewritten, expected, wrapped)
     return rewritten

@@ -300,6 +300,65 @@ def _item_type_keys(table: Any, item_type: str) -> List[str]:
         kwargs["ExclusiveStartKey"] = last
 
 
+#: The environment variable naming the state machine that backfills the tracking
+#: table's index attributes (``ItemType``) after an upgrade.
+INDEX_BACKFILL_STATE_MACHINE_ENV = "TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN"
+
+#: How long one container reuses the Test Studio run list. A run started inside
+#: this window is not yet left out of a Viewer's queries, so it is kept short.
+STUDIO_RUNS_CACHE_TTL_SECONDS = 30.0
+
+# Per-container cache of the run list: (monotonic time read, (run_ids, keys)).
+# Only a complete read is stored.
+_STUDIO_RUNS_CACHE: Dict[str, Any] = {}
+
+
+class StudioRunsUnavailable(PermissionError):
+    """The Test Studio run list cannot be read completely, so a query that must
+    leave Test Studio rows out is refused rather than run without that limit."""
+
+
+def _sfn():
+    import boto3
+
+    return boto3.client("stepfunctions")
+
+
+def _assert_index_backfill_settled() -> None:
+    """Refuse unless the tracking table's index can be read as complete.
+
+    The run list comes from ``TypeDateIndex``, which holds a record only once the
+    record carries ``ItemType``. A stack upgraded from a release that did not write
+    it gets the attribute from a backfill state machine the upgrade starts and does
+    not wait for, so until that run finishes an empty or short read of the index
+    means "not backfilled yet", not "no runs". The stack records the backfill only
+    as that state machine's executions, so this reads the newest one: still
+    running, or ended in anything but success, refuses. No execution at all means
+    no backfill was ever needed (a stack created with the attribute) or the last
+    one is past Step Functions' execution retention, long finished.
+    """
+    arn = os.environ.get(INDEX_BACKFILL_STATE_MACHINE_ENV, "")
+    if not arn:
+        raise StudioRunsUnavailable(
+            "The query was not run: whether the Test Studio run index is complete "
+            "cannot be checked on this deployment."
+        )
+    executions = (
+        _sfn().list_executions(stateMachineArn=arn, maxResults=1).get("executions", [])
+    )
+    if executions and executions[0].get("status") != "SUCCEEDED":
+        logger.warning(
+            "Denied an analytics query: the tracking index backfill is %s, so the "
+            "Test Studio run list may be incomplete.",
+            executions[0].get("status"),
+        )
+        raise StudioRunsUnavailable(
+            "The query was not run: the index that lists Test Studio runs is still "
+            "being prepared after an upgrade, so Test Studio documents cannot yet "
+            "be left out of your results. Try again later."
+        )
+
+
 def studio_run_submissions() -> Tuple[List[str], List[str]]:
     """The Test Studio runs of this stack, and the documents they submitted.
 
@@ -308,7 +367,17 @@ def studio_run_submissions() -> Tuple[List[str], List[str]]:
     those runs' prefixes. A document under ``<run_id>/`` is recognised by the run
     id, which is the form ``testrun_documents.is_test_run_document`` reads from a
     key; the keys list covers a document the row markers alone identify.
+
+    Refuses with :class:`StudioRunsUnavailable` while the index may be incomplete
+    (:func:`_assert_index_backfill_settled`). A complete read is reused for
+    :data:`STUDIO_RUNS_CACHE_TTL_SECONDS` within one container.
     """
+    import time
+
+    cached = _STUDIO_RUNS_CACHE.get("runs")
+    if cached and time.monotonic() - cached[0] < STUDIO_RUNS_CACHE_TTL_SECONDS:
+        return cached[1]
+    _assert_index_backfill_settled()
     table = _tracking_table()
     run_ids = sorted(
         {
@@ -330,4 +399,5 @@ def studio_run_submissions() -> Tuple[List[str], List[str]]:
             if key and testrun_documents.candidate_run_id(key) not in runs
         }
     )
+    _STUDIO_RUNS_CACHE["runs"] = (time.monotonic(), (run_ids, keys))
     return run_ids, keys

@@ -1554,11 +1554,15 @@ the limits `caller_context` records for the turn:
   scope, every reporting table the query reads is replaced by a subquery that keeps
   only the rows whose profile the scope allows, matched as the document APIs match
   it: exact names and `*`/`?` patterns, and never a row with no profile.
-- **Test Studio runs.** For a caller with none of Admin, Author and Annotator (a
-  Viewer, or a Reviewer), the subquery also leaves out the rows of every document a
+- **Test Studio runs.** For a caller with none of Admin, Author and Annotator (of
+  the roles that reach the agent, a Viewer), the subquery also leaves out the rows of every document a
   Test Studio run submitted: those under a run's `<run_id>/` prefix, and those the
   tracking table records as test-run documents. Both are read from the tracking
-  table's `TypeDateIndex` for each query.
+  table's `TypeDateIndex`, and reused for up to 30 seconds within one function
+  instance. The index is complete only once the backfill an upgrade starts has
+  finished, so the list is read only when the newest execution of the stack's
+  `GSIBackfill` state machine succeeded (or there is none); while it runs, or if
+  it failed, these callers' queries are refused.
 
 The query is parsed with sqlglot's Athena (Trino) dialect, and what Athena receives
 is the statement generated from the rewritten parse, which is parsed again to check
@@ -1579,7 +1583,8 @@ A query the rewrite cannot limit is refused with a message and nothing runs:
 | A scope entry with a `[...]` character class | It has no `LIKE` equivalent |
 
 Every limit fails closed: a turn with no recorded caller, a scope that cannot be
-resolved, or a failed read of the Test Studio runs refuses the query. An Admin, and
+resolved, a failed read of the Test Studio runs, or an index backfill that has not
+finished refuses the query. An Admin, and
 an Author with no scope, are unlimited, and their queries run as written. The MCP
 `search` tool records the caller the gateway interceptor verified, so its queries
 leave out Test Studio run documents for a Viewer; it remains refused to any caller
@@ -1741,7 +1746,7 @@ To add a new role:
 - **User deletion removes the table row before the Cognito account**, warning rather than failing if the second step does not complete. The orphaned Cognito account then has no row, which means unrestricted.
 - **`allowedTestSets` has no `sub` join.** The Annotator test-set axis (`idp_common/testset_scope.py`) still resolves its row from `EmailIndex` alone, and from a fallback chain of claims rather than the `email` claim by itself. Its polarity is the opposite of `allowedConfigVersions` — `assert_can_access_test_set` requires an *explicit* scope, so an Annotator whose row cannot be found is **denied** rather than granted everything — which makes a diverged address an availability problem (a locked annotation queue) rather than a widening one. `scripts/tests/test_scope_lookup_fail_closed.py` discovers this module and carries it in `PENDING_FIX` with its two rules named, so the suppression is visible and removable; giving that axis the same two-key lookup is the follow-up.
 - **Knowledge Base queries** do not currently enforce configuration-profile scope. KB results may include documents from out-of-scope profiles.
-- **Analytics queries limit rows, not the questions that can be asked.** The Analytics agent's queries return only the caller's rows (see [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)), but some tables cannot be limited and are refused instead: a scoped caller cannot read the rule-validation tables or the stack's Lambda cost tables, and a caller without Test Studio cannot read the metering rollups. A document whose tracking row marks it as a Test Studio document only through `TestSetId`, outside a run's prefix, and that the index does not list as a test-run document, is not recognised. The reporting tables record an unstamped document under the profile `default`, so a scope that allows `default` (or `*`) reads those documents' rows, while the document APIs hide unstamped documents from every scoped caller.
+- **Analytics queries limit rows, not the questions that can be asked.** The Analytics agent's queries return only the caller's rows (see [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)), but some tables cannot be limited and are refused instead: a scoped caller cannot read the rule-validation tables or the stack's Lambda cost tables, and a caller without Test Studio cannot read the metering rollups. A document whose tracking row marks it as a Test Studio document only through `TestSetId`, outside a run's prefix, and that the index does not list as a test-run document, is not recognised. A run started in the last 30 seconds can be missing from a function instance's cached run list. The reporting tables record an unstamped document under the profile `default`, so a scope that allows `default` (or `*`) reads those documents' rows, while the document APIs hide unstamped documents from every scoped caller.
 - **Documents with no `ConfigVersion`** are now hidden from scoped users rather than shown (the filters fail closed). If a scoped user reports documents disappearing after an upgrade, those documents were processed before profile stamping; reprocessing them under a profile in that user's scope restores visibility.
 - **Custom Model Fine-tuning** jobs are global — not scoped by `allowedConfigVersions`. A scoped Author can see all fine-tuning jobs and create jobs from any test set. However, when applying a custom model to create a configuration profile (via the "Create Configuration Profile with Custom Model" modal), the profile scope IS enforced — the Author can only target profiles within their scope.
 - **A principal with `s3:PutObject` on the Input bucket chooses its own Configuration Profile.** `uploadDocument` and `uploadSampleDocument` now scope-check the **resolved** profile — covering both the `version` argument and the destination prefix once [prefix mappings](configuration-profiles.md) are in use — but that check lives in the API layer, and a write that does not go through the API never reaches it. An S3 replication rule, a partner role, an appliance, or the SDK running with its own credentials picks its own prefix and its own `x-amz-meta-config-version`, and nothing in this product sees the request. Bound this with the IAM policy on whatever writes to that bucket; the admin UI's mapping table is a routing policy, not an ingest boundary.

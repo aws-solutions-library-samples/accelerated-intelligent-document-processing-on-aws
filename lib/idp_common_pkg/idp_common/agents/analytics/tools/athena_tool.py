@@ -48,6 +48,8 @@ def _limit_to_caller(query: str, config: Dict[str, Any]) -> str:
     def _test_runs():
         try:
             return caller_context.studio_run_submissions()
+        except caller_context.StudioRunsUnavailable:
+            raise
         except Exception as e:
             logger.warning(
                 f"Denied an analytics query: Test Studio runs could not be read: {e}"
@@ -306,6 +308,15 @@ def run_athena_query(
                 "athena_error_details": error_details,
                 "query": query,
             }
+            if statement != query:
+                # The statement Athena ran is the query with row limits added, so
+                # an error can name a column (config_version, document_id) the
+                # agent's own query never mentions.
+                result["note"] = (
+                    "Row limits for the user's access were added to this query "
+                    "before it ran; an error naming config_version or document_id "
+                    "comes from those limits."
+                )
             analytics_logger.log_content("run_athena_query", result)
             logger.info(f"return_full_query_results: [{return_full_query_results}]")
             return result

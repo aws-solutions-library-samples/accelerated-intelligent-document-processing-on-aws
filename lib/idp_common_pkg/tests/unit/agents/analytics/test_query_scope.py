@@ -469,6 +469,8 @@ class TestTheAthenaTool:
         sent = self._sent(athena)
         assert "'run-1'" in sent and "'labels/doc.pdf'" in sent
         assert result["query"] == 'SELECT "v" FROM metering'
+        # The fixture's Athena run fails; the agent is told limits were added.
+        assert "Row limits" in result["note"]
 
     @patch("idp_common.agents.analytics.tools.athena_tool.boto3")
     def test_a_scoped_caller_query_is_sent_limited(self, mock_boto3, monkeypatch):
@@ -583,10 +585,101 @@ class TestCallerLimits:
 
         table.query.side_effect = query
         monkeypatch.setattr(caller_context, "_tracking_table", lambda: table)
+        _backfill(monkeypatch, "SUCCEEDED")
         assert caller_context.studio_run_submissions() == (
             ["run-1", "run-2"],
             ["labels/x.pdf"],
         )
+
+
+def _backfill(monkeypatch, *statuses):
+    """The backfill state machine's newest execution, as ListExecutions returns it."""
+    monkeypatch.setenv(caller_context.INDEX_BACKFILL_STATE_MACHINE_ENV, "arn:sm")
+    sfn = MagicMock()
+    sfn.list_executions.return_value = {
+        "executions": [{"status": status} for status in statuses]
+    }
+    monkeypatch.setattr(caller_context, "_sfn", lambda: sfn)
+    return sfn
+
+
+@pytest.fixture(autouse=True)
+def _fresh_run_cache():
+    caller_context._STUDIO_RUNS_CACHE.clear()
+    yield
+    caller_context._STUDIO_RUNS_CACHE.clear()
+
+
+class TestTheRunListIsReadOnlyWhenComplete:
+    def _table(self, monkeypatch):
+        table = MagicMock()
+        table.query.return_value = {"Items": [{"PK": "testrun#run-1"}]}
+        monkeypatch.setattr(caller_context, "_tracking_table", lambda: table)
+        return table
+
+    @pytest.mark.parametrize("status", ["RUNNING", "FAILED", "TIMED_OUT", "ABORTED"])
+    def test_an_unfinished_or_failed_backfill_refuses(self, monkeypatch, status):
+        table = self._table(monkeypatch)
+        _backfill(monkeypatch, status)
+        with pytest.raises(caller_context.StudioRunsUnavailable):
+            caller_context.studio_run_submissions()
+        table.query.assert_not_called()
+
+    def test_no_way_to_check_refuses(self, monkeypatch):
+        self._table(monkeypatch)
+        monkeypatch.delenv(
+            caller_context.INDEX_BACKFILL_STATE_MACHINE_ENV, raising=False
+        )
+        with pytest.raises(caller_context.StudioRunsUnavailable):
+            caller_context.studio_run_submissions()
+
+    @pytest.mark.parametrize("statuses", [("SUCCEEDED",), ()])
+    def test_a_finished_or_never_needed_backfill_reads_the_index(
+        self, monkeypatch, statuses
+    ):
+        self._table(monkeypatch)
+        sfn = _backfill(monkeypatch, *statuses)
+        assert caller_context.studio_run_submissions() == (["run-1"], [])
+        sfn.list_executions.assert_called_once_with(
+            stateMachineArn="arn:sm", maxResults=1
+        )
+
+    def test_a_complete_read_is_reused_for_the_ttl_only(self, monkeypatch):
+        table = self._table(monkeypatch)
+        _backfill(monkeypatch, "SUCCEEDED")
+        clock = [1000.0]
+        monkeypatch.setattr("time.monotonic", lambda: clock[0])
+        caller_context.studio_run_submissions()
+        caller_context.studio_run_submissions()
+        assert table.query.call_count == 2  # one read: two item types
+        clock[0] += caller_context.STUDIO_RUNS_CACHE_TTL_SECONDS + 1
+        caller_context.studio_run_submissions()
+        assert table.query.call_count == 4
+
+    def test_a_refusal_is_not_cached(self, monkeypatch):
+        table = self._table(monkeypatch)
+        _backfill(monkeypatch, "RUNNING")
+        with pytest.raises(caller_context.StudioRunsUnavailable):
+            caller_context.studio_run_submissions()
+        _backfill(monkeypatch, "SUCCEEDED")
+        assert caller_context.studio_run_submissions() == (["run-1"], [])
+        assert table.query.call_count == 2
+
+    @patch("idp_common.agents.analytics.tools.athena_tool.boto3")
+    def test_the_tool_says_why_and_runs_nothing(self, mock_boto3, monkeypatch):
+        from idp_common.agents.analytics.tools.athena_tool import run_athena_query
+
+        self._table(monkeypatch)
+        _backfill(monkeypatch, "RUNNING")
+        with caller_context.caller_scope(
+            {"cognito:groups": ["Viewer"]}, config_scope=None
+        ):
+            result = run_athena_query(
+                'SELECT "v" FROM metering', {"athena_database": DB}
+            )
+        assert result["state"] == "NOT_RUN"
+        assert "still being prepared" in result["error"]
+        mock_boto3.client.assert_not_called()
 
 
 #: Exactly the code that records the operator as a turn's caller (the test asserts
@@ -612,6 +705,8 @@ def test_operator_scope_is_used_only_by_the_operators_own_chat():
     import subprocess
 
     root = pathlib.Path(__file__).resolve().parents[6]
+    if not (root / ".git").exists():
+        pytest.skip("needs a git checkout to list the tracked files")
     files = subprocess.run(
         ["git", "ls-files", "*.py"],
         cwd=root,

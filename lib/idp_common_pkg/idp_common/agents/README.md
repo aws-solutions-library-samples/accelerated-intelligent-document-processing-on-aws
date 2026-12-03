@@ -476,7 +476,10 @@ data are bounded in code rather than by the prompt:
   `(SELECT * FROM <table> WHERE <limit>) AS <alias>`. The limit keeps rows whose
   profile column the scope allows and, for a caller without Test Studio, drops rows
   whose document a Test Studio run submitted (`caller_context.studio_run_submissions`,
-  read from the tracking table's `TypeDateIndex`). The statement sent is the one
+  read from the tracking table's `TypeDateIndex` once the newest execution of the
+  index backfill state machine has succeeded, and cached per container for
+  `STUDIO_RUNS_CACHE_TTL_SECONDS`; while the backfill runs or after it fails the
+  query is refused). The statement sent is the one
   sqlglot generates from the rewritten tree, parsed once more to check that every
   table reference carries its limit. `REPORTING_TABLES` names each table and its
   profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
