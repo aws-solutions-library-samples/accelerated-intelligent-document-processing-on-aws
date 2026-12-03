@@ -53,12 +53,18 @@ const messages = defineMessages<{
   previewPromptsDisabledReason: NoMessageValues;
   previewPromptsClose: NoMessageValues;
   policySchemaError: { readonly path: string; readonly message: string };
-  unsavedChangesPrompt: NoMessageValues;
+  unsavedChanges: NoMessageValues;
   profileHeader: { readonly profile: string };
   notFoundHeader: NoMessageValues;
   notFoundBody: { readonly profile: string };
   backToProfiles: NoMessageValues;
 }>({
+  unsavedChanges: {
+    id: 'configuration.layout.unsavedChanges',
+    defaultMessage: 'You have unsaved configuration changes. Are you sure you want to leave?',
+    description:
+      'Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes.',
+  },
   previewPrompts: {
     id: 'configuration.layout.previewPrompts',
     defaultMessage: 'Preview prompts',
@@ -81,12 +87,6 @@ const messages = defineMessages<{
     defaultMessage: 'Policy Schema: {path} - {message}',
     description:
       'Configuration page: one validation error of the Policy Schema tab. {path} is where in the schema the error is and {message} what is wrong there.',
-  },
-  unsavedChangesPrompt: {
-    id: 'configuration.layout.unsavedChangesPrompt',
-    defaultMessage: 'You have unsaved configuration changes. Are you sure you want to leave?',
-    description:
-      "Browser confirmation shown when leaving a configuration profile's page (a link, browser Back) with changes that are not saved.",
   },
   profileHeader: {
     id: 'configuration.layout.profileHeader',
@@ -288,9 +288,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
     return formChanged || descriptionChanged;
   }, [formValues, mergedConfig, versionDescription, currentVersion?.description]);
 
-  // Confirm before leaving with unsaved changes: closing the tab, an in-app link, and
-  // browser Back (the hash changes without a click).
-  useUnsavedChangesGuard(hasUnsavedChanges, intl.formatMessage(messages.unsavedChangesPrompt), { hashChange: true });
+  // Ask before tab close, an in-app link, or browser Back or Forward would lose the
+  // unsaved changes, on every attempt until they are saved or discarded. A
+  // `hashchange` listener could not: it fires after the router has already rendered
+  // the next page, so declining put the old URL back over a page that had gone.
+  useUnsavedChangesGuard(hasUnsavedChanges, intl.formatMessage(messages.unsavedChanges));
 
   // Discard unsaved changes by re-loading the current config from server
   const handleDiscardChanges = useCallback(async () => {

@@ -9,7 +9,13 @@ from typing import Any, Dict, Optional
 
 from idp_common import mcp_access
 
-from .base import NO_CALLER, IDPTool, config_version_lookup
+from .base import (
+    BATCH_NOT_FOUND,
+    NO_CALLER,
+    IDPTool,
+    config_version_lookup,
+    tool_error_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +106,7 @@ class BatchStatusTool(IDPTool):
                 if not documents:
                     from idp_sdk.exceptions import IDPResourceNotFoundError
 
-                    raise IDPResourceNotFoundError(f"Batch not found: {batch_id}")
+                    raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))
                 buckets = [getattr(d.bucket, "value", d.bucket) for d in documents]
                 counts = {
                     "total": len(documents),
@@ -184,16 +190,18 @@ class BatchStatusTool(IDPTool):
                     "all_complete": False,
                     "message": "Batch not yet tracked in system"
                 }
-            logger.error(f"Batch status failed: {e}", exc_info=True)
             return {
                 "success": False,
-                "error": str(e),
+                "error": tool_error_text(e, operation="MCP status"),
                 "batch_id": batch_id
             }
         except Exception as e:
-            logger.error(f"Batch status failed: {e}", exc_info=True)
             return {
                 "success": False,
-                "error": str(e),
+                "error": tool_error_text(
+                    e,
+                    operation="MCP status",
+                    caller_facing=[BATCH_NOT_FOUND.format(batch_id=batch_id)],
+                ),
                 "batch_id": batch_id
             }

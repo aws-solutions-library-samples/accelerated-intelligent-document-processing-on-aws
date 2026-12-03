@@ -123,6 +123,40 @@ describe('useUnsavedChangesGuard', () => {
     expect(addListener.mock.calls.filter(([type]) => type === 'click')).toHaveLength(1);
   });
 
+  it('asks again on every link click after each one is declined', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const events = [clickAnchor('#/documents'), clickAnchor('#/documents'), clickAnchor('#/test-studio')];
+
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+  });
+
+  it('holds the tab open on every close or reload attempt, not only the first', () => {
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const attempts = [0, 1, 2].map(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+
+    expect(attempts).toEqual([true, true, true]);
+  });
+
+  it('guards again when the edits are saved and then edited once more', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { rerender } = renderHook(({ dirty }) => useUnsavedChangesGuard(dirty, 'discard?'), { initialProps: { dirty: true } });
+    clickAnchor('#/documents');
+    rerender({ dirty: false });
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(false);
+    rerender({ dirty: true });
+
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('stops guarding once unmounted', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { unmount } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
@@ -132,64 +166,6 @@ describe('useUnsavedChangesGuard', () => {
 
     expect(confirm).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
-  });
-
-  describe('with { hashChange: true }', () => {
-    const hashChange = (oldHash: string, newHash: string) => {
-      const base = `${window.location.origin}${window.location.pathname}`;
-      window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: `${base}${oldHash}`, newURL: `${base}${newHash}` }));
-    };
-
-    it('hashchange restores on cancel: puts back the URL the user was on, query included, and tells the router', () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(false);
-      const pushState = vi.spyOn(window.history, 'pushState');
-      const popstate = vi.fn();
-      window.addEventListener('popstate', popstate);
-      renderHook(() => useUnsavedChangesGuard(true, 'discard?', { hashChange: true }));
-
-      hashChange('#/documents/config/lending?tab=routing', '#/documents');
-
-      expect(window.confirm).toHaveBeenCalledWith('discard?');
-      expect(pushState).toHaveBeenCalledWith(null, '', expect.stringMatching(/#\/documents\/config\/lending\?tab=routing$/));
-      expect(popstate).toHaveBeenCalledTimes(1);
-      window.removeEventListener('popstate', popstate);
-    });
-
-    it('lets the hash change stand when the user accepts', () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      const pushState = vi.spyOn(window.history, 'pushState');
-      renderHook(() => useUnsavedChangesGuard(true, 'discard?', { hashChange: true }));
-
-      hashChange('#/documents/config/lending', '#/documents');
-
-      expect(window.confirm).toHaveBeenCalledTimes(1);
-      expect(pushState).not.toHaveBeenCalled();
-    });
-
-    it('no double prompt: the hash change a confirmed click causes is not asked about again', () => {
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-      renderHook(() => useUnsavedChangesGuard(true, 'discard?', { hashChange: true }));
-
-      clickAnchor('#/documents');
-      hashChange('#/test-studio/sets/ts1/annotate', '#/documents');
-
-      expect(confirm).toHaveBeenCalledTimes(1);
-
-      // A later Back is a new navigation and is asked about.
-      hashChange('#/documents', '#/test-studio/sets/ts1/annotate');
-      expect(confirm).toHaveBeenCalledTimes(2);
-    });
-
-    it('does not listen for hash changes without the option, nor when nothing is unsaved', () => {
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-      const { unmount } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
-      hashChange('#/a', '#/b');
-      unmount();
-      renderHook(() => useUnsavedChangesGuard(false, 'discard?', { hashChange: true }));
-      hashChange('#/a', '#/b');
-
-      expect(confirm).not.toHaveBeenCalled();
-    });
   });
 
   describe('confirmLeave', () => {

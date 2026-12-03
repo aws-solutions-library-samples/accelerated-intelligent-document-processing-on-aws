@@ -580,7 +580,14 @@ def test_reprocess_reports_a_request_the_resolver_refuses_or_fails_on(
         step="extraction", document_ids="a.pdf", caller=AUTHOR
     )
 
-    assert out == {"success": False, "error": error[1], "step": "extraction"}
+    assert set(out) == {"success", "error", "step"}
+    assert out["success"] is False and out["step"] == "extraction"
+    if error[0] == "PermissionError":
+        # A refusal keeps the resolver's message.
+        assert out["error"] == error[1]
+    else:
+        # A failure is answered with a request id, not the function's own text.
+        assert error[1] not in out["error"] and "Request ID:" in out["error"]
 
 
 def test_reprocess_sends_many_documents_in_bounded_requests_each_for_the_caller(

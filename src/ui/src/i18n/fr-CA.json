@@ -2291,8 +2291,8 @@
     "message": "Configuration : {profile}",
     "sourceHash": "3db87faf4115ea44"
   },
-  "configuration.layout.unsavedChangesPrompt": {
-    "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter?",
+  "configuration.layout.unsavedChanges": {
+    "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
   },
   "configuration.profiles.cancel": {

@@ -601,7 +601,7 @@ When you open a profile's page:
 
 The editor protects against accidental data loss:
 - **Browser close/refresh**: The browser's native `beforeunload` dialog warns you before leaving
-- **SPA navigation**: Navigating to another page within the app, the browser's **Back** button included, asks for confirmation when unsaved changes exist; cancelling keeps you on the profile's page
+- **SPA navigation**: Following a link to another page within the app, or using the browser's Back or Forward button, triggers a confirmation dialog when unsaved changes exist. Choosing to stay keeps you on the page with your edits, and every later attempt to leave asks again until the changes are saved or discarded
 
 ### Special Operations
 

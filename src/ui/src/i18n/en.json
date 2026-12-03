@@ -2291,9 +2291,9 @@
     "defaultMessage": "Configuration: {profile}",
     "description": "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name."
   },
-  "configuration.layout.unsavedChangesPrompt": {
+  "configuration.layout.unsavedChanges": {
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
-    "description": "Browser confirmation shown when leaving a configuration profile's page (a link, browser Back) with changes that are not saved."
+    "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
   },
   "configuration.profiles.cancel": {
     "defaultMessage": "Cancel",

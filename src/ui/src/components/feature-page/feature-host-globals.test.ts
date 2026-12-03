@@ -9,6 +9,8 @@
  * with `RouterProvider` and `HydratedRouter` taken from `react-router/dom`.
  */
 
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import * as ReactRouter from 'react-router';
 import { HydratedRouter, RouterProvider } from 'react-router/dom';
 import { describe, expect, it } from 'vitest';
@@ -35,4 +37,34 @@ describe('window.ReactRouterDOM', () => {
     expect(global.HashRouter).toBe(ReactRouter.HashRouter);
     expect(global.useNavigate).toBe(ReactRouter.useNavigate);
   });
+});
+
+/**
+ * The other half of the contract: every feature bundle treats each router package
+ * as external and resolves it to `window.ReactRouterDOM`. A package missing from
+ * either list is bundled into the feature, which then renders under a router
+ * instance other than the host's.
+ */
+describe("feature bundles' router externals", () => {
+  const featurePlatform = resolve(__dirname, '../../../../../feature-platform');
+  const configs = readdirSync(featurePlatform)
+    .map((name) => join(featurePlatform, name, 'feature-ui', 'vite.config.ts'))
+    .filter((path) => existsSync(path));
+
+  it('finds the feature UI configurations', () => {
+    expect(configs.length).toBeGreaterThan(0);
+  });
+
+  it.each(configs.map((path) => [relative(featurePlatform, path), path]))(
+    '%s externalises every router package to ReactRouterDOM',
+    (_name, path) => {
+      const text = readFileSync(path, 'utf-8');
+      const external = text.match(/external:\s*\[([\s\S]*?)\]/)?.[1] ?? '';
+      const globals = text.match(/globals:\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+      for (const pkg of ['react-router-dom', 'react-router', 'react-router/dom']) {
+        expect(external).toContain(`'${pkg}',`);
+        expect(globals).toContain(`'${pkg}': 'ReactRouterDOM',`);
+      }
+    },
+  );
 });
