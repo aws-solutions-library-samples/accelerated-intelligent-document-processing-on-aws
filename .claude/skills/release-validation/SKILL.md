@@ -543,11 +543,33 @@ unless `KEEP_AGENT_SPACE=0`.
 
 **Pass:** exit 0, which means the job completed and was exported; it does not mean the
 findings are empty. Triage every finding against `docs/rbac.md`: a confirmed one is a
-release finding, and one with exploitable detail goes through the private channel in
-`SECURITY.md`, not into the validation record or an issue. Record the job status, the
-finding counts by risk level and by validation status, and what each confirmed finding
-was triaged to. If `MAX_TASK_HOURS` ended the job (`errorInformation` says so), say that
-coverage was cut off by the cap rather than reporting a clean run.
+release finding. Maintainers fix confirmed findings directly, with neutral commit, PR and
+`CHANGELOG.md` text that says what the change does and not how the finding was exploited.
+The export is exploit detail, so it stays under `scratch/` and never goes into the
+validation record, an issue, a commit message or a PR description. `SECURITY.md` remains
+the route for a report from someone outside the maintainers, not for what this run finds.
+
+Record the job status, the finding counts by risk level and by validation status, and
+what each confirmed finding was triaged to. If `MAX_TASK_HOURS` ended the job
+(`errorInformation` says so), say that coverage was cut off by the cap rather than
+reporting a clean run.
+
+Once the fixes have merged, write `dispositions.json` next to the export in
+`scratch/continuum/<run id>/`: a JSON object mapping each finding id to
+`{"status": "fixed", "pr": <number>}` or `{"status": "accepted", "reason": "<one line,
+120 characters at most>"}`. Every finding that is not a false positive needs an entry,
+including the ones that were not reproduced. Then publish the record:
+
+```bash
+make security-results CONTINUUM_DIR=scratch/continuum/<run id> [CONTINUUM_TASK_HOURS_USED=<hours>]
+```
+
+The curator writes `security/test-results/<VERSION>/continuum.md` with the run date,
+the cap, counts by risk level and validation status, and one line per confirmed or
+not-validated finding giving a coarse category and its disposition. It refuses, and writes
+nothing, while a finding has no disposition. The export does not carry the task hours
+used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
+not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
 ## Operating a multi-hour run — what actually goes wrong
 
@@ -629,7 +651,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 | Deliverable | Path | Notes |
 |---|---|---|
 | Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–L) gets a row, including the ones that were NOT RUN, with the reason |
-| Security results | `security/test-results/<VERSION>/` | produced by `make security-results`; eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding |
+| Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
 

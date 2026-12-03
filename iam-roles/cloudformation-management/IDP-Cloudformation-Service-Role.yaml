@@ -99,6 +99,8 @@ Parameters:
 
 Conditions:
   HasServiceRoleBoundary: !Not [!Equals [!Ref ServiceRolePermissionsBoundaryArn, ""]]
+  IsGovCloudWest: !Equals [!Ref AWS::Region, us-gov-west-1]
+  IsGovCloudEast: !Equals [!Ref AWS::Region, us-gov-east-1]
 
 Resources:
   CloudFormationServiceRole:
@@ -308,14 +310,9 @@ Resources:
               # principal never appears in iam:PassedToService, so those three
               # widened nothing and only misled the reader.
               #
-              # cognito-identity is KEPT, against the review's suggestion that it
-              # is inert as well. AWS::Cognito::IdentityPoolRoleAttachment really
-              # does hand CognitoAuthorizedRole's ARN to Cognito Identity, so a
-              # role IS passed there; what could not be established is whether
-              # that API populates the condition key. If it does, removing the
-              # entry breaks the identity-pool role attachment; if it does not,
-              # StringEqualsIfExists covers the pass anyway and the entry is
-              # harmless. The asymmetry is one-sided, so the entry stays.
+              # AWS::Cognito::IdentityPoolRoleAttachment passes CognitoAuthorizedRole
+              # to Cognito Identity. GovCloud uses a different service principal in
+              # each region, so select the principal for this stack's region.
               - Sid: PassStackRolesToStackServices
                 Effect: Allow
                 Action:
@@ -348,7 +345,13 @@ Resources:
                       - !Sub 'cloudfront.${AWS::URLSuffix}'
                       - !Sub 'cloudwatch.${AWS::URLSuffix}'
                       - !Sub 'codebuild.${AWS::URLSuffix}'
-                      - !Sub 'cognito-identity.${AWS::URLSuffix}'
+                      - !If
+                        - IsGovCloudWest
+                        - !Sub 'cognito-identity-us-gov.${AWS::URLSuffix}'
+                        - !If
+                          - IsGovCloudEast
+                          - !Sub 'cognito-identity.us-gov-east-1.${AWS::URLSuffix}'
+                          - !Sub 'cognito-identity.${AWS::URLSuffix}'
                       - !Sub 'ec2.${AWS::URLSuffix}'
                       - !Sub 'events.${AWS::URLSuffix}'
                       - !Sub 'glue.${AWS::URLSuffix}'
