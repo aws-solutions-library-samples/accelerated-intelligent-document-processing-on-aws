@@ -23,7 +23,7 @@
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
     "files": 125,
-    "findings": 3864
+    "findings": 3850
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -126,7 +126,7 @@
     "src/ui/src/components/test-studio/TestComparison.tsx": 128,
     "src/ui/src/components/test-studio/TestDocThumbnail.tsx": 3,
     "src/ui/src/components/test-studio/TestResults.tsx": 166,
-    "src/ui/src/components/test-studio/TestResultsList.tsx": 41,
+    "src/ui/src/components/test-studio/TestResultsList.tsx": 27,
     "src/ui/src/components/test-studio/TestRunner.tsx": 37,
     "src/ui/src/components/test-studio/TestRunnerStatus.tsx": 3,
     "src/ui/src/components/test-studio/TestSetDetail.tsx": 121,

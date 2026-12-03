@@ -1643,6 +1643,178 @@
     "message": "le modèle",
     "sourceHash": "36cc7e3d6f620075"
   },
+  "common.propertyFilter.addFilterActions": {
+    "message": "Actions d’ajout de filtre",
+    "sourceHash": "3b0918770e0b8434"
+  },
+  "common.propertyFilter.addNewFilter": {
+    "message": "Ajouter un nouveau filtre",
+    "sourceHash": "3af398aec212b1aa"
+  },
+  "common.propertyFilter.addTokenToGroup": {
+    "message": "Ajouter le filtre {token} au groupe",
+    "sourceHash": "c9d8c7489c53fc6c"
+  },
+  "common.propertyFilter.allProperties": {
+    "message": "Toutes les propriétés",
+    "sourceHash": "5f2edc49e0f6c944"
+  },
+  "common.propertyFilter.and": {
+    "message": "et",
+    "sourceHash": "6201111b83a0cb5b"
+  },
+  "common.propertyFilter.apply": {
+    "message": "Appliquer",
+    "sourceHash": "31e392d1c0378bec"
+  },
+  "common.propertyFilter.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "common.propertyFilter.clear": {
+    "message": "Effacer",
+    "sourceHash": "83b12c2216efb4fd"
+  },
+  "common.propertyFilter.clearFilters": {
+    "message": "Effacer les filtres",
+    "sourceHash": "7179ea0035fca783"
+  },
+  "common.propertyFilter.contains": {
+    "message": "Contient",
+    "sourceHash": "2eaecb3d0cf1282f"
+  },
+  "common.propertyFilter.date": {
+    "message": "Date",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "common.propertyFilter.dismiss": {
+    "message": "Fermer",
+    "sourceHash": "48845bff334a50a5"
+  },
+  "common.propertyFilter.doesNotContain": {
+    "message": "Ne contient pas",
+    "sourceHash": "56fe07f0e32e03ee"
+  },
+  "common.propertyFilter.doesNotEqual": {
+    "message": "N’est pas égal à",
+    "sourceHash": "e47c3280f3bfbdfc"
+  },
+  "common.propertyFilter.doesNotStartWith": {
+    "message": "Ne commence pas par",
+    "sourceHash": "17e74d5ad40be315"
+  },
+  "common.propertyFilter.editFilter": {
+    "message": "Modifier le filtre",
+    "sourceHash": "4e9d30860c7ab45f"
+  },
+  "common.propertyFilter.editGroup": {
+    "message": "Modifier le groupe de filtres {tokens}",
+    "sourceHash": "71077e4ce7ae8cb2"
+  },
+  "common.propertyFilter.equals": {
+    "message": "Égal à",
+    "sourceHash": "f939ae3d30c69e33"
+  },
+  "common.propertyFilter.formatToken": {
+    "message": "{operator, select, equals {{property} est égal à {value}} not_equals {{property} n’est pas égal à {value}} greater_than {{property} est supérieur à {value}} greater_than_equal {{property} est supérieur ou égal à {value}} less_than {{property} est inférieur à {value}} less_than_equal {{property} est inférieur ou égal à {value}} contains {{property} contient {value}} not_contains {{property} ne contient pas {value}} starts_with {{property} commence par {value}} not_starts_with {{property} ne commence pas par {value}} other {{property} {value}}}",
+    "sourceHash": "c1ddcb78f5c618b2"
+  },
+  "common.propertyFilter.greaterThan": {
+    "message": "Supérieur à",
+    "sourceHash": "1fbcaddaa36260ff"
+  },
+  "common.propertyFilter.greaterThanOrEqual": {
+    "message": "Supérieur ou égal à",
+    "sourceHash": "4df4f066c9c1a5ad"
+  },
+  "common.propertyFilter.lessThan": {
+    "message": "Inférieur à",
+    "sourceHash": "23105bdfc3d62ed1"
+  },
+  "common.propertyFilter.lessThanOrEqual": {
+    "message": "Inférieur ou égal à",
+    "sourceHash": "ee8df42e168765da"
+  },
+  "common.propertyFilter.nextMonth": {
+    "message": "Mois suivant",
+    "sourceHash": "74e53211fef4b4d4"
+  },
+  "common.propertyFilter.operation": {
+    "message": "Opérateur booléen",
+    "sourceHash": "dae9df812fe59eb1"
+  },
+  "common.propertyFilter.operator": {
+    "message": "Opérateur",
+    "sourceHash": "291101a07fe980e9"
+  },
+  "common.propertyFilter.operators": {
+    "message": "Opérateurs",
+    "sourceHash": "2cd413f0fb473386"
+  },
+  "common.propertyFilter.or": {
+    "message": "ou",
+    "sourceHash": "7175517a370b5cd2"
+  },
+  "common.propertyFilter.previousMonth": {
+    "message": "Mois précédent",
+    "sourceHash": "6a2769502a5dda78"
+  },
+  "common.propertyFilter.properties": {
+    "message": "Propriétés",
+    "sourceHash": "ae43692b2a310b8e"
+  },
+  "common.propertyFilter.property": {
+    "message": "Propriété",
+    "sourceHash": "40040cb181f7f0ee"
+  },
+  "common.propertyFilter.removeFilter": {
+    "message": "Supprimer le filtre",
+    "sourceHash": "23c5cdc6269ef451"
+  },
+  "common.propertyFilter.removeFilterFromGroup": {
+    "message": "Retirer le filtre du groupe",
+    "sourceHash": "4585d378f457e856"
+  },
+  "common.propertyFilter.removeToken": {
+    "message": "Supprimer le filtre, {token}",
+    "sourceHash": "5946a927e4540c51"
+  },
+  "common.propertyFilter.showFewer": {
+    "message": "Afficher moins",
+    "sourceHash": "255beb6510e7827d"
+  },
+  "common.propertyFilter.showMore": {
+    "message": "Afficher plus",
+    "sourceHash": "f5c9bd131486e793"
+  },
+  "common.propertyFilter.startsWith": {
+    "message": "Commence par",
+    "sourceHash": "03277ef8ef2700bf"
+  },
+  "common.propertyFilter.today": {
+    "message": "Aujourd’hui",
+    "sourceHash": "2b065c7c9ce466e5"
+  },
+  "common.propertyFilter.tokenActions": {
+    "message": "Actions du filtre, {token}",
+    "sourceHash": "f0a7384e36f7d077"
+  },
+  "common.propertyFilter.useText": {
+    "message": "Utiliser : « {text} »",
+    "sourceHash": "3284b5b5834b0ed5"
+  },
+  "common.propertyFilter.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "common.propertyFilter.values": {
+    "message": "Valeurs",
+    "sourceHash": "53b09e104f608daa"
+  },
+  "common.propertyFilter.valuesOf": {
+    "message": "Valeurs de {property}",
+    "sourceHash": "5a52b4f5028e2a7a"
+  },
   "common.reasonModal.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
@@ -14390,6 +14562,62 @@
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
     "sourceHash": "e62c00198c1f7a80"
+  },
+  "testStudio.resultsList.column.completedAt": {
+    "message": "Date de fin",
+    "sourceHash": "3e10363f8e4bfec9"
+  },
+  "testStudio.resultsList.column.configVersion": {
+    "message": "Profil de config.",
+    "sourceHash": "859267e4ed792732"
+  },
+  "testStudio.resultsList.column.context": {
+    "message": "Contexte",
+    "sourceHash": "a6e600a10fede40f"
+  },
+  "testStudio.resultsList.column.createdAt": {
+    "message": "Date de création",
+    "sourceHash": "3d44337010bfbdf7"
+  },
+  "testStudio.resultsList.column.filesCount": {
+    "message": "Nombre de fichiers",
+    "sourceHash": "cbc474473708d937"
+  },
+  "testStudio.resultsList.column.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "testStudio.resultsList.column.testRunId": {
+    "message": "ID d’exécution de test",
+    "sourceHash": "21d991ebbe35a3a3"
+  },
+  "testStudio.resultsList.column.testSetName": {
+    "message": "Nom du jeu de tests",
+    "sourceHash": "465d6e56e0e45367"
+  },
+  "testStudio.resultsList.emptyBody": {
+    "message": "Aucune exécution de test pour la période sélectionnée.",
+    "sourceHash": "8d335ad418d88875"
+  },
+  "testStudio.resultsList.emptyTitle": {
+    "message": "Aucune exécution de test trouvée",
+    "sourceHash": "2bd323a56f49b915"
+  },
+  "testStudio.resultsList.filterAriaLabel": {
+    "message": "Filtrer les exécutions de test",
+    "sourceHash": "dda2f594e6edc09a"
+  },
+  "testStudio.resultsList.filterConstraint": {
+    "message": "Dans le texte, * correspond à n’importe quelle suite de caractères et? à un seul caractère, par exemple ID d’exécution de test = invoices-2026*.",
+    "sourceHash": "1924ee23a46ab8b5"
+  },
+  "testStudio.resultsList.filterPlaceholder": {
+    "message": "Trouver des exécutions de test",
+    "sourceHash": "fcd4ae3039bfa290"
+  },
+  "testStudio.resultsList.matchCount": {
+    "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
+    "sourceHash": "e8bb68f2c05c06ab"
   },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",

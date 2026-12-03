@@ -6,15 +6,18 @@
  * ceiling, and pages and filters them in the browser.
  *
  * What has to hold: the request asks for the ceiling rather than a number derived from the
- * page size; a range that reaches the ceiling says so; the filter finds a run on any page;
- * and a selection survives page changes and filter changes, so a user can find run A, select
- * it, find run B, select it, and compare the two.
+ * page size; a range that reaches the ceiling says so; the filter finds a run on any page,
+ * counts its matches and offers to clear itself when nothing matches; a selection survives
+ * page changes and filter changes, so a user can find run A, select it, find run B, select
+ * it, and compare the two; and the filter is written to the URL and read back from it, a
+ * malformed one ignored. The matching rules themselves are in runFilter.test.ts.
  */
 
 import { act, render, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import React, { useState } from 'react';
 import { IntlProvider } from 'react-intl';
+import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
@@ -29,6 +32,7 @@ vi.mock('../TestRunnerStatus', () => ({ default: () => null }));
 
 import TestResultsList from '../TestResultsList';
 import { TEST_RUNS_CEILING } from '../testRunsCeiling';
+import { RUN_FILTER_PARAM, serializeRunFilter } from '../runFilter';
 
 type Run = {
   testRunId: string;
@@ -47,7 +51,9 @@ const runs = (count: number): Run[] =>
     testSetName: 'invoices',
     status: 'COMPLETE',
     filesCount: 1,
-    createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+    // Local time, so a date filter reads the same days in any time zone: run-021 and later
+    // fall on the second of January.
+    createdAt: new Date(2026, 0, i >= 20 ? 2 : 1, 12, i).toISOString(),
     completedAt: null,
     context: '',
   }));
@@ -55,20 +61,25 @@ const runs = (count: number): Run[] =>
 // A stable array: the list refetches whenever this prop changes identity.
 const NO_ACTIVE_RUNS: never[] = [];
 
+/** The location the list last wrote, as the hash router would hold it. */
+let currentSearch = '';
+const LocationProbe = (): null => {
+  currentSearch = useLocation().search;
+  return null;
+};
+
 const List = (): React.JSX.Element => {
   // The selection lives in the parent, as in TestStudioLayout.
   const [selected, setSelected] = useState<Run[]>([]);
   return (
-    <IntlProvider locale="en" defaultLocale="en">
-      <TestResultsList
-        timePeriodHours={336}
-        setTimePeriodHours={() => undefined}
-        selectedItems={selected as never}
-        setSelectedItems={setSelected as never}
-        activeTestRuns={NO_ACTIVE_RUNS}
-        onTestComplete={() => undefined}
-      />
-    </IntlProvider>
+    <TestResultsList
+      timePeriodHours={336}
+      setTimePeriodHours={() => undefined}
+      selectedItems={selected as never}
+      setSelectedItems={setSelected as never}
+      activeTestRuns={NO_ACTIVE_RUNS}
+      onTestComplete={() => undefined}
+    />
   );
 };
 
@@ -97,19 +108,45 @@ const select = (id: string): void => {
   );
 };
 
+const ENTER = 13;
+
+const propertyFilter = () => table().findPropertyFilter()!;
+
+const clearFilter = (): void => {
+  const removeAll = propertyFilter().findRemoveAllButton();
+  if (removeAll) act(() => removeAll.click());
+};
+
+/** Types `text` into the filter and presses Enter: free text, or `Property operator value`. */
+const addFilter = (text: string): void => {
+  act(() => propertyFilter().setInputValue(text));
+  act(() => propertyFilter().findNativeInput().keydown(ENTER));
+};
+
+/** Replaces the filter with one free-text token, or clears it for ''. */
 const filterFor = (text: string): void => {
-  act(() => table().findTextFilter()!.findInput().setInputValue(text));
+  clearFilter();
+  if (text) addFilter(text);
 };
 
 const goToPage = (page: number): void => {
   act(() => table().findPagination()!.findPageNumberByIndex(page)!.click());
 };
 
-const showList = async (count: number): Promise<void> => {
+const showList = async (count: number, search = '?tab=executions'): Promise<void> => {
   graphql.mockResolvedValue({ data: { getTestRuns: runs(count).reverse() } });
-  render(<List />);
+  render(
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter initialEntries={[`/test-studio${search}`]}>
+        <List />
+        <LocationProbe />
+      </MemoryRouter>
+    </IntlProvider>,
+  );
   await waitFor(() => expect(createWrapper(document.body).findTable()).not.toBeNull());
 };
+
+const filterInUrl = (): string | null => new URLSearchParams(currentSearch).get(RUN_FILTER_PARAM);
 
 beforeEach(() => {
   graphql.mockReset();
@@ -141,6 +178,47 @@ describe('finding and selecting runs', () => {
     expect(shownIds()).toEqual(['run-002']);
   });
 
+  it('matches a property with a wildcard, and counts the matches', async () => {
+    await showList(25);
+    addFilter('Test Run ID = run-01?');
+    expect(shownIds()).toEqual([
+      'run-019',
+      'run-018',
+      'run-017',
+      'run-016',
+      'run-015',
+      'run-014',
+      'run-013',
+      'run-012',
+      'run-011',
+      'run-010',
+    ]);
+    expect(propertyFilter().findResultsCount().getElement().textContent).toBe('10 of 25 runs');
+  });
+
+  it('filters a date column through the date form', async () => {
+    await showList(25);
+    // run-021 … run-025 were created on the next day (local time), the rest on the first.
+    act(() => propertyFilter().focus());
+    act(() => propertyFilter().setInputValue('Created At >= '));
+    // The filter's own date field, not the date range dialog's.
+    const form = createWrapper(propertyFilter().findDropdown({ expandToViewport: true }).getElement()).findDateInput()!;
+    act(() => form.setInputValue('2026/01/02'));
+    act(() => propertyFilter().findPropertySubmitButton({ expandToViewport: true })!.click());
+    expect(shownIds()).toEqual(['run-025', 'run-024', 'run-023', 'run-022', 'run-021']);
+    expect(propertyFilter().findTokens()).toHaveLength(1);
+  });
+
+  it('says when nothing matches, and clears the filter from there', async () => {
+    await showList(25);
+    filterFor('no-such-run');
+    expect(table().findEmptySlot()!.getElement().textContent).toContain('No matches');
+    act(() => table().findEmptySlot()!.find('button')!.click());
+    expect(shownIds()).toHaveLength(10);
+    expect(propertyFilter().findTokens()).toHaveLength(0);
+    expect(filterInUrl()).toBeNull();
+  });
+
   it('keeps a selection across page changes', async () => {
     await showList(25);
     select('run-025');
@@ -166,5 +244,44 @@ describe('finding and selecting runs', () => {
     goToPage(3);
     expect(selectedIds()).toEqual(['run-003']);
     expect(screen.getByRole('button', { name: /Test Comparison \(2\)/ })).toBeTruthy();
+  });
+});
+
+describe('the filter in the URL', () => {
+  it('is written to the URL as the user filters, beside the other parameters', async () => {
+    await showList(25);
+    addFilter('Test Run ID = run-00*');
+    const written = filterInUrl();
+    expect(written).toBe(
+      serializeRunFilter({ operation: 'and', tokens: [], tokenGroups: [{ propertyKey: 'testRunId', operator: '=', value: 'run-00*' }] }),
+    );
+    expect(new URLSearchParams(currentSearch).get('tab')).toBe('executions');
+    clearFilter();
+    expect(filterInUrl()).toBeNull();
+  });
+
+  it('is read from the URL, so a shared or reloaded link shows the same runs', async () => {
+    const shared = serializeRunFilter({
+      operation: 'or',
+      tokens: [],
+      tokenGroups: [
+        { propertyKey: 'testRunId', operator: '=', value: 'run-002' },
+        { propertyKey: 'testRunId', operator: '=', value: 'run-024' },
+      ],
+    });
+    await showList(25, `?tab=executions&${RUN_FILTER_PARAM}=${encodeURIComponent(shared)}`);
+    expect(shownIds()).toEqual(['run-024', 'run-002']);
+    expect(propertyFilter().findTokens()).toHaveLength(2);
+  });
+
+  it('ignores a malformed filter and takes it out of the URL', async () => {
+    await showList(
+      25,
+      `?tab=executions&${RUN_FILTER_PARAM}=${encodeURIComponent('{"operation":"and","tokenGroups":[{"propertyKey":"nope"}]}')}`,
+    );
+    expect(shownIds()).toHaveLength(10);
+    expect(propertyFilter().findTokens()).toHaveLength(0);
+    await waitFor(() => expect(filterInUrl()).toBeNull());
+    expect(new URLSearchParams(currentSearch).get('tab')).toBe('executions');
   });
 });

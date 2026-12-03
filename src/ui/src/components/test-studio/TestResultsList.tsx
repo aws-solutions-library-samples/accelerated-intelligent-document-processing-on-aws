@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Alert,
   Table,
@@ -8,15 +8,15 @@ import {
   SpaceBetween,
   ButtonDropdown,
   Pagination,
-  Box,
-  TextFilter,
+  PropertyFilter,
   Flashbar,
   Badge,
   CollectionPreferences,
 } from '@cloudscape-design/components';
 import type { IconProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
-import { defineMessages, useIntl } from 'react-intl';
+import { useCollection, type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
 import { getTestRuns, deleteTests, abortTestRuns } from '../../graphql/generated';
 import { abortSuccessMessages } from './abortResultMessages';
@@ -25,11 +25,21 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
-import { TableHeader } from '../common/table';
+import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
+import { PropertyFilterDateForm, usePropertyFilterI18nStrings, usePropertyFilterValuesLabel } from '../common/property-filter';
+import {
+  EMPTY_RUN_FILTER,
+  RUN_FILTER_PARAM,
+  parseRunFilter,
+  runFilteringOptions,
+  runFilteringProperties,
+  serializeRunFilter,
+  type RunFilterKey,
+} from './runFilter';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -138,14 +148,101 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50];
 
 const DEFAULT_PAGE_SIZE = 10;
 
-const messages = defineMessages<{ ceilingReached: { readonly count: number } }>({
+const messages = defineMessages<
+  Record<`column.${RunFilterKey}`, NoMessageValues> & {
+    ceilingReached: { readonly count: number };
+    filterAriaLabel: NoMessageValues;
+    filterPlaceholder: NoMessageValues;
+    filterConstraint: NoMessageValues;
+    matchCount: { readonly shown: number; readonly total: number };
+    emptyTitle: NoMessageValues;
+    emptyBody: NoMessageValues;
+  }
+>({
   ceilingReached: {
     id: 'testStudio.resultsList.ceilingReached',
     defaultMessage: 'Showing the newest {count, number} runs in this range. Narrow the range to see older ones.',
     description:
       'Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000.',
   },
+  'column.testRunId': {
+    id: 'testStudio.resultsList.column.testRunId',
+    defaultMessage: 'Test Run ID',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.testSetName': {
+    id: 'testStudio.resultsList.column.testSetName',
+    defaultMessage: 'Test Set Name',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.filesCount': {
+    id: 'testStudio.resultsList.column.filesCount',
+    defaultMessage: 'Files Count',
+    description:
+      'Column header of the Test Studio list of test runs (how many documents the run processed), and the name of that field in its filter.',
+  },
+  'column.configVersion': {
+    id: 'testStudio.resultsList.column.configVersion',
+    defaultMessage: 'Config Profile',
+    description:
+      'Column header of the Test Studio list of test runs (the configuration profile the run used), and the name of that field in its filter.',
+  },
+  'column.status': {
+    id: 'testStudio.resultsList.column.status',
+    defaultMessage: 'Status',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.context': {
+    id: 'testStudio.resultsList.column.context',
+    defaultMessage: 'Context',
+    description:
+      'Column header of the Test Studio list of test runs (the free-text note given when the run was started), and the name of that field in its filter.',
+  },
+  'column.createdAt': {
+    id: 'testStudio.resultsList.column.createdAt',
+    defaultMessage: 'Created At',
+    description: 'Column header of the Test Studio list of test runs (when the run started), and the name of that field in its filter.',
+  },
+  'column.completedAt': {
+    id: 'testStudio.resultsList.column.completedAt',
+    defaultMessage: 'Completed At',
+    description: 'Column header of the Test Studio list of test runs (when the run finished), and the name of that field in its filter.',
+  },
+  filterAriaLabel: {
+    id: 'testStudio.resultsList.filterAriaLabel',
+    defaultMessage: 'Filter test runs',
+    description: 'Screen-reader label of the filter above the Test Studio list of test runs.',
+  },
+  filterPlaceholder: {
+    id: 'testStudio.resultsList.filterPlaceholder',
+    defaultMessage: 'Find test runs',
+    description: 'Placeholder of the filter above the Test Studio list of test runs.',
+  },
+  filterConstraint: {
+    id: 'testStudio.resultsList.filterConstraint',
+    defaultMessage: 'In text, * matches any characters and ? matches one, for example Test Run ID = invoices-2026*.',
+    description:
+      'Hint under the filter of the Test Studio list of test runs. The * and ? are typed by the user and stay as they are; "Test Run ID" is the column name and "invoices-2026*" an example value.',
+  },
+  matchCount: {
+    id: 'testStudio.resultsList.matchCount',
+    defaultMessage: '{shown, number} of {total, plural, one {# run} other {# runs}}',
+    description:
+      'Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded.',
+  },
+  emptyTitle: {
+    id: 'testStudio.resultsList.emptyTitle',
+    defaultMessage: 'No test runs found',
+    description: 'Heading of the Test Studio list of test runs when the selected date range holds none.',
+  },
+  emptyBody: {
+    id: 'testStudio.resultsList.emptyBody',
+    defaultMessage: 'No test runs available for the selected time period.',
+    description: 'Text of the Test Studio list of test runs when the selected date range holds none.',
+  },
 });
+
+const column = (key: RunFilterKey) => messages[`column.${key}`];
 
 const TestResultsList = ({
   timePeriodHours,
@@ -159,6 +256,9 @@ const TestResultsList = ({
   const { versions } = useConfigurationVersions();
   const { formatDateTime } = useFormatters();
   const paginationLabels = usePaginationLabels();
+  const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
+  const valuesLabel = usePropertyFilterValuesLabel();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -212,16 +312,71 @@ const TestResultsList = ({
     }
   };
 
-  // Remove the URL effect since we're using props now
-  // Use collection hook for pagination, filtering, and sorting
-  const { items, collectionProps, paginationProps, filterProps } = useCollection(testRuns, {
-    filtering: {
-      empty: 'No test runs found',
-      noMatch: 'No test runs match the filter',
+  // The filter runs in the browser over every loaded run: compound (and/or, with groups),
+  // with * and ? in text values (runFilter.ts). It lives in the URL, so a filtered list can
+  // be shared and survives a reload. The selection is the parent's, outside the collection,
+  // so a filter change never drops it: find run A, select it, find run B, select it, compare.
+  const urlFilter = searchParams.get(RUN_FILTER_PARAM);
+  const filteringProperties = useMemo(
+    () =>
+      runFilteringProperties(
+        {
+          properties: {
+            testRunId: intl.formatMessage(column('testRunId')),
+            testSetName: intl.formatMessage(column('testSetName')),
+            configVersion: intl.formatMessage(column('configVersion')),
+            status: intl.formatMessage(column('status')),
+            context: intl.formatMessage(column('context')),
+            filesCount: intl.formatMessage(column('filesCount')),
+            createdAt: intl.formatMessage(column('createdAt')),
+            completedAt: intl.formatMessage(column('completedAt')),
+          },
+          valuesOf: valuesLabel,
+        },
+        PropertyFilterDateForm,
+      ),
+    [intl, valuesLabel],
+  );
+  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+
+  const { items, actions, filteredItemsCount, collectionProps, paginationProps, propertyFilterProps } = useCollection(testRuns, {
+    propertyFiltering: {
+      filteringProperties,
+      defaultQuery: parseRunFilter(urlFilter) ?? EMPTY_RUN_FILTER,
+      empty: <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyBody)} />,
+      noMatch: <TableNoMatchState onClearFilter={() => applyFilter(EMPTY_RUN_FILTER)} />,
     },
     pagination: { pageSize },
     sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
   });
+
+  /** Filters the list, and writes the filter to the URL (or removes it, when there is none). */
+  function applyFilter(query: PropertyFilterQuery): void {
+    actions.setPropertyFiltering(query);
+    const serialized = serializeRunFilter(query);
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (serialized) next.set(RUN_FILTER_PARAM, serialized);
+        else next.delete(RUN_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }
+
+  // A filter the URL gains while the list is open (Back, Forward, a link opened in place) is
+  // applied too. One that cannot be read is ignored and taken out of the URL.
+  useEffect(() => {
+    const fromUrl = parseRunFilter(urlFilter);
+    if (urlFilter && !fromUrl) {
+      applyFilter(propertyFilterProps.query);
+      return;
+    }
+    if (serializeRunFilter(fromUrl ?? EMPTY_RUN_FILTER) !== serializeRunFilter(propertyFilterProps.query)) {
+      actions.setPropertyFiltering(fromUrl ?? EMPTY_RUN_FILTER);
+    }
+  }, [urlFilter]);
 
   const handleTestRunSelect = (testRunId: string): void => {
     window.location.hash = `#/test-studio?tab=results&testRunId=${testRunId}`;
@@ -520,76 +675,76 @@ const TestResultsList = ({
         columnDefinitions={[
           {
             id: 'testRunId',
-            header: 'Test Run ID',
+            header: intl.formatMessage(column('testRunId')),
             cell: getTestRunIdCell,
             sortingField: 'testRunId',
             width: 300,
           },
           {
             id: 'testSetName',
-            header: 'Test Set Name',
+            header: intl.formatMessage(column('testSetName')),
             cell: getTestSetNameCell,
             sortingField: 'testSetName',
             width: 150,
           },
           {
             id: 'filesCount',
-            header: 'Files Count',
+            header: intl.formatMessage(column('filesCount')),
             cell: (item) => item.filesCount,
             sortingField: 'filesCount',
             width: 100,
           },
           {
             id: 'configVersion',
-            header: 'Config Profile',
+            header: intl.formatMessage(column('configVersion')),
             cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision),
             sortingField: 'configVersion',
             width: 150,
           },
           {
             id: 'status',
-            header: 'Status',
+            header: intl.formatMessage(column('status')),
             cell: getStatusCell,
             sortingField: 'status',
             width: 200,
           },
           {
             id: 'context',
-            header: 'Context',
+            header: intl.formatMessage(column('context')),
             cell: getContextCell,
             sortingField: 'context',
             width: 200,
           },
           {
             id: 'createdAt',
-            header: 'Created At',
+            header: intl.formatMessage(column('createdAt')),
             cell: (item) => formatDateTime(new Date(item.createdAt)),
             sortingField: 'createdAt',
           },
           {
             id: 'completedAt',
-            header: 'Completed At',
+            header: intl.formatMessage(column('completedAt')),
             cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : 'N/A'),
             sortingField: 'completedAt',
           },
         ]}
         selectionType="multi"
         filter={
-          <TextFilter
-            filteringText={filterProps.filteringText}
-            onChange={filterProps.onChange}
-            filteringAriaLabel="Filter test runs"
-            filteringPlaceholder="Find test runs"
+          <PropertyFilter
+            query={propertyFilterProps.query}
+            onChange={({ detail }) => applyFilter(detail)}
+            filteringProperties={propertyFilterProps.filteringProperties}
+            filteringOptions={filteringOptions}
+            enableTokenGroups
+            i18nStrings={propertyFilterI18nStrings}
+            filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
+            filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
+            filteringConstraintText={intl.formatMessage(messages.filterConstraint)}
+            countText={intl.formatMessage(messages.matchCount, { shown: filteredItemsCount ?? testRuns.length, total: testRuns.length })}
+            expandToViewport
           />
         }
-        empty={
-          <Box textAlign="center" color="inherit">
-            <b>No test runs found</b>
-            <Box variant="p" color="inherit">
-              No test runs available for the selected time period.
-            </Box>
-          </Box>
-        }
+        empty={collectionProps.empty}
         loading={loading}
         stickyHeader
         pagination={
