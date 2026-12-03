@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT-0
 
 The GenAI IDP Accelerator includes a comprehensive reporting database that captures detailed metrics about document processing. This database is implemented as AWS Glue tables over Amazon S3 data in Parquet format, making it queryable through Amazon Athena for analytics and reporting purposes.
 
-Every column of the evaluation, review, metering and rollup tables carries a description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The tables below describe the same columns in more detail.
+Every data column of the evaluation, review, metering and rollup tables carries a one-line description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The `date` and `hour` partition keys have none. The tables on this page cover the columns most queries use, some in more detail than the catalog's one line.
 
 ## Table of Contents
 

@@ -5746,7 +5746,7 @@ Resources:
               Comment: "Share of attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
-              Comment: "Of the attributes that have an expected value, the share extracted with a wrong value (0-1)."
+              Comment: "Of the attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
               Comment: "Weighted mean of the scored sections' attribute scores (0-1). NULL when no section was scored."
@@ -5764,22 +5764,22 @@ Resources:
               Comment: "Share of ground-truth sections matched on page set, class and page order (0-1). NULL when classification was not evaluated."
             - Name: total_pages
               Type: int
-              Comment: "Pages compared for the classification and split metrics."
+              Comment: "Pages compared for the classification and split metrics. NULL when classification was not evaluated."
             - Name: total_splits
               Type: int
-              Comment: "Sections compared for the split metrics."
+              Comment: "Sections compared for the split metrics. NULL when classification was not evaluated."
             - Name: correctly_classified_pages
               Type: int
-              Comment: "Pages classified as their ground-truth class."
+              Comment: "Pages classified as their ground-truth class. NULL when classification was not evaluated."
             - Name: correctly_split_without_order
               Type: int
-              Comment: "Ground-truth sections matched on page set and class, ignoring page order."
+              Comment: "Ground-truth sections matched on page set and class, ignoring page order. NULL when classification was not evaluated."
             - Name: correctly_split_with_order
               Type: int
-              Comment: "Ground-truth sections matched on page set, class and page order."
+              Comment: "Ground-truth sections matched on page set, class and page order. NULL when classification was not evaluated."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5856,7 +5856,7 @@ Resources:
               Comment: "How many review reasons the document had (confidence alerts, missing required fields, failed extractions)."
             - Name: top_reason_kind
               Type: string
-              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule."
+              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule. NULL when the document was sent to review by hand."
             - Name: reject_reason
               Type: string
               Comment: "Reason chosen for a rejected document."
@@ -5944,7 +5944,7 @@ Resources:
               Comment: "Share of the section's attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
-              Comment: "Of the section's attributes that have an expected value, the share extracted with a wrong value (0-1)."
+              Comment: "Of the section's attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
               Comment: "Weighted mean of the section's attribute scores (0-1). NULL when the section was not scored."
@@ -5953,7 +5953,7 @@ Resources:
               Comment: "When the evaluation was performed (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6025,7 +6025,7 @@ Resources:
               Comment: "Explanation of the match result."
             - Name: evaluation_method
               Type: string
-              Comment: "How the values were compared, such as EXACT, NUMERIC_EXACT, FUZZY or LLM."
+              Comment: "How the values were compared, as displayed: for example Exact, NumericExact, or Fuzzy (threshold: 0.80)."
             - Name: confidence
               Type: string
               Comment: "Confidence the assessment step gave the extracted value, as a string. NULL when not assessed."
@@ -6040,7 +6040,7 @@ Resources:
               Comment: "When the evaluation was performed (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6136,7 +6136,7 @@ Resources:
               Comment: "When the document was first queued (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
             # Document-level classification derived by save_reporting_data
             # from the document's sections (0/1/N rule, excluded sections
             # filtered). Rows written before this column was added return
@@ -6212,7 +6212,7 @@ Resources:
               Comment: "Start of the hour the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
             # Document-level classification dimension. Populated by the
             # rollup Lambda from raw metering.document_class (post-widening
             # writers) with a document_sections_* JOIN fallback for
@@ -6285,7 +6285,7 @@ Resources:
               Comment: "Day the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
@@ -6366,7 +6366,7 @@ Resources:
               Comment: "Start of the hour the documents completed in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
@@ -6374,7 +6374,7 @@ Resources:
               Comment: "Document class: the class, mixed for several, unknown for none."
             - Name: n_docs
               Type: bigint
-              Comment: "Distinct documents that completed in the hour."
+              Comment: "Distinct documents in this row's hour, profile and class. A document in several rows is counted in each, so a sum over rows is an upper bound on distinct documents."
             - Name: sum_pages
               Type: bigint
               Comment: "Total pages of those documents, counting each document once."
@@ -6445,7 +6445,7 @@ Resources:
               Comment: "Day the documents completed in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "IDP configuration version that processed the document."
+              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
