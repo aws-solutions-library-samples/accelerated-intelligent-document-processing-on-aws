@@ -75,7 +75,10 @@ STANDARD_SECTION_COLUMN_COMMENTS: Dict[str, str] = {
         "When the document was received for processing (UTC), or when it was "
         "reported if that time is unknown."
     ),
-    "config_version": "IDP configuration version that processed the document.",
+    "config_version": (
+        "Configuration profile the document was processed with. The column keeps "
+        "its older name, config_version."
+    ),
     "record_index": (
         "Position of the row within its section, from 0, when one section "
         "produces several rows (a list result or a multi-instance class)."

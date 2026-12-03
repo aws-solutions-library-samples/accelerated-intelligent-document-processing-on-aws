@@ -217,13 +217,14 @@ def cmd_create(args: argparse.Namespace, session: boto3.session.Session) -> None
         AssumeRolePolicyDocument=json.dumps(trust),
         Description="Lets AWS Glue send IDP reporting metadata to AWS Context",
     )["Role"]
+    # Recorded before anything else can fail, so delete can find the role.
+    state["ingestionRoleName"] = role_name
+    save_state(args.state_file, state)
     iam.put_role_policy(
         RoleName=role_name,
         PolicyName="ingest-glue-metadata",
         PolicyDocument=json.dumps(permissions),
     )
-    state["ingestionRoleName"] = role_name
-    save_state(args.state_file, state)
     print(f"Ingestion role: {role['Arn']}")
     # A role is not assumable everywhere the moment it exists.
     time.sleep(15)
@@ -238,7 +239,10 @@ def cmd_create(args: argparse.Namespace, session: boto3.session.Session) -> None
         },
         scope={"selectors": [{"path": scope}]},
         ingestionConfig={"roleArn": role["Arn"]},
-        tags={"idp:stack": args.stack_name},
+        tags={
+            "created-by": "idp-aws-context-sample",
+            "idp-stack-name": args.stack_name,
+        },
     )
     state["connectionId"] = connection["id"]
     save_state(args.state_file, state)
@@ -262,7 +266,10 @@ def cmd_create(args: argparse.Namespace, session: boto3.session.Session) -> None
                 "pathSegments": scope,
             }
         ],
-        tags={"idp:stack": args.stack_name},
+        tags={
+            "created-by": "idp-aws-context-sample",
+            "idp-stack-name": args.stack_name,
+        },
     )
     state["agentContextId"] = agent_context["id"]
     save_state(args.state_file, state)
@@ -275,7 +282,7 @@ def cmd_create(args: argparse.Namespace, session: boto3.session.Session) -> None
     print(
         "\nCreated. Glue sends the catalog metadata in the background, so allow a "
         "few minutes before the first search returns the IDP tables. Then run:\n"
-        f"  python3 aws_context_demo.py demo --state-file {args.state_file}"
+        f"  python3 aws_context_demo.py --region {region} --state-file {args.state_file} demo"
     )
 
 

@@ -924,7 +924,8 @@ def _walk_properties_for_columns(
     The columns themselves come from
     ``idp_common.reporting.schema_columns.iter_schema_columns``, the same walk
     the reporting writer uses for the Glue column comments, so the prompt and
-    the catalog cannot disagree about which columns a class produces.
+    those comments describe the same columns. The catalog's column list itself
+    comes from the Parquet the writer produces, which this walk does not read.
 
     Args:
         properties: JSON Schema properties dict

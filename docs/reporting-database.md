@@ -427,7 +427,7 @@ The table's columns accumulate across documents. A field that one document of a 
 
 Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.
 
-- **Table description**: the document class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
+- **Table description**: a sentence naming the document class and what a row is, followed by the class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
 - **Attribute columns**: each `inference_result.*` column's comment is the attribute's `description` from the class schema, including attributes inside groups and attributes reached through `$ref`. A list attribute's comment starts with `JSON array.`, because the list is stored as one JSON string. An attribute with no description gets no comment.
 - **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info` and the review columns get fixed descriptions.
 
