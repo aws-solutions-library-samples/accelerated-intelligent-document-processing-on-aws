@@ -593,11 +593,14 @@ class SaveReportingData:
             )
             # The legacy text named the classification as it arrived, and the
             # table name is lowercased, so one table can hold another casing.
+            # Both sides compare ignoring case: a class with no description
+            # produces legacy text in whichever casing the document arrived in,
+            # and rewriting one casing with the other would churn table versions.
             description_changed = (
                 existing_description == ""
                 or existing_description.lower()
                 == legacy_section_table_description(section_type).lower()
-            ) and description != existing_description
+            ) and description.lower() != existing_description.lower()
             if not description_changed:
                 table_input["Description"] = existing_description
 

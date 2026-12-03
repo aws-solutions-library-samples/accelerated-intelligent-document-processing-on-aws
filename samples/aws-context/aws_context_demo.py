@@ -27,7 +27,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, NoReturn, Optional
 from urllib.parse import unquote
 
 import boto3
@@ -58,7 +58,7 @@ DEFAULT_QUESTION = (
 )
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     print(f"ERROR: {message}", file=sys.stderr)
     sys.exit(1)
 
@@ -115,10 +115,11 @@ def reporting_database(session: boto3.session.Session, stack_name: str) -> str:
         if output["OutputKey"] == "ReportingDatabase":
             return output["OutputValue"]
     fail(f"stack {stack_name} has no ReportingDatabase output")
-    raise AssertionError  # unreachable; fail() exits
 
 
-def ingestion_role_policies(partition: str, region: str, account: str):
+def ingestion_role_policies(
+    partition: str, region: str, account: str
+) -> tuple[dict, dict]:
     """The trust and permissions policies AWS Context documents for the ingestion role."""
     catalog = f"arn:{partition}:glue:{region}:{account}:catalog"
     trust = {

@@ -429,7 +429,7 @@ Each section table and its columns carry descriptions in the Glue Data Catalog, 
 
 - **Table description**: a sentence naming the document class and what a row is, followed by the class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
 - **Attribute columns**: each `inference_result.*` column's comment is the attribute's `description` from the class schema, including attributes inside groups and attributes reached through `$ref`. A list attribute's comment starts with `JSON array.`, because the list is stored as one JSON string. An attribute with no description gets no comment.
-- **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info` and the review columns get fixed descriptions.
+- **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info`, `value` (a section whose result is a single value) and the review columns get fixed descriptions.
 
 Glue holds a comment on one line and up to 255 characters, so line breaks in a description become spaces and a longer description is shortened.
 

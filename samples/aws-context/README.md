@@ -51,9 +51,11 @@ when an answer needs the values.
   ```
 
 - Credentials that can create an IAM role and pass it to AWS Glue, call the
-  `context:*` operations the script uses, and read the reporting database and
-  bucket (`glue:GetTable`, `glue:GetTables`, `glue:GetPartitions`,
-  `s3:ListBucket` and `s3:GetObject`). The script reads data with **your own
+  `context:*` operations the script uses, read the stack's outputs
+  (`cloudformation:DescribeStacks`), check and set Glue catalog discovery
+  (`glue:GetCatalogDiscovery`, `glue:PutCatalogDiscovery`), and read the
+  reporting database and bucket (`glue:GetTable`, `glue:GetTables`,
+  `glue:GetPartitions`, `s3:ListBucket` and `s3:GetObject`). The script reads data with **your own
   credentials**, so each caller sees only what their own IAM permissions allow.
 - **AWS Glue catalog discovery** turned on for the account and Region. Glue sends
   metadata to AWS Context only when it is on. It is an account-wide setting, so

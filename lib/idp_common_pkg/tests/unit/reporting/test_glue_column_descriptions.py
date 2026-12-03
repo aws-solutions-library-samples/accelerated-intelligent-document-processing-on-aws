@@ -275,6 +275,19 @@ class TestSectionTableDescriptions:
         save(make_saver(glue, [bank_statement_class()]))
         assert "A periodic statement" in glue.table()["Description"]
 
+    def test_legacy_text_in_two_casings_does_not_churn(self, glue):
+        # A class with no description yields legacy text in the casing the
+        # document arrived in; alternating casings must not update the table.
+        record_saver = make_saver(glue, [])
+        record = record_saver._flatten_json_data(
+            {"document_id": "d", "section_id": "1"}
+        )
+        schema = record_saver._create_dynamic_schema([record])
+        record_saver._create_or_update_glue_table(SECTION, schema)
+        for label in (SECTION.lower(), SECTION, SECTION.lower()):
+            assert record_saver._create_or_update_glue_table(label, schema) is False
+        assert glue.updates == 0
+
     def test_a_different_configuration_version_does_not_rewrite(self, glue):
         save(make_saver(glue, [bank_statement_class("Version one text")]))
 
