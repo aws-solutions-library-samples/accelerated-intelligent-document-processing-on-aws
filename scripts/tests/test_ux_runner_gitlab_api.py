@@ -249,6 +249,16 @@ def test_the_coupling_to_ai_mr_review_is_what_the_subclass_relies_on() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("ident", [True, "7", None])
+def test_current_user_refuses_an_id_that_is_not_an_integer(
+    gitlab: _FakeGitlab, ident: object
+) -> None:
+    gitlab.answer("GET", "/api/v4/user", {"id": ident, "username": "ux-bot"})
+    with pytest.raises(review.Failure, match="user id"):
+        _forge(gitlab).current_user()
+
+
+@pytest.mark.unit
 def test_current_user_asks_for_user_without_the_project_prefix(
     gitlab: _FakeGitlab,
 ) -> None:

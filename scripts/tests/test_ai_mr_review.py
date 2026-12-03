@@ -950,7 +950,7 @@ def test_the_note_says_a_machine_wrote_it_and_that_it_gates_nothing(mod) -> None
     note = mod.compose_note(merge_request, "## PR/MR Review: t", (1, 1, 1), False, "m")
     assert "Automated review" in note
     assert "Advisory only" in note
-    assert "gates nothing" in note
+    assert "its findings block nothing" in note
     assert "m" in note, "the footer must name the model that produced the review"
 
 
@@ -4192,13 +4192,14 @@ def test_the_gate_runs_after_the_review(gate_job: dict) -> None:
 
 @pytest.mark.unit
 def test_the_gate_checks_before_it_installs_anything(
-    gate_job: dict, ci_config: dict
+    mod, gate_job: dict, ci_config: dict
 ) -> None:
     """The common case, a head already reviewed, must cost a check and no install."""
     review = ci_config["ai_mr_review"]
     stage, check, install, rerun = gate_job["script"]
     assert stage == review["script"][0], "the harness is staged as ai_mr_review does"
-    assert "--gate" in check and "exit 0" in check and "-ne 3" in check
+    assert "--gate" in check and "exit 0" in check
+    assert f'"$status" -ne {mod.GATE_NO_REVIEW} ]' in check
     assert install == review["before_script"]
     assert "--force" in rerun and rerun.rstrip().endswith('--head "$HEAD_SHA"')
     assert gate_job["variables"] == review["variables"]

@@ -619,13 +619,19 @@ class Gitlab:
                 )
         return found
 
+    def current_user(self) -> dict:
+        """The token's own user. Not project-scoped, so it is ``/user`` itself."""
+        payload, _ = self._request_url("GET", f"{self.api_url}/user", "/user")
+        if not isinstance(payload, dict):
+            raise Failure("GET /user did not name the token's user id")
+        ident = payload.get("id")
+        if isinstance(ident, bool) or not isinstance(ident, int):
+            raise Failure("GET /user did not name the token's user id")
+        return payload
+
     def token_user_id(self) -> int:
         """The id of the user this token posts as: the review's author."""
-        payload, _ = self._request_url("GET", f"{self.api_url}/user", "/user")
-        user_id = payload.get("id") if isinstance(payload, dict) else None
-        if not isinstance(user_id, int):
-            raise Failure("GET /user did not return the token's user id")
-        return user_id
+        return self.current_user()["id"]
 
     def post_note(self, iid: int, body: str) -> None:
         self._request("POST", f"/merge_requests/{iid}/notes", {"body": body})
@@ -1686,7 +1692,7 @@ def compose_note(
         # from that directory and fail. A code span says the same thing and is
         # correct in both places.
         "`.claude/skills/pr-review/SKILL.md`. "
-        "**Advisory only** — it approves nothing and gates nothing; the "
+        "**Advisory only** — it approves nothing and its findings block nothing; the "
         "pipeline's own checks decide whether this can merge. Re-runs are "
         "skipped until the head commit changes.\n"
     )
@@ -2704,7 +2710,9 @@ def _report(outcomes: list[Outcome], args: argparse.Namespace) -> int:
 
     failed = [o for o in outcomes if o.status == "failed"]
     if failed:
-        print(f"\n{len(failed)} review(s) failed to run. This gates nothing.")
+        print(
+            f"\n{len(failed)} review(s) failed to run, so those heads have no review yet."
+        )
         return 1
     return 0
 

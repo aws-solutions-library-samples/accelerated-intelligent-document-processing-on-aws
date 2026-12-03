@@ -71,7 +71,7 @@ asked. Running this job **is** being asked, once, for every MR it sweeps. So:
   Step 3 markdown, starting at the `## PR/MR Review:` heading. No preamble, no
   "I reviewed this and found…", no closing offer to help.
 - The orchestrator does the posting and appends a footer saying a machine wrote
-  it and that it gates nothing. Do not write that footer yourself.
+  it and that its findings block nothing. Do not write that footer yourself.
 - There are no follow-up questions. Step 4's "if the user asks…" branches do not
   apply; nobody is there.
 

@@ -540,15 +540,6 @@ class UxGitlab(review.Gitlab):
             )
         return found
 
-    def current_user(self) -> dict[str, Any]:
-        """The token's own user. Not project-scoped, so it is ``/user`` itself."""
-        payload, _ = self._send("GET", f"{self.api_url}/user")
-        user = _object(payload, "GET /user")
-        ident = user.get("id")
-        if isinstance(ident, bool) or not isinstance(ident, int):
-            raise review.Failure("GET /user did not name the token's user id")
-        return user
-
     def notes(self, iid: int) -> list[dict[str, Any]]:
         """Every note on the MR, oldest first, with its author."""
         return self._pages(
