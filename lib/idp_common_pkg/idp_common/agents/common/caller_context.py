@@ -31,12 +31,12 @@ set for that turn and nothing set for another.
 Two callers are recorded differently. The MCP ``search`` tool's caller is resolved by
 the gateway interceptor, which signs the groups and scope it resolved, so that tool
 records both with ``caller_scope(claims, config_scope=...)`` instead of having the
-scope looked up a second time. And the SDK's chat runs in the operator's own
-process with the operator's own AWS credentials, which can already read everything
-the tools read; it records that with :func:`operator_scope`, under which no per-user
-limit applies. Nothing that serves a signed-in user may use :func:`operator_scope`,
-and ``tests/unit/agents/analytics/test_query_scope.py`` fails if anything outside
-``lib/idp_sdk`` does.
+scope looked up a second time. And the SDK's chat and ``idp-cli chat`` run in the
+operator's own process with the operator's own AWS credentials, which can already
+read everything the tools read; they record that with :func:`operator_scope`, under
+which no per-user limit applies. Nothing that serves a signed-in user may use
+:func:`operator_scope`, and ``tests/unit/agents/analytics/test_query_scope.py``
+fails if any other file does.
 """
 
 from __future__ import annotations
@@ -115,7 +115,8 @@ def caller_scope(
 def operator_scope() -> Iterator[None]:
     """Record that the tools of this block run for the operator of this process.
 
-    For the SDK only, whose chat runs with the operator's own AWS credentials: the
+    For the SDK's chat and ``idp-cli chat`` only, which run with the operator's own
+    AWS credentials: the
     tools read nothing those credentials could not, so no per-user limit applies.
     Never for a turn that answers a signed-in user.
     """

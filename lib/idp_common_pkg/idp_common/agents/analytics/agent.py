@@ -366,7 +366,11 @@ def create_analytics_agent(
         starting with WITH), SHOW or DESCRIBE. Anything else is refused without
         being run. The query is limited to the rows the signed-in user may read;
         for a user with such limits only a SELECT is accepted (use get_table_info
-        for schemas), and a refusal says which table or clause to change. A successful query's results become the ones
+        for schemas), and a refusal says which table or clause to change. For a
+        user without Test Studio the metering rollups (metering_hourly,
+        metering_daily, metering_docs_hourly, metering_docs_daily) are refused:
+        answer cost and volume questions from the raw metering table, filtered on
+        its date and hour partitions. A successful query's results become the ones
         write_query_results_to_code_sandbox writes.
 
         Args:

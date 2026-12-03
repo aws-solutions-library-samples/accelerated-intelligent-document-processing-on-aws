@@ -98,7 +98,9 @@ _OPERATIONAL = TableRule(
 #: Every table of the reporting database the agent may read, and how each is
 #: limited. The columns are the ones ``template.yaml`` declares for each
 #: ``AWS::Glue::Table`` (and ``save_reporting_data`` writes for the two tables it
-#: creates at run time); ``scripts`` and unit tests keep the two in step.
+#: creates at run time). ``test_query_scope.py::
+#: test_every_table_the_template_declares_is_in_the_rule_table`` checks the
+#: template's tables against this one; the two run-time tables are outside it.
 REPORTING_TABLES: Dict[str, TableRule] = {
     "document_evaluations": _DOCUMENT_ROW,
     "section_evaluations": _DOCUMENT_ROW,
@@ -461,13 +463,30 @@ def _wrap(exp, table, condition):
     table.replace(exp.Subquery(this=select, alias=alias))
 
 
-def _verify(sqlglot, exp, traverse_scope, sql: str, expected: List[str]) -> None:
+def _verify(
+    sqlglot,
+    exp,
+    traverse_scope,
+    sql: str,
+    expected: Dict[str, Optional[str]],
+    wrapped: int,
+) -> None:
     """Re-read the statement about to be sent, and refuse it unless every table
-    reference in it is the ``FROM`` of a wrapper whose ``WHERE`` is that table's
-    limit, in the same order and number as the rewrite produced."""
+    reference that needs a limit is the ``FROM`` of a wrapper whose ``WHERE`` is
+    that table's limit, and there are as many of them as the rewrite produced.
+
+    ``expected`` maps each table name the rewrite planned to its limit's SQL, or
+    ``None`` for a table that needs none for this caller; such a table may appear
+    in any shape, including inside a subquery of the model's own.
+    """
     tree = _parse_one_query(sqlglot, exp, sql)
-    found = []
+    limited = 0
     for table in _classify_tables(exp, traverse_scope, tree):
+        name = table.name.lower()
+        if name not in expected:
+            raise _not_limited()
+        if expected[name] is None:
+            continue
         select = table.parent.parent if table.parent else None
         ok = (
             isinstance(table.parent, exp.From)
@@ -491,19 +510,22 @@ def _verify(sqlglot, exp, traverse_scope, sql: str, expected: List[str]) -> None
             )
             and select.args.get("where") is not None
         )
-        if not ok:
-            found.append(None)
-            continue
-        found.append(select.args["where"].this.sql(dialect=DIALECT))
-    if sorted(found, key=str) != sorted(expected, key=str):
-        logger.error(
-            "Refused an analytics query: the rewritten statement did not carry the "
-            "expected limit on every table reference."
-        )
-        raise QueryNotAllowedError(
-            "The query could not be limited to the data you have access to, so it "
-            "was not run. Simplify it and try again."
-        )
+        if not ok or select.args["where"].this.sql(dialect=DIALECT) != expected[name]:
+            raise _not_limited()
+        limited += 1
+    if limited != wrapped:
+        raise _not_limited()
+
+
+def _not_limited() -> QueryNotAllowedError:
+    logger.error(
+        "Refused an analytics query: the rewritten statement did not carry the "
+        "expected limit on every table reference."
+    )
+    return QueryNotAllowedError(
+        "The query could not be limited to the data you have access to, so it "
+        "was not run. Simplify it and try again."
+    )
 
 
 def scope_query(
@@ -530,20 +552,27 @@ def scope_query(
     for table in tables:
         rule = _table_rule(table, database)
         planned.append((table, limiter.condition(table.name.lower(), rule)))
-    expected = []
+    expected: Dict[str, Optional[str]] = {}
+    wrapped = 0
     for table, condition in planned:
+        name = table.name.lower()
         if condition is None:
             # Nothing to limit for this caller (an unscoped Viewer reading the
             # stack's Lambda cost); the table is read as written.
-            expected.append(None)
+            expected[name] = None
             continue
-        expected.append(condition.sql(dialect=DIALECT))
+        # A table's limit depends only on its rule, so every reference to one
+        # table carries the same condition.
+        expected[name] = condition.sql(dialect=DIALECT)
+        wrapped += 1
         _wrap(exp, table, condition)
     rewritten = tree.sql(dialect=DIALECT, comments=False)
     if len(rewritten.encode("utf-8")) > MAX_SCOPED_QUERY_BYTES:
         raise QueryNotAllowedError(
-            "With your access limits applied the query is too long for Athena, so "
-            "it was not run. Query fewer tables at once."
+            "With your access limits applied the query is longer than Athena "
+            "accepts, because of the number of configuration profiles or Test "
+            "Studio documents the limits name, so it was not run. Ask an "
+            "administrator about narrowing your configuration scope."
         )
-    _verify(sqlglot, exp, traverse_scope, rewritten, expected)
+    _verify(sqlglot, exp, traverse_scope, rewritten, expected, wrapped)
     return rewritten

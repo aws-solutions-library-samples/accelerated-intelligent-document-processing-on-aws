@@ -232,6 +232,17 @@ class TestTheRowsAQueryReturns:
         assert rows == [(1.5,)]
         assert "WHERE" not in rewritten.upper()
 
+    def test_such_a_table_inside_the_models_own_subquery_is_accepted(self):
+        # The model's subquery has the shape of a wrapper; it is not one, and a
+        # table needing no limit may be read in any shape.
+        rows, _ = _run(
+            'SELECT SUM(t."est_lambda_cost") FROM (SELECT * FROM '
+            'control_plane_hourly WHERE "est_lambda_cost" > 0) AS t '
+            'CROSS JOIN (SELECT * FROM metering WHERE "v" = 1) AS m',
+            VIEWER,
+        )
+        assert rows == [(1.5,)]
+
     def test_test_runs_are_read_once_per_query(self):
         calls = []
 
@@ -347,7 +358,7 @@ class TestRefusals:
 
     def test_a_query_too_long_once_limited_is_refused(self, monkeypatch):
         monkeypatch.setattr(query_scope, "MAX_SCOPED_QUERY_BYTES", 100)
-        with pytest.raises(QueryNotAllowedError, match="too long"):
+        with pytest.raises(QueryNotAllowedError, match="longer than Athena accepts"):
             scope_query(
                 "SELECT * FROM metering", SCOPED_VIEWER, database=DB, test_runs=_runs
             )
@@ -578,20 +589,40 @@ class TestCallerLimits:
         )
 
 
-def test_operator_scope_is_used_only_by_the_sdk():
-    """No component serving a signed-in user records the operator as its caller."""
+#: The only code that may record the operator as a turn's caller: the two chat
+#: front ends that run in the operator's own process with the operator's own AWS
+#: credentials. Each reason is that file's own.
+OPERATOR_SCOPE_ALLOWED = {
+    # IDPClient.chat.send_message: the SDK's chat, run with the caller's boto3
+    # credentials.
+    "lib/idp_sdk/idp_sdk/_core/chat_processor.py",
+    # idp-cli chat: streams the same orchestrator itself, in the operator's shell.
+    "lib/idp_cli_pkg/idp_cli/chat.py",
+}
+
+
+def test_operator_scope_is_used_only_by_the_operators_own_chat():
+    """No component serving a signed-in user records the operator as its caller.
+
+    Every tracked Python file outside the tests is read, so a new caller anywhere
+    fails here rather than in a directory nobody listed.
+    """
     import pathlib
+    import subprocess
 
     root = pathlib.Path(__file__).resolve().parents[6]
-    users = []
-    for path in root.joinpath("src").rglob("*.py"):
-        if "operator_scope" in path.read_text(errors="ignore"):
-            users.append(str(path.relative_to(root)))
-    for tree in ("nested", "lib/idp_common_pkg/idp_common", "feature-platform"):
-        for path in root.joinpath(tree).rglob("*.py"):
-            text = path.read_text(errors="ignore")
-            if "operator_scope(" in text and not path.name == "caller_context.py":
-                users.append(str(path.relative_to(root)))
-    assert users == []
-    sdk = root / "lib/idp_sdk/idp_sdk/_core/chat_processor.py"
-    assert "operator_scope()" in sdk.read_text()
+    files = subprocess.run(
+        ["git", "ls-files", "*.py"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    users = {
+        path
+        for path in files
+        if "/tests/" not in f"/{path}"
+        and not path.endswith("agents/common/caller_context.py")
+        and "operator_scope(" in (root / path).read_text(errors="ignore")
+    }
+    assert users == OPERATOR_SCOPE_ALLOWED

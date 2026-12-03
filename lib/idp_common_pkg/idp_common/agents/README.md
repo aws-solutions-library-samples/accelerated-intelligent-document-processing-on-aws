@@ -539,11 +539,11 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
 
 Two callers are recorded differently. The MCP `search` tool records the caller the
 gateway interceptor verified with `caller_scope(claims, config_scope=...)`, passing
-the scope the interceptor resolved and signed. The SDK's chat records
-`operator_scope()`: it runs with the operator's own AWS credentials, which can read
+the scope the interceptor resolved and signed. The SDK's chat and `idp-cli chat` record
+`operator_scope()`: they run with the operator's own AWS credentials, which can read
 everything the tools read, so no per-user limit applies. Nothing that serves a
 signed-in user uses `operator_scope`, and `test_query_scope.py` fails if anything
-outside `lib/idp_sdk` does.
+other than the SDK's chat and `idp-cli chat` does.
 
 Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
 caller recorded each refuses. The Error Analyzer's tools call them before any AWS
