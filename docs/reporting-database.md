@@ -89,8 +89,8 @@ The `attribute_evaluations` table contains attribute-level evaluation metrics:
 | score | double | Match score (0-1) |
 | reason | string | Explanation for the match result |
 | evaluation_method | string | Method used for comparison |
-| confidence | string | Confidence score from extraction |
-| confidence_threshold | string | Confidence threshold used |
+| confidence | string | Confidence score from assessment for the extracted value |
+| confidence_threshold | string | Confidence threshold configured for the attribute |
 | evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
@@ -152,7 +152,7 @@ with `complete` or `rejected`. The two rows of a review share `document_id` and
 | Column | Type | Description |
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
-| cycle_id | string | The review cycle. A document that is reviewed more than once has one row per cycle |
+| cycle_id | string | The review cycle the row describes. The table keeps one row per document, for its most recent review cycle |
 | review_status | string | `in_review`, `complete` or `rejected` |
 | disposition | string | How the review ended: `complete`, `rejected`, `removed` or `skipped`. Null while the document is in review |
 | profile | string | The configuration profile the document was processed with |

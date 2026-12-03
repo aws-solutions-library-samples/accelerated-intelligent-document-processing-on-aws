@@ -5829,7 +5829,7 @@ Resources:
               Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: cycle_id
               Type: string
-              Comment: "The review cycle. A document reviewed more than once has one row per cycle."
+              Comment: "The review cycle the row describes. The table keeps one row per document, for its most recent review cycle."
             - Name: review_status
               Type: string
               Comment: "in_review, complete or rejected."
@@ -6124,10 +6124,10 @@ Resources:
               Comment: "Pages in the document. Repeated on every row of the document."
             - Name: unit_cost
               Type: double
-              Comment: "Price per unit in USD from the pricing configuration."
+              Comment: "Price per unit in USD from the pricing configuration. NULL, not 0, when the pricing configuration has no price for the service and unit."
             - Name: estimated_cost
               Type: double
-              Comment: "Estimated cost in USD: value times unit_cost."
+              Comment: "Estimated cost in USD: value times unit_cost. NULL, not 0, when the unit has no price: SUM() skips it, so compare COUNT(estimated_cost) with COUNT(*)."
             - Name: timestamp
               Type: timestamp
               Comment: "When the workflow ended and the row was written (UTC). Matches the date and hour partition."
@@ -6145,7 +6145,7 @@ Resources:
             # docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
-              Comment: "Document class from its sections: the class, mixed for several, unknown for none."
+              Comment: "Document class from its sections: the class, mixed for several, unknown for none. NULL on rows written before the column existed."
             # The workflow execution the row's usage was incurred in, and how it
             # ended (SUCCEEDED, FAILED, TIMED_OUT, ABORTED). An execution that did
             # not succeed reports its partial usage too, so totals are actual
