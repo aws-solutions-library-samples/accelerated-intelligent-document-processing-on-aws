@@ -451,3 +451,140 @@ def test_variants_reuse_the_shared_ci_machinery():
         "switch_off_review_routing",
     ):
         assert hasattr(cbd, attr), f"codebuild_deployment.{attr} went away"
+
+
+# --- split runs (--phase), for CI runners whose credentials last one hour ------
+
+_GOV_REGION = "us-gov-west-1"
+
+
+def _phase(wired, tmp_path, phase, *extra):
+    state = tmp_path / "state.json"
+    argv = ["govcloud", "--region", _GOV_REGION, "--phase", phase]
+    argv += ["--state-file", str(state), *extra]
+    return tdt.main(argv), state
+
+
+def _passing_govcloud(wired):
+    wired["resources"] = {**CORE, "UserPool": "AWS::Cognito::UserPool"}
+    wired["parameters"] = {"WebUIHosting": "APIGateway"}
+
+
+def test_deploy_phase_records_the_stack_and_leaves_it_up(wired, tmp_path):
+    _passing_govcloud(wired)
+    rc, state = _phase(wired, tmp_path, "deploy")
+    assert rc == 0
+    recorded = json.loads(state.read_text())
+    assert recorded == {
+        "variant": "govcloud",
+        "stack_name": "idp-0101-000000-govcloud",
+        "region": _GOV_REGION,
+    }
+    assert wired["cleanups"] == [], "teardown is the teardown phase's job"
+    assert wired["inference"] == [], "validation is the test phase's job"
+
+
+def test_deploy_phase_records_the_stack_even_when_the_deploy_raises(wired, tmp_path):
+    """The teardown job must be able to reap a half-made stack."""
+    wired["deploy_raises"] = "boom"
+    rc, state = _phase(wired, tmp_path, "deploy")
+    assert rc == 1
+    assert json.loads(state.read_text())["stack_name"] == "idp-0101-000000-govcloud"
+    assert wired["cleanups"] == []
+
+
+def test_deploy_phase_fails_on_a_rolled_back_stack(wired, tmp_path):
+    wired["status"] = "ROLLBACK_COMPLETE"
+    rc, _ = _phase(wired, tmp_path, "deploy")
+    assert rc == 1
+
+
+def test_test_phase_validates_the_recorded_stack_without_deploying(wired, tmp_path):
+    _passing_govcloud(wired)
+    _phase(wired, tmp_path, "deploy")
+    wired["commands"].clear()
+    rc, _ = _phase(wired, tmp_path, "test")
+    assert rc == 0
+    assert not any("idp-cli deploy" in c for c in wired["commands"])
+    assert [i[0] for i in wired["inference"]] == ["idp-0101-000000-govcloud"]
+    assert wired["cleanups"] == []
+
+
+def test_test_phase_fails_when_nothing_was_deployed(wired, tmp_path):
+    rc, _ = _phase(wired, tmp_path, "test")
+    assert rc == 1
+
+
+def test_teardown_phase_deletes_only_the_recorded_stack(wired, tmp_path):
+    _passing_govcloud(wired)
+    _phase(wired, tmp_path, "deploy")
+    rc, _ = _phase(wired, tmp_path, "teardown")
+    assert rc == 0
+    assert wired["cleanups"] == ["idp-0101-000000-govcloud"]
+
+
+def test_teardown_phase_is_a_noop_when_nothing_was_deployed(wired, tmp_path):
+    rc, _ = _phase(wired, tmp_path, "teardown")
+    assert rc == 0
+    assert wired["cleanups"] == []
+
+
+def test_teardown_phase_fails_when_resources_are_left_behind(
+    wired, tmp_path, monkeypatch
+):
+    _passing_govcloud(wired)
+    _phase(wired, tmp_path, "deploy")
+    monkeypatch.setattr(tdt.cbd, "cleanup_stack", lambda r: ["policy still attached"])
+    rc, _ = _phase(wired, tmp_path, "teardown")
+    assert rc == 1
+
+
+@pytest.mark.parametrize(
+    "stack_name",
+    [
+        "IDP-govcloud-dev",  # a long-lived stack in the same account
+        "idp-0101-000000-govcloud-extra",
+        "idp-0101-000000-headless",  # wrong variant for a govcloud run
+        "",
+    ],
+)
+def test_teardown_refuses_a_state_file_naming_another_stack(
+    wired, tmp_path, stack_name
+):
+    """Teardown force-deletes what the file names, so the name is checked first."""
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {"variant": "govcloud", "stack_name": stack_name, "region": _GOV_REGION}
+        )
+    )
+    rc, _ = _phase(wired, tmp_path, "teardown")
+    assert rc == 2
+    assert wired["cleanups"] == []
+
+
+def test_teardown_refuses_a_state_file_from_another_region(wired, tmp_path):
+    _passing_govcloud(wired)
+    _phase(wired, tmp_path, "deploy")
+    rc = tdt.main(
+        [
+            "govcloud",
+            "--region",
+            "us-gov-east-1",
+            "--phase",
+            "teardown",
+            "--state-file",
+            str(tmp_path / "state.json"),
+        ]
+    )
+    assert rc == 2
+    assert wired["cleanups"] == []
+
+
+@pytest.mark.parametrize("extra", [["--keep"], ["--stack-name", "idp-x"]])
+def test_phase_rejects_arguments_that_would_bypass_the_state_file(
+    wired, tmp_path, extra
+):
+    rc, _ = _phase(wired, tmp_path, "deploy", *extra)
+    assert rc == 2
+    assert not any("idp-cli deploy" in c for c in wired["commands"])

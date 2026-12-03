@@ -3406,7 +3406,10 @@ additions.
       run does NOT prove GovCloud behaviour (partition ARNs, model
       availability, the BDA project rejection) — that needs
       `REGION=us-gov-west-1` against a GovCloud account, which the runner
-      supports unchanged.
+      supports unchanged. The real-GovCloud `--govcloud` run is wired into
+      GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
+      `govcloud_test`, `govcloud_teardown`), split because those runners'
+      credentials last one hour and a whole run takes longer. Not a gate.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit

@@ -10,7 +10,7 @@ from typing import Any, Dict
 import boto3
 from botocore.exceptions import ClientError, EventStreamError
 
-from .base import NO_CALLER, IDPTool
+from .base import NO_CALLER, IDPTool, unexpected_error_text
 
 # NOTE: the analytics agent stack (idp_common.agents.analytics -> strands) is
 # imported inside execute(), not here. This module is imported for every tool
@@ -94,14 +94,13 @@ class SearchTool(IDPTool):
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', '') if isinstance(e, (EventStreamError, ClientError)) else ''
             
             if 'unavailable' in error_str or error_code in ['ThrottlingException', 'ServiceUnavailable']:
+                logger.warning(f"Query failed: {type(e).__name__}: {e}")
                 message = 'Service temporarily unavailable due to high demand. Please retry in a moment.'
-            elif isinstance(e, (EventStreamError, ClientError)):
-                message = f'Error: {str(e)}'
             else:
-                message = 'An error occurred processing your request. Please try again.'
-            
-            logger.error(f"Query failed: {e}")
-            
+                # An AWS SDK error's text names roles, accounts and resources; it
+                # is logged under the request id the reply carries.
+                message = unexpected_error_text(e, operation="MCP search")
+
             return {
                 "success": False,
                 "query": query,

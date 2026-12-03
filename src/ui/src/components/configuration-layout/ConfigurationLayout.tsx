@@ -33,6 +33,7 @@ import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
+import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import ConfigBuilder from './ConfigBuilder';
@@ -70,7 +71,14 @@ const messages = defineMessages<{
   previewPromptsDisabledReason: NoMessageValues;
   previewPromptsClose: NoMessageValues;
   policySchemaError: { readonly path: string; readonly message: string };
+  unsavedChanges: NoMessageValues;
 }>({
+  unsavedChanges: {
+    id: 'configuration.layout.unsavedChanges',
+    defaultMessage: 'You have unsaved configuration changes. Are you sure you want to leave?',
+    description:
+      'Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes.',
+  },
   previewPrompts: {
     id: 'configuration.layout.previewPrompts',
     defaultMessage: 'Preview prompts',
@@ -686,34 +694,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
     return formChanged || descriptionChanged;
   }, [formValues, mergedConfig, versionDescription, currentVersion?.description]);
 
-  // Warn user before leaving page with unsaved changes
-  // Both beforeunload (browser close/refresh) and hashchange (SPA navigation)
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (hasUnsavedChanges) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-    const handleHashChange = (e: HashChangeEvent): void => {
-      // For SPA hash-based routing, intercept navigation when there are unsaved changes
-      if (hasUnsavedChanges) {
-        const confirmed = window.confirm('You have unsaved configuration changes. Are you sure you want to leave?');
-        if (!confirmed) {
-          // Restore the exact URL the user was on (e.oldURL preserves ?version= / ?tab=
-          // deep-link params) rather than bouncing them to the base config route.
-          // pushState does not re-fire hashchange, so this won't loop.
-          window.history.pushState(null, '', e.oldURL);
-        }
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    window.addEventListener('hashchange', handleHashChange);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      window.removeEventListener('hashchange', handleHashChange);
-    };
-  }, [hasUnsavedChanges]);
+  // Ask before tab close, an in-app link, or browser Back or Forward would lose the
+  // unsaved changes, on every attempt until they are saved or discarded. A
+  // `hashchange` listener could not: it fires after the router has already rendered
+  // the next page, so declining put the old URL back over a page that had gone.
+  useUnsavedChangesGuard(hasUnsavedChanges, intl.formatMessage(messages.unsavedChanges));
 
   // Discard unsaved changes by re-loading the current config from server
   const handleDiscardChanges = useCallback(async () => {
