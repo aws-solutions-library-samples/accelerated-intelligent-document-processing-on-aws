@@ -5728,7 +5728,7 @@ Resources:
               Comment: "Object key of the input document in the input bucket."
             - Name: evaluation_date
               Type: timestamp
-              Comment: "When the evaluation was performed (UTC)."
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: accuracy
               Type: double
               Comment: "Accuracy of the document's extracted attributes against the ground truth (0-1)."
@@ -5779,7 +5779,7 @@ Resources:
               Comment: "Ground-truth sections matched on page set, class and page order. NULL when classification was not evaluated."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5856,7 +5856,7 @@ Resources:
               Comment: "How many review reasons the document had (confidence alerts, missing required fields, failed extractions)."
             - Name: top_reason_kind
               Type: string
-              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule. NULL when the document was sent to review by hand."
+              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule. NULL when the document had no review reason and no routing rule placed it."
             - Name: reject_reason
               Type: string
               Comment: "Reason chosen for a rejected document."
@@ -5950,10 +5950,10 @@ Resources:
               Comment: "Weighted mean of the section's attribute scores (0-1). NULL when the section was not scored."
             - Name: evaluation_date
               Type: timestamp
-              Comment: "When the evaluation was performed (UTC)."
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6037,10 +6037,10 @@ Resources:
               Comment: "Weight of the attribute in the section's weighted overall score."
             - Name: evaluation_date
               Type: timestamp
-              Comment: "When the evaluation was performed (UTC)."
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6136,7 +6136,7 @@ Resources:
               Comment: "When the document was first queued (UTC)."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification derived by save_reporting_data
             # from the document's sections (0/1/N rule, excluded sections
             # filtered). Rows written before this column was added return
@@ -6212,7 +6212,7 @@ Resources:
               Comment: "Start of the hour the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension. Populated by the
             # rollup Lambda from raw metering.document_class (post-widening
             # writers) with a document_sections_* JOIN fallback for
@@ -6221,7 +6221,7 @@ Resources:
             # rows would now over-count. See docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
-              Comment: "Document class: the class, mixed for several, unknown for none."
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
               Comment: "Service and API or model used."
@@ -6285,12 +6285,12 @@ Resources:
               Comment: "Day the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
-              Comment: "Document class: the class, mixed for several, unknown for none."
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
               Comment: "Service and API or model used."
@@ -6366,12 +6366,12 @@ Resources:
               Comment: "Start of the hour the documents completed in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
-              Comment: "Document class: the class, mixed for several, unknown for none."
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
               Comment: "Distinct documents in this row's hour, profile and class. A document in several rows is counted in each, so a sum over rows is an upper bound on distinct documents."
@@ -6445,12 +6445,12 @@ Resources:
               Comment: "Day the documents completed in (UTC)."
             - Name: config_version
               Type: string
-              Comment: "Configuration profile the document was processed with. The column keeps its older name, config_version."
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
-              Comment: "Document class: the class, mixed for several, unknown for none."
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
               Comment: "Sum of the hourly n_docs: a document counts once per hour it appeared in, so this is not a distinct count for the day."
@@ -6532,13 +6532,13 @@ Resources:
               Comment: "Bedrock model the tokens were used with. NULL for rows without Bedrock usage."
             - Name: invocations
               Type: bigint
-              Comment: "Invocations of the function in the hour."
+              Comment: "Invocations of the function in the hour. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: duration_ms_sum
               Type: bigint
-              Comment: "Total invocation duration in milliseconds."
+              Comment: "Total invocation duration in milliseconds. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: athena_bytes_sum
               Type: bigint
-              Comment: "Bytes scanned by Athena queries the function ran."
+              Comment: "Bytes scanned by Athena queries the function ran. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: bedrock_tokens_in
               Type: bigint
               Comment: "Bedrock input tokens used."
@@ -6547,10 +6547,10 @@ Resources:
               Comment: "Bedrock output tokens used."
             - Name: est_lambda_cost
               Type: double
-              Comment: "Estimated Lambda compute cost in USD."
+              Comment: "Estimated Lambda compute cost in USD. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: est_athena_cost
               Type: double
-              Comment: "Estimated Athena scan cost in USD."
+              Comment: "Estimated Athena scan cost in USD. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: est_bedrock_cost
               Type: double
               Comment: "Estimated Bedrock cost in USD."

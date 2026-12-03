@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT-0
 
 The GenAI IDP Accelerator includes a comprehensive reporting database that captures detailed metrics about document processing. This database is implemented as AWS Glue tables over Amazon S3 data in Parquet format, making it queryable through Amazon Athena for analytics and reporting purposes.
 
-Every data column of the evaluation, review, metering and rollup tables carries a one-line description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The `date` and `hour` partition keys have none. The tables on this page cover the columns most queries use, some in more detail than the catalog's one line.
+Every data column of the evaluation, review, metering and rollup tables carries a one-line description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The `date` and `hour` partition keys have none, and the rule validation and `document_sections_*` tables, which the reporting step creates when it first needs them, are not covered by these descriptions. The tables on this page cover the columns most queries use, some in more detail than the catalog's one line.
 
 ## Table of Contents
 
@@ -41,7 +41,7 @@ The `document_evaluations` table contains document-level evaluation metrics:
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
 | input_key | string | S3 key of the input document |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | accuracy | double | Overall accuracy score (0-1) |
 | precision | double | Precision score (0-1) |
 | recall | double | Recall score (0-1) |
@@ -68,7 +68,7 @@ The `section_evaluations` table contains section-level evaluation metrics:
 | f1_score | double | Section F1 score (0-1) |
 | false_alarm_rate | double | Section false alarm rate (0-1) |
 | false_discovery_rate | double | Section false discovery rate (0-1) |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
@@ -91,7 +91,7 @@ The `attribute_evaluations` table contains attribute-level evaluation metrics:
 | evaluation_method | string | Method used for comparison |
 | confidence | string | Confidence score from extraction |
 | confidence_threshold | string | Confidence threshold used |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
