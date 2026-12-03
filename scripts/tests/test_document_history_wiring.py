@@ -115,6 +115,11 @@ WIRING: Dict[str, Wiring] = {
     "CompleteSectionReviewFunction": Wiring(
         MAIN, "history", "section_reviewed, field_edited and skip_all"
     ),
+    "PostProcessingDecompressor": Wiring(
+        MAIN,
+        "queue_store_read_only",
+        "reads the questionnaire results a run references; writes no queue or history item",
+    ),
     # patterns/unified
     "RoutingFunction": Wiring(PATTERN, "history", "routed and rerouted entries"),
     "ApplyReviewChangesFunction": Wiring(

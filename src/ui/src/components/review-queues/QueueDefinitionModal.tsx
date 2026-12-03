@@ -13,8 +13,10 @@
 // that routing rules test, and for a reroute the target it sends the document to), and
 // reject and release reasons. A Test Studio queue has release reasons only. Each reason
 // list has an info popover (InfoPopover) beside its label: when a reviewer is asked for a
-// reason, how its key is used, and the key rules. A queue's stored checklist is kept as it
-// is; the dialog doesn't edit it.
+// reason, how its key is used, and the key rules. A production queue's Questionnaire tab
+// (QuestionnaireEditor) edits its questions and what its items show; a changed
+// questionnaire is saved as its next version, and one left as it was is not sent. Until a
+// queue's questionnaire is first saved, its checklist is sent back as it is.
 //
 // A save sends back the version of the definition the form was filled from. If another
 // Admin saved the queue in the meantime the API refuses it (QUEUE_CHANGED) rather than
@@ -33,6 +35,7 @@ import {
   Modal,
   Multiselect,
   SpaceBetween,
+  Tabs,
   Textarea,
   Toggle,
 } from '@cloudscape-design/components';
@@ -42,6 +45,22 @@ import ReasonListEditor, { keyedReasonItems, plainReasonItems, reasonListErrors,
 
 import type { ReviewQueueDefinition, ReviewQueueDefinitionInput } from '../../graphql/generated/operation-types';
 import { describeApiError, extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import {
+  documentPagesMode,
+  extractedDataMode,
+  parseQuestionnaire,
+  type DocumentPagesMode,
+  type ExtractedDataMode,
+} from '../questionnaire/questionnaire';
+import {
+  draftFromQuestionnaire,
+  draftProblems,
+  draftSignature,
+  toQuestionnaireInput,
+  type DraftQuestion,
+} from '../questionnaire/questionnaire-draft';
+import QuestionnaireEditor from '../questionnaire/QuestionnaireEditor';
+import { reviewErrorCode } from './review-api';
 import { createReviewQueue, listReviewQueues, updateReviewQueue, updateTestSetQueue } from './reviewer-assignment';
 
 /** A Test Studio queue (one test set) whose settings are edited. */
@@ -132,6 +151,11 @@ const messages = defineMessages<{
   annotatorsLoading: NoMessageValues;
   annotatorsPlaceholder: NoMessageValues;
   annotatorsEmpty: NoMessageValues;
+  generalTab: NoMessageValues;
+  questionnaireTab: NoMessageValues;
+  finishQuestion: NoMessageValues;
+  fixQuestions: NoMessageValues;
+  questionnaireRefused: { readonly reason: string };
 }>({
   goneQueue: {
     id: 'reviewQueues.queueSettings.goneQueue',
@@ -478,6 +502,34 @@ const messages = defineMessages<{
     defaultMessage: 'No Annotator users. Add one in User Management.',
     description: 'Shown in the Eligible Annotators list when there is no Annotator user. User Management is the name of a page.',
   },
+  generalTab: {
+    id: 'reviewQueues.queueSettings.tab.general',
+    defaultMessage: 'General',
+    description: "Tab of a production queue's Settings dialog with its name, priority, time limit, reasons and Annotators.",
+  },
+  questionnaireTab: {
+    id: 'reviewQueues.queueSettings.tab.questionnaire',
+    defaultMessage: 'Questionnaire',
+    description: "Tab of a production queue's Settings dialog with its questionnaire and what its items show.",
+  },
+  finishQuestion: {
+    id: 'reviewQueues.queueSettings.finishQuestion',
+    defaultMessage: 'Add or cancel the question you are editing first, on the Questionnaire tab.',
+    description:
+      'Error of the Queue Settings dialog when Save is pressed while a question is open in the question editor. Questionnaire is the name of a tab.',
+  },
+  fixQuestions: {
+    id: 'reviewQueues.queueSettings.fixQuestions',
+    defaultMessage: 'Fix the questions marked on the Questionnaire tab first.',
+    description:
+      'Error of the Queue Settings dialog when Save is pressed while a question would be refused. Questionnaire is the name of a tab.',
+  },
+  questionnaireRefused: {
+    id: 'reviewQueues.queueSettings.questionnaireRefused',
+    defaultMessage: 'The questionnaire was not saved: {reason}',
+    description:
+      'Error of the Queue Settings dialog when the server refused the questionnaire. {reason} is the reason the server gave, in English, shown as it is.',
+  },
 });
 
 /** A refused call: its action phrase and what it threw, worded at render. */
@@ -538,6 +590,21 @@ const QueueDefinitionModal = ({
   const [changed, setChanged] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<ReloadError | null>(null);
+  // The Questionnaire tab: the questions as edited, the signature of the questions the form
+  // was filled with (a save sends the questionnaire only when it differs), and what the
+  // queue's items show.
+  const [questions, setQuestions] = useState<DraftQuestion[]>([]);
+  const [filledSignature, setFilledSignature] = useState('');
+  // The two content settings as the form was filled: each is sent only once changed.
+  const [filled, setFilled] = useState<{ extractedData: ExtractedDataMode; documentPages: DocumentPagesMode }>({
+    extractedData: 'edit',
+    documentPages: 'shown',
+  });
+  const [extractedData, setExtractedData] = useState<ExtractedDataMode>('edit');
+  const [documentPages, setDocumentPages] = useState<DocumentPagesMode>('shown');
+  const [questionOpen, setQuestionOpen] = useState(false);
+  const [tab, setTab] = useState('general');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const fill = (from: ReviewQueueDefinition | null) => {
     setBase(from);
@@ -553,6 +620,16 @@ const QueueDefinitionModal = ({
     setRejectReasons(plainReasonItems(testSet ? [] : from?.rejectReasons));
     setAcceptedReasons(keyedReasonItems(testSet ? [] : from?.acceptedReasons));
     setReroutedReasons(keyedReasonItems(testSet ? [] : from?.reroutedReasons));
+    const drafts = draftFromQuestionnaire(parseQuestionnaire(from?.questionnaire), from?.checklist ?? []);
+    setQuestions(drafts);
+    setFilledSignature(draftSignature(drafts));
+    const content = { extractedData: extractedDataMode(from?.extractedData), documentPages: documentPagesMode(from?.documentPages) };
+    setFilled(content);
+    setExtractedData(content.extractedData);
+    setDocumentPages(content.documentPages);
+    setQuestionOpen(false);
+    setTab('general');
+    setFormError(null);
     setSubmitted(false);
     setError(null);
     setChanged(false);
@@ -619,9 +696,20 @@ const QueueDefinitionModal = ({
     ...eligible.filter((o) => !annotators.includes(o.value ?? '')),
   ];
 
+  const savedQuestionnaire = parseQuestionnaire(base?.questionnaire);
+
   const save = async () => {
     setSubmitted(true);
-    if (idError || nameError || priorityError || timeLimitError || reasonsError) return;
+    setFormError(null);
+    if (idError || nameError || priorityError || timeLimitError || reasonsError) {
+      setTab('general');
+      return;
+    }
+    if (!testSet && (questionOpen || Object.keys(draftProblems(questions)).length > 0)) {
+      setTab('questionnaire');
+      setFormError(intl.formatMessage(questionOpen ? messages.finishQuestion : messages.fixQuestions));
+      return;
+    }
     setSaving(true);
     setError(null);
     if (testSet) {
@@ -658,7 +746,15 @@ const QueueDefinitionModal = ({
       priority: priorityNumber,
       timeLimitMinutes: timeLimitNumber,
       eligibleAnnotators: eligible.map((o) => o.value as string),
-      checklist,
+      // Replaced by the questionnaire once one is saved; until then sent back as it is.
+      checklist: savedQuestionnaire ? [] : checklist,
+      // The questionnaire settings are sent only when changed (an update keeps what is stored
+      // when they are left out), so opening the dialog never turns a checklist into
+      // questions, and an API from before questionnaires, which refuses arguments it does
+      // not know, still saves a queue whose questionnaire settings nobody touched.
+      ...(draftSignature(questions) !== filledSignature ? { questionnaire: JSON.stringify(toQuestionnaireInput(questions)) } : {}),
+      ...(extractedData !== filled.extractedData ? { extractedData } : {}),
+      ...(documentPages !== filled.documentPages ? { documentPages } : {}),
       // A new queue's empty reject or release list is left out, so the defaults apply.
       rejectReasons: rejectReasons.length > 0 ? texts(rejectReasons) : undefined,
       releaseReasons: releaseReasons.length > 0 ? texts(releaseReasons) : undefined,
@@ -673,7 +769,11 @@ const QueueDefinitionModal = ({
       onSaved(creating ? await createReviewQueue(input) : await updateReviewQueue(input));
     } catch (err) {
       if (!creating && isQueueChangedError(err)) setChanged(true);
-      else setError({ action: creating ? messages.createQueueAction : messages.saveQueueAction, cause: err });
+      else if (reviewErrorCode(err) === 'BAD_QUESTIONNAIRE') {
+        setTab('questionnaire');
+        const reason = extractGraphQLErrorMessage(err).replace(/^.*?BAD_QUESTIONNAIRE:\s*/, '');
+        setFormError(intl.formatMessage(messages.questionnaireRefused, { reason }));
+      } else setError({ action: creating ? messages.createQueueAction : messages.saveQueueAction, cause: err });
     } finally {
       setSaving(false);
     }
@@ -682,6 +782,150 @@ const QueueDefinitionModal = ({
   /** The info popover beside a reason list's label. */
   const reasonInfo = (content: TypedMessageDescriptor<NoMessageValues>, label: TypedMessageDescriptor<NoMessageValues>) => (
     <InfoPopover content={intl.formatMessage(content)} ariaLabel={intl.formatMessage(label)} />
+  );
+
+  // The fields every queue has: the whole dialog for a Test Studio queue, the General tab otherwise.
+  const general = (
+    <SpaceBetween size="m">
+      {/* Each pair in the two columns has a one-line description on both fields, so the
+          inputs stay level; longer detail goes under the input as constraint text. */}
+      <ColumnLayout columns={2}>
+        {!testSet && (
+          <FormField
+            label={intl.formatMessage(messages.idLabel)}
+            description={intl.formatMessage(messages.idDescription)}
+            constraintText={intl.formatMessage(messages.idConstraint)}
+            errorText={submitted ? idError : undefined}
+          >
+            <Input
+              value={id}
+              disabled={!creating}
+              placeholder={intl.formatMessage(messages.example, { example: 'claims-high-value' })}
+              onChange={({ detail }) => setId(detail.value)}
+            />
+          </FormField>
+        )}
+        {!testSet && (
+          <FormField
+            label={intl.formatMessage(messages.nameLabel)}
+            description={intl.formatMessage(messages.nameDescription)}
+            errorText={submitted ? nameError : undefined}
+          >
+            <Input
+              value={name}
+              placeholder={intl.formatMessage(messages.example, { example: intl.formatMessage(messages.nameExample) })}
+              onChange={({ detail }) => setName(detail.value)}
+            />
+          </FormField>
+        )}
+        <FormField
+          label={intl.formatMessage(messages.priorityLabel)}
+          description={intl.formatMessage(messages.priorityDescription)}
+          constraintText={intl.formatMessage(messages.priorityConstraint)}
+          errorText={submitted ? priorityError : undefined}
+        >
+          <Input type="number" inputMode="numeric" value={priority} onChange={({ detail }) => setPriority(detail.value)} />
+        </FormField>
+        <FormField
+          label={intl.formatMessage(messages.timeLimitLabel)}
+          description={intl.formatMessage(messages.timeLimitDescription)}
+          constraintText={intl.formatMessage(messages.timeLimitConstraint, { max: MAX_TIME_LIMIT_MINUTES })}
+          errorText={submitted ? timeLimitError : undefined}
+        >
+          <Input type="number" inputMode="numeric" value={timeLimit} onChange={({ detail }) => setTimeLimit(detail.value)} />
+        </FormField>
+        {!testSet && (
+          <FormField
+            label={intl.formatMessage(messages.enabledLabel)}
+            description={intl.formatMessage(messages.enabledDescription)}
+            constraintText={intl.formatMessage(base?.isDefaultQueue ? messages.enabledDefaultConstraint : messages.enabledConstraint)}
+          >
+            <Toggle checked={enabled} onChange={({ detail }) => setEnabled(detail.checked)}>
+              <FormattedMessage {...(enabled ? messages.enabledOn : messages.enabledOff)} />
+            </Toggle>
+          </FormField>
+        )}
+      </ColumnLayout>
+      <FormField label={intl.formatMessage(messages.descriptionLabel)} stretch>
+        <Textarea value={description} rows={2} onChange={({ detail }) => setDescription(detail.value)} />
+      </FormField>
+      {!testSet && (
+        <FormField
+          label={intl.formatMessage(messages.acceptedReasonsLabel)}
+          info={reasonInfo(messages.acceptedReasonsInfo, messages.acceptedReasonsInfoLabel)}
+          description={intl.formatMessage(messages.acceptedReasonsDescription)}
+          stretch
+        >
+          <ReasonListEditor kind="keyed" items={acceptedReasons} onChange={setAcceptedReasons} showErrors={submitted} />
+        </FormField>
+      )}
+      {!testSet && (
+        <FormField
+          label={intl.formatMessage(messages.reroutedReasonsLabel)}
+          info={reasonInfo(messages.reroutedReasonsInfo, messages.reroutedReasonsInfoLabel)}
+          description={intl.formatMessage(messages.reroutedReasonsDescription)}
+          stretch
+        >
+          <ReasonListEditor
+            kind="keyed-target"
+            items={reroutedReasons}
+            onChange={setReroutedReasons}
+            queueOptions={existingIds.filter((q) => q !== (base?.id ?? id)).map((q) => ({ id: q, name: q }))}
+            showErrors={submitted}
+          />
+        </FormField>
+      )}
+      {!testSet && (
+        <FormField
+          label={intl.formatMessage(messages.rejectReasonsLabel)}
+          info={reasonInfo(messages.rejectReasonsInfo, messages.rejectReasonsInfoLabel)}
+          description={intl.formatMessage(messages.rejectReasonsDescription)}
+          constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
+          stretch
+        >
+          <ReasonListEditor
+            kind="plain"
+            items={rejectReasons}
+            onChange={setRejectReasons}
+            required={plainRequired}
+            showErrors={submitted}
+            emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
+          />
+        </FormField>
+      )}
+      <FormField
+        label={intl.formatMessage(messages.releaseReasonsLabel)}
+        info={reasonInfo(messages.releaseReasonsInfo, messages.releaseReasonsInfoLabel)}
+        description={intl.formatMessage(messages.releaseReasonsDescription)}
+        constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
+        stretch
+      >
+        <ReasonListEditor
+          kind="plain"
+          items={releaseReasons}
+          onChange={setReleaseReasons}
+          required={plainRequired}
+          showErrors={submitted}
+          emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
+        />
+      </FormField>
+      <FormField
+        label={intl.formatMessage(messages.annotatorsLabel)}
+        description={intl.formatMessage(testSet ? messages.annotatorsTestSetDescription : messages.annotatorsProductionDescription)}
+        stretch
+      >
+        <Multiselect
+          selectedOptions={eligible}
+          onChange={({ detail }) => setEligible(detail.selectedOptions)}
+          options={annotatorOptions}
+          filteringType="auto"
+          statusType={annotatorsLoading ? 'loading' : 'finished'}
+          loadingText={intl.formatMessage(messages.annotatorsLoading)}
+          placeholder={intl.formatMessage(messages.annotatorsPlaceholder)}
+          empty={intl.formatMessage(messages.annotatorsEmpty)}
+        />
+      </FormField>
+    </SpaceBetween>
   );
 
   return (
@@ -707,7 +951,7 @@ const QueueDefinitionModal = ({
         </Box>
       }
     >
-      <Form errorText={error ? describeApiError(error.cause, error.action, intl) : undefined}>
+      <Form errorText={formError ?? (error ? describeApiError(error.cause, error.action, intl) : undefined)}>
         <SpaceBetween size="m">
           {changed && (
             <Alert
@@ -741,144 +985,33 @@ const QueueDefinitionModal = ({
               <FormattedMessage {...messages.testSetNote} values={{ name: testSet.name }} />
             </Alert>
           )}
-          {/* Each pair in the two columns has a one-line description on both fields, so the
-              inputs stay level; longer detail goes under the input as constraint text. */}
-          <ColumnLayout columns={2}>
-            {!testSet && (
-              <FormField
-                label={intl.formatMessage(messages.idLabel)}
-                description={intl.formatMessage(messages.idDescription)}
-                constraintText={intl.formatMessage(messages.idConstraint)}
-                errorText={submitted ? idError : undefined}
-              >
-                <Input
-                  value={id}
-                  disabled={!creating}
-                  placeholder={intl.formatMessage(messages.example, { example: 'claims-high-value' })}
-                  onChange={({ detail }) => setId(detail.value)}
-                />
-              </FormField>
-            )}
-            {!testSet && (
-              <FormField
-                label={intl.formatMessage(messages.nameLabel)}
-                description={intl.formatMessage(messages.nameDescription)}
-                errorText={submitted ? nameError : undefined}
-              >
-                <Input
-                  value={name}
-                  placeholder={intl.formatMessage(messages.example, { example: intl.formatMessage(messages.nameExample) })}
-                  onChange={({ detail }) => setName(detail.value)}
-                />
-              </FormField>
-            )}
-            <FormField
-              label={intl.formatMessage(messages.priorityLabel)}
-              description={intl.formatMessage(messages.priorityDescription)}
-              constraintText={intl.formatMessage(messages.priorityConstraint)}
-              errorText={submitted ? priorityError : undefined}
-            >
-              <Input type="number" inputMode="numeric" value={priority} onChange={({ detail }) => setPriority(detail.value)} />
-            </FormField>
-            <FormField
-              label={intl.formatMessage(messages.timeLimitLabel)}
-              description={intl.formatMessage(messages.timeLimitDescription)}
-              constraintText={intl.formatMessage(messages.timeLimitConstraint, { max: MAX_TIME_LIMIT_MINUTES })}
-              errorText={submitted ? timeLimitError : undefined}
-            >
-              <Input type="number" inputMode="numeric" value={timeLimit} onChange={({ detail }) => setTimeLimit(detail.value)} />
-            </FormField>
-            {!testSet && (
-              <FormField
-                label={intl.formatMessage(messages.enabledLabel)}
-                description={intl.formatMessage(messages.enabledDescription)}
-                constraintText={intl.formatMessage(base?.isDefaultQueue ? messages.enabledDefaultConstraint : messages.enabledConstraint)}
-              >
-                <Toggle checked={enabled} onChange={({ detail }) => setEnabled(detail.checked)}>
-                  <FormattedMessage {...(enabled ? messages.enabledOn : messages.enabledOff)} />
-                </Toggle>
-              </FormField>
-            )}
-          </ColumnLayout>
-          <FormField label={intl.formatMessage(messages.descriptionLabel)} stretch>
-            <Textarea value={description} rows={2} onChange={({ detail }) => setDescription(detail.value)} />
-          </FormField>
-          {!testSet && (
-            <FormField
-              label={intl.formatMessage(messages.acceptedReasonsLabel)}
-              info={reasonInfo(messages.acceptedReasonsInfo, messages.acceptedReasonsInfoLabel)}
-              description={intl.formatMessage(messages.acceptedReasonsDescription)}
-              stretch
-            >
-              <ReasonListEditor kind="keyed" items={acceptedReasons} onChange={setAcceptedReasons} showErrors={submitted} />
-            </FormField>
-          )}
-          {!testSet && (
-            <FormField
-              label={intl.formatMessage(messages.reroutedReasonsLabel)}
-              info={reasonInfo(messages.reroutedReasonsInfo, messages.reroutedReasonsInfoLabel)}
-              description={intl.formatMessage(messages.reroutedReasonsDescription)}
-              stretch
-            >
-              <ReasonListEditor
-                kind="keyed-target"
-                items={reroutedReasons}
-                onChange={setReroutedReasons}
-                queueOptions={existingIds.filter((q) => q !== (base?.id ?? id)).map((q) => ({ id: q, name: q }))}
-                showErrors={submitted}
-              />
-            </FormField>
-          )}
-          {!testSet && (
-            <FormField
-              label={intl.formatMessage(messages.rejectReasonsLabel)}
-              info={reasonInfo(messages.rejectReasonsInfo, messages.rejectReasonsInfoLabel)}
-              description={intl.formatMessage(messages.rejectReasonsDescription)}
-              constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
-              stretch
-            >
-              <ReasonListEditor
-                kind="plain"
-                items={rejectReasons}
-                onChange={setRejectReasons}
-                required={plainRequired}
-                showErrors={submitted}
-                emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
-              />
-            </FormField>
-          )}
-          <FormField
-            label={intl.formatMessage(messages.releaseReasonsLabel)}
-            info={reasonInfo(messages.releaseReasonsInfo, messages.releaseReasonsInfoLabel)}
-            description={intl.formatMessage(messages.releaseReasonsDescription)}
-            constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
-            stretch
-          >
-            <ReasonListEditor
-              kind="plain"
-              items={releaseReasons}
-              onChange={setReleaseReasons}
-              required={plainRequired}
-              showErrors={submitted}
-              emptyText={creating ? intl.formatMessage(messages.defaultReasonsApply) : undefined}
+          {testSet ? (
+            general
+          ) : (
+            <Tabs
+              activeTabId={tab}
+              onChange={({ detail }) => setTab(detail.activeTabId)}
+              tabs={[
+                { id: 'general', label: intl.formatMessage(messages.generalTab), content: general },
+                {
+                  id: 'questionnaire',
+                  label: intl.formatMessage(messages.questionnaireTab),
+                  content: (
+                    <QuestionnaireEditor
+                      questions={questions}
+                      onQuestionsChange={setQuestions}
+                      extractedData={extractedData}
+                      onExtractedDataChange={setExtractedData}
+                      documentPages={documentPages}
+                      onDocumentPagesChange={setDocumentPages}
+                      version={savedQuestionnaire?.version ?? null}
+                      onEditingChange={setQuestionOpen}
+                    />
+                  ),
+                },
+              ]}
             />
-          </FormField>
-          <FormField
-            label={intl.formatMessage(messages.annotatorsLabel)}
-            description={intl.formatMessage(testSet ? messages.annotatorsTestSetDescription : messages.annotatorsProductionDescription)}
-            stretch
-          >
-            <Multiselect
-              selectedOptions={eligible}
-              onChange={({ detail }) => setEligible(detail.selectedOptions)}
-              options={annotatorOptions}
-              filteringType="auto"
-              statusType={annotatorsLoading ? 'loading' : 'finished'}
-              loadingText={intl.formatMessage(messages.annotatorsLoading)}
-              placeholder={intl.formatMessage(messages.annotatorsPlaceholder)}
-              empty={intl.formatMessage(messages.annotatorsEmpty)}
-            />
-          </FormField>
+          )}
         </SpaceBetween>
       </Form>
     </Modal>

@@ -934,12 +934,18 @@ operations:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/delete_tests/index.py
+    # A run is scoped by the profile it ran under, as for the reads above: every
+    # named run is held to the caller's allowedConfigVersions before any is deleted.
+    scope_checked: true
     # schema: deleteTests(testRunIds: [String!]!) — arg is testRunIds, not testIds
     args: { testRunIds: ["__x__"] }
   abortTestRuns:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/abort_test_runs/index.py
+    # Every named run is held to the caller's allowedConfigVersions before any of
+    # its documents is told to stop or its status is changed.
+    scope_checked: true
     args: { testRunIds: ["__x__"] }
   getTestSets:
     groups: [Admin, Author]
@@ -1775,6 +1781,16 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", sectionId: "1", data: "{}" }
     note: >-
       Saves a section draft for an item assigned to the caller (bounded size and depth).
+  saveReviewAnswers:
+    groups: [Admin, Annotator, Reviewer]
+    kind: mutation
+    enforced_in: *rq
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", answers: "{}" }
+    note: >-
+      Saves questionnaire answers as a draft for an item assigned to the caller. The
+      service also requires the caller to hold the item and to be a signed-in person.
   completeReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1865,6 +1881,30 @@ operations:
     args: { condition: "{}" }
     note: >-
       A pure check of one routing condition with the check a profile save runs (IDP-0015). It reads and writes nothing: the condition and the class lists come from the caller and the answer goes back to them. Admin only, as testRoutingTable and editing routing rules are. The args are an empty condition, which an allowed caller is answered with a 400.
+  getReviewResult:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    note: >-
+      Reads an item's submitted questionnaire result (answers are user input). Admin
+      only on the REST route; integrators read results by direct invoke (SDK, CLI).
+  listDocumentReviewResults:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__" }
+    note: >-
+      Reads the review results of a document's current processing (answers are user
+      input). Admin only on the REST route; integrators read it by direct invoke.
+  getReviewQuestionnaire:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { queueId: "__x__", version: 1 }
+    note: >-
+      Reads a saved version of a queue's questionnaire. Admin only on the REST route;
+      also offered to a direct invoke (SDK, CLI).
   testRoutingTable:
     groups: [Admin]
     kind: read
@@ -2437,6 +2477,18 @@ mcp_tools:
       allowed_config_versions, so a document outside the scope, or with no profile
       recorded, is left out. It returns no resume token, because a position names
       the last document read, which can be one outside the scope.
+  review_results:
+    groups: [Admin]
+    write: false
+    unscoped_only: true
+    equivalent_op: listDocumentReviewResults
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/review_results.py
+    note: >-
+      Reads a document's review results, or one review cycle's (#1980), from the
+      tracking row and the review queue table, with a GetItem the role's IAM
+      condition limits to result data. Admin only, as listDocumentReviewResults and
+      getReviewResult are on REST, and unscoped-only because results are filtered
+      by scope on no route. It only reads and invokes no function.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

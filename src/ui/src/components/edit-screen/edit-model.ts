@@ -75,6 +75,7 @@ export type EditBar = Pick<
   | 'baselineDisabledReason'
   | 'primaryDisabledReason'
   | 'primaryHint'
+  | 'primaryLabel'
   | 'showRefresh'
   | 'refreshDisabledReason'
 > & { offerHistory: boolean };
@@ -198,6 +199,11 @@ export type EditProcessConfirm =
     };
 
 export interface EditProcess {
+  /**
+   * Why the action can't go ahead yet (a required question unanswered), checked before
+   * anything is saved or asked; shown as the page's error. null or omitted: it can.
+   */
+  precheck?: () => string | null;
   /** Ask first; omitted = run at once. */
   confirm?: EditProcessConfirm;
   /** `ending`: how a review ends, from the review-completion dialog; other modes ignore it. */
@@ -218,6 +224,10 @@ export interface EditReady {
   notices: readonly (EditorNotice | false | null | undefined)[];
   /** Production: the item's Review information panel. */
   context?: React.ReactNode;
+  /** Beside the editor (or the content): a production item's Questionnaire panel. */
+  aside?: React.ReactNode;
+  /** In the editor's place when `editor` is null: what the item shows instead (its pages only, or nothing). */
+  content?: React.ReactNode;
   bar: EditBar;
   /** null: nothing to edit here (Test Studio without TestSetBucket). */
   editor: EditEditor | null;

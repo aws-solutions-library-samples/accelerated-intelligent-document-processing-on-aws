@@ -22,5 +22,8 @@ mutation CreateReviewQueue($input: ReviewQueueDefinitionInput!) {
     isDefaultQueue
     enabled
     version
+    questionnaire
+    extractedData
+    documentPages
   }
 }

@@ -19,6 +19,7 @@ import {
   reassignReviewItem as reassignReviewItemMutation,
   rejectReviewItem as rejectReviewItemMutation,
   releaseReviewItem as releaseReviewItemMutation,
+  saveReviewAnswers as saveReviewAnswersMutation,
   saveReviewDraft as saveReviewDraftMutation,
   sendBackReviewItem as sendBackReviewItemMutation,
   skipReviewItem as skipReviewItemMutation,
@@ -27,6 +28,7 @@ import {
 import type {
   ClaimNextResult,
   MyReviewQueues,
+  ReviewAnswersDraft,
   ReviewDraft,
   ReviewItem,
   ReviewItemDetail,
@@ -98,7 +100,23 @@ export interface CompleteEnding {
   reviewNote?: string;
 }
 
-export const completeItem = async (item: ItemRef, checklist?: boolean[], ending?: CompleteEnding): Promise<ReviewItem> => {
+/** The channel the web UI declares when it finishes a review, recorded in the result's `submitted_by.via`. */
+export const WEB_UI_CHANNEL = 'web_ui';
+
+/** Questionnaire answers by question key, sent as JSON. */
+export type AnswersInput = Record<string, unknown>;
+
+/**
+ * Complete a held item, ending its review as `ending` says (accepted when left out). With
+ * a questionnaire, `answers` are checked and saved as its result (omitted, the saved draft
+ * is); a refusal is ANSWERS_INVALID naming the questions. The channel is declared only
+ * with answers, so an item that asks nothing sends no questionnaire argument.
+ */
+export const completeItem = async (
+  item: ItemRef,
+  options: { checklist?: boolean[]; ending?: CompleteEnding; answers?: AnswersInput } = {},
+): Promise<ReviewItem> => {
+  const { checklist, ending, answers } = options;
   const r = await client.graphql({
     query: completeReviewItemMutation,
     variables: {
@@ -107,9 +125,22 @@ export const completeItem = async (item: ItemRef, checklist?: boolean[], ending?
       reviewResult: ending?.result ?? 'accepted',
       reason: ending?.reason || undefined,
       reviewNote: ending?.reviewNote || undefined,
+      ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
     },
   });
   return required(r.data?.completeReviewItem, 'completeReviewItem');
+};
+
+/**
+ * Save a held item's questionnaire answers as a draft. `baseRevision` is the revision
+ * they were edited from: a newer one saved meanwhile is refused with STALE_ANSWERS.
+ */
+export const saveAnswers = async (item: ItemRef, answers: AnswersInput, baseRevision: number | null): Promise<ReviewAnswersDraft> => {
+  const r = await client.graphql({
+    query: saveReviewAnswersMutation,
+    variables: { ...ref(item), answers: JSON.stringify(answers), baseRevision },
+  });
+  return required(r.data?.saveReviewAnswers, 'saveReviewAnswers');
 };
 
 /** Claim an open item: it is assigned to the caller (no expiry) and shows in Home › Tasks. */
@@ -140,12 +171,19 @@ export const releaseItem = async (item: ItemRef, reason: string, reviewNote?: st
 /**
  * Reject: the review ends and the document is rejected. The item's holder may, and an
  * Admin on an item someone holds. `reason` comes from the queue's reject list; it and
- * `reviewNote` are recorded as the review result.
+ * `reviewNote` are recorded as the review result. With a questionnaire, `answers` are
+ * recorded in the result (outcome rejected) without requiring the required ones, and the
+ * channel is declared with them (see completeItem).
  */
-export const rejectItem = async (item: ItemRef, reason: string, reviewNote?: string): Promise<ReviewItem> => {
+export const rejectItem = async (item: ItemRef, reason: string, reviewNote?: string, answers?: AnswersInput): Promise<ReviewItem> => {
   const r = await client.graphql({
     query: rejectReviewItemMutation,
-    variables: { ...ref(item), reason, reviewNote: reviewNote || undefined },
+    variables: {
+      ...ref(item),
+      reason,
+      reviewNote: reviewNote || undefined,
+      ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
+    },
   });
   return required(r.data?.rejectReviewItem, 'rejectReviewItem');
 };

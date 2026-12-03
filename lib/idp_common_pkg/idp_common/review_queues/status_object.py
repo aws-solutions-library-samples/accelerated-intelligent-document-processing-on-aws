@@ -33,6 +33,8 @@ from .statuses import ReviewResult, ReviewStatus
 
 logger = logging.getLogger(__name__)
 
+#: Every object is written as 1.2: the review-result fields, and ``results``
+#: when the document has questionnaire results in its current processing.
 SCHEMA_VERSION = "1.2"
 STATUS_SEGMENT = "review/status.json"
 
@@ -58,7 +60,9 @@ def build_status(
     machine_ref: Optional[RunRef],
     final_ref: Optional[RunRef],
     now: datetime,
+    results: Optional[list[dict[str, Any]]] = None,
 ) -> StatusObject:
+    """The status object; ``results`` (any at all) adds the ``results`` key."""
     final = status in (
         ReviewStatus.COMPLETE,
         ReviewStatus.REJECTED,
@@ -69,6 +73,8 @@ def build_status(
     latest, earlier = latest_and_earlier(item)
     rejected = latest is not None and latest.result is ReviewResult.REJECTED
     return StatusObject(
+        schema_version=SCHEMA_VERSION,
+        results=list(results) if results else None,
         document_key=item.doc_key,
         status=status.value,
         sequence=sequence,
@@ -137,8 +143,12 @@ def publish(
     machine_ref: Optional[RunRef],
     final_ref: Optional[RunRef],
     now: datetime,
+    results: Optional[list[dict[str, Any]]] = None,
 ) -> StatusObject:
     """Take the next ``StatusSequence`` on the item, then write the object.
+
+    ``results`` are the questionnaire results of the document's current
+    processing; with any, the object has a ``results`` key.
 
     The sequence is taken under the item's ``Version`` (the item is written
     whole elsewhere, so an unversioned counter would be overwritten); a race
@@ -173,6 +183,7 @@ def publish(
         machine_ref=machine_ref,
         final_ref=final_ref,
         now=now,
+        results=results,
     )
 
 
@@ -187,6 +198,7 @@ def write(
     machine_ref: Optional[RunRef],
     final_ref: Optional[RunRef] = None,
     now: datetime,
+    results: Optional[list[dict[str, Any]]] = None,
 ) -> StatusObject:
     """Write the object at ``sequence``, which the caller has already taken."""
     obj = build_status(
@@ -197,17 +209,18 @@ def write(
         machine_ref=machine_ref,
         final_ref=final_ref,
         now=now,
+        results=results,
     )
     latest, _ = latest_and_earlier(item)
     s3.write_content(
-        obj.model_dump(mode="json"),
+        obj.dump(),
         bucket,
         status_key(item.doc_key),
         "application/json",
         metadata={
             "review-status": status.value,
             "review-cycle-id": item.cycle_id,
-            "review-schema-version": SCHEMA_VERSION,
+            "review-schema-version": obj.schema_version,
             # The value only: never a reason label or a note.
             **({"review-result": latest.review_result} if latest else {}),
         },

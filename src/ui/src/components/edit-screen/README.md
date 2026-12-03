@@ -150,6 +150,29 @@ none: the server decides where the run starts, and
   (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
   saved as the reviewer types.
 
+## Questionnaires and what a queue shows
+
+A Production item's queue can have a questionnaire and can show less than the editor
+(its `extractedData` and `documentPages` settings). The model takes all of it from
+`production-item-questionnaire.tsx` (`productionQuestionnaireView`): View only keeps the
+editor read-only with no Save and no regrouping, Hidden puts the document in the
+editor's place (`EditReady.content`), and Not shown leaves the work area to the panel.
+The panel, earlier results and a submitted item's result go in `EditReady.aside`, which
+`EditScreen` lays out beside the editor. The finishing button's label is
+`EditBar.primaryLabel` (Submit), and `EditProcess.precheck` holds it, naming the
+required questions unanswered, before anything is saved or asked. The answers live in
+`use-review-answers.ts`: cleared when a Show when hides their question, autosaved with
+`saveReviewAnswers` and the revision they were edited from, and flushed before Release,
+Reject and Submit. A flush that finds newer answers (`STALE_ANSWERS`) stops Submit and
+Reject, so nothing the person has not seen is sent, and a failed one stops Release. The
+panel is disabled while an action runs, and once the review has ended (`settled`)
+nothing more is saved. Answers and channel are sent only for an item with a
+questionnaire, and the queue dialog sends the questionnaire settings only when they
+changed, so an API from before questionnaires, which refuses arguments it does not know,
+keeps working. The panel, the editor of a queue's questions and
+the rules both apply (`visibleKeys`, `unansweredRequired`, `keyFromLabel`) are in
+`../questionnaire/`.
+
 ## The breadcrumbs
 
 `EditNavigation.trail` is the whole breadcrumb trail. Each mode builds it with

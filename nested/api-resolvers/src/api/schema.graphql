@@ -1729,6 +1729,14 @@ type ReviewQueueDefinition @aws_cognito_user_pools {
   # Bumped by every write. Send it back with updateReviewQueue so a save built from
   # a definition someone has since changed is refused instead of overwriting it.
   version: Int
+  # The current questionnaire version: {id, version, questions}. null until the
+  # queue's questionnaire is first edited; until then its checklist works as before.
+  questionnaire: AWSJSON
+  # What the queue's items show: extractedData is edit, view_only or hidden (the
+  # service refuses corrections and regrouping in the last two), documentPages is
+  # shown or not_shown. Display settings, not access control.
+  extractedData: String
+  documentPages: String
 }
 
 # One entry of a queue's reason list. key is stable: routing rules test it as
@@ -1860,6 +1868,14 @@ input ReviewQueueDefinitionInput {
   eligibleAnnotators: [String!]
   # A new queue defaults to true, an update keeps the stored value when omitted.
   enabled: Boolean
+  # An object with questions. An update keeps the stored questionnaire when omitted,
+  # and a changed one is saved as a new version. The first one a queue with a
+  # checklist gets carries the checklist as yes/no questions check_1, check_2, ...
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown. An update keeps the stored
+  # values when omitted.
+  extractedData: String
+  documentPages: String
   # updateReviewQueue: the version the edit was built from (ReviewQueueDefinition.version).
   # When the stored queue has a different one, the update is refused with
   # QUEUE_CHANGED. Omitted, the update replaces whatever is stored. createReviewQueue
@@ -2433,6 +2449,30 @@ type ReviewItemDetail @aws_cognito_user_pools {
   machineOutputManifestUri: String
   canClaim: Boolean!
   claimBlockedReason: String
+  # The questionnaire version the item answers ({id, version, questions}), fixed
+  # when the item was queued; null when it asks nothing.
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown.
+  extractedData: String
+  documentPages: String
+  # The answers saved as a draft, by question key, and their revision.
+  answers: AWSJSON
+  answersRevision: Int
+  answersUpdatedAt: String
+  answersUpdatedBy: String
+  # The item's submitted result, once it has one.
+  result: AWSJSON
+  # The results of earlier items of the document's current processing, oldest
+  # first, each with the notes left on that item: a list of {result, notes}.
+  earlierResults: AWSJSON
+}
+
+type ReviewAnswersDraft @aws_cognito_user_pools {
+  revision: Int!
+  updatedAt: String!
+  leaseExpiresAt: String
+  # The answers as saved: checked, with questions their Show when hides cleared.
+  answers: AWSJSON!
 }
 
 # One step of a planned run, in pipeline order. state is run, skipped or not_enabled.
@@ -3073,13 +3113,24 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  # reviewResult is accepted (the default) or rerouted; reason is a key of the
-  # queue's accepted or rerouted list, required when that list has entries.
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String): ReviewItem
+  # The item's holder saves questionnaire answers as a draft (a signed-in person
+  # only). Checked as saved; required answers are enforced on Submit.
+  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int): ReviewAnswersDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String): ReviewItem
+  # reviewResult is accepted (the default) or rerouted; reason is a key of the
+  # queue's accepted or rerouted list, required when that list has entries.
+  # With a questionnaire, answers (or the saved draft when omitted) are checked and
+  # saved as the item's result; a refusal is ANSWERS_INVALID naming the questions.
+  # channel is what the client declares, web_ui or api (the default).
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # With a questionnaire, the answers given are recorded as the result
+  # (outcome rejected); required answers are not enforced.
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -3567,6 +3618,21 @@ type Query @aws_cognito_user_pools @aws_iam {
   getReviewItem(objectKey: String!): ReviewItemDetail
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # An item's submitted result, by document and cycle; null when it has none.
+  getReviewResult(objectKey: String!, cycleId: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # The review results of a document's current processing, oldest first (a list).
+  listDocumentReviewResults(objectKey: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # A saved version of a queue's questionnaire. Every version is kept.
+  getReviewQuestionnaire(queueId: String!, version: Int!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
     )
   # What finishing the review of an item runs, for completing it and for sending it
   # back: the step each run starts at, its steps, and the sections extracted again.

@@ -2626,10 +2626,16 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           # The reprocess tool asks this function to process documents again; it
           # holds no reprocess logic of its own.
           REPROCESS_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+          # The review_results tool reads review results from the review queue
+          # table, read-only and limited by IAM to result data (see the role).
+          HITL_TABLE_NAME: !Ref HITLTable
           STRANDS_LOG_LEVEL: !Ref LogLevel
           AGENT_TABLE: !Ref AgentTable
           APPSYNC_API_URL: ""
@@ -2834,6 +2840,22 @@ Resources:
                 - !GetAtt TrackingTable.Arn
                 - !GetAtt ConfigurationTable.Arn
                 - !GetAtt AgentTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
             # The lookup_documents tool (#1851): query the attribute lookup index
             # and read the matching document items in batches.
             - Effect: Allow
@@ -2859,6 +2881,31 @@ Resources:
               Resource:
                 - !GetAtt LookupFunction.Arn
                 - !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+            # The review_results tool (#1980) reads review results itself rather
+            # than invoking the review queues resolver, whose direct invoke could
+            # also answer and administer reviews. GetItem only, on document
+            # partitions only, and only the attributes that hold a result and the
+            # item's state: never an answers draft, a section draft or a history
+            # note, which carry other attributes. Select keeps a request without a
+            # projection (all attributes) out.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - "DOC#*"
+                ForAllValues:StringEquals:
+                  dynamodb:Attributes:
+                    - PK
+                    - SK
+                    - ResultJson
+                    - State
+                    - ResultOutcome
+                    - CycleId
+                    - Queue
+                StringEqualsIfExists:
+                  dynamodb:Select: SPECIFIC_ATTRIBUTES
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -3022,7 +3069,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-12-01-lookup-documents"
+      ToolSchemaVersion: "2026-12-02-review-results"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -10261,6 +10308,9 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CUSTOM_POST_PROCESSOR_ARN: !Ref PostProcessingLambdaHookFunctionArn
           WORKING_BUCKET: !Ref WorkingBucket
+          # The review results the run references, read for the post-processor's
+          # event (#1980). Removed with the table on a headless stack.
+          HITL_TABLE_NAME: !Ref HITLTable
       Policies:
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucket
@@ -10269,6 +10319,11 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !Ref PostProcessingLambdaHookFunctionArn
+            # Read one review result per reference; never writes the table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
             - Effect: Allow
               Action:
                 - kms:Encrypt
@@ -12899,6 +12954,12 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -12947,6 +13008,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -13153,6 +13226,22 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -13265,6 +13354,9 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
           USERS_TABLE_NAME: !Ref UsersTable
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
@@ -13361,6 +13453,14 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:Scan, dynamodb:GetItem]
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-FeaturePlatformStack-*"
+        - Statement:
+            # The Analytics agent's Athena tool reads the newest execution of the
+            # tracking index backfill to know whether the Test Studio run list is
+            # complete (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
         - Statement:
             - Effect: Allow
               Action: s3:GetObject
@@ -14152,6 +14252,14 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -14187,6 +14295,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -14358,6 +14478,22 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources

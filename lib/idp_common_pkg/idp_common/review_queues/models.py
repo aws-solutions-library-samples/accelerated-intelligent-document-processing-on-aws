@@ -321,6 +321,18 @@ class ReviewItemRecord(_Record):
     #: The sections that run extracts again, for an extraction start. Empty means
     #: every processed section.
     restart_sections: list[str] = Field(default_factory=list)
+    # Questionnaire and content, fixed when the item is queued (``presentation``)
+    #: The version of the queue's questionnaire the item answers; ``None`` when
+    #: the queue asked no questions when it was queued, and on an item written
+    #: before questionnaires existed or rewritten by a release that predates them.
+    questionnaire_version: Optional[int] = None
+    #: ``edit``, ``view_only`` or ``hidden``; ``None`` reads as ``edit``.
+    extracted_data: Optional[str] = None
+    #: ``shown`` or ``not_shown``; ``None`` reads as ``shown``.
+    document_pages: Optional[str] = None
+    #: ``complete`` or ``rejected`` once the item's result is saved
+    #: (``RESULT#<cycleId>``); ``None`` when it has none.
+    result_outcome: Optional[str] = None
     # Other
     withdrawn_reason: Optional[str] = None
     withdrawn_at: Optional[str] = None
@@ -336,6 +348,38 @@ class ReviewItemRecord(_Record):
     @property
     def ref(self) -> QueueRef:
         return QueueRef(profile=self.profile, queue=self.queue)
+
+    @property
+    def extracted_data_mode(self) -> str:
+        return self.extracted_data or "edit"
+
+    @property
+    def document_pages_mode(self) -> str:
+        return self.document_pages or "shown"
+
+    @property
+    def corrections_allowed(self) -> bool:
+        """Whether the item's extracted data may be corrected and regrouped."""
+        return self.extracted_data_mode == "edit"
+
+
+def presentation(queue: Any) -> dict[str, Any]:
+    """What an item of ``queue`` is fixed to when it is queued (or moved there).
+
+    The current questionnaire version when the queue asks questions, and the two
+    content settings. Read from a ``QueueDefinition``; anything without those
+    attributes reads as a queue with no questionnaire, in Edit mode.
+    """
+    questionnaire = getattr(queue, "questionnaire", None)
+    return {
+        "questionnaire_version": (
+            questionnaire.version
+            if questionnaire is not None and questionnaire.questions
+            else None
+        ),
+        "extracted_data": getattr(queue, "extracted_data", None) or "edit",
+        "document_pages": getattr(queue, "document_pages", None) or "shown",
+    }
 
 
 class DraftRecord(_Record):
@@ -479,6 +523,22 @@ class StatusObject(BaseModel):
     #: The earlier review results, oldest first (the latest is the flat fields).
     review_results: list[StatusReviewResult] = Field(default_factory=list)
     timestamps: StatusTimestamps
+    #: The questionnaire results of the document's current processing, oldest
+    #: first, in the shape ``results.build_result`` gives them. Left out entirely
+    #: when there are none (``StatusObject.dump``).
+    results: Optional[list[dict[str, Any]]] = None
+
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """As pydantic dumps it, except that an object with no questionnaire
+        results has no ``results`` key at all, whoever dumps it."""
+        data = super().model_dump(**kwargs)
+        if self.results is None:
+            data.pop("results", None)
+        return data
+
+    def dump(self) -> dict[str, Any]:
+        """The object as written."""
+        return self.model_dump(mode="json")
 
 
 class TrackerReviewContext(BaseModel):

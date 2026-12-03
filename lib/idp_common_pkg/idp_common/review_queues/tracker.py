@@ -40,6 +40,7 @@ from . import keys, status_object
 from .finalize import is_finalize_token
 from .models import ReviewReportingInfo, RunRef, TrackerReviewContext
 from .queue_defs import DEFAULT_QUEUE_ID
+from .results import document_results
 from .review_results import latest_and_earlier
 from .statuses import MACHINE_RESULT_DISPOSITIONS, QueueItemState, ReviewStatus
 
@@ -329,6 +330,7 @@ def after_completion(
             machine_ref=machine_ref,
             final_ref=None,
             now=now,
+            results=document_results(document, store),
         )
         fresh = store.get_item(doc_key)
         if (
@@ -458,6 +460,7 @@ def after_completion(
         machine_ref=machine_ref,
         final_ref=final_ref,
         now=now,
+        results=document_results(document, store),
     )
     fresh = store.get_item(doc_key)
     if (

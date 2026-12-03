@@ -13,6 +13,7 @@ import boto3
 
 from idp_common import document_scope
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
 from idp_common.review_queues import legacy_skip
 from idp_common.review_queues.statuses import (
@@ -904,6 +905,11 @@ def trigger_reprocessing(object_key):
         document.start_time = None
         document.completion_time = None
         document.workflow_execution_arn = None
+        # The run starts from the beginning: a new processing, so the review
+        # results of the last one are no longer the document's (#1980).
+        if getattr(document, "review_results", None):
+            document.review_results = []
+            dynamodb_service.remove_attributes(object_key, [REVIEW_RESULTS_ATTRIBUTE])
 
         queue_url = os.environ.get("QUEUE_URL")
         if queue_url:

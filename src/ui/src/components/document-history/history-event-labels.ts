@@ -46,6 +46,12 @@ export const historyEventMessageByCode = defineMessages({
     defaultMessage: 'Edits saved',
     description: "Event in a review item's history: the reviewer saved their edits as a draft.",
   },
+  answers_saved: {
+    id: 'reviewQueues.reviewHistory.event.answersSaved',
+    defaultMessage: 'Answers saved',
+    description:
+      "Event in a review item's history: the reviewer first saved answers to the queue's questionnaire as a draft while holding the item.",
+  },
   completed: {
     id: 'reviewQueues.reviewHistory.event.completed',
     defaultMessage: 'Completed',

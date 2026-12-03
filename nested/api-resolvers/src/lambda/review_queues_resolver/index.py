@@ -10,8 +10,10 @@ operation accepts a user argument. Errors leave as exactly ``PermissionError``
 maps them by class name.
 
 A call with no identity at all is a direct Lambda invoke, gated by IAM on this
-function's ARN (the SDK and the CLI). It may run the four queue-definition
-operations, as a system Admin; every other operation refuses it.
+function's ARN (the SDK and the CLI). It may run the queue-definition
+operations and read results and questionnaire versions, as a system Admin;
+every other operation refuses it, so a direct invoke never answers a
+questionnaire.
 """
 
 import json
@@ -49,9 +51,11 @@ from idp_common.review_queues.api_models import (
     MoveArgs,
     MyQueuesArgs,
     NoArgs,
+    QuestionnaireVersionArgs,
     ReassignArgs,
     RejectArgs,
     ReleaseArgs,
+    SaveAnswersArgs,
     SaveDraftArgs,
     SendBackArgs,
     SkipReviewArgs,
@@ -98,6 +102,9 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "listMyReviewWork": _WORKERS,
     "getReviewItem": _WORKERS,
     "saveReviewDraft": _WORKERS,
+    # The item's holder saves questionnaire answers as a draft; the service checks
+    # that the caller holds the item and is a signed-in person.
+    "saveReviewAnswers": _WORKERS,
     "completeReviewItem": _WORKERS,
     "rejectReviewItem": _WORKERS,
     # Home › Queues: an Annotator lists the queues that list them, a Reviewer every
@@ -128,6 +135,11 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "updateReviewQueue": _ADMIN,
     "deleteReviewQueue": _ADMIN,
     "testRoutingTable": _ADMIN,
+    # Results and questionnaire versions are read by integrators (the SDK and the
+    # CLI, by direct invoke) and by Admins.
+    "getReviewResult": _ADMIN,
+    "getReviewQuestionnaire": _ADMIN,
+    "listDocumentReviewResults": _ADMIN,
 }
 
 #: The operations a direct Lambda invoke (no identity) may run. The SDK and the
@@ -138,6 +150,11 @@ _DIRECT_INVOKE_FIELDS = frozenset(
         "createReviewQueue",
         "updateReviewQueue",
         "deleteReviewQueue",
+        # Reading results and questionnaire versions. Nothing that answers a
+        # questionnaire is here: a result is accepted only from a signed-in user.
+        "getReviewResult",
+        "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     }
 )
 
@@ -253,6 +270,13 @@ def _save_draft(c, args):
     )
 
 
+def _save_answers(c, args):
+    a = SaveAnswersArgs.model_validate(args)
+    return _dump(
+        _SERVICE.save_answers(c, a.object_key, a.cycle_id, a.answers, a.base_revision)
+    )
+
+
 def _complete(c, args):
     a = CompleteArgs.model_validate(args)
     return _dump(
@@ -264,8 +288,26 @@ def _complete(c, args):
             review_result=a.review_result,
             reason=a.reason,
             review_note=a.review_note,
+            answers=a.answers,
+            channel=a.channel,
         )
     )
+
+
+def _get_result(c, args):
+    a = ItemCycleArgs.model_validate(args)
+    result = _SERVICE.get_result(c, a.object_key, a.cycle_id)
+    return None if result is None else json.dumps(result, separators=(",", ":"))
+
+
+def _document_results(c, args):
+    a = ItemKeyArgs.model_validate(args)
+    return json.dumps(_SERVICE.document_results(c, a.object_key), separators=(",", ":"))
+
+
+def _get_questionnaire(c, args):
+    a = QuestionnaireVersionArgs.model_validate(args)
+    return _SERVICE.get_questionnaire_version(c, a.queue_id, a.version).to_json()
 
 
 def _completion_plan(c, args):
@@ -277,7 +319,17 @@ def _completion_plan(c, args):
 
 def _reject(c, args):
     a = RejectArgs.model_validate(args)
-    return _dump(_SERVICE.reject(c, a.object_key, a.cycle_id, a.reason, a.review_note))
+    return _dump(
+        _SERVICE.reject(
+            c,
+            a.object_key,
+            a.cycle_id,
+            a.reason,
+            a.review_note,
+            answers=a.answers,
+            channel=a.channel,
+        )
+    )
 
 
 def _skip_review(c, args):
@@ -340,6 +392,11 @@ def _queue_view(d: QueueDefinition) -> dict:
         "isDefaultQueue": d.id == DEFAULT_QUEUE_ID,
         "enabled": d.enabled,
         "version": d.version,
+        # null until the questionnaire is first edited; the checklist works as it
+        # always did until then.
+        "questionnaire": d.questionnaire.to_json() if d.questionnaire else None,
+        "extractedData": d.extracted_data,
+        "documentPages": d.document_pages,
     }
 
 
@@ -508,6 +565,7 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "releaseReviewItem": _release,
     "sendBackReviewItem": _send_back,
     "saveReviewDraft": _save_draft,
+    "saveReviewAnswers": _save_answers,
     "completeReviewItem": _complete,
     "getReviewCompletionPlan": _completion_plan,
     "rejectReviewItem": _reject,
@@ -523,6 +581,9 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "updateReviewQueue": _update_queue,
     "deleteReviewQueue": _delete_queue,
     "testRoutingTable": _test_routing,
+    "getReviewResult": _get_result,
+    "getReviewQuestionnaire": _get_questionnaire,
+    "listDocumentReviewResults": _document_results,
 }
 
 

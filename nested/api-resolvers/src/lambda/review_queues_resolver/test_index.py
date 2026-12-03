@@ -41,6 +41,7 @@ _WORKER_FIELDS = dict.fromkeys(
         "claimNextReviewItem",
         "releaseReviewItem",
         "saveReviewDraft",
+        "saveReviewAnswers",
         "completeReviewItem",
         "rejectReviewItem",
         "sendBackReviewItem",
@@ -62,6 +63,9 @@ _ADMIN_FIELDS = dict.fromkeys(
         "updateReviewQueue",
         "deleteReviewQueue",
         "testRoutingTable",
+        "getReviewResult",
+        "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     ]
 )
 
@@ -361,6 +365,10 @@ class TestQueueDefinitions:
             "isDefaultQueue": False,
             "enabled": True,
             "version": 0,
+            # A queue never given a questionnaire: today's behaviour (#1980).
+            "questionnaire": None,
+            "extractedData": "edit",
+            "documentPages": "shown",
         }
 
     def test_create_takes_the_switch(self, module):
@@ -569,6 +577,8 @@ class TestQueueDefinitions:
             "review_result": "rerouted",
             "reason": "fraud_team",
             "review_note": "forged",
+            "answers": None,
+            "channel": None,
         }
 
     def test_move_passes_the_note(self, module):

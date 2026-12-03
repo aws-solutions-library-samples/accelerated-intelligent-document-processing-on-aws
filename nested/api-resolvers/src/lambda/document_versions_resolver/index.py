@@ -41,7 +41,7 @@ bytes even after later runs overwrite the objects.
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 
@@ -222,22 +222,39 @@ def get_document_version(object_key: str, run_id: str) -> Optional[Dict[str, Any
 
 def _load_section_results(
     object_key: str, run: Dict[str, Any], run_id: str
-) -> Dict[str, Dict[str, Any]]:
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Load each section's extraction result for a run, pinned to the run's
     manifest VersionIds. Keyed by section id.
+
+    Returns ``(results, unavailable)``. A section whose result object the run's
+    manifest does not pin is UNAVAILABLE for that run and is never read: the
+    current object at that key is whatever was written last, by a later run or an
+    edit, so reading it would report another write as this run's output. An
+    unversioned bucket's ``"null"`` VersionId is a pin like any other.
     """
     manifest = load_run_manifest(s3_client, output_bucket, object_key, run_id)
     version_map = manifest_version_map(manifest) if manifest else {}
     results: Dict[str, Dict[str, Any]] = {}
+    unavailable: List[Dict[str, Any]] = []
     for section in run.get("Sections", []) or []:
         uri = section.get("OutputJSONUri") or ""
         if not uri.startswith("s3://"):
             continue
         bucket, _, key = uri[5:].partition("/")
-        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
         version_id = version_map.get(key)
-        if version_id and version_id != "null":
+        if not version_id:
+            logger.warning(
+                f"Section {section.get('Id')} of run {run_id} has no pinned result "
+                f"version; reporting it unavailable rather than reading the current "
+                f"object"
+            )
+            unavailable.append(
+                {"id": str(section.get("Id")), "class": section.get("Class")}
+            )
+            continue
+        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
+        if version_id != "null":
             get_kwargs["VersionId"] = version_id
         try:
             response = s3_client.get_object(**get_kwargs)
@@ -249,7 +266,7 @@ def _load_section_results(
             "class": section.get("Class"),
             "result": data.get("inference_result", data),
         }
-    return results
+    return results, unavailable
 
 
 def _diff_values(path: str, a: Any, b: Any, changes: List[Dict[str, Any]]) -> None:
@@ -293,8 +310,14 @@ def compare_document_versions(
         missing = run_id_a if not run_a else run_id_b
         raise ValueError(f"Version not found: {missing}")
 
-    results_a = _load_section_results(object_key, run_a, run_id_a)
-    results_b = _load_section_results(object_key, run_b, run_id_b)
+    results_a, unavailable_a = _load_section_results(object_key, run_a, run_id_a)
+    results_b, unavailable_b = _load_section_results(object_key, run_b, run_id_b)
+    # A section either run cannot account for is left out of the comparison, by its
+    # match key, instead of being reported "only in" the other run or diffed
+    # against bytes that are not that run's.
+    unavailable_keys = {
+        entry.get("class") or entry["id"] for entry in unavailable_a + unavailable_b
+    }
 
     def by_match_key(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         keyed = {}
@@ -311,6 +334,10 @@ def compare_document_versions(
 
     sections = []
     for match_key in sorted(set(keyed_a) | set(keyed_b)):
+        if match_key in unavailable_keys or match_key.split("#", 1)[0] in (
+            unavailable_keys
+        ):
+            continue
         entry_a = keyed_a.get(match_key)
         entry_b = keyed_b.get(match_key)
         if entry_a and not entry_b:
@@ -340,8 +367,11 @@ def compare_document_versions(
         "configVersionB": run_b.get("ConfigVersion"),
         "completionTimeA": run_a.get("CompletionTime"),
         "completionTimeB": run_b.get("CompletionTime"),
-        "identical": all(s["status"] == "identical" for s in sections),
+        "identical": not unavailable_keys
+        and all(s["status"] == "identical" for s in sections),
         "sections": sections,
+        # Sections left out because a run's manifest does not pin their result.
+        "unavailableSections": {"a": unavailable_a, "b": unavailable_b},
     }
 
 

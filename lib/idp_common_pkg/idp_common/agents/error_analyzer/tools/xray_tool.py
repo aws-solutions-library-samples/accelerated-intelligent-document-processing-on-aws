@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 from strands import tool
 
+from ...common.caller_context import authorize_document
 from ..config import (
     create_error_response,
     get_ea_param,
@@ -62,6 +63,10 @@ def analyze_document_trace(document_id: str) -> Dict[str, Any]:
         if not document_id:
             return create_error_response("No document ID provided")
 
+        # The trace is the document's own processing record: the checks
+        # getDocument applies.
+        authorize_document(document_id)
+
         xray_client = boto3.client("xray")
 
         # Find trace ID for the document
@@ -88,6 +93,8 @@ def analyze_document_trace(document_id: str) -> Dict[str, Any]:
             service_timeline=service_timeline,
         )
 
+    except PermissionError as e:
+        return create_error_response(str(e))
     except Exception as e:
         logger.error(f"Error analyzing document trace for {document_id}: {e}")
         return create_error_response(str(e))
@@ -98,10 +105,11 @@ def analyze_system_performance(
     stack_name: str = "", hours_back: int = 1
 ) -> Dict[str, Any]:
     """
-    Analyze system performance issues focusing on stack-specific traces first, then general infrastructure.
+    Analyze this deployment's performance from its X-Ray traces and service map.
 
-    Intelligently identifies performance bottlenecks by prioritizing stack-specific analysis
-    when stack information is available, otherwise performs general infrastructure analysis.
+    Covers this deployment's own services only: the stack is always the one this
+    agent runs in, and services belonging to anything else in the account are
+    left out of the service map.
 
     Use this tool to:
     - Identify recent performance issues in the system
@@ -111,63 +119,68 @@ def analyze_system_performance(
 
     Example usage:
     - "Analyze system performance for the last 2 hours"
-    - "Check performance issues for stack MyStack"
     - "Find system bottlenecks and slow services"
     - "Analyze infrastructure performance problems"
 
     Args:
-        stack_name: CloudFormation stack name to focus analysis (optional)
+        stack_name: Ignored, and accepted only so a prompt that still passes it
+            keeps working. The stack analyzed is always this deployment's.
         hours_back: Hours to look back for analysis (default: 1)
 
     Returns:
         Dict with keys:
-        - analysis_type (str): "stack_focused" or "infrastructure_wide"
-        - stack_name (str): Stack analyzed (if provided)
+        - analysis_type (str): "stack_focused" or "stack_service_map"
+        - stack_name (str): The stack analyzed
         - traces_found (int): Number of traces analyzed
         - services_found (int): Number of services analyzed
         - performance_issues (dict): Detailed performance analysis
         - recommendations (list): Actionable recommendations
     """
+    del stack_name  # never the caller's choice
     try:
-        # hours_back already has proper default
+        stack_name = os.environ.get("AWS_STACK_NAME", "")
+        if not stack_name:
+            # Without it nothing can be scoped to this deployment, and an
+            # unscoped service map is the whole account's.
+            return create_error_response(
+                "This deployment's stack name is not configured"
+            )
         xray_client = boto3.client("xray")
 
         end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(hours=hours_back)
 
-        # Try stack-specific analysis first if stack_name provided
-        if stack_name:
-            stack_analysis = _analyze_stack_traces(
-                xray_client, stack_name, start_time, end_time
+        stack_analysis = _analyze_stack_traces(
+            xray_client, stack_name, start_time, end_time
+        )
+        if stack_analysis.get("traces_found", 0) > 0:
+            # Get service map for additional context
+            service_analysis = _analyze_service_performance(
+                xray_client, start_time, end_time, stack_name=stack_name
             )
-            if stack_analysis.get("traces_found", 0) > 0:
-                # Get service map for additional context
-                service_analysis = _analyze_service_performance(
-                    xray_client, start_time, end_time
-                )
 
-                return _build_performance_analysis_response(
-                    analysis_type="stack_focused",
-                    stack_name=stack_name,
-                    traces_found=stack_analysis["traces_found"],
-                    services_found=service_analysis.get("services_found", 0),
-                    performance_issues={
-                        "stack_traces": stack_analysis,
-                        "service_map": service_analysis,
-                    },
-                    recommendations=_generate_recommendations(
-                        stack_analysis, service_analysis
-                    ),
-                )
+            return _build_performance_analysis_response(
+                analysis_type="stack_focused",
+                stack_name=stack_name,
+                traces_found=stack_analysis["traces_found"],
+                services_found=service_analysis.get("services_found", 0),
+                performance_issues={
+                    "stack_traces": stack_analysis,
+                    "service_map": service_analysis,
+                },
+                recommendations=_generate_recommendations(
+                    stack_analysis, service_analysis
+                ),
+            )
 
-        # Fallback to general infrastructure analysis
+        # No annotated traces: this stack's part of the service map alone.
         service_analysis = _analyze_service_performance(
-            xray_client, start_time, end_time
+            xray_client, start_time, end_time, stack_name=stack_name
         )
 
         return _build_performance_analysis_response(
-            analysis_type="infrastructure_wide",
-            stack_name=stack_name if stack_name else "not_provided",
+            analysis_type="stack_service_map",
+            stack_name=stack_name,
             traces_found=0,
             services_found=service_analysis.get("services_found", 0),
             performance_issues={"service_map": service_analysis},
@@ -205,15 +218,15 @@ def _build_performance_analysis_response(
 
 def _find_trace_id_for_document(document_id: str, xray_client) -> Optional[str]:
     """
-    Find X-Ray trace ID for a document using DynamoDB lookup or X-Ray annotation query.
-    """
-    # Try DynamoDB first
-    trace_id = _get_trace_id_from_dynamodb(document_id)
-    if trace_id:
-        return trace_id
+    Find the X-Ray trace ID this deployment recorded for a document.
 
-    # Fallback to X-Ray annotation query
-    return _get_trace_id_from_xray_annotations(document_id, xray_client)
+    Read from the document's tracking row only. An X-Ray annotation query is not
+    used: ``annotation.document_id`` is written by every deployment in the
+    account, so a match on it can be another stack's trace of a document with the
+    same key. ``xray_client`` is unused and kept so the call shape stays stable.
+    """
+    del xray_client
+    return _get_trace_id_from_dynamodb(document_id)
 
 
 def _get_trace_id_from_dynamodb(document_id: str) -> Optional[str]:
@@ -239,30 +252,6 @@ def _get_trace_id_from_dynamodb(document_id: str) -> Optional[str]:
 
     except Exception as e:
         logger.warning(f"Could not retrieve trace_id from DynamoDB: {e}")
-
-    return None
-
-
-def _get_trace_id_from_xray_annotations(document_id: str, xray_client) -> Optional[str]:
-    """
-    Get trace ID using X-Ray annotation query.
-    """
-    logger.info(f"Searching X-Ray traces by annotation for document {document_id}")
-
-    end_time = datetime.now(timezone.utc)
-    start_time = end_time - timedelta(hours=24)
-
-    response = xray_client.get_trace_summaries(
-        StartTime=start_time,
-        EndTime=end_time,
-        FilterExpression=f'annotation.document_id = "{document_id}"',
-    )
-
-    traces = response.get("TraceSummaries", [])
-    if traces:
-        trace_id = traces[0].get("Id")
-        logger.info(f"Found trace_id {trace_id} via annotation query")
-        return trace_id
 
     return None
 
@@ -568,7 +557,9 @@ def _analyze_stack_traces(
         response = xray_client.get_trace_summaries(
             StartTime=start_time,
             EndTime=end_time,
-            FilterExpression=f'annotation.stack_name = "{stack_name}"',
+            FilterExpression=(
+                f"annotation.stack_name = {xray_filter_string(stack_name)}"
+            ),
         )
 
         traces = response.get("TraceSummaries", [])
@@ -600,11 +591,42 @@ def _analyze_stack_traces(
         return {"traces_found": 0, "error": str(e)}
 
 
+def xray_filter_string(value: str) -> str:
+    """``value`` as a quoted X-Ray filter-expression string literal.
+
+    Refuses a value holding a double quote or a backslash rather than escaping
+    it: no stack name this tool is given legitimately carries either, and a value
+    that does would otherwise end the literal and change the expression.
+    """
+    if '"' in value or "\\" in value:
+        raise ValueError("The value cannot be used in a trace query")
+    return f'"{value}"'
+
+
+def _belongs_to_stack(service: Dict[str, Any], stack_name: str) -> bool:
+    """Whether a service-map node is one of this deployment's own.
+
+    CloudFormation names the deployment's functions and state machines with the
+    stack name first (a nested stack's name starts with its parent's), so a node
+    whose name starts with it is the stack's. Anything else in the account,
+    including the shared AWS service nodes every application's edges lead to, is
+    left out.
+    """
+    name = str(service.get("Name") or "")
+    return bool(stack_name) and name.startswith(stack_name)
+
+
 def _analyze_service_performance(
-    xray_client, start_time: datetime, end_time: datetime
+    xray_client,
+    start_time: datetime,
+    end_time: datetime,
+    stack_name: str = "",
 ) -> Dict[str, Any]:
     """
-    Analyze X-Ray service map for performance issues.
+    Analyze this stack's part of the X-Ray service map for performance issues.
+
+    ``stack_name`` selects the nodes kept (see :func:`_belongs_to_stack`). With
+    none, no node is kept, since the unfiltered map is the whole account's.
     """
     try:
         # Resolve configurable X-Ray analysis hours from IDPConfig (cap at 6)
@@ -623,7 +645,11 @@ def _analyze_service_performance(
             )
 
         response = xray_client.get_service_graph(StartTime=start_time, EndTime=end_time)
-        services = response.get("Services", [])
+        services = [
+            service
+            for service in response.get("Services", [])
+            if _belongs_to_stack(service, stack_name)
+        ]
 
         if not services:
             return {"services_found": 0, "message": "No service map data available"}

@@ -23,6 +23,9 @@ query ListReviewQueues($limit: Int, $nextToken: String) {
       isDefaultQueue
       enabled
       version
+      questionnaire
+      extractedData
+      documentPages
     }
     nextToken
   }

@@ -343,3 +343,26 @@ class TestAbandon:
         row = _tracking(env, "x.pdf")
         assert "HITLStatus" not in row and "ReviewQueue" not in row
         assert env.store.get_item("x.pdf") is None
+
+
+@pytest.mark.unit
+class TestSendCarriesEarlierResults:
+    def test_the_status_object_of_a_document_with_results_is_1_2(self, env):
+        """A document sent to review after a questionnaire queue answered it in
+        this processing publishes those results (#1980)."""
+        earlier = "1" * 21
+        env.store.client.put_item(
+            {
+                "PK": "DOC#a.pdf",
+                "SK": f"RESULT#{earlier}",
+                "ResultJson": json.dumps({"queue": "check", "cycle_id": earlier}),
+            }
+        )
+        document = _document("a.pdf")
+        document.review_results = [{"queue": "check", "cycle_id": earlier}]
+        env.sender.get_document = lambda key: document
+        _row(env, "a.pdf", HITLStatus="Review Skipped", HITLCompleted=True)
+        assert _send(env, "a.pdf").results[0].outcome is BulkOutcome.SENT
+        written = env.s3.write_content.call_args.args[0]
+        assert written["schema_version"] == "1.2"
+        assert written["results"] == [{"queue": "check", "cycle_id": earlier}]

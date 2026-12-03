@@ -50,6 +50,7 @@ from idp_common.utils.execution_names import (
 
 from .exceptions import ResubmitError, ResubmitNotConfigured
 from .models import DraftRecord, ReviewItemRecord
+from .results import with_ref
 from .statuses import MACHINE_RESULT_DISPOSITIONS
 
 logger = logging.getLogger(__name__)
@@ -242,6 +243,15 @@ class FinalizeSender(DocumentResubmitter):
                 f"tracking row missing for the finalize of {item.cycle_id}"
             ) from None
         plan = self.plan_for(item)
+        if item.result_outcome:
+            # The run after a questionnaire review carries a reference to the
+            # item's result (never the answers); the hooks and the post-processing
+            # Lambda resolve it. A re-sent message adds nothing twice.
+            document.review_results = with_ref(
+                getattr(document, "review_results", None) or [],
+                item.queue,
+                item.cycle_id,
+            )
         if plan.start == EXTRACTION:
             # The tracking-row attributes it returns are not removed here: the
             # run writes the row from this document.

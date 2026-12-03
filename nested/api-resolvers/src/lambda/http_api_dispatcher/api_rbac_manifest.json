@@ -360,10 +360,16 @@
       "Annotator",
       "Reviewer"
     ],
+    "getReviewQuestionnaire": [
+      "Admin"
+    ],
     "getReviewQueueReferences": [
       "Admin"
     ],
     "getReviewQueuesOverview": [
+      "Admin"
+    ],
+    "getReviewResult": [
       "Admin"
     ],
     "getSampleDocumentUrl": [
@@ -458,6 +464,9 @@
       "Author",
       "Reviewer",
       "Viewer"
+    ],
+    "listDocumentReviewResults": [
+      "Admin"
     ],
     "listDocumentVersions": [
       "Admin",
@@ -667,6 +676,11 @@
     "saveDocumentSectionEdits": [
       "Admin",
       "Author"
+    ],
+    "saveReviewAnswers": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
     ],
     "saveReviewDraft": [
       "Admin",

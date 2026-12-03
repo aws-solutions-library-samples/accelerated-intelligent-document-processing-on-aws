@@ -451,6 +451,20 @@
           "name": "reviewNote",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "answers",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "channel",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -1323,6 +1337,24 @@
         }
       ]
     },
+    "getReviewQuestionnaire": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "queueId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "version",
+          "non_null": true,
+          "type": "Int"
+        }
+      ]
+    },
     "getReviewQueueReferences": {
       "args": [
         {
@@ -1350,6 +1382,24 @@
     },
     "getReviewQueuesOverview": {
       "args": []
+    },
+    "getReviewResult": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "cycleId",
+          "non_null": true,
+          "type": "String"
+        }
+      ]
     },
     "getSampleDocumentUrl": {
       "args": [
@@ -1694,6 +1744,17 @@
           "is_list": false,
           "name": "nextToken",
           "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "listDocumentReviewResults": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
           "type": "String"
         }
       ]
@@ -2366,6 +2427,20 @@
           "name": "reviewNote",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "answers",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "channel",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -2680,6 +2755,38 @@
           "name": "baselineBaseHash",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "saveReviewAnswers": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "cycleId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "answers",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baseRevision",
+          "non_null": false,
+          "type": "Int"
         }
       ]
     },
@@ -4816,6 +4923,27 @@
         "name": "enabled",
         "non_null": false,
         "type": "Boolean"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "questionnaire",
+        "non_null": false,
+        "type": "AWSJSON"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "extractedData",
+        "non_null": false,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "documentPages",
+        "non_null": false,
+        "type": "String"
       },
       {
         "elem_non_null": false,

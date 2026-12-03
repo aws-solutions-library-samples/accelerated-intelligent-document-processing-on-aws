@@ -558,9 +558,10 @@ capabilities:
     title: MCP server for external applications
     description: >-
       An optional Model Context Protocol server, on Amazon Bedrock AgentCore Gateway
-      with Cognito OAuth 2.0, exposes six tools to external AI applications: search
-      (natural-language analytics), process, reprocess, status, get_results and
-      lookup_documents (find documents by an indexed document attribute). It is
+      with Cognito OAuth 2.0, exposes seven tools to external AI applications: search
+      (natural-language analytics), process, reprocess, status, get_results,
+      lookup_documents (find documents by an indexed document attribute) and
+      review_results (an Admin reads a document's review questionnaire results). It is
       off by default (stack parameter EnableMCP, default false), and turning it off
       revokes every service credential issued for it. The private-network runbook
       requires EnableMCP false.

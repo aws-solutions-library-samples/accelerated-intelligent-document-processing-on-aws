@@ -69,7 +69,8 @@ export interface ProductionItemEditModel {
   clearNotice: () => void;
   loadSection: (sectionId: string) => Promise<LoadedSection>;
   saveSection: (sectionId: string, data: Record<string, unknown>) => Promise<void>;
-  complete: (ending?: ReviewEnding, checklist?: boolean[]) => Promise<void>;
+  /** Complete the item as `ending` says; with a questionnaire, `answers` are submitted as its result. */
+  complete: (ending?: ReviewEnding, answers?: Record<string, unknown>) => Promise<void>;
 }
 
 /** The page images of a document read. */
@@ -238,9 +239,9 @@ export const useProductionItemEdit = (
   );
 
   const complete = useCallback(
-    async (ending?: ReviewEnding, checklist?: boolean[]): Promise<void> => {
+    async (ending?: ReviewEnding, answers?: Record<string, unknown>): Promise<void> => {
       if (!item) return;
-      await completeItem(item, checklist, ending);
+      await completeItem(item, { ending, answers });
     },
     [item],
   );

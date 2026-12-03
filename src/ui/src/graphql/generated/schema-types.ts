@@ -1203,6 +1203,7 @@ export type Mutation = {
   revokeMcpCredential?: Maybe<McpCredential>;
   rotateMcpCredential?: Maybe<McpCredentialIssued>;
   saveDocumentSectionEdits: SectionEditsSaved;
+  saveReviewAnswers?: Maybe<ReviewAnswersDraft>;
   saveReviewDraft?: Maybe<ReviewDraft>;
   saveSectionReviewEdits?: Maybe<Document>;
   saveTestSetDocumentSection?: Maybe<TestSetSectionSaveResult>;
@@ -1381,6 +1382,8 @@ export type MutationClearDraftLabelsArgs = {
 
 
 export type MutationCompleteReviewItemArgs = {
+  answers?: InputMaybe<Scalars['AWSJSON']['input']>;
+  channel?: InputMaybe<Scalars['String']['input']>;
   checklist?: InputMaybe<Array<Scalars['Boolean']['input']>>;
   cycleId: Scalars['String']['input'];
   objectKey: Scalars['String']['input'];
@@ -1650,6 +1653,8 @@ export type MutationRegisterFeatureHooksArgs = {
 
 
 export type MutationRejectReviewItemArgs = {
+  answers?: InputMaybe<Scalars['AWSJSON']['input']>;
+  channel?: InputMaybe<Scalars['String']['input']>;
   cycleId: Scalars['String']['input'];
   objectKey: Scalars['String']['input'];
   reason: Scalars['String']['input'];
@@ -1738,6 +1743,14 @@ export type MutationSaveDocumentSectionEditsArgs = {
   editedData: Scalars['AWSJSON']['input'];
   objectKey: Scalars['String']['input'];
   sectionId: Scalars['String']['input'];
+};
+
+
+export type MutationSaveReviewAnswersArgs = {
+  answers: Scalars['AWSJSON']['input'];
+  baseRevision?: InputMaybe<Scalars['Int']['input']>;
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 
@@ -2250,8 +2263,10 @@ export type Query = {
   getReprocessOptions: Array<ReprocessOption>;
   getReviewCompletionPlan: ReviewCompletionPlan;
   getReviewItem?: Maybe<ReviewItemDetail>;
+  getReviewQuestionnaire?: Maybe<Scalars['AWSJSON']['output']>;
   getReviewQueueReferences: QueueReferencePage;
   getReviewQueuesOverview?: Maybe<ReviewQueuesOverview>;
+  getReviewResult?: Maybe<Scalars['AWSJSON']['output']>;
   getSampleDocumentUrl?: Maybe<SampleDocumentUrl>;
   getStepFunctionExecution?: Maybe<StepFunctionExecutionResponse>;
   getTestRun?: Maybe<TestRun>;
@@ -2281,6 +2296,7 @@ export type Query = {
   listConfigurationLibrary?: Maybe<ConfigurationLibraryResponse>;
   listDiscoveryJobs?: Maybe<DiscoveryJobList>;
   listDocumentHistory: DocumentHistoryPage;
+  listDocumentReviewResults?: Maybe<Scalars['AWSJSON']['output']>;
   listDocumentVersions?: Maybe<Array<Maybe<DocumentVersion>>>;
   listDocuments?: Maybe<DocumentPage>;
   listDocumentsByDateRange?: Maybe<DocumentPage>;
@@ -2482,10 +2498,22 @@ export type QueryGetReviewItemArgs = {
 };
 
 
+export type QueryGetReviewQuestionnaireArgs = {
+  queueId: Scalars['String']['input'];
+  version: Scalars['Int']['input'];
+};
+
+
 export type QueryGetReviewQueueReferencesArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   nextToken?: InputMaybe<Scalars['String']['input']>;
   queueId: Scalars['String']['input'];
+};
+
+
+export type QueryGetReviewResultArgs = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 
@@ -2578,6 +2606,11 @@ export type QueryListDocumentHistoryArgs = {
   kind?: InputMaybe<DocumentHistoryKind>;
   limit?: InputMaybe<Scalars['Int']['input']>;
   nextToken?: InputMaybe<Scalars['String']['input']>;
+  objectKey: Scalars['String']['input'];
+};
+
+
+export type QueryListDocumentReviewResultsArgs = {
   objectKey: Scalars['String']['input'];
 };
 
@@ -2800,6 +2833,13 @@ export type ReprocessStepOption = {
   skippable: Scalars['Boolean']['output'];
 };
 
+export type ReviewAnswersDraft = {
+  answers: Scalars['AWSJSON']['output'];
+  leaseExpiresAt?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
 export type ReviewBurndownPoint = {
   cutoff?: Maybe<Scalars['Float']['output']>;
   docsReviewed: Scalars['Int']['output'];
@@ -2891,18 +2931,27 @@ export type ReviewItem = {
 
 export type ReviewItemDetail = {
   acceptedReasons: Array<ReviewReasonEntry>;
+  answers?: Maybe<Scalars['AWSJSON']['output']>;
+  answersRevision?: Maybe<Scalars['Int']['output']>;
+  answersUpdatedAt?: Maybe<Scalars['String']['output']>;
+  answersUpdatedBy?: Maybe<Scalars['String']['output']>;
   canClaim: Scalars['Boolean']['output'];
   checklist: Array<Scalars['String']['output']>;
   claimBlockedReason?: Maybe<Scalars['String']['output']>;
   claimCap: Scalars['Int']['output'];
+  documentPages?: Maybe<Scalars['String']['output']>;
+  earlierResults?: Maybe<Scalars['AWSJSON']['output']>;
+  extractedData?: Maybe<Scalars['String']['output']>;
   history: Array<ReviewHistoryEntry>;
   item: ReviewItem;
   machineOutputManifestUri?: Maybe<Scalars['String']['output']>;
   myClaimCount: Scalars['Int']['output'];
+  questionnaire?: Maybe<Scalars['AWSJSON']['output']>;
   queueName?: Maybe<Scalars['String']['output']>;
   rejectReasons: Array<Scalars['String']['output']>;
   releaseReasons: Array<Scalars['String']['output']>;
   reroutedReasons: Array<ReviewReasonEntry>;
+  result?: Maybe<Scalars['AWSJSON']['output']>;
   reviewResult?: Maybe<ReviewResultEntry>;
   reviewResults: Array<ReviewResultEntry>;
   sections: Array<ReviewSectionDetail>;
@@ -2925,12 +2974,15 @@ export type ReviewQueueDefinition = {
   acceptedReasons: Array<ReviewReasonEntry>;
   checklist: Array<Scalars['String']['output']>;
   description?: Maybe<Scalars['String']['output']>;
+  documentPages?: Maybe<Scalars['String']['output']>;
   eligibleAnnotators: Array<Scalars['String']['output']>;
   enabled?: Maybe<Scalars['Boolean']['output']>;
+  extractedData?: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   isDefaultQueue: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   priority: Scalars['Int']['output'];
+  questionnaire?: Maybe<Scalars['AWSJSON']['output']>;
   rejectReasons: Array<Scalars['String']['output']>;
   releaseReasons: Array<Scalars['String']['output']>;
   reroutedReasons: Array<ReviewReasonEntry>;
@@ -2942,11 +2994,14 @@ export type ReviewQueueDefinitionInput = {
   acceptedReasons?: InputMaybe<Array<ReviewReasonEntryInput>>;
   checklist?: InputMaybe<Array<Scalars['String']['input']>>;
   description?: InputMaybe<Scalars['String']['input']>;
+  documentPages?: InputMaybe<Scalars['String']['input']>;
   eligibleAnnotators?: InputMaybe<Array<Scalars['String']['input']>>;
   enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  extractedData?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
   name?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['Int']['input']>;
+  questionnaire?: InputMaybe<Scalars['AWSJSON']['input']>;
   rejectReasons?: InputMaybe<Array<Scalars['String']['input']>>;
   releaseReasons?: InputMaybe<Array<Scalars['String']['input']>>;
   reroutedReasons?: InputMaybe<Array<ReviewReasonEntryInput>>;

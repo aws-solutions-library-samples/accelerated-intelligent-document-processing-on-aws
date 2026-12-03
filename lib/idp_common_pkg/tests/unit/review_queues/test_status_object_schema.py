@@ -337,6 +337,7 @@ class TestAStatusObjectValidates:
 
 class TestTheSchemaAndTheModelsAgree:
     def test_the_version(self, schema):
+        # Every object is 1.2; questionnaire results add the ``results`` key.
         assert schema["properties"]["schema_version"] == {
             "const": status_object.SCHEMA_VERSION
         }

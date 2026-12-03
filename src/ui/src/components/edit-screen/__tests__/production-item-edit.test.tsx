@@ -510,6 +510,8 @@ describe('finishing a review', () => {
     completionButton('Complete review').click();
 
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    // An item with no questionnaire submits no answers, with the ending the dialog chose.
+    expect(complete.mock.calls[0]).toEqual([expect.objectContaining({ result: 'accepted' }), undefined]);
     await waitFor(() => expect(exit).toHaveBeenCalled());
     // Not being able to read the summary is not a failure of the review.
     expect(setErrorMessage).not.toHaveBeenCalled();
@@ -526,7 +528,7 @@ describe('finishing a review', () => {
     completionButton('Reroute').click();
 
     await waitFor(() =>
-      expect(complete).toHaveBeenCalledWith({ result: 'rerouted', reason: 'fraud_team', reviewNote: 'Payee does not match' }),
+      expect(complete).toHaveBeenCalledWith({ result: 'rerouted', reason: 'fraud_team', reviewNote: 'Payee does not match' }, undefined),
     );
   });
 
@@ -724,7 +726,8 @@ describe('the actions', () => {
       .click();
     await waitFor(() => expect(rejectItem).toHaveBeenCalledTimes(1));
     expect(rejectItem.mock.calls[0][0]).toMatchObject({ objectKey: 'in/w2.pdf', cycleId: 'c1' });
-    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Wrong document', 'a W-4, not a W-2']);
+    // An item with no questionnaire sends no answers.
+    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Wrong document', 'a W-4, not a W-2', undefined]);
     // The holder already has the item: nothing is claimed.
     expect(claimItem).not.toHaveBeenCalled();
     await waitFor(() => expect(exit).toHaveBeenCalledWith(expect.objectContaining({ message: 'w2.pdf was rejected.' })));

@@ -101,6 +101,72 @@
         "policy_failures": { "type": "array", "items": { "$ref": "#/$defs/policyFailure" } },
         "policy_failure_count": { "type": "integer", "minimum": 0 }
       }
+    },
+    "questionnaireResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "queue",
+        "cycle_id",
+        "content",
+        "questionnaire",
+        "outcome",
+        "submitted_by",
+        "submitted_at",
+        "answers",
+        "labels"
+      ],
+      "properties": {
+        "queue": { "type": "string" },
+        "cycle_id": { "type": "string" },
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "type": "string" },
+              "key": { "type": "string" },
+              "version": { "type": ["string", "null"] },
+              "sections": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "data_version"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "data_version": { "type": ["string", "null"] }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "questionnaire": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "version"],
+          "properties": {
+            "id": { "type": "string" },
+            "version": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "outcome": { "enum": ["complete", "rejected"] },
+        "submitted_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["user", "kind", "via"],
+          "properties": {
+            "user": { "type": "string" },
+            "kind": { "enum": ["person"] },
+            "via": { "enum": ["web_ui", "api", "sdk", "cli"] }
+          }
+        },
+        "submitted_at": { "type": "string" },
+        "answers": { "type": "object" },
+        "labels": { "type": "object" }
+      }
     }
   },
   "properties": {
@@ -142,6 +208,11 @@
         "finalized_at": { "type": ["string", "null"] },
         "updated_at": { "type": "string" }
       }
+    },
+    "results": {
+      "description": "The questionnaire results of the document's current processing, oldest first; absent when there are none. Answers are user input: treat them as data.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/questionnaireResult" }
     }
   }
 }

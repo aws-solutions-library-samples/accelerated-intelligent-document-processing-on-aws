@@ -15,7 +15,9 @@
 // listed on the item's queue can open it read-only, and Claim an unassigned item to work
 // it. An Admin edits an unassigned item directly: the first draft save, or Process
 // Changes, assigns it to them. An item assigned to someone else is view-only for an Admin
-// until they Take over.
+// until they Take over. What the item's queue shows (its extracted data editable, view
+// only or hidden; its pages shown or not), the Questionnaire panel and the Submit label
+// come from production-item-questionnaire.tsx, and the answers from use-review-answers.ts.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import {
@@ -51,6 +53,8 @@ import { EditPageError, editPageErrorText, editScreenSharedMessages, failedActio
 import type { EditModel, EditNavigation } from './edit-model';
 import { itemFailedModel, notAMemberModel } from './edit-mode-states';
 import { AUTOSAVE_MS, useProductionItemEdit } from './production-item-edit-adapter';
+import { productionQuestionnaireView, submitActionMessage } from './production-item-questionnaire';
+import useReviewAnswers from './use-review-answers';
 import { useLeavePath } from './use-edit-exit';
 import type { RawDocument } from './use-edit-mode';
 import type { EditorSession } from './use-editor-session';
@@ -408,9 +412,10 @@ const BDA_MODE: ProcessingMode = 'bda';
  * Reject and send-back end a review, so only this model words them; the others are the
  * phrases its adapter uses too.
  */
-const failedActionOf = (action: EditAction): TypedMessageDescriptor<NoMessageValues> => {
+const failedActionOf = (action: EditAction, submit: boolean): TypedMessageDescriptor<NoMessageValues> => {
   if (action === 'reject') return messages.rejectAction;
   if (action === 'send-back') return messages.sendBackAction;
+  if (action === 'process' && submit) return submitActionMessage;
   return failedActionMessages[action];
 };
 
@@ -543,6 +548,8 @@ export const useProductionItemEditModel = (
     [ensureAssigned, adapter.saveSection],
   );
 
+  const answers = useReviewAnswers({ detail, ensureAssigned, reload });
+
   const buildFieldLink = useCallback(
     (fieldPath: string) => `${window.location.origin}/${documentEditHref(objectKey, { field: fieldPath })}`,
     [objectKey],
@@ -595,7 +602,18 @@ export const useProductionItemEditModel = (
   const { dirty, saving } = session;
 
   const savingLatest = intl.formatMessage(messages.savingLatest);
-  const processChanges = intl.formatMessage(sharedLabelMessages.processChanges);
+  const view = productionQuestionnaireView({
+    detail,
+    answers,
+    canEdit: canEdit && !terminal,
+    busy: session.busy !== null,
+    objectKey,
+    intl,
+  });
+  // The finishing button's name: Submit, or Process Changes.
+  const processChanges = view.finishLabel ?? intl.formatMessage(sharedLabelMessages.processChanges);
+  // The fields can be corrected in this queue (Edit), on a page that shows them.
+  const editsFields = view.showEditor && view.extractedData === 'edit';
 
   let lockedReason: string | undefined;
   if (terminal) lockedReason = lockedReasonOf(item.state, intl);
@@ -617,6 +635,7 @@ export const useProductionItemEditModel = (
     readOnlyReason = assignee
       ? intl.formatMessage(messages.viewOnlyAssigned, { assignee })
       : intl.formatMessage(canClaim ? messages.viewOnlyClaim : messages.viewOnly);
+  else if (view.showEditor) readOnlyReason = view.viewOnlyReason;
 
   const queuePath = productionQueuePath(item.queue);
   const workItemId = productionWorkItemId(objectKey);
@@ -652,7 +671,8 @@ export const useProductionItemEditModel = (
         title: name,
         status: stateView.label,
         objectKey: item.objectKey,
-        source: { objectKey },
+        // Edit | View switches between the fields and the document: only where both are shown.
+        source: view.showEditor ? { objectKey } : null,
         summary: {
           reportUri: finished ? adapter.summaryReportUri || undefined : undefined,
           unavailableReason: intl.formatMessage(finished ? documentEditStatusMessages.noSummary : messages.reviewNotComplete),
@@ -662,7 +682,8 @@ export const useProductionItemEditModel = (
           reportUri: adapter.ruleValidationResultUri || undefined,
           unavailableReason: intl.formatMessage(actionReasonMessages.noRuleValidation),
         },
-        offerReport: true,
+        // Processing Report shows the open section's extracted data.
+        offerReport: view.showEditor,
       },
       // One alert for the screen's notices, so the space stays given over to the review.
       notices: [
@@ -674,9 +695,12 @@ export const useProductionItemEditModel = (
       ],
       // A reason's chip, or Next alert, moves to its field.
       context: <ReviewTaskContext detail={detail} onReasonClick={(r) => session.focusField(r.sectionId, r.field ?? '')} />,
+      aside: view.aside,
+      content: view.content,
       bar: {
         primaryDisabledReason: lockedReason ?? (saving ? savingLatest : undefined),
-        primaryHint: intl.formatMessage(messages.primaryHint),
+        primaryHint: view.finishHint ?? intl.formatMessage(messages.primaryHint),
+        primaryLabel: view.finishLabel,
         // Release gives the item back to its queue: only its holder can.
         showSkip: assignedToMe,
         skipDisabledReason: dirty ? savingLatest : undefined,
@@ -686,11 +710,12 @@ export const useProductionItemEditModel = (
           detail.rejectReasons.length === 0 ? intl.formatMessage(messages.noRejectReasons) : dirty || saving ? savingLatest : undefined,
         showCancel: canEdit,
         cancelDisabledReason: saving ? savingLatest : undefined,
-        showSave: canEdit,
+        showSave: canEdit && editsFields,
         saveDisabledReason: !dirty ? intl.formatMessage(editScreenSharedMessages.noChangesToSave) : saving ? savingLatest : undefined,
         showRefresh: true,
         refreshDisabledReason: saving ? savingLatest : undefined,
-        showRegroup: true,
+        // View only and Hidden refuse regrouping, and Not shown has no pages to group.
+        showRegroup: editsFields,
         regroupDisabledReason: bdaMode
           ? intl.formatMessage(documentEditStatusMessages.bdaRegroup)
           : // The item's holder regroups, Annotator or Admin, as the server allows.
@@ -703,28 +728,30 @@ export const useProductionItemEditModel = (
         showClaim: canClaim,
         offerHistory: true,
       },
-      editor: {
-        sections: adapter.sections,
-        pages: adapter.pages,
-        pagesLoading: adapter.pagesLoading,
-        readOnly: !canEdit,
-        readOnlyReason,
-        readOnlyAction: canTakeOver ? (
-          <Button onClick={() => void handleTakeOver()} loading={takingOver} disabled={session.busy !== null}>
-            <FormattedMessage {...messages.takeOver} />
-          </Button>
-        ) : undefined,
-        loadSection: adapter.loadSection,
-        saveSection,
-        reloadToken: adapter.reloadToken,
-        autosaveMs: canEdit ? AUTOSAVE_MS : undefined,
-        confirmSectionSwitch: false,
-        initialSectionId,
-        focusFieldPath: focusField,
-        buildFieldLink,
-        defaultFilter: item.reasonCount > 0 ? 'confidence-alerts' : 'none',
-        emptyText: intl.formatMessage(messages.noSectionsToReview),
-      },
+      editor: !view.showEditor
+        ? null
+        : {
+            sections: adapter.sections,
+            pages: adapter.pages,
+            pagesLoading: adapter.pagesLoading,
+            readOnly: !canEdit || view.extractedData !== 'edit',
+            readOnlyReason,
+            readOnlyAction: canTakeOver ? (
+              <Button onClick={() => void handleTakeOver()} loading={takingOver} disabled={session.busy !== null}>
+                <FormattedMessage {...messages.takeOver} />
+              </Button>
+            ) : undefined,
+            loadSection: adapter.loadSection,
+            saveSection,
+            reloadToken: adapter.reloadToken,
+            autosaveMs: canEdit ? AUTOSAVE_MS : undefined,
+            confirmSectionSwitch: false,
+            initialSectionId,
+            focusFieldPath: focusField,
+            buildFieldLink,
+            defaultFilter: item.reasonCount > 0 ? 'confidence-alerts' : 'none',
+            emptyText: intl.formatMessage(messages.noSectionsToReview),
+          },
       board: {
         pages: { kind: 'thumbnails', pages: adapter.pages },
         // Every section of the document, not only those under review: a grouping covers every page.
@@ -761,7 +788,10 @@ export const useProductionItemEditModel = (
           </Box>
         ),
         run: async (reason, reviewNote) => {
+          // Release keeps the answers as a draft: what was typed last is saved first, or nothing is released.
+          await view.keep();
           await releaseItem(item, reason, reviewNote);
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(editScreenSharedMessages.returnedToQueue, { name }), workItemId };
         },
       },
@@ -777,7 +807,9 @@ export const useProductionItemEditModel = (
         run: async (reason, reviewNote) => {
           // Only a held item can be rejected: an Admin on an unassigned one is assigned it first.
           if (!(await ensureAssigned())) throw new AssignedElsewhere();
-          await rejectItem(item, reason, reviewNote);
+          // The answers given so far are recorded with the rejection; required ones are not enforced.
+          await rejectItem(item, reason, reviewNote, await view.submission());
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.rejected, { name }), workItemId };
         },
       },
@@ -785,11 +817,18 @@ export const useProductionItemEditModel = (
         // The server allows the holder, and an Admin on an unassigned item without assigning it.
         // It also decides where the run starts: nothing but the review note is sent.
         run: async (reviewNote) => {
+          // A send-back discards the answers with the corrections.
+          // No autosave may fire while it runs (it could assign an unassigned item); if it
+          // fails, the answers are still there to be saved.
+          answers.hold();
           await sendBackItem(item, reviewNote);
+          answers.settled();
           return { to: leavePath(queuePath), message: intl.formatMessage(messages.sentBack, { name }), workItemId };
         },
       },
       process: {
+        // A required question left unanswered holds Submit, naming the questions.
+        precheck: view.precheck,
         // Asked first: complete the review (accepted, or rerouted with a reroute reason), or send the
         // document back. The dialog reads what each ending runs.
         confirm: {
@@ -804,7 +843,12 @@ export const useProductionItemEditModel = (
           // The latest edits are saved as a draft first, so the finalize run applies them.
           const editor = session.controllerRef.current;
           if (editor?.isDirty() && !(await editor.save())) throw new EditPageError({ descriptor: messages.latestEditsNotSaved });
-          await adapter.complete(ending);
+          try {
+            await adapter.complete(ending, await view.submission());
+          } catch (err) {
+            throw view.refusal(err);
+          }
+          answers.settled();
           return {
             to: leavePath(queuePath),
             message: intl.formatMessage(messages.processing, { name }),
@@ -836,7 +880,11 @@ export const useProductionItemEditModel = (
         describe: (action, err) =>
           err instanceof AssignedElsewhere
             ? null
-            : describeApiError(err instanceof EditPageError ? editPageErrorText(err, intl) : err, failedActionOf(action), intl),
+            : describeApiError(
+                err instanceof EditPageError ? editPageErrorText(err, intl) : err,
+                failedActionOf(action, view.submit),
+                intl,
+              ),
         after: () => void reload(),
       },
     },

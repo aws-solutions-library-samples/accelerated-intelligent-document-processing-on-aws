@@ -2550,3 +2550,26 @@ def test_a_draft_delete_failure_does_not_fail_the_review(mod, table, hitl_table)
         )
     assert s3_json(mod, TEST_SET_BUCKET, key)["labelSource"] == "reviewed-human"
     assert "Failed to write correction" not in log.text
+
+
+@pytest.mark.unit
+def test_a_legacy_review_run_starts_a_new_list_of_review_results(mod, queue):
+    """The run from the beginning is a new processing: the review results of the
+    last one are cleared from the document and its tracking row (#1980)."""
+
+    class _Service(FakeDocumentService):
+        def __init__(self, document):
+            super().__init__(document)
+            self.removed = []
+
+        def remove_attributes(self, object_key, names):
+            self.removed.append(list(names))
+
+    document = FakeDocument([FakeSection("sec-1")])
+    document.review_results = [{"queue": "check", "cycle_id": "1" * 21}]
+    service = _Service(document)
+    with patch.object(mod, "create_document_service", return_value=service):
+        mod.trigger_reprocessing(OBJECT_KEY)
+
+    assert document.review_results == []
+    assert service.removed == [["ReviewResults"]]

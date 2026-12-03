@@ -31,6 +31,7 @@ breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
 capacity planning,planification de la capacité,Noun phrase.
 change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
+checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."
 circuit breaker,disjoncteur,"Noun; software pattern, kept as the French pattern name."
 class,classe,Noun (document or page class); never a verb in this UI.
 classification,classification,Noun.
@@ -71,6 +72,7 @@ error message,message d’erreur,Noun phrase.
 evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
 evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
+extracted data,données extraites,"Noun phrase, plural; feminine. Also the name of a queue setting (Edit, View only, Hidden)."
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
 failed policy rules,règles de politique non respectées,"Noun phrase, plural."
@@ -120,6 +122,8 @@ profile,profil,Noun (configuration profile); never a verb in this UI.
 profiles,profils,"Noun, plural."
 progress bar,barre de progression,Noun phrase.
 prompt template,gabarit d’invite,"Noun phrase; gabarit, as for a document template, to keep it apart from a model (modèle)."
+questionnaire,questionnaire,"Noun; a review queue's questions, with a version."
+questionnaires,questionnaires,"Noun, plural."
 queue,file d’attente,Noun; never a verb in this UI. Short form file where space is tight is a reviewer call.
 queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
@@ -135,6 +139,7 @@ review note,note de révision,Noun phrase; feminine.
 review queue,file d’attente de révision,Noun phrase; alternative: file de révision.
 review reason,motif de la révision,Noun phrase; a key from the queue's reason list.
 review result,résultat de la révision,"Noun phrase; never a bare Résultat, which clashes with the routing outcome."
+review results,résultats de la révision,"Noun phrase, plural."
 Review Studio,Studio de révision,Feature name. Team decides between translation and keeping English name Review Studio.
 review studio documents,documents du Studio de révision,Noun phrase; follows Review Studio decision.
 reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often means copy editor: vérificateur or personne chargée de la vérification are team options.
@@ -152,6 +157,7 @@ selected documents,documents sélectionnés,Noun phrase.
 service role,rôle de service,Noun phrase; AWS term.
 session,session,Noun.
 settings,paramètres,Noun (settings page and panels).
+Show when,Afficher si,"Name of a question's display condition in a questionnaire, used as a noun (a setting): « Afficher si »."
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
