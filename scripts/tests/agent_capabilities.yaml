@@ -1073,7 +1073,8 @@ entries:
       holds its Code Interpreter tools here too, and its table descriptions come
       from the configuration profile (see analytics-agent). The tool records the
       caller the interceptor verified, with the scope it resolved, for the agent
-      run, so the agent's queries return only that caller's rows.
+      run, so the agent's queries return only that caller's rows; a caller with a
+      configuration scope is refused the tool before the agent runs (unscoped_only).
     roles: [AgentCoreMCPHandlerFunction]
     reads: [reporting_tables, configuration_profiles]
     inputs: [mcp_tool_arguments, reporting_rows, configuration]

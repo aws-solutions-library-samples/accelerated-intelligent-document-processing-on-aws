@@ -81,7 +81,9 @@ def run_athena_query(
     caller with a configuration-profile scope, or without Test Studio, every
     reporting table it reads is replaced by a subquery keeping only the rows that
     caller may read (``query_scope``), and a query that cannot be limited that way
-    is refused. An unrestricted caller's query runs as written.
+    is refused; for such a caller SHOW and DESCRIBE are refused too, and table
+    schemas come from get_table_info. An unrestricted caller's query runs as
+    written.
 
     Uses boto3 to execute the query on Athena. Query results are stored in s3.
     Successful execution will return a dict with result_column_metadata,

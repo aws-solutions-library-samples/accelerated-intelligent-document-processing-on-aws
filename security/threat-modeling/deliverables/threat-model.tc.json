@@ -92,7 +92,7 @@
       "id": "AGT.T05",
       "title": "Cross-User Data Leakage via Athena",
       "stride": "Information Disclosure",
-      "description": "Every user with agent access queries the same reporting database. The Analytics Agent's queries are not filtered by the caller's configuration-profile scope (`allowedConfigVersions`), so a scoped user can retrieve results from documents processed under profiles outside their scope, or uploaded by other users",
+      "description": "Every user with agent access queries the same reporting database, which holds every document's results. Without a per-query limit, a scoped user could retrieve results from documents processed under profiles outside their scope, and a role without Test Studio could retrieve Test Studio run documents",
       "attackVector": "User asks the agent for processing results of documents they did not upload, or of profiles outside their scope",
       "impact": "Cross-user and cross-profile information disclosure of processed document data",
       "likelihood": "Medium",
@@ -101,8 +101,8 @@
       "component": "Agent Analysis",
       "affectedComponents": "Amazon Athena, S3 Reporting Bucket, Analytics Agent, both agent chat processors",
       "status": "Partially Mitigated",
-      "mitigations": "Agent Chat requires Admin, Author or Viewer (Reviewer and Annotator are refused) on both chat paths (`_enforce_agent_chat_groups`, `_enforce_groups_or_403`). Under `TenantIsolationMode=Strict` or an external `TenantGrantSource`, Agent Chat and agent queries are Admin-only, and the web UI is given no streaming URL (`VITE_STREAM_URL` is empty under `DeniesUnscopedCaller`). Deploying one stack per environment or data owner keeps the reporting database single-tenant",
-      "residualRisk": "Outside tenant isolation, profile scope does not bound what the Analytics Agent returns (stated in the RBAC page's Known Limitations). A deployment that relies on `allowedConfigVersions` to separate users should not grant those users Agent Chat.",
+      "mitigations": "The Athena tool limits every query to the caller's rows before Athena is called (`idp_common/agents/analytics/query_scope.py`): it parses the SQL with sqlglot, replaces each reporting table with a subquery keeping only rows whose profile is in the caller's `allowedConfigVersions` and, for a role without Test Studio, no Test Studio run's documents, sends the regenerated statement after re-checking it, and refuses any statement, table or clause it cannot limit. The caller comes from `caller_context`, recorded by the processor from the verified identity. Agent Chat requires Admin, Author or Viewer (Reviewer and Annotator are refused) on both chat paths (`_enforce_agent_chat_groups`, `_enforce_groups_or_403`). Under `TenantIsolationMode=Strict` or an external `TenantGrantSource`, Agent Chat and agent queries are Admin-only, and the web UI is given no streaming URL (`VITE_STREAM_URL` is empty under `DeniesUnscopedCaller`). Deploying one stack per environment or data owner keeps the reporting database single-tenant",
+      "residualRisk": "The reporting writer records an unstamped document under the profile `default`, so a scope allowing `default` reads those rows although the document APIs hide such documents. A document marked as a Test Studio document only by its tracking row's `TestSetId`, outside a run's prefix and not indexed as a test-run document, is not recognised. Tables that cannot be limited are refused to the callers concerned (RBAC page, Known Limitations). The generated SQL is tested against SQLite fixture rows, not against Athena.",
       "source": "feature-threats/agent-analysis.md"
     },
     {

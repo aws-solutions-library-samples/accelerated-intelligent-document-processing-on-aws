@@ -972,7 +972,13 @@ def test_lookup_documents_is_admitted_for_the_document_list_groups_only():
 
 def test_search_runs_the_analytics_agent_as_the_verified_caller(monkeypatch):
     """The search tool records the interceptor's caller for the agent run, so the
-    Athena tool limits its queries to that caller (caller_context)."""
+    Athena tool limits its queries to that caller (caller_context).
+
+    The handler refuses ``search`` to a scoped caller before the tool runs
+    (``unscoped_only``; ``test_mcp_access``), so in production the limit that
+    applies here is the Test Studio one. The scoped call below checks that a
+    resolved scope reaches the agent unchanged if that policy is relaxed.
+    """
     from idp_common.agents.analytics import agent as analytics_agent
     from idp_common.agents.analytics import config as analytics_config
     from idp_common.agents.common import caller_context

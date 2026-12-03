@@ -364,7 +364,9 @@ def create_analytics_agent(
 
         The query must be exactly one read-only statement: a SELECT (optionally
         starting with WITH), SHOW or DESCRIBE. Anything else is refused without
-        being run. A successful query's results become the ones
+        being run. The query is limited to the rows the signed-in user may read;
+        for a user with such limits only a SELECT is accepted (use get_table_info
+        for schemas), and a refusal says which table or clause to change. A successful query's results become the ones
         write_query_results_to_code_sandbox writes.
 
         Args:
