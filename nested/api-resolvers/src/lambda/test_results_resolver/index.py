@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import boto3
+from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
@@ -46,41 +47,32 @@ s3_bounded = boto3.client(
     config=BotoConfig(connect_timeout=3, read_timeout=4, retries={"max_attempts": 1}),
 )
 
-# Two bounded DynamoDB clients for the ``compareTestRuns`` /
-# ``getTestRuns`` critical paths. Both cap the DDB half of the request at
-# 3s connect / 5s read / 2 retries — the module-level ``dynamodb``
-# resource's default 60s timeouts could burn the whole 20s dispatcher
-# budget from the DDB side alone. Non-compare paths that don't share
-# that budget (``get_test_results``, cache-update writes, etc.) keep the
-# default-timeout module-level ``dynamodb`` resource.
+# A bounded DynamoDB client for the ``compareTestRuns`` / ``getTestRuns``
+# critical paths. It caps the DDB half of the request at 3s connect / 5s read /
+# 2 retries — the module-level ``dynamodb`` resource's default 60s timeouts
+# could burn the whole 20s dispatcher budget from the DDB side alone. Paths
+# that don't share that budget (``get_test_results``, cache-update writes,
+# etc.) keep the default-timeout module-level ``dynamodb`` resource.
 #
-# ``ddb_bounded`` is a DIRECT low-level client: no request marshalling,
-# no response unmarshalling. Callers must build typed AttributeValue
-# dicts (``{"PK": {"S": "..."}}``) and read typed responses. Used by
-# ``_iter_completed_doc_keys`` which is written for the typed shape.
-#
-# ``ddb_bounded_marshalling`` is a RESOURCE-attached client: identical
-# class, but the resource installs serializer/deserializer event
-# handlers on it so untyped Python-native values are marshalled on the
-# way out and typed responses are unmarshalled on the way in. Used by
-# ``_batch_get_test_run_items`` whose caller in
-# ``_query_test_runs_from_gsi`` passes untyped keys straight from
-# ``table.query()`` and whose downstream (``_build_test_run_list``)
-# reads unmarshalled fields (``item["TestRunId"]`` as a bare string).
-#
-# The two clients are NOT interchangeable: passing untyped keys to
-# ``ddb_bounded`` raises ``botocore.ParamValidationError``, and reading
-# ``.get("S")`` on ``ddb_bounded_marshalling``'s response returns
-# ``None`` because the field is already a bare string. That misuse is
-# how getTestRuns started returning empty in an earlier round.
+# It is a DIRECT low-level client: no request marshalling, no response
+# unmarshalling. Callers build typed AttributeValue dicts
+# (``{"PK": {"S": "..."}}``) and read typed responses; ``getTestRuns`` turns
+# its rows into plain values with ``_deserialize_item``. Being a plain client
+# is also what lets ``_hydrate_test_runs`` share it across threads: boto3
+# documents clients as thread-safe and resources as not. Its connection pool
+# (botocore's default of 10) is larger than ``_HYDRATE_WORKERS``.
 ddb_bounded = boto3.client(
     "dynamodb",
     config=BotoConfig(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
 )
-ddb_bounded_marshalling = boto3.resource(
-    "dynamodb",
-    config=BotoConfig(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
-).meta.client
+
+# Stateless, so one instance serves every thread.
+_TYPE_DESERIALIZER = TypeDeserializer()
+
+
+def _deserialize_item(item):
+    """A typed DynamoDB item as the plain values the ``dynamodb`` resource returns."""
+    return {name: _TYPE_DESERIALIZER.deserialize(value) for name, value in item.items()}
 
 
 lambda_client = boto3.client("lambda")
@@ -312,10 +304,8 @@ def handler(event, context):
         start_date_time = args.get("startDateTime")
         end_date_time = args.get("endDateTime")
         time_period_hours = args.get("timePeriodHours", 2)
-        # Caller-supplied max — clamped to [1, _GET_TEST_RUNS_ABSOLUTE_MAX]
-        # in ``get_test_runs``. Default matches _GET_TEST_RUNS_ABSOLUTE_MAX
-        # so pre-existing callers (that don't pass maxItems) keep the
-        # historical shape of "up to 100 recent runs in the range".
+        # Caller-supplied max — clamped to [1, _GET_TEST_RUNS_CEILING] in
+        # ``get_test_runs``; omitted, every run in the range up to that ceiling.
         max_items = args.get("maxItems")
 
         if start_date_time and end_date_time:
@@ -1514,44 +1504,31 @@ _TEST_RUN_LIST_PROJECTION = {
 
 
 def _batch_get_test_run_items(keys, table_name):
-    """BatchGetItem for testrun metadata rows, with UnprocessedKeys retry.
+    """The list fields of up to 100 run rows, retrying ``UnprocessedKeys``.
 
-    Sits behind ``_query_test_runs_from_gsi`` on the ``getTestRuns`` path.
-    ``max_items`` (100) matches DynamoDB's per-call
-    BatchGetItem cap, so this always fits in a single round trip — no
-    parallelism needed. ``UnprocessedKeys`` are re-issued with capped
-    exponential backoff rather than dropped; the pre-cap code returned
-    partial results silently under throttling, making the list appear
-    shorter than it actually was.
+    One chunk of ``_hydrate_test_runs``. ``keys`` are typed
+    (``{"PK": {"S": ...}, "SK": {"S": ...}}``), as the low-level Query returns
+    them, and the rows come back as plain values. ``UnprocessedKeys`` are
+    re-issued with capped exponential backoff rather than dropped: a throttled
+    chunk would otherwise list fewer runs than the range holds, silently.
 
     Reads only ``_TEST_RUN_LIST_PROJECTION``, not the full rows.
     """
     if not keys:
         return []
-    if len(keys) > 100:
-        # BatchGetItem hard limit — shouldn't happen with the caller cap,
-        # but guard so a future caller change is a loud AssertionError
-        # rather than a partial silent read.
+    if len(keys) > _HYDRATE_CHUNK_KEYS:
+        # BatchGetItem hard limit — the caller chunks, but guard so a future
+        # caller change is a loud AssertionError rather than a partial silent read.
         raise AssertionError(
             f"_batch_get_test_run_items called with {len(keys)} keys; "
-            f"DynamoDB BatchGetItem caps at 100 per call."
+            f"DynamoDB BatchGetItem caps at {_HYDRATE_CHUNK_KEYS} per call."
         )
 
-    # ``ddb_bounded_marshalling`` (bounded 3s/5s) — the MARSHALLING
-    # variant, NOT the direct ``ddb_bounded``. Caller in
-    # ``_query_test_runs_from_gsi`` passes untyped keys straight from
-    # ``table.query()``, and ``_build_test_run_list`` downstream reads
-    # unmarshalled fields (``item["TestRunId"]`` as a bare string).
-    # The direct low-level client would raise ``ParamValidationError``
-    # on the untyped keys and (if that were bypassed) return typed
-    # AttributeValue responses that break every field access below.
-    # See the client construction comment for the two-clients story.
-    ddb_client = ddb_bounded_marshalling
     collected = []
     pending = {"Keys": keys, **_TEST_RUN_LIST_PROJECTION}
     for attempt in range(6):
         try:
-            response = ddb_client.batch_get_item(RequestItems={table_name: pending})
+            response = ddb_bounded.batch_get_item(RequestItems={table_name: pending})
         except Exception as exc:  # noqa: BLE001
             # Broadened from ``ClientError`` — ``ReadTimeoutError`` is a
             # ``BotoCoreError`` subclass and NOT a ``ClientError``, so a
@@ -1564,142 +1541,261 @@ def _batch_get_test_run_items(keys, table_name):
                 f"BatchGetItem for {len(pending.get('Keys', []))} testrun "
                 f"keys failed: {exc}. Returning partial results."
             )
-            return collected
+            return [_deserialize_item(row) for row in collected]
         collected.extend(response.get("Responses", {}).get(table_name, []))
         unprocessed = response.get("UnprocessedKeys", {}).get(table_name)
         if not unprocessed or not unprocessed.get("Keys"):
-            return collected
+            return [_deserialize_item(row) for row in collected]
         pending = {"Keys": unprocessed["Keys"], **_TEST_RUN_LIST_PROJECTION}
         # Skip the trailing sleep on the final attempt — the loop is about
         # to exit via range exhaustion anyway, so sleeping there just
-        # burns latency on the compareTestRuns critical path.
+        # burns latency on the getTestRuns critical path.
         if attempt < 5:
             time.sleep(min(0.05 * (2**attempt), 0.5))
     logger.warning(
         f"BatchGetItem still has {len(pending.get('Keys', []))} unprocessed "
         f"testrun keys after 6 attempts; dropping them from this list render"
     )
-    return collected
+    return [_deserialize_item(row) for row in collected]
 
 
-# Absolute ceiling on the number of testruns ``getTestRuns`` will return in
-# a single call. The REST dispatcher enforces a 20s read timeout against
-# every resolver (http_api_dispatcher/index.py:63); hydrating every testrun
-# in the range via BatchGetItem grows linearly with the count and started
-# missing that ceiling on mature stacks (~500 rows -> ~20s+). The GSI is
-# sorted newest first, so returning the N most recent covers the common
-# "what happened recently" UI need. Users who want an older run narrow
-# the date range; the underlying pagination substrate (LastEvaluatedKey
-# on the GSI Query) is still there for the follow-up TestRunConnection
-# API. Callers may pass a smaller ``maxItems`` to fetch fewer rows and
-# render faster — the value is clamped to ``[1, this ceiling]`` in
-# ``get_test_runs``.
+# The most runs ``getTestRuns`` returns: the newest this many in the requested
+# range, so an ordinary range is listed whole. The number exists for the 6 MB a
+# synchronous Lambda response may hold, which the list meets twice: as this
+# function's answer to the HTTP API dispatcher, and inside the dispatcher's own
+# response, which carries it again as an escaped string. A listed run is the
+# ``_TEST_RUN_LIST_PROJECTION`` of its row, about 0.6 KB of JSON, and about
+# 1.1 KB with every field at its longest (a 500-character context, 50-character
+# names), so this many fit on both hops;
+# ``test_get_test_runs_at_the_ceiling_fits_a_lambda_response`` measures it. A
+# caller's ``maxItems`` is clamped to ``[1, this]``; omitted, it is this. The UI
+# asks for this many and says so when a range reaches it, so keep
+# ``TEST_RUNS_CEILING`` in ``src/ui/src/components/test-studio/testRunsCeiling.ts``
+# equal: a UI test reads this line.
+_GET_TEST_RUNS_CEILING = 5000
+
+# Hydrating the keys. BatchGetItem takes at most 100 keys a call, so the ceiling
+# is 50 calls; they run on ``_HYDRATE_WORKERS`` threads sharing ``ddb_bounded``.
+# ``_HYDRATE_BUDGET_SECONDS`` keeps the whole hydrate inside the dispatcher's
+# 20 s: a chunk still running then is left out of the list, and logged.
+_HYDRATE_CHUNK_KEYS = 100
+_HYDRATE_WORKERS = 8
+_HYDRATE_BUDGET_SECONDS = 14.0
+
+# Why ``getTestRuns`` can still scan. ``TypeDateIndex`` lists a run once its row
+# carries ``ItemType`` and ``InitialEventTime``. The test runner has written both
+# on every run since the index was added (0.5.1); a run from before then gets
+# them from the ``backfill_gsi_attributes`` state machine, which an upgrade starts
+# and does not wait for, and whose trigger reports success even when it could not
+# start it. So right after an upgrade from an earlier release the index can be
+# unreadable (DynamoDB is still building it) or hold none of the stack's runs
+# (the backfill has not reached them). In those two states, and only in them, the
+# list is read by a scan; a range with no runs on a stack whose index holds any
+# is an ordinary empty range and costs one more Query, not a scan.
 #
-# 100 matches DynamoDB's BatchGetItem max per call, so the hydrate step
-# is guaranteed to fit in a single round trip regardless of table load.
-# Raising this without redesigning the hydrate step (single-batch today)
-# reintroduces the throttle-amplification problem we just removed.
-_GET_TEST_RUNS_ABSOLUTE_MAX = 100
+# The ValidationException messages of an index that cannot be read yet, the same
+# phrases ``list_documents_gsi_resolver`` matches (recorded there from live
+# upgrades).
+_TYPE_DATE_INDEX = "TypeDateIndex"
+_INDEX_UNAVAILABLE_PHRASES = (
+    "backfilling global secondary index",
+    "does not have the specified index",
+)
+# The fallback scan reads the whole table, so it stops here and lists what it
+# found rather than outlive the dispatcher's 20 s and keep reading after the
+# caller has gone.
+_FALLBACK_SCAN_BUDGET_SECONDS = 12.0
 
 
-def _query_test_runs_from_gsi(table, start_iso, end_iso, max_items):
-    """Query test runs from TypeDateIndex GSI instead of scanning the full table.
+def _index_unavailable(error):
+    """Whether a Query failed only because ``TypeDateIndex`` cannot be read yet."""
+    details = error.response.get("Error", {}) if isinstance(error, ClientError) else {}
+    if details.get("Code") != "ValidationException":
+        return False
+    message = str(details.get("Message", "")).lower()
+    return _TYPE_DATE_INDEX.lower() in message and any(
+        phrase in message for phrase in _INDEX_UNAVAILABLE_PHRASES
+    )
 
-    Uses GSI to find testrun keys efficiently, then BatchGetItem for the list fields
-    (GSI projection doesn't include all fields like Context, ConfigVersion, etc.).
-    Falls back to scan if GSI query returns no results (backfill may not be complete).
 
-    Capped at ``max_items`` — see the module-level comment for
-    why. The GSI's ``ScanIndexForward=False`` guarantees the cap keeps the
-    NEWEST N runs in the range, which is what the UI list view wants by
-    default.
+def _query_test_run_keys(table_name, start_iso, end_iso, max_items):
+    """Keys of the newest ``max_items`` runs in the range, newest first.
+
+    Keys only, typed as BatchGetItem takes them, from the ``TypeDateIndex``
+    partition of test runs, following ``LastEvaluatedKey`` until the range is
+    exhausted or ``max_items`` are found.
     """
-    from boto3.dynamodb.conditions import Key
-
-    gsi_items = []
     query_kwargs = {
-        "IndexName": "TypeDateIndex",
-        "KeyConditionExpression": Key("ItemType").eq("testrun")
-        & Key("InitialEventTime").between(start_iso, end_iso),
+        "TableName": table_name,
+        "IndexName": _TYPE_DATE_INDEX,
+        "KeyConditionExpression": "#type = :type AND #time BETWEEN :start AND :end",
+        "ExpressionAttributeNames": {"#type": "ItemType", "#time": "InitialEventTime"},
+        "ExpressionAttributeValues": {
+            ":type": {"S": "testrun"},
+            ":start": {"S": start_iso},
+            ":end": {"S": end_iso},
+        },
         "ScanIndexForward": False,  # Newest first
         "ProjectionExpression": "PK, SK",
         "Limit": max_items,
     }
-
-    try:
-        # The Limit caps DDB's own page size, so on a busy index DDB may
-        # return a short first page with a LastEvaluatedKey — we still
-        # need to paginate until we have max_items items
-        # or run out of range. Never fetch past the cap.
-        while len(gsi_items) < max_items:
-            response = table.query(**query_kwargs)
-            gsi_items.extend(response.get("Items", []))
-            if "LastEvaluatedKey" not in response:
-                break
-            query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-            query_kwargs["Limit"] = max_items - len(gsi_items)
-
-        # Never yield more than the cap; sorted newest-first by the GSI.
-        gsi_items = gsi_items[:max_items]
-        logger.info(
-            f"GSI query returned {len(gsi_items)} test run keys (capped at {max_items})"
+    keys = []
+    # A page also stops at 1 MB of index entries read, so it can come back short
+    # of the Limit with a LastEvaluatedKey; keep reading, never past the cap.
+    while len(keys) < max_items:
+        response = ddb_bounded.query(**query_kwargs)
+        keys.extend(
+            {"PK": item["PK"], "SK": item["SK"]} for item in response.get("Items", [])
         )
-
-        # If GSI returned results, fetch their list fields via BatchGetItem.
-        # With the cap, this is guaranteed to fit in a single BatchGetItem
-        # call (100 keys max per call). ``table.query`` returned untyped
-        # Python values; ``_batch_get_test_run_items`` uses
-        # ``ddb_bounded_marshalling`` which auto-marshals on the way out
-        # and auto-unmarshals on the way in, so untyped keys are the
-        # right shape here — see the client construction comment.
-        if gsi_items:
-            keys = [{"PK": item["PK"], "SK": item["SK"]} for item in gsi_items]
-            table_name = table.table_name
-            items = _batch_get_test_run_items(keys, table_name)
-            logger.info(f"BatchGetItem returned {len(items)} test run records")
-            return items
-
-        # Fallback: GSI may not have ItemType yet (backfill pending).
-        # Try scan with CreatedAt filter as fallback.
-        logger.info(
-            "GSI returned 0 results, falling back to scan (backfill may be pending)"
-        )
-    except Exception as e:
-        logger.warning(f"GSI query failed, falling back to scan: {e}")
-
-    # Fallback scan — same cap applies. DDB Scan with FilterExpression pays
-    # RCU for every row read (not just the filtered survivors), so an
-    # uncapped fallback on a large tracking table is even more expensive
-    # than the GSI path we are protecting.
-    items = []
-    scan_kwargs = {
-        "FilterExpression": "begins_with(PK, :pk) AND SK = :sk AND CreatedAt >= :start AND CreatedAt <= :end",
-        "ExpressionAttributeValues": {
-            ":pk": "testrun#",
-            ":sk": "metadata",
-            ":start": start_iso,
-            ":end": end_iso,
-        },
-        "Limit": max_items,
-    }
-
-    while len(items) < max_items:
-        response = table.scan(**scan_kwargs)
-        items.extend(response.get("Items", []))
         if "LastEvaluatedKey" not in response:
             break
-        scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-        # Shrink Limit on each iteration so a heavily-filtered Scan on
-        # subsequent pages does not burn ~max_items worth of RCU when
-        # we only need (max_items - already_collected) more rows. Matches
-        # the GSI path above.
-        scan_kwargs["Limit"] = max_items - len(items)
+        query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+        query_kwargs["Limit"] = max_items - len(keys)
+    return keys[:max_items]
 
-    items = items[:max_items]
-    logger.info(
-        f"Fallback scan returned {len(items)} test runs (capped at {max_items})"
+
+def _index_holds_a_test_run(table_name):
+    """Whether ``TypeDateIndex`` lists any test run at all, of any date."""
+    response = ddb_bounded.query(
+        TableName=table_name,
+        IndexName=_TYPE_DATE_INDEX,
+        KeyConditionExpression="#type = :type",
+        ExpressionAttributeNames={"#type": "ItemType"},
+        ExpressionAttributeValues={":type": {"S": "testrun"}},
+        ProjectionExpression="PK",
+        Limit=1,
     )
-    return items
+    return bool(response.get("Items"))
+
+
+def _hydrate_test_runs(keys, table_name):
+    """The list fields of the rows ``keys`` name, in the order of ``keys``.
+
+    Chunks of 100 keys run concurrently; each chunk retries its own
+    ``UnprocessedKeys``. BatchGetItem answers in no particular order and the
+    chunks finish in any order, so the rows are put back in the order of
+    ``keys`` (newest first) before they are returned.
+
+    Deliberately not ``with ThreadPoolExecutor(...)``: its ``__exit__`` waits for
+    running futures, which would let one hung chunk hold the response past the
+    dispatcher's 20 s. See ``compare_test_runs`` for the same pattern.
+    """
+    chunks = [
+        keys[i : i + _HYDRATE_CHUNK_KEYS]
+        for i in range(0, len(keys), _HYDRATE_CHUNK_KEYS)
+    ]
+    rows = []
+    pool = ThreadPoolExecutor(max_workers=max(1, min(_HYDRATE_WORKERS, len(chunks))))
+    try:
+        futures = [
+            pool.submit(_batch_get_test_run_items, chunk, table_name)
+            for chunk in chunks
+        ]
+        _, not_done = futures_wait(
+            futures, timeout=_HYDRATE_BUDGET_SECONDS, return_when=ALL_COMPLETED
+        )
+        for future in futures:
+            if future in not_done:
+                continue
+            try:
+                rows.extend(future.result(timeout=0))
+            except Exception as exc:  # noqa: BLE001 — a chunk must not fail the list
+                logger.warning(f"Reading a chunk of test runs failed: {exc}")
+        if not_done:
+            logger.warning(
+                f"{len(not_done)} of {len(chunks)} chunks of test runs were still "
+                f"being read after {_HYDRATE_BUDGET_SECONDS}s; they are left out "
+                f"of this list"
+            )
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    position = {(key["PK"]["S"], key["SK"]["S"]): i for i, key in enumerate(keys)}
+    rows.sort(
+        key=lambda row: position.get((row.get("PK"), row.get("SK")), len(position))
+    )
+    return rows
+
+
+def _scan_test_runs(table_name, start_iso, end_iso, max_items):
+    """The newest ``max_items`` runs created in the range, from a full-table scan.
+
+    Only for the states described above ``_TYPE_DATE_INDEX``. Reads the list
+    projection, pages until the table is read or the time budget is spent, then
+    keeps the newest ``max_items``: a scan returns rows in key order, not by date,
+    so stopping at the cap would keep arbitrary ones.
+    """
+    names = dict(_TEST_RUN_LIST_PROJECTION["ExpressionAttributeNames"])
+    placeholder = {name: alias for alias, name in names.items()}
+    scan_kwargs = {
+        "TableName": table_name,
+        **_TEST_RUN_LIST_PROJECTION,
+        "FilterExpression": (
+            f"begins_with({placeholder['PK']}, :pk) AND {placeholder['SK']} = :sk "
+            f"AND {placeholder['CreatedAt']} BETWEEN :start AND :end"
+        ),
+        "ExpressionAttributeValues": {
+            ":pk": {"S": "testrun#"},
+            ":sk": {"S": "metadata"},
+            ":start": {"S": start_iso},
+            ":end": {"S": end_iso},
+        },
+    }
+    deadline = time.monotonic() + _FALLBACK_SCAN_BUDGET_SECONDS
+    rows = []
+    while True:
+        response = ddb_bounded.scan(**scan_kwargs)
+        rows.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            break
+        if time.monotonic() >= deadline:
+            logger.warning(
+                f"Fallback scan stopped after {_FALLBACK_SCAN_BUDGET_SECONDS}s with "
+                f"{len(rows)} test runs found; older ones may be missing"
+            )
+            break
+        scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+    items = [_deserialize_item(row) for row in rows]
+    items.sort(key=lambda item: str(item.get("CreatedAt") or ""), reverse=True)
+    logger.info(
+        f"Fallback scan found {len(items)} test runs; returning at most {max_items}"
+    )
+    return items[:max_items]
+
+
+def _query_test_runs_from_gsi(table_name, start_iso, end_iso, max_items):
+    """The list fields of the newest ``max_items`` runs in the range.
+
+    Finds the keys on ``TypeDateIndex`` and reads the rows' list fields with
+    BatchGetItem (the index does not project ``Context``, ``ConfigVersion`` and
+    the rest). Scans instead only while the index cannot answer; see the
+    comment above ``_TYPE_DATE_INDEX``.
+    """
+    try:
+        keys = _query_test_run_keys(table_name, start_iso, end_iso, max_items)
+    except ClientError as e:
+        if not _index_unavailable(e):
+            raise
+        logger.warning(
+            f"{_TYPE_DATE_INDEX} is not readable yet "
+            f"({e.response.get('Error', {}).get('Message')}); listing test runs "
+            f"from a scan"
+        )
+        return _scan_test_runs(table_name, start_iso, end_iso, max_items)
+
+    logger.info(f"GSI query returned {len(keys)} test run keys (cap {max_items})")
+    if keys:
+        items = _hydrate_test_runs(keys, table_name)
+        logger.info(f"BatchGetItem returned {len(items)} test run records")
+        return items
+    if _index_holds_a_test_run(table_name):
+        return []
+    logger.info(
+        f"{_TYPE_DATE_INDEX} holds no test run; listing test runs from a scan "
+        f"in case the upgrade backfill has not reached them"
+    )
+    return _scan_test_runs(table_name, start_iso, end_iso, max_items)
 
 
 def _build_test_run_list(items):
@@ -1744,31 +1840,27 @@ def _build_test_run_list(items):
 
 
 def get_test_runs(start_iso, end_iso, max_items=None):
-    """Get list of test runs within a date range.
+    """Every test run within a date range, newest first, up to the ceiling.
 
-    ``max_items`` is a caller-driven cap; clamped to
-    ``[1, _GET_TEST_RUNS_ABSOLUTE_MAX]``. ``None`` (or omitted) uses the
-    server default (also ``_GET_TEST_RUNS_ABSOLUTE_MAX``) so untouched
-    callers keep the historical shape.
+    ``max_items`` is a caller-driven cap, clamped to
+    ``[1, _GET_TEST_RUNS_CEILING]``; ``None`` (or omitted) means the ceiling.
     """
-    table = dynamodb.Table(os.environ["TRACKING_TABLE"])  # type: ignore[attr-defined]
+    table_name = os.environ["TRACKING_TABLE"]
 
     if max_items is None:
-        effective_max = _GET_TEST_RUNS_ABSOLUTE_MAX
+        effective_max = _GET_TEST_RUNS_CEILING
     else:
         try:
             requested = int(max_items)
         except (TypeError, ValueError):
-            requested = _GET_TEST_RUNS_ABSOLUTE_MAX
-        # Clamp — never below 1, never above the server's own hard ceiling
-        # (which is bounded by BatchGetItem's per-call limit).
-        effective_max = max(1, min(_GET_TEST_RUNS_ABSOLUTE_MAX, requested))
+            requested = _GET_TEST_RUNS_CEILING
+        effective_max = max(1, min(_GET_TEST_RUNS_CEILING, requested))
 
     logger.info(
         f"Fetching test runs between: {start_iso} and {end_iso} "
         f"(effective_max={effective_max})"
     )
-    items = _query_test_runs_from_gsi(table, start_iso, end_iso, effective_max)
+    items = _query_test_runs_from_gsi(table_name, start_iso, end_iso, effective_max)
     logger.info(f"Test runs found: {len(items)}")
 
     return _build_test_run_list(items)

@@ -14387,6 +14387,10 @@
     "defaultMessage": "{sections, plural, one {# older section not scored} other {# older sections not scored}}",
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
   },
+  "testStudio.resultsList.ceilingReached": {
+    "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
+    "description": "Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000."
+  },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",
     "description": "Error shown on the Test Sets page when none of the selected test sets was deleted. {reason} is the server’s message."

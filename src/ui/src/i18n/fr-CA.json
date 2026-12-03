@@ -14387,6 +14387,10 @@
     "message": "{sections,plural,one{# section plus ancienne non notée} other{# sections plus anciennes non notées}}",
     "sourceHash": "0ddaeae14d5da194"
   },
+  "testStudio.resultsList.ceilingReached": {
+    "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
+    "sourceHash": "e62c00198c1f7a80"
+  },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",
     "sourceHash": "17835617d250d8f3"
