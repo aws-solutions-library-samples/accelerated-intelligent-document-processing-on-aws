@@ -10,7 +10,7 @@ Reject requires a reason from the reject list; its history entry carries it as w
 """
 
 import time
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -79,6 +79,19 @@ def _assigned(service, doc_key, queue="claims"):
     service.store.client.put_item(item_to_dynamo(record))
 
 
+def _review(result, reason, **more):
+    """A result event's ``details["review"]``: the review result recorded."""
+    return {
+        "review_result": result,
+        "review_reason": reason,
+        "review_reason_label": reason,
+        **more,
+        "reviewed_by": ANN.email,
+        "reviewed_at": ANY,
+        "review_queue": "claims",
+    }
+
+
 def _history(service, doc_key):
     return [(h.event, h.details) for h in service.store.list_history(doc_key, CYCLE)]
 
@@ -96,6 +109,9 @@ class TestReleaseReason:
                     "reason": "Out of time",
                     "result": "released",
                     "note": "back tomorrow",
+                    "review": _review(
+                        "released", "Out of time", review_note="back tomorrow"
+                    ),
                 },
             )
         ]
@@ -104,7 +120,14 @@ class TestReleaseReason:
         _assigned(service, "b.pdf")
         service.release(ANN, "b.pdf", CYCLE, "Needs expert review")
         assert _history(service, "b.pdf") == [
-            ("released", {"reason": "Needs expert review", "result": "released"})
+            (
+                "released",
+                {
+                    "reason": "Needs expert review",
+                    "result": "released",
+                    "review": _review("released", "Needs expert review"),
+                },
+            )
         ]
 
     @pytest.mark.parametrize("reason", ["", "   "])
@@ -148,6 +171,9 @@ class TestRejectReasonInHistory:
                     "reason": "Duplicate document",
                     "note": "same as g2.pdf",
                     "result": "rejected",
+                    "review": _review(
+                        "rejected", "Duplicate document", review_note="same as g2.pdf"
+                    ),
                 },
             )
         ]

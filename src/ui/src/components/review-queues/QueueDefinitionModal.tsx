@@ -11,8 +11,10 @@
 // production queue's reason lists, one per review result, are edited here with the
 // shared ReasonListEditor: accepted reasons and reroute reasons (each with a stable key
 // that routing rules test, and for a reroute the target it sends the document to), and
-// reject and release reasons. A Test Studio queue has release reasons only. A queue's
-// stored checklist is kept as it is; the dialog doesn't edit it.
+// reject and release reasons. A Test Studio queue has release reasons only. Each reason
+// list has an info popover (InfoPopover) beside its label: when a reviewer is asked for a
+// reason, how its key is used, and the key rules. A queue's stored checklist is kept as it
+// is; the dialog doesn't edit it.
 //
 // A save sends back the version of the definition the form was filled from. If another
 // Admin saved the queue in the meantime the API refuses it (QUEUE_CHANGED) rather than
@@ -35,6 +37,7 @@ import {
   Toggle,
 } from '@cloudscape-design/components';
 
+import InfoPopover from '../common/InfoPopover';
 import ReasonListEditor, { keyedReasonItems, plainReasonItems, reasonListErrors, type ReasonListItem } from '../common/ReasonListEditor';
 
 import type { ReviewQueueDefinition, ReviewQueueDefinitionInput } from '../../graphql/generated/operation-types';
@@ -107,13 +110,21 @@ const messages = defineMessages<{
   descriptionLabel: NoMessageValues;
   releaseReasonsLabel: NoMessageValues;
   releaseReasonsDescription: NoMessageValues;
+  releaseReasonsInfo: NoMessageValues;
+  releaseReasonsInfoLabel: NoMessageValues;
   defaultReasonsConstraint: NoMessageValues;
   rejectReasonsLabel: NoMessageValues;
   rejectReasonsDescription: NoMessageValues;
+  rejectReasonsInfo: NoMessageValues;
+  rejectReasonsInfoLabel: NoMessageValues;
   acceptedReasonsLabel: NoMessageValues;
   acceptedReasonsDescription: NoMessageValues;
+  acceptedReasonsInfo: NoMessageValues;
+  acceptedReasonsInfoLabel: NoMessageValues;
   reroutedReasonsLabel: NoMessageValues;
   reroutedReasonsDescription: NoMessageValues;
+  reroutedReasonsInfo: NoMessageValues;
+  reroutedReasonsInfoLabel: NoMessageValues;
   defaultReasonsApply: NoMessageValues;
   annotatorsLabel: NoMessageValues;
   annotatorsTestSetDescription: NoMessageValues;
@@ -343,6 +354,18 @@ const messages = defineMessages<{
     defaultMessage: 'A reviewer who gives an item back unfinished (Release) chooses one; it is kept with the review result.',
     description: 'Description of the Release reasons list of the Queue Settings dialog.',
   },
+  releaseReasonsInfo: {
+    id: 'reviewQueues.queueSettings.skipReasons.info',
+    defaultMessage:
+      'A reviewer who gives an item back to its queue unfinished (Release) is asked to choose one of these reasons. The reason is kept with the review result.',
+    description:
+      'Info popover beside the Release reasons list of the Queue Settings dialog: when a reviewer is asked for a release reason and what happens to it. Release is the label of a button.',
+  },
+  releaseReasonsInfoLabel: {
+    id: 'reviewQueues.queueSettings.skipReasons.infoLabel',
+    defaultMessage: 'About release reasons',
+    description: 'Screen-reader label of the info button beside the Release reasons list of the Queue Settings dialog.',
+  },
   defaultReasonsConstraint: {
     id: 'reviewQueues.queueSettings.skipReasons.constraint',
     defaultMessage: 'Leave empty to use the default reasons.',
@@ -358,6 +381,17 @@ const messages = defineMessages<{
     defaultMessage: 'A reviewer who rejects a document chooses one; it is kept with the review result.',
     description: 'Description of the Reject reasons list of the Queue Settings dialog.',
   },
+  rejectReasonsInfo: {
+    id: 'reviewQueues.queueSettings.rejectReasons.info',
+    defaultMessage: 'A reviewer who rejects a document is asked to choose one of these reasons. The reason is kept with the review result.',
+    description:
+      'Info popover beside the Reject reasons list of the Queue Settings dialog: when a reviewer is asked for a reject reason and what happens to it.',
+  },
+  rejectReasonsInfoLabel: {
+    id: 'reviewQueues.queueSettings.rejectReasons.infoLabel',
+    defaultMessage: 'About reject reasons',
+    description: 'Screen-reader label of the info button beside the Reject reasons list of the Queue Settings dialog.',
+  },
   acceptedReasonsLabel: {
     id: 'reviewQueues.queueSettings.acceptedReasons.label',
     defaultMessage: 'Accepted reasons',
@@ -368,6 +402,18 @@ const messages = defineMessages<{
     defaultMessage:
       'Optional. With reasons listed, a reviewer who completes a review chooses one. Routing rules can test its key as the review reason.',
     description: 'Description of the Accepted reasons list of the Queue Settings dialog.',
+  },
+  acceptedReasonsInfo: {
+    id: 'reviewQueues.queueSettings.acceptedReasons.info',
+    defaultMessage:
+      'When this list has reasons, a reviewer who completes a review is asked to choose one. Routing rules test its key as review_reason. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.',
+    description:
+      'Info popover beside the Accepted reasons list of the Queue Settings dialog. review_reason is the name of a routing rule input: keep it as it is. "_" is the underscore character, the only punctuation a key may hold.',
+  },
+  acceptedReasonsInfoLabel: {
+    id: 'reviewQueues.queueSettings.acceptedReasons.infoLabel',
+    defaultMessage: 'About accepted reasons',
+    description: 'Screen-reader label of the info button beside the Accepted reasons list of the Queue Settings dialog.',
   },
   reroutedReasonsLabel: {
     id: 'reviewQueues.queueSettings.reroutedReasons.label',
@@ -380,6 +426,18 @@ const messages = defineMessages<{
     defaultMessage:
       'Optional. With reasons listed, a reviewer can reroute a document for one of them. Routing rules decide the queue from its key; the target tells downstream systems where it goes.',
     description: 'Description of the Reroute reasons list of the Queue Settings dialog.',
+  },
+  reroutedReasonsInfo: {
+    id: 'reviewQueues.queueSettings.reroutedReasons.info',
+    defaultMessage:
+      'When this list has reasons, a reviewer can reroute a document on Complete by choosing one. Routing rules test its key as review_reason, and a routing rule decides the queue the document goes to. The target is data for downstream systems; it does not choose the queue. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.',
+    description:
+      'Info popover beside the Reroute reasons list of the Queue Settings dialog. Complete is the label of a button. review_reason is the name of a routing rule input: keep it as it is. "_" is the underscore character, the only punctuation a key may hold.',
+  },
+  reroutedReasonsInfoLabel: {
+    id: 'reviewQueues.queueSettings.reroutedReasons.infoLabel',
+    defaultMessage: 'About reroute reasons',
+    description: 'Screen-reader label of the info button beside the Reroute reasons list of the Queue Settings dialog.',
   },
   defaultReasonsApply: {
     id: 'reviewQueues.queueSettings.defaultReasonsApply',
@@ -621,6 +679,11 @@ const QueueDefinitionModal = ({
     }
   };
 
+  /** The info popover beside a reason list's label. */
+  const reasonInfo = (content: TypedMessageDescriptor<NoMessageValues>, label: TypedMessageDescriptor<NoMessageValues>) => (
+    <InfoPopover content={intl.formatMessage(content)} ariaLabel={intl.formatMessage(label)} />
+  );
+
   return (
     <Modal
       visible={visible}
@@ -743,6 +806,7 @@ const QueueDefinitionModal = ({
           {!testSet && (
             <FormField
               label={intl.formatMessage(messages.acceptedReasonsLabel)}
+              info={reasonInfo(messages.acceptedReasonsInfo, messages.acceptedReasonsInfoLabel)}
               description={intl.formatMessage(messages.acceptedReasonsDescription)}
               stretch
             >
@@ -752,6 +816,7 @@ const QueueDefinitionModal = ({
           {!testSet && (
             <FormField
               label={intl.formatMessage(messages.reroutedReasonsLabel)}
+              info={reasonInfo(messages.reroutedReasonsInfo, messages.reroutedReasonsInfoLabel)}
               description={intl.formatMessage(messages.reroutedReasonsDescription)}
               stretch
             >
@@ -767,6 +832,7 @@ const QueueDefinitionModal = ({
           {!testSet && (
             <FormField
               label={intl.formatMessage(messages.rejectReasonsLabel)}
+              info={reasonInfo(messages.rejectReasonsInfo, messages.rejectReasonsInfoLabel)}
               description={intl.formatMessage(messages.rejectReasonsDescription)}
               constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
               stretch
@@ -783,6 +849,7 @@ const QueueDefinitionModal = ({
           )}
           <FormField
             label={intl.formatMessage(messages.releaseReasonsLabel)}
+            info={reasonInfo(messages.releaseReasonsInfo, messages.releaseReasonsInfoLabel)}
             description={intl.formatMessage(messages.releaseReasonsDescription)}
             constraintText={creating ? intl.formatMessage(messages.defaultReasonsConstraint) : undefined}
             stretch

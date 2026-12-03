@@ -573,7 +573,8 @@ storyboards:
           person to see only the statements that break a rule. We set that up with
           policy rules, a review queue and a routing rule.
         do:
-          - Open Configuration › the profile; show Review Routing on.
+          - Configuration › View/Edit Configuration › Configuration Profiles › the
+            profile, which opens its own page; show Review Routing on.
       - label: Policy rules from a bank statement
         say: >-
           Policy Discovery proposes the rules for us. We gave it a sample statement
@@ -629,7 +630,8 @@ storyboards:
             upload) › choose samples/bank-statement-multipage.pdf › Upload; pause
             while it processes (about six minutes); resume on Review Management ›
             the Default queue; open the item; show the Review information panel
-            (the routing rule, its reason, the failed policy rules).
+            (the routing rule and its reason), then open Show details (the failed
+            policy rules).
       - label: The reviewer reroutes it
         say: >-
           As the reviewer, we decide this statement belongs with the fraud team. We
@@ -642,11 +644,12 @@ storyboards:
             (about ten minutes).
       - label: The fraud team sees the earlier review
         say: >-
-          The statement now waits in the fraud team's queue. Its next reviewer sees
-          the earlier review: the result, the reason, the note, and who wrote it.
+          The statement now waits in the fraud team's queue. Its next reviewer finds
+          the earlier review in the document's history: the result, the reason, the
+          note, and who wrote it.
         do:
-          - Review Management › the Fraud team queue › the statement; expand Earlier
-            reviews.
+          - Review Management › the Fraud team queue › the statement › Reports ›
+            History › Review Results.
       - label: What downstream systems read
         say: >-
           Downstream systems read the same review result from the document, so the
@@ -662,7 +665,7 @@ storyboards:
       - Policy Discovery writes general rules, and says when it was given a sample
       - A DMN routing table holds the statements that fail a policy rule
       - Routing rules can act on what the reviewer decided
-      - Earlier reviews and their notes follow the document
+      - Earlier reviews and their notes stay in the document's history
     not_shown:
       - Skip review and Release (the same dialog pattern; covered by the Document
         Review and Reprocessing demo and the docs)
@@ -681,7 +684,7 @@ storyboards:
 
   - id: document-review-and-reprocessing
     title: Document Review and Reprocessing
-    source: 'docs/human-review.md (Review Process, What a completed review runs, Document Editor) and docs/review-queues.md#review-results; CHANGELOG [Unreleased] Added — review results, review notes on every ending, Earlier reviews'
+    source: 'docs/human-review.md (Review Process, What a completed review runs, Document Editor) and docs/review-queues.md#review-results; CHANGELOG [Unreleased] Added — review results, review notes on every ending, the document History'
     audience: Reviewers and Annotators who work review queues, and the Admins who look after them
     hook: >-
       You can see why a document is in review, send it back to be processed again,
@@ -702,10 +705,12 @@ storyboards:
       - label: Why it is in review
         say: >-
           A statement is waiting for us. We open it from our tasks, and the Review
-          information panel says why it is here: the routing rule that held it, the
-          policy rule it failed, and its low-confidence fields.
+          information panel says why it is here: the routing rule that held it and
+          its reason, and under Show details, the policy rule it failed and its
+          low-confidence fields.
         do:
-          - Home › Tasks › the statement; show the Review information panel.
+          - Home › Tasks › the statement; show the Review information panel, then
+            open Show details.
       - label: Send it back for reprocessing
         say: >-
           The values on the first page look wrong throughout, so we send the
@@ -715,11 +720,11 @@ storyboards:
             the statement is processed again and held again.
       - label: Back in review, with the earlier review
         say: >-
-          Processed again, the statement is held once more. When we claim it, the
-          Review information panel shows the earlier review: we sent it back, with
-          our note.
+          Processed again, the statement is held once more. When we claim it, its
+          history shows the earlier review: we sent it back, with our note.
         do:
-          - Home › Queues › the Default queue › Next item; expand Earlier reviews.
+          - Home › Queues › the Default queue › Next item; Show details, then
+            Reports › History › Review Results; close the dialog.
       - label: Correct the values against the page
         say: >-
           We step through the flagged fields, check each one against the page
@@ -746,11 +751,12 @@ storyboards:
             Review Reason and Review Completed By.
       - label: The history of the review
         say: >-
-          Everything that happened is kept. History lists each field we changed,
-          from and to, and the review activity, with each result and note.
+          Everything that happened is kept. The document's History shows every event
+          on its timeline, each field we changed, from and to, and each review result
+          with its note.
         do:
-          - Open the document's edit page › Reports › History; show Field Edits,
-            then Review Activity.
+          - On the Document Details page › Reports › History; show Timeline, Field
+            Edits, then Review Results.
     closing: >-
       A review ends with a result, a reason and a note that travel with the
       document, and its corrections are applied by processing it again. The

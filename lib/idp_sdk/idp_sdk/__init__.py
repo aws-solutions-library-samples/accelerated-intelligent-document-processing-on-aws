@@ -91,6 +91,8 @@ from .models import (
     # Document models
     DocumentDeletionResult,
     DocumentDownloadResult,
+    DocumentHistoryItem,
+    DocumentHistoryResult,
     DocumentInfo,
     DocumentListResult,
     DocumentMetadata,
@@ -237,6 +239,8 @@ __all__ = [
     "ReviewQueuePage",
     "DocumentUploadResult",
     "DocumentDownloadResult",
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     "DocumentRerunResult",
     "DocumentReprocessResult",
     "ReprocessOption",

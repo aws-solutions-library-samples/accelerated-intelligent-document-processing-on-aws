@@ -328,6 +328,10 @@ class ReviewItemRecord(_Record):
     history_count: int = 0
     history_truncated: bool = False
     expires_after: Optional[int] = None
+    #: The tracking row's ``ExpiresAfter`` when the item was placed: the TTL of the
+    #: cycle's history entries (``keys.history_ttl``), which must not take a HOLDING
+    #: item's provisional TTL. Activation fills it when it is missing.
+    history_expires_after: Optional[int] = None
 
     @property
     def ref(self) -> QueueRef:

@@ -104,7 +104,6 @@ export interface EditEditor {
   buildFieldLink?: ((fieldPath: string) => string) | null;
   autosaveMs?: number;
   confirmSectionSwitch?: boolean;
-  recordEditHistory?: { editedBy: string; source: string };
   mergedConfig?: Record<string, unknown>;
   evaluation?: SectionEvaluation;
   defaultFilter?: 'none' | 'confidence-alerts';
@@ -217,13 +216,13 @@ export interface EditReady {
   kind: 'ready';
   header: EditDocumentHeader;
   notices: readonly (EditorNotice | false | null | undefined)[];
-  /** Production: the item's Review Reason. */
+  /** Production: the item's Review information panel. */
   context?: React.ReactNode;
   bar: EditBar;
   /** null: nothing to edit here (Test Studio without TestSetBucket). */
   editor: EditEditor | null;
   board: EditBoard | null;
-  history: { reviewActivity: ReviewActivity; baseline?: Record<string, unknown> | null };
+  history: EditHistory;
   release?: EditRelease;
   /** Production: reject the document. Offered with the bar's Reject. */
   reject?: EditReject;
@@ -241,6 +240,13 @@ export interface EditReady {
   cancelTo: string;
   failures: EditFailures;
 }
+
+/**
+ * What History shows: a document's History report, read from its history on the server
+ * (a direct edit, a production item); or, for the Test Studio label editor, which has no
+ * document history, the open section's field edits and the review activity given here.
+ */
+export type EditHistory = { objectKey: string } | { reviewActivity: ReviewActivity; baseline?: Record<string, unknown> | null };
 
 export interface EditLoading {
   kind: 'loading';

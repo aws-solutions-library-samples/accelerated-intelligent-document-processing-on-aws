@@ -269,6 +269,7 @@ def apply_review_changes(
     output_bucket: str,
     execution_arn: str,
     now: Optional[datetime] = None,
+    history: Any = None,
 ) -> ApplyReviewResult:
     """Apply the completed review this run follows.
 
@@ -295,6 +296,10 @@ def apply_review_changes(
 
     A processed section is one that is not excluded. An excluded section is not
     touched.
+
+    The reviewer's edits of each copied draft are recorded in the section's
+    ``_editHistory`` and as one ``field_edited`` document history entry, with the
+    review's cycle, in ``history`` (``finalize.apply_corrections``).
 
     Raises:
         ReviewConflict: ``NOT_A_COMPLETED_REVIEW`` when this execution is not
@@ -330,6 +335,8 @@ def apply_review_changes(
         [draft for draft in drafts if draft.section_id not in extracted],
         s3,
         output_bucket,
+        item=item,
+        history=history,
     )
     draft_of = {draft.section_id: draft for draft in drafts}
     targets = [s for s in sections if getattr(s, "extraction_result_uri", None)]

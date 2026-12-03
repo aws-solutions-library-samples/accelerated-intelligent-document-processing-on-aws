@@ -845,19 +845,23 @@
   },
   "breadcrumbs.configuration.ariaLabel": {
     "defaultMessage": "Breadcrumbs",
-    "description": "Screen-reader name of the breadcrumb navigation landmark on the Configuration page."
-  },
-  "breadcrumbs.configuration.configuration": {
-    "defaultMessage": "Configuration",
-    "description": "Last crumb of the breadcrumb trail on the Configuration page: the page itself."
+    "description": "Screen-reader name of the breadcrumb navigation landmark on the Configuration pages."
   },
   "breadcrumbs.configuration.documents": {
     "defaultMessage": "Documents",
-    "description": "Second crumb of the breadcrumb trail on the Configuration page: the document list."
+    "description": "Second crumb of the breadcrumb trail on the Configuration pages: the document list."
+  },
+  "breadcrumbs.configuration.profile": {
+    "defaultMessage": "Configuration: {profile}",
+    "description": "Last crumb of the breadcrumb trail on a configuration profile's page. {profile} is the profile name."
+  },
+  "breadcrumbs.configuration.profiles": {
+    "defaultMessage": "Configuration Profiles",
+    "description": "Crumb of the breadcrumb trail on the Configuration pages: the list of configuration profiles."
   },
   "breadcrumbs.configuration.root": {
     "defaultMessage": "Document Processing",
-    "description": "First crumb of the breadcrumb trail on the Configuration page: the application home, which opens the document list."
+    "description": "First crumb of the breadcrumb trail on the Configuration pages: the application home, which opens the document list."
   },
   "breadcrumbs.documentDetails.ariaLabel": {
     "defaultMessage": "Breadcrumbs",
@@ -1903,6 +1907,26 @@
     "defaultMessage": "No matches",
     "description": "Heading a table shows when its filter matches no row."
   },
+  "common.viewMode.ariaLabel": {
+    "defaultMessage": "View: {view}",
+    "description": "Screen-reader name of the view switch drop-down. {view} is the name of the view shown now, for example \"Form View\"."
+  },
+  "common.viewMode.form": {
+    "defaultMessage": "Form View",
+    "description": "View switch on the configuration profile and Pricing pages: the option, and the button text while chosen, that shows the settings as a guided form."
+  },
+  "common.viewMode.json": {
+    "defaultMessage": "JSON View",
+    "description": "View switch on the configuration profile, Pricing and Model Limits pages: the option, and the button text while chosen, that shows the settings as raw JSON in an editor."
+  },
+  "common.viewMode.table": {
+    "defaultMessage": "Table View",
+    "description": "View switch on the Model Limits page: the option, and the button text while chosen, that shows the limits as an editable table."
+  },
+  "common.viewMode.yaml": {
+    "defaultMessage": "YAML View",
+    "description": "View switch on the configuration profile, Pricing and Model Limits pages: the option, and the button text while chosen, that shows the settings as raw YAML in an editor."
+  },
   "configMappings.attributes.add": {
     "defaultMessage": "Add attribute mapping",
     "description": "Button that opens the form to create a configuration attribute mapping."
@@ -2147,9 +2171,105 @@
     "defaultMessage": "Show all mappings",
     "description": "Button that removes the one-mapping filter from the change history."
   },
+  "configuration.bdaSync.activateBody": {
+    "defaultMessage": "Activating version <strong>{profile}</strong> will first sync your IDP document classes to BDA blueprints, then set it as the active configuration profile.",
+    "description": "Warning in the dialog that confirms activating a configuration profile in BDA mode. {profile} is the profile name; <strong> marks it in bold."
+  },
+  "configuration.bdaSync.activateHeader": {
+    "defaultMessage": "Confirm Activate Profile",
+    "description": "Header of the dialog that confirms activating a configuration profile in BDA mode, which first syncs it to BDA."
+  },
+  "configuration.bdaSync.activateNoProfile": {
+    "defaultMessage": "No version selected. Please select a version to activate.",
+    "description": "Warning in the activation dialog when no configuration profile is chosen."
+  },
+  "configuration.bdaSync.arnDescription": {
+    "defaultMessage": "Enter the ARN of the existing BDA Data Automation project.",
+    "description": "Hint under the BDA Project ARN field in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.arnInvalid": {
+    "defaultMessage": "ARN must start with arn:aws",
+    "description": "Error under the BDA Project ARN field when the value is not an ARN. \"arn:aws\" is literal text."
+  },
+  "configuration.bdaSync.arnLabel": {
+    "defaultMessage": "BDA Project ARN",
+    "description": "Label of the field, in the Sync to BDA dialog, for the ARN of the BDA project to sync to."
+  },
+  "configuration.bdaSync.arnPlaceholder": {
+    "defaultMessage": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
+    "description": "Placeholder of the BDA Project ARN field: the shape of a BDA project ARN. Keep it as is."
+  },
+  "configuration.bdaSync.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the BDA sync confirmation dialog without syncing or activating anything."
+  },
+  "configuration.bdaSync.confirmActivate": {
+    "defaultMessage": "Confirm Activate",
+    "description": "Button that syncs the configuration profile to BDA and then activates it."
+  },
+  "configuration.bdaSync.confirmSync": {
+    "defaultMessage": "Confirm Sync",
+    "description": "Button in the Sync to BDA dialog that syncs the profile's document classes to the chosen BDA project."
+  },
+  "configuration.bdaSync.createDescription": {
+    "defaultMessage": "A new BDA project will be automatically created for this configuration profile.",
+    "description": "Hint of the \"Create a new BDA project\" option in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.createLabel": {
+    "defaultMessage": "Create a new BDA project",
+    "description": "Sync to BDA dialog: the option that creates a new BDA project for the profile."
+  },
+  "configuration.bdaSync.existingDescription": {
+    "defaultMessage": "Enter the ARN of an existing BDA project to sync to.",
+    "description": "Hint of the \"Use a different BDA project\" option in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.existingLabel": {
+    "defaultMessage": "Use a different BDA project",
+    "description": "Sync to BDA dialog: the option that syncs to another existing BDA project, given by its ARN."
+  },
+  "configuration.bdaSync.linkedDescription": {
+    "defaultMessage": "Update blueprints in the linked project: {arn}",
+    "description": "Hint of the \"Sync to linked project\" option. {arn} is the ARN of the linked BDA project."
+  },
+  "configuration.bdaSync.linkedLabel": {
+    "defaultMessage": "Sync to linked project",
+    "description": "Sync to BDA dialog: the option that updates the BDA project already linked to the profile."
+  },
+  "configuration.bdaSync.noLinkedProject": {
+    "defaultMessage": "No BDA project is linked to this version.",
+    "description": "Hint of the disabled \"Sync to linked project\" option when the profile has no linked BDA project."
+  },
+  "configuration.bdaSync.projectDescription": {
+    "defaultMessage": "Choose how to sync your configuration to BDA.",
+    "description": "Hint under the BDA Project choice in the Sync to BDA dialog."
+  },
+  "configuration.bdaSync.projectLabel": {
+    "defaultMessage": "BDA Project",
+    "description": "Label of the choice, in the Sync to BDA dialog, of which BDA project to sync to."
+  },
+  "configuration.bdaSync.syncBody": {
+    "defaultMessage": "This will sync your IDP document classes as BDA blueprints for version <strong>{profile}</strong>.",
+    "description": "Information in the Sync to BDA dialog. {profile} is the configuration profile name; <strong> marks it in bold."
+  },
+  "configuration.bdaSync.syncHeader": {
+    "defaultMessage": "Sync to BDA",
+    "description": "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints."
+  },
   "configuration.builder.routingTab": {
     "defaultMessage": "Routing Rules",
     "description": "Label of the configuration tab that holds the routing rules of a profile."
+  },
+  "configuration.layout.backToProfiles": {
+    "defaultMessage": "Go to Configuration Profiles",
+    "description": "Button, on the error of a missing configuration profile, that opens the list of configuration profiles."
+  },
+  "configuration.layout.notFoundBody": {
+    "defaultMessage": "There is no configuration profile named \"{profile}\" that you can open. It may have been deleted or renamed.",
+    "description": "Error on a configuration profile's page when the profile is missing or outside the user's scope. {profile} is the name in the link."
+  },
+  "configuration.layout.notFoundHeader": {
+    "defaultMessage": "Configuration profile not found",
+    "description": "Header of the error on a configuration profile's page when no profile of that name is in the user's scope."
   },
   "configuration.layout.policySchemaError": {
     "defaultMessage": "Policy Schema: {path} - {message}",
@@ -2166,6 +2286,238 @@
   "configuration.layout.previewPromptsDisabledReason": {
     "defaultMessage": "Open a configuration profile first",
     "description": "Tooltip on the disabled \"Preview prompts\" button of the Configuration page, shown while no configuration profile is open."
+  },
+  "configuration.layout.profileHeader": {
+    "defaultMessage": "Configuration: {profile}",
+    "description": "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name."
+  },
+  "configuration.layout.unsavedChangesPrompt": {
+    "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
+    "description": "Browser confirmation shown when leaving a configuration profile's page (a link, browser Back) with changes that are not saved."
+  },
+  "configuration.profiles.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes a dialog of the Configuration Profiles page without doing anything."
+  },
+  "configuration.profiles.close": {
+    "defaultMessage": "Close",
+    "description": "Button that closes the profile comparison dialog of the Configuration Profiles page."
+  },
+  "configuration.profiles.compareHeader": {
+    "defaultMessage": "Configuration Comparison",
+    "description": "Header of the dialog that compares the selected configuration profiles side by side."
+  },
+  "configuration.profiles.createConfirm": {
+    "defaultMessage": "Create profile",
+    "description": "Button that creates the new configuration profile from the imported configuration."
+  },
+  "configuration.profiles.createFailed": {
+    "defaultMessage": "Failed to create version from import",
+    "description": "Error in the Create New Profile dialog when the profile could not be created and the server gave no reason."
+  },
+  "configuration.profiles.createHeader": {
+    "defaultMessage": "Create New Profile",
+    "description": "Header of the dialog that names a new configuration profile made from an imported configuration."
+  },
+  "configuration.profiles.created": {
+    "defaultMessage": "Created configuration profile \"{profile}\".",
+    "description": "Confirmation after a configuration profile was created as a copy of another. {profile} is the new profile name."
+  },
+  "configuration.profiles.descriptionLabel": {
+    "defaultMessage": "Description (Optional)",
+    "description": "Label of the optional description field of the Create New Profile dialog."
+  },
+  "configuration.profiles.descriptionPlaceholder": {
+    "defaultMessage": "Optional description",
+    "description": "Placeholder of the description field of the Create New Profile dialog."
+  },
+  "configuration.profiles.descriptionTooLong": {
+    "defaultMessage": "Description cannot exceed 200 characters",
+    "description": "Error under the description field when it is longer than 200 characters."
+  },
+  "configuration.profiles.flatKeysBody": {
+    "defaultMessage": "This file uses the classification layout from v0.6.12 or earlier ({keys}). Each setting is moved into the model call that uses it when the profile is created, and behaves as before. Download the profile afterwards to get a file in the current layout.",
+    "description": "Note in the Create New Profile dialog for a file in the earlier classification layout. {keys} lists the earlier setting names, comma-separated; keep them as they are."
+  },
+  "configuration.profiles.flatKeysBodyPageLimit": {
+    "defaultMessage": "This file uses the classification layout from v0.6.12 or earlier ({keys}). Each setting is moved into the model call that uses it when the profile is created, and behaves as before with one exception: its page limit is combined with boundary detection, so it is converted to one section per document, and a short packet holding several sections becomes one section. Download the profile afterwards to get a file in the current layout.",
+    "description": "Note in the Create New Profile dialog for a file in the earlier classification layout whose page limit changes meaning. {keys} lists the earlier setting names, comma-separated; keep them as they are."
+  },
+  "configuration.profiles.flatKeysHeader": {
+    "defaultMessage": "Classification settings will be converted",
+    "description": "Header of the note, in the Create New Profile dialog, that the file uses the earlier classification layout."
+  },
+  "configuration.profiles.header": {
+    "defaultMessage": "Configuration Profiles",
+    "description": "Header of the Configuration Profiles page (Configuration › View/Edit Configuration) while it cannot list the profiles."
+  },
+  "configuration.profiles.importErrorHeader": {
+    "defaultMessage": "Import Error",
+    "description": "Header of the error shown when importing a configuration as a new profile failed."
+  },
+  "configuration.profiles.importFailed": {
+    "defaultMessage": "Import failed: {message}",
+    "description": "Import error when the configuration could not be read. {message} is what went wrong."
+  },
+  "configuration.profiles.importFromFile": {
+    "defaultMessage": "Import from Local File",
+    "description": "Button that imports a new configuration profile from a JSON or YAML file on this computer."
+  },
+  "configuration.profiles.importFromLibrary": {
+    "defaultMessage": "Import from Configuration Library",
+    "description": "Button that imports a new configuration profile from the configuration library shipped with the solution."
+  },
+  "configuration.profiles.importSourceHeader": {
+    "defaultMessage": "Import as New Profile",
+    "description": "Header of the dialog that asks where to import a new configuration profile from."
+  },
+  "configuration.profiles.invalidFile": {
+    "defaultMessage": "Invalid configuration file format",
+    "description": "Import error when the chosen file is not a configuration object."
+  },
+  "configuration.profiles.invalidFormat": {
+    "defaultMessage": "Invalid configuration format",
+    "description": "Import error when the chosen library configuration is not a configuration object."
+  },
+  "configuration.profiles.libraryEmpty": {
+    "defaultMessage": "No configurations found for {pattern} in the Config Library",
+    "description": "Shown in the configuration library browser when it holds nothing for the pattern. {pattern} is the processing pattern."
+  },
+  "configuration.profiles.libraryFileMissing": {
+    "defaultMessage": "Failed to load configuration file: {path}",
+    "description": "Import error when a library configuration file could not be read. {path} is the file path in the library."
+  },
+  "configuration.profiles.libraryFormat": {
+    "defaultMessage": "Format: {format}",
+    "description": "File format of a configuration in the library browser. {format} is JSON or YAML."
+  },
+  "configuration.profiles.libraryHeader": {
+    "defaultMessage": "Configuration Library - {pattern}",
+    "description": "Header of the configuration library browser. {pattern} is the processing pattern the stack runs."
+  },
+  "configuration.profiles.libraryLoadFailed": {
+    "defaultMessage": "Failed to load library: {message}",
+    "description": "Import error when the configuration library could not be listed. {message} is what went wrong."
+  },
+  "configuration.profiles.libraryPatternFallback": {
+    "defaultMessage": "Pattern",
+    "description": "Stands in for the processing pattern name in the library browser header when the stack setting is missing."
+  },
+  "configuration.profiles.libraryReadme": {
+    "defaultMessage": "README available",
+    "description": "Note on a configuration in the library browser that has a README, which opens before it is imported."
+  },
+  "configuration.profiles.librarySelect": {
+    "defaultMessage": "Select",
+    "description": "Button that chooses one configuration in the library browser to import."
+  },
+  "configuration.profiles.loadErrorHeader": {
+    "defaultMessage": "Error loading configuration profiles",
+    "description": "Header of the error on the Configuration Profiles page when the profile list could not be read."
+  },
+  "configuration.profiles.loadedBody": {
+    "defaultMessage": "Configuration successfully loaded and ready to be saved as a new version.",
+    "description": "Note in the Create New Profile dialog that the imported configuration was read."
+  },
+  "configuration.profiles.loadedHeader": {
+    "defaultMessage": "Configuration Loaded",
+    "description": "Header of the note, in the Create New Profile dialog, that the imported configuration was read."
+  },
+  "configuration.profiles.migrationConfirm": {
+    "defaultMessage": "Save and Migrate",
+    "description": "Button that converts a legacy configuration being imported to the current format."
+  },
+  "configuration.profiles.migrationConverted": {
+    "defaultMessage": "The configuration will be automatically converted to the new format",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationDescription": {
+    "defaultMessage": "Migrated from legacy format",
+    "description": "Description prefilled for a profile imported from a legacy-format configuration; the user may change it before the profile is created."
+  },
+  "configuration.profiles.migrationHeader": {
+    "defaultMessage": "Configuration Migration Required",
+    "description": "Header of the dialog shown when an imported configuration uses the legacy format and must be converted."
+  },
+  "configuration.profiles.migrationIntro": {
+    "defaultMessage": "The configuration file you are importing uses a legacy format that needs to be migrated to the current JSON Schema format.",
+    "description": "Explanation in the migration dialog for an imported legacy configuration."
+  },
+  "configuration.profiles.migrationPreserved": {
+    "defaultMessage": "All your settings and document classes will be preserved",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationProceedHint": {
+    "defaultMessage": "Click <strong>Save and Migrate</strong> to proceed with the migration, or <strong>Cancel</strong> to abort the import.",
+    "description": "Last line of the migration dialog. <strong> marks the two button names in bold."
+  },
+  "configuration.profiles.migrationReview": {
+    "defaultMessage": "You can review the changes after migration",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationSaved": {
+    "defaultMessage": "The migrated configuration will be saved to the database",
+    "description": "Item of the \"What will happen\" list in the migration dialog."
+  },
+  "configuration.profiles.migrationWhatHeader": {
+    "defaultMessage": "What will happen",
+    "description": "Header of the list, in the migration dialog, of what converting the imported configuration does."
+  },
+  "configuration.profiles.nameInvalid": {
+    "defaultMessage": "Version name can only contain letters, numbers, periods, hyphens, and underscores",
+    "description": "Error under the profile name field when the name holds a character that is not allowed."
+  },
+  "configuration.profiles.nameLabel": {
+    "defaultMessage": "Profile Name",
+    "description": "Label of the name field of the Create New Profile dialog."
+  },
+  "configuration.profiles.namePlaceholder": {
+    "defaultMessage": "Profile name",
+    "description": "Placeholder of the name field of the Create New Profile dialog."
+  },
+  "configuration.profiles.nameTooLong": {
+    "defaultMessage": "Version name cannot exceed 50 characters",
+    "description": "Error under the profile name field when the name is longer than 50 characters."
+  },
+  "configuration.profiles.patternNotConfigured": {
+    "defaultMessage": "Pattern not configured in settings",
+    "description": "Import error when the stack does not say which processing pattern it runs, so the library cannot be browsed."
+  },
+  "configuration.profiles.readmeBack": {
+    "defaultMessage": "Go Back",
+    "description": "Button in the README dialog that returns to the configuration library browser."
+  },
+  "configuration.profiles.readmeHeader": {
+    "defaultMessage": "Configuration: {name}",
+    "description": "Header of the dialog that shows a library configuration's README before import. {name} is the configuration's name."
+  },
+  "configuration.profiles.readmeImport": {
+    "defaultMessage": "Import This Configuration",
+    "description": "Button in the README dialog that imports the library configuration as a new profile."
+  },
+  "configuration.profiles.retry": {
+    "defaultMessage": "Retry",
+    "description": "Button that reads the configuration profile list again after it failed."
+  },
+  "configuration.profiles.sectionSplittingBody": {
+    "defaultMessage": "This file sets section splitting to \"{value}\", which is not one of {values}. Saving it will be refused, because the value decides whether section boundaries are detected at all and choosing one for you would change where sections start. Correct it in the file, or clear it to use {fallback}.",
+    "description": "Warning in the Create New Profile dialog. {value} is the unknown value in the file, {values} the accepted values comma-separated, {fallback} the default value; keep the values as they are."
+  },
+  "configuration.profiles.sectionSplittingHeader": {
+    "defaultMessage": "Section splitting value will be rejected",
+    "description": "Header of the warning, in the Create New Profile dialog, that the file sets an unknown section splitting value."
+  },
+  "configuration.profiles.syncErrorHeader": {
+    "defaultMessage": "BDA/IDP sync error",
+    "description": "Header of the error shown when activating a BDA profile could not sync its document classes to BDA first."
+  },
+  "configuration.profiles.syncFailed": {
+    "defaultMessage": "Sync failed: {message}",
+    "description": "Error when the sync to BDA before activating a profile failed. {message} is what went wrong."
+  },
+  "configuration.profiles.syncFailedGeneric": {
+    "defaultMessage": "Sync operation failed",
+    "description": "Error when the sync to BDA before activating a profile failed and the server gave no reason."
   },
   "configuration.promptPreview.about.body": {
     "defaultMessage": "This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.",
@@ -3122,6 +3474,126 @@
   "documentActions.unfinishedPageText.saved": {
     "defaultMessage": "Saved page {pageId}'s text of {name}. The sections that hold it are being extracted again.",
     "description": "Success notification after Retry reprocess reprocessed a page whose edited text was saved earlier. {pageId} is the page's number; {name} is the document name."
+  },
+  "documentHistory.detail.fieldCount": {
+    "defaultMessage": "{count, plural, one {# field changed} other {# fields changed}}",
+    "description": "Details of a Fields edited entry in a document's History: how many field values the save changed."
+  },
+  "documentHistory.detail.pages": {
+    "defaultMessage": "Pages: {pages}",
+    "description": "Details of an entry in a document's History: the pages the change was about. {pages} is the list of their numbers."
+  },
+  "documentHistory.detail.runStatus": {
+    "defaultMessage": "Status: {status}",
+    "description": "Details of a Processing run finished entry in a document's History: the status the run ended with, such as Completed or Failed."
+  },
+  "documentHistory.detail.section": {
+    "defaultMessage": "Section {section}",
+    "description": "Details of an entry in a document's History: the section the event was about. {section} is its id, e.g. \"2\"."
+  },
+  "documentHistory.detail.sections": {
+    "defaultMessage": "Sections: {sections}",
+    "description": "Details of an entry in a document's History: the sections the change was about. {sections} is the list of their ids."
+  },
+  "documentHistory.empty.fieldEdits": {
+    "defaultMessage": "No history yet. Saved changes to the field values of any section are listed here.",
+    "description": "Shown in the Field Edits tab of a document's History when no field of the document has been edited."
+  },
+  "documentHistory.empty.reviewResults": {
+    "defaultMessage": "No history yet. When a review of this document ends, its result is listed here.",
+    "description": "Shown in the Review Results tab of a document's History when no review of the document has ended."
+  },
+  "documentHistory.empty.timeline": {
+    "defaultMessage": "No history yet. Uploads, processing runs, reviews and edits of this document are listed here as they happen.",
+    "description": "Shown in the Timeline of a document's History when nothing has been recorded for the document."
+  },
+  "documentHistory.event.changesProcessed": {
+    "defaultMessage": "Changes processed",
+    "description": "Event in a document's history: someone submitted changes to the document (Process Changes), such as new sections or new classes, and it was processed again."
+  },
+  "documentHistory.event.fieldEdited": {
+    "defaultMessage": "Fields edited",
+    "description": "Event in a document's history: someone saved changes to the extracted field values of a section."
+  },
+  "documentHistory.event.leaseExpired": {
+    "defaultMessage": "Claim expired",
+    "description": "Event in a document's history: the reviewer's claim on its review item ran out of time, so the item went back to its queue."
+  },
+  "documentHistory.event.pageClassReset": {
+    "defaultMessage": "Page class reset",
+    "description": "Event in a document's history: someone reset the class of one or more pages, and the document was processed again."
+  },
+  "documentHistory.event.pageGroupingEdited": {
+    "defaultMessage": "Page grouping edited",
+    "description": "Event in a document's history: someone changed which pages make up which section (Edit Page Grouping)."
+  },
+  "documentHistory.event.pageTextEdited": {
+    "defaultMessage": "Page text edited",
+    "description": "Event in a document's history: someone edited the text of one or more pages, and the document was processed again."
+  },
+  "documentHistory.event.reextracted": {
+    "defaultMessage": "Sections extracted again",
+    "description": "Event in a document's history: someone asked for some of its sections to be extracted again (Re-extract Sections)."
+  },
+  "documentHistory.event.reprocessed": {
+    "defaultMessage": "Reprocessed",
+    "description": "Event in a document's history: someone asked for the document to be processed again (Reprocess)."
+  },
+  "documentHistory.event.reuploaded": {
+    "defaultMessage": "Uploaded again",
+    "description": "Event in a document's history: a file with the same name was uploaded again, replacing the document's results."
+  },
+  "documentHistory.event.runFinished": {
+    "defaultMessage": "Processing run finished",
+    "description": "Event in a document's history: a processing run of the document ended (successfully or not)."
+  },
+  "documentHistory.event.uploaded": {
+    "defaultMessage": "Uploaded",
+    "description": "Event in a document's history: the document was uploaded for the first time."
+  },
+  "documentHistory.loadAction": {
+    "defaultMessage": "load the document's history",
+    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when a document's history cannot be loaded."
+  },
+  "documentHistory.loadMore": {
+    "defaultMessage": "Load more",
+    "description": "Button under a table of a document's History that loads the next page of its history."
+  },
+  "documentHistory.loading": {
+    "defaultMessage": "Loading the history",
+    "description": "Shown in a document's History dialog while its history is loading."
+  },
+  "documentHistory.tab.reviewResults": {
+    "defaultMessage": "Review Results",
+    "description": "Tab of a document's History dialog that lists how each review of the document ended, the latest and the earlier ones, with their notes."
+  },
+  "documentHistory.tab.timeline": {
+    "defaultMessage": "Timeline",
+    "description": "Tab of a document's History dialog that lists everything that happened to the document, newest first: uploads, processing runs, reviews and edits."
+  },
+  "documentHistory.timeline.column.by": {
+    "defaultMessage": "By",
+    "description": "Column header of the Timeline in a document's History: who did it (an e-mail address), when someone did."
+  },
+  "documentHistory.timeline.column.details": {
+    "defaultMessage": "Details",
+    "description": "Column header of the Timeline in a document's History: what the event recorded, such as the queue, the reason and the note."
+  },
+  "documentHistory.timeline.column.event": {
+    "defaultMessage": "Event",
+    "description": "Column header of the Timeline in a document's History: what happened, such as Uploaded or Completed."
+  },
+  "documentHistory.timeline.column.runOrCycle": {
+    "defaultMessage": "Run or cycle",
+    "description": "Column header of the Timeline in a document's History: the id of the processing run, or of the review cycle (one stay in a review queue), the event belongs to."
+  },
+  "documentHistory.timeline.column.time": {
+    "defaultMessage": "Time",
+    "description": "Column header of the Timeline in a document's History: when the event happened."
+  },
+  "documentHistory.timeline.legacy": {
+    "defaultMessage": "From the earlier review records",
+    "description": "Shown under an event in a document's History that was read from the review records kept before the document history existed, not from the history itself."
   },
   "documentPanel.callerAttributes.label": {
     "defaultMessage": "Attributes",
@@ -7203,6 +7675,10 @@
     "defaultMessage": "Saved your changes to {name}.",
     "description": "Notice after Save on a document's edit page saved the open section's changes. {name} is the document's file name."
   },
+  "editScreen.directEdit.staleSaveRefused": {
+    "defaultMessage": "This section was saved by someone else after you opened it. Reload the page to see their changes, then make your edits again.",
+    "description": "Why the section editor of a document's edit page could not save, shown after \"Failed to save:\": the section's result changed on the server since the page loaded it, so saving would have overwritten those changes."
+  },
   "editScreen.directEdit.viewOnly": {
     "defaultMessage": "View only. {reason}",
     "description": "Read-only notice at the top of a document's edit page when the user's roles may not edit it. {reason} is a whole sentence saying which roles may."
@@ -7266,6 +7742,10 @@
   "editScreen.fieldEdits.column.from": {
     "defaultMessage": "From",
     "description": "Column header of History › Field Edits on the edit page: the field's value before the edit."
+  },
+  "editScreen.fieldEdits.column.section": {
+    "defaultMessage": "Section",
+    "description": "Column header of History › Field Edits in a document's History report: the id of the section whose field was changed."
   },
   "editScreen.fieldEdits.column.to": {
     "defaultMessage": "To",
@@ -7574,30 +8054,6 @@
   "editScreen.productionItem.viewOnlyClaim": {
     "defaultMessage": "View only. Claim this item to work on it; it is then assigned to you and shows in Home › Tasks.",
     "description": "Read-only notice at the top of an unassigned review queue item's edit page, beside its Claim button. Home › Tasks is the page that lists the user's work, named by its breadcrumb trail."
-  },
-  "editScreen.reviewActivity.job": {
-    "defaultMessage": "Job {jobId}",
-    "description": "Part of a Review Activity note: the bulk job that made the review event. {jobId} is the job id."
-  },
-  "editScreen.reviewActivity.notResubmitted": {
-    "defaultMessage": "Not resubmitted for downstream processing",
-    "description": "Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook."
-  },
-  "editScreen.reviewActivity.requestedViaDirectInvoke": {
-    "defaultMessage": "Requested through the SDK or the CLI",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: the reprocess was asked for with the IDP SDK or command-line tool, which run with AWS credentials. The By column then shows the AWS principal, when it was known."
-  },
-  "editScreen.reviewActivity.requestedViaMcp": {
-    "defaultMessage": "Requested through the MCP server",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: an AI assistant connected through the MCP server asked for the reprocess, for the user in the By column."
-  },
-  "editScreen.reviewActivity.section": {
-    "defaultMessage": "Section {sectionId}",
-    "description": "Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. \"2\"."
-  },
-  "editScreen.reviewActivity.supersededReviewBy": {
-    "defaultMessage": "The superseded review was finished by {reviewer}",
-    "description": "Part of a Review Activity note on a reprocess that replaced a finished review: who had finished that review. {reviewer} is their email address or user name."
   },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
@@ -8004,8 +8460,8 @@
     "description": "Help panel note on the notice at the top of the edit page when its fields are read-only. Claim and Take over are the labels of buttons that come with that notice."
   },
   "editScreen.toolsPanel.editor.reviewReason": {
-    "defaultMessage": "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or <b>{nextAlert}</b>, to move to its field.",
-    "description": "Help panel note on the Review Reason of a review queue item, the panel above the editor that lists why the item is in review. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert."
+    "defaultMessage": "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or <b>{nextAlert}</b>, to move to its field.",
+    "description": "Help panel note on the Review information panel of a review queue item, the panel above the editor that says why the item is in review. Show details is the label of the section of that panel that lists the failed policy rules and the alerts. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert."
   },
   "editScreen.toolsPanel.editor.section": {
     "defaultMessage": "Choose a section from the Section list. The page image stays in view while you scroll the fields.",
@@ -10904,8 +11360,8 @@
     "description": "Shown in the failed policy rules dialog when it has no row."
   },
   "reviewQueues.policyFailures.heading": {
-    "defaultMessage": "Failed policy rules ({count, number})",
-    "description": "Heading of the list of policy rules a document in review failed, under the routing reason. {count} is how many it failed in all."
+    "defaultMessage": "Failed policy rules",
+    "description": "Heading of the list of policy rules a document in review failed, in the Show details section of the Review information panel. It carries no count: the Show details header counts them."
   },
   "reviewQueues.policyFailures.line": {
     "defaultMessage": "<b>{name}</b> · {policy} — <detail>{reason}</detail>",
@@ -11167,6 +11623,14 @@
     "defaultMessage": "Optional. With reasons listed, a reviewer who completes a review chooses one. Routing rules can test its key as the review reason.",
     "description": "Description of the Accepted reasons list of the Queue Settings dialog."
   },
+  "reviewQueues.queueSettings.acceptedReasons.info": {
+    "defaultMessage": "When this list has reasons, a reviewer who completes a review is asked to choose one. Routing rules test its key as review_reason. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.",
+    "description": "Info popover beside the Accepted reasons list of the Queue Settings dialog. review_reason is the name of a routing rule input: keep it as it is. \"_\" is the underscore character, the only punctuation a key may hold."
+  },
+  "reviewQueues.queueSettings.acceptedReasons.infoLabel": {
+    "defaultMessage": "About accepted reasons",
+    "description": "Screen-reader label of the info button beside the Accepted reasons list of the Queue Settings dialog."
+  },
   "reviewQueues.queueSettings.acceptedReasons.label": {
     "defaultMessage": "Accepted reasons",
     "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when completing a review."
@@ -11323,6 +11787,14 @@
     "defaultMessage": "A reviewer who rejects a document chooses one; it is kept with the review result.",
     "description": "Description of the Reject reasons list of the Queue Settings dialog."
   },
+  "reviewQueues.queueSettings.rejectReasons.info": {
+    "defaultMessage": "A reviewer who rejects a document is asked to choose one of these reasons. The reason is kept with the review result.",
+    "description": "Info popover beside the Reject reasons list of the Queue Settings dialog: when a reviewer is asked for a reject reason and what happens to it."
+  },
+  "reviewQueues.queueSettings.rejectReasons.infoLabel": {
+    "defaultMessage": "About reject reasons",
+    "description": "Screen-reader label of the info button beside the Reject reasons list of the Queue Settings dialog."
+  },
   "reviewQueues.queueSettings.rejectReasons.label": {
     "defaultMessage": "Reject reasons",
     "description": "Label of the Queue Settings dialog's list of the reasons a reviewer can give when rejecting a document."
@@ -11334,6 +11806,14 @@
   "reviewQueues.queueSettings.reroutedReasons.description": {
     "defaultMessage": "Optional. With reasons listed, a reviewer can reroute a document for one of them. Routing rules decide the queue from its key; the target tells downstream systems where it goes.",
     "description": "Description of the Reroute reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.info": {
+    "defaultMessage": "When this list has reasons, a reviewer can reroute a document on Complete by choosing one. Routing rules test its key as review_reason, and a routing rule decides the queue the document goes to. The target is data for downstream systems; it does not choose the queue. A key uses lowercase letters, digits and _, and is fixed once the queue is saved.",
+    "description": "Info popover beside the Reroute reasons list of the Queue Settings dialog. Complete is the label of a button. review_reason is the name of a routing rule input: keep it as it is. \"_\" is the underscore character, the only punctuation a key may hold."
+  },
+  "reviewQueues.queueSettings.reroutedReasons.infoLabel": {
+    "defaultMessage": "About reroute reasons",
+    "description": "Screen-reader label of the info button beside the Reroute reasons list of the Queue Settings dialog."
   },
   "reviewQueues.queueSettings.reroutedReasons.label": {
     "defaultMessage": "Reroute reasons",
@@ -11362,6 +11842,14 @@
   "reviewQueues.queueSettings.skipReasons.description": {
     "defaultMessage": "A reviewer who gives an item back unfinished (Release) chooses one; it is kept with the review result.",
     "description": "Description of the Release reasons list of the Queue Settings dialog."
+  },
+  "reviewQueues.queueSettings.skipReasons.info": {
+    "defaultMessage": "A reviewer who gives an item back to its queue unfinished (Release) is asked to choose one of these reasons. The reason is kept with the review result.",
+    "description": "Info popover beside the Release reasons list of the Queue Settings dialog: when a reviewer is asked for a release reason and what happens to it. Release is the label of a button."
+  },
+  "reviewQueues.queueSettings.skipReasons.infoLabel": {
+    "defaultMessage": "About release reasons",
+    "description": "Screen-reader label of the info button beside the Release reasons list of the Queue Settings dialog."
   },
   "reviewQueues.queueSettings.skipReasons.label": {
     "defaultMessage": "Release reasons",
@@ -11827,10 +12315,6 @@
     "defaultMessage": "Nothing has happened to this item yet.",
     "description": "Shown in a review item's history table when it has no events."
   },
-  "reviewQueues.reviewHistory.event.assigned": {
-    "defaultMessage": "Assigned",
-    "description": "Event in a review item's history: an Admin assigned the item to an Annotator."
-  },
   "reviewQueues.reviewHistory.event.claimed": {
     "defaultMessage": "Claimed",
     "description": "Event in a review item's history: an Annotator claimed the item."
@@ -12127,14 +12611,6 @@
     "defaultMessage": "Confidence {score}, threshold {threshold}",
     "description": "Popover text on a low-confidence review reason. {score} is the extracted value's confidence and {threshold} the threshold it fell below, both already formatted with two decimals."
   },
-  "reviewQueues.taskContext.counter": {
-    "defaultMessage": "({count, number})",
-    "description": "Counter beside the Review information heading. {count} is how many things the panel lists: the routing notice, the alerts and the failed policy rules."
-  },
-  "reviewQueues.taskContext.earlierReviews": {
-    "defaultMessage": "Earlier reviews ({count, number})",
-    "description": "Header of the expandable section of the Review information panel that lists the document's earlier reviews: how each ended, by whom, the reason and the review note. {count} is how many."
-  },
   "reviewQueues.taskContext.extractionFailed": {
     "defaultMessage": "Extraction failed for this section, so it has no extracted data to check.",
     "description": "Popover text on an \"Extraction failed\" review reason: the section was held for review because its extraction did not succeed (for example, a content filter withheld the model reply), not because of a field confidence."
@@ -12148,8 +12624,8 @@
     "description": "Popover text on a Missing required review reason: extraction left a field empty that the document class schema requires."
   },
   "reviewQueues.taskContext.moreAlerts": {
-    "defaultMessage": "+{count, plural, one {# more alert} other {# more alerts}}",
-    "description": "After the first review reason chips: how many more reasons the item has. A button that shows the rest, or a grey badge when the rest are not listed. {count} is at least 1."
+    "defaultMessage": "{count, plural, one {# more alert} other {# more alerts}}",
+    "description": "Grey badge after the review reason chips: how many more reasons the item has that are not listed. {count} is at least 1."
   },
   "reviewQueues.taskContext.onlyLowest": {
     "defaultMessage": "Only the {count} lowest-confidence alerts are listed.",
@@ -12171,17 +12647,21 @@
     "defaultMessage": "Sent to review: {reason}",
     "description": "Header of the alert on a review task whose document was sent to review by hand. {reason} is the reason chosen when sending it."
   },
+  "reviewQueues.taskContext.showDetails": {
+    "defaultMessage": "Show details ({count, number})",
+    "description": "Header of the expandable section of the Review information panel that holds the failed policy rules and the alert chips. {count} is how many failed policy rules and alerts the item has in all; it is the only count on the panel."
+  },
   "reviewQueues.taskContext.showFewer": {
-    "defaultMessage": "Show fewer",
+    "defaultMessage": "Show fewer alerts",
     "description": "Button that collapses the review reason chips back to the first few."
   },
   "reviewQueues.taskContext.showMoreAlerts": {
     "defaultMessage": "Show {count, plural, one {# more alert} other {# more alerts}}",
-    "description": "Screen-reader label of the button that shows the rest of the review reason chips. {count} is at least 1."
+    "description": "Button after the first review reason chips that shows the rest of them. {count} is how many more alerts the item has, at least 1."
   },
   "reviewQueues.taskContext.title": {
     "defaultMessage": "Review information",
-    "description": "Heading of the panel above the editor of a review item that says why the document is in review (the routing notice first, then one chip per reason) and lists the document's earlier reviews."
+    "description": "Heading of the panel above the editor of a review item that says why the document is in review: the routing rule and its reason first, then the failed policy rules and the alerts behind Show details."
   },
   "reviewQueues.toolsPanel.annotators": {
     "defaultMessage": "<b>Annotators</b> (Admin): each listed Annotator, with the documents assigned to them.",
@@ -12543,6 +13023,10 @@
     "defaultMessage": "Match",
     "description": "Field label: how a condition on a list of values is read (any value, all values, or their count)."
   },
+  "routing.conditions.column": {
+    "defaultMessage": "The error is at column {column, number} of the test.",
+    "description": "Line of the error after Validate: where in the expression the problem is. {column} is the 1-based character position."
+  },
   "routing.conditions.duplicate": {
     "defaultMessage": "Duplicate",
     "description": "Menu item that adds a copy of a routing condition under it."
@@ -12554,6 +13038,10 @@
   "routing.conditions.examples": {
     "defaultMessage": "For example {first} or {second}",
     "description": "Help under the value of a routing condition edited as an expression. {first} and {second} are two example expressions for the type of the chosen input."
+  },
+  "routing.conditions.failedHeader": {
+    "defaultMessage": "The condition was not validated",
+    "description": "Header of the error after Validate when the call to the server failed: nothing is known about the condition yet. The body says why the call failed."
   },
   "routing.conditions.inputAria": {
     "defaultMessage": "Input of condition {position, number}",
@@ -12570,6 +13058,10 @@
   "routing.conditions.inputRequired": {
     "defaultMessage": "Choose an input.",
     "description": "Error under the input list of a routing condition with no input chosen."
+  },
+  "routing.conditions.invalidHeader": {
+    "defaultMessage": "Save would refuse this condition",
+    "description": "Header of the error after Validate when the server's routing validator refuses the condition. The body is the server's message, as Save shows it."
   },
   "routing.conditions.limit": {
     "defaultMessage": "A routing rule has at most {max, number} conditions.",
@@ -12631,9 +13123,33 @@
     "defaultMessage": "Enter a value.",
     "description": "Error under a routing condition whose value is empty or incomplete."
   },
+  "routing.conditions.testsDocs": {
+    "defaultMessage": "How tests are written",
+    "description": "External link under the value of a routing condition written as an expression, to the documentation page that explains condition tests (DMN S-FEEL unary tests)."
+  },
   "routing.conditions.title": {
     "defaultMessage": "Condition {position, number}",
     "description": "Title of the box of one condition of a routing rule. {position} is the number of the condition, from 1: the number a placeholder of the reason names."
+  },
+  "routing.conditions.valid": {
+    "defaultMessage": "Valid",
+    "description": "Shown with a green tick after Validate when the server would accept the routing condition on Save."
+  },
+  "routing.conditions.validate": {
+    "defaultMessage": "Validate",
+    "description": "Button under a routing condition written as an expression: asks the server whether Save would accept the condition, without saving. Shown to Admins only."
+  },
+  "routing.conditions.validateAction": {
+    "defaultMessage": "validate the condition",
+    "description": "Action phrase completing an API error sentence (\"Failed to …: <error>\" / \"You do not have permission to …\") when Validate cannot reach the routing validator."
+  },
+  "routing.conditions.validateAria": {
+    "defaultMessage": "Validate condition {position, number}",
+    "description": "Accessible name of the Validate button of one routing condition. {position} is the number of the condition, from 1."
+  },
+  "routing.conditions.validating": {
+    "defaultMessage": "Validating",
+    "description": "Shown with a spinner while the server checks a routing condition after Validate."
   },
   "routing.conditions.valueLabel": {
     "defaultMessage": "Value",

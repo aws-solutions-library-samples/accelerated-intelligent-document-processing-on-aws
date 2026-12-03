@@ -5,30 +5,27 @@
 // History button: who claimed, released, completed or rejected it, and why. A release or
 // reject reason and its note are shown with the event, with the review result it
 // recorded, so the next reviewer can see why the item came back. ReviewResultsTable
-// lists the review results of the document's earlier reviews (the Review information
-// panel's Earlier reviews). The routing events say which routing rule placed the document
+// lists a document's review results (the document History report's Review Results).
+// The event labels are the document history's (document-history/history-event-labels).
+// The routing events say which routing rule placed the document
 // in which queue and the reason it gave; a completed review the step the next run starts
 // at and the sections it extracts again; and a send-back the step the document is
 // processed again from. Kept off the screen itself, which stays on the review.
 import React from 'react';
-import { Box, Button, Modal, Table } from '@cloudscape-design/components';
-import {
-  defineMessages,
-  FormattedMessage,
-  useIntl,
-  type IntlShape,
-  type MessageDescriptor,
-  type NoMessageValues,
-  type TypedMessageDescriptor,
-} from 'react-intl';
+import { Box, Button, Modal, Table, type TableProps } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime } from '../../utils/date-time';
 import { reviewResultLabel } from '../common/review-status';
 import TruncatedText from '../common/TruncatedText';
+import { eventLabel } from '../document-history/history-event-labels';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import { routedByFallbackText } from './RoutedBy';
+
+// The event labels live with the document's history, which every History report reads.
+export { eventLabel };
 
 type HistoryEntry = ReviewItemDetail['history'][number];
 type ReviewResultEntry = ReviewItemDetail['reviewResults'][number];
@@ -117,201 +114,6 @@ const messages = defineMessages<{
   },
 });
 
-/** The label of each history event the backend records, in the Event column. */
-const eventMessages = defineMessages<{
-  claimed: NoMessageValues;
-  reclaimedExpired: NoMessageValues;
-  released: NoMessageValues;
-  forceReleased: NoMessageValues;
-  takenOver: NoMessageValues;
-  assigned: NoMessageValues;
-  reassigned: NoMessageValues;
-  draftSaved: NoMessageValues;
-  completed: NoMessageValues;
-  rejected: NoMessageValues;
-  removed: NoMessageValues;
-  skippedAll: NoMessageValues;
-  sectionReviewed: NoMessageValues;
-  finalizeSendFailed: NoMessageValues;
-  sentToReview: NoMessageValues;
-  moved: NoMessageValues;
-  withdrawn: NoMessageValues;
-  superseded: NoMessageValues;
-  supersededByReprocess: NoMessageValues;
-}>({
-  claimed: {
-    id: 'reviewQueues.reviewHistory.event.claimed',
-    defaultMessage: 'Claimed',
-    description: "Event in a review item's history: an Annotator claimed the item.",
-  },
-  reclaimedExpired: {
-    id: 'reviewQueues.reviewHistory.event.reclaimedExpired',
-    defaultMessage: 'Claimed (previous claim expired)',
-    description: "Event in a review item's history: an Annotator claimed the item after someone else's claim on it expired.",
-  },
-  released: {
-    id: 'reviewQueues.reviewHistory.event.released',
-    defaultMessage: 'Released',
-    description: "Event in a review item's history: its reviewer gave the item back to its queue unfinished (Release).",
-  },
-  forceReleased: {
-    id: 'reviewQueues.reviewHistory.event.forceReleased',
-    defaultMessage: 'Unassigned by an Admin',
-    description: "Event in a review item's history: an Admin took the item away from its Annotator and put it back in its queue.",
-  },
-  takenOver: {
-    id: 'reviewQueues.reviewHistory.event.takenOver',
-    defaultMessage: 'Taken over',
-    description: "Event in a review item's history: an Admin took over the item from the Annotator it was assigned to.",
-  },
-  assigned: {
-    id: 'reviewQueues.reviewHistory.event.assigned',
-    defaultMessage: 'Assigned',
-    description: "Event in a review item's history: an Admin assigned the item to an Annotator.",
-  },
-  reassigned: {
-    id: 'reviewQueues.reviewHistory.event.reassigned',
-    defaultMessage: 'Reassigned',
-    description: "Event in a review item's history: an Admin assigned the item to another Annotator.",
-  },
-  draftSaved: {
-    id: 'reviewQueues.reviewHistory.event.draftSaved',
-    defaultMessage: 'Edits saved',
-    description: "Event in a review item's history: the reviewer saved their edits as a draft.",
-  },
-  completed: {
-    id: 'reviewQueues.reviewHistory.event.completed',
-    defaultMessage: 'Completed',
-    description: "Event in a review item's history: the review was completed.",
-  },
-  rejected: {
-    id: 'reviewQueues.reviewHistory.event.rejected',
-    defaultMessage: 'Rejected',
-    description: "Event in a review item's history: the reviewer rejected the document.",
-  },
-  removed: {
-    id: 'reviewQueues.reviewHistory.event.removed',
-    defaultMessage: 'Review skipped',
-    description:
-      "Event in a review item's history: an Admin skipped the item's review (Skip review, formerly Remove from queue), so the document kept its machine results.",
-  },
-  skippedAll: {
-    id: 'reviewQueues.reviewHistory.event.skippedAll',
-    defaultMessage: 'Review skipped (Skip All Reviews)',
-    description:
-      "Event in a review item's history: its review was finished without checking, with Skip All Reviews. Skip All Reviews names an action of the app.",
-  },
-  sectionReviewed: {
-    id: 'reviewQueues.reviewHistory.event.sectionReviewed',
-    defaultMessage: 'Section review completed',
-    description: "Event in a document's review history: the review of one of its sections was completed.",
-  },
-  finalizeSendFailed: {
-    id: 'reviewQueues.reviewHistory.event.finalizeSendFailed',
-    defaultMessage: 'Finalize pending retry',
-    description: "Event in a review item's history: applying the review's result could not start and will be tried again.",
-  },
-  sentToReview: {
-    id: 'reviewQueues.reviewHistory.event.sentToReview',
-    defaultMessage: 'Sent to review',
-    description: "Event in a review item's history: someone sent the finished document to a review queue by hand.",
-  },
-  moved: {
-    id: 'reviewQueues.reviewHistory.event.moved',
-    defaultMessage: 'Moved',
-    description: "Event in a review item's history: an Admin moved the item to another queue.",
-  },
-  withdrawn: {
-    id: 'reviewQueues.reviewHistory.event.withdrawn',
-    defaultMessage: 'Withdrawn',
-    description:
-      "Event in a review item's history: the item left review without a result, for example because its document was processed again.",
-  },
-  superseded: {
-    id: 'reviewQueues.reviewHistory.event.superseded',
-    defaultMessage: 'Superseded',
-    description: "Event in a review item's history: a newer review of the same document replaced this one.",
-  },
-  supersededByReprocess: {
-    id: 'reviewQueues.reviewHistory.event.supersededByReprocess',
-    defaultMessage: 'Finished review superseded by reprocessing',
-    description:
-      "Event in a document's review history: someone reprocessed the document after its review had finished (completed, skipped or rejected), so the new run replaces that review's result. The By column names who asked for the reprocess.",
-  },
-});
-
-/** Each event code the backend records, and its label. */
-const eventMessageByCode: Readonly<Record<string, TypedMessageDescriptor<NoMessageValues>>> = {
-  claimed: eventMessages.claimed,
-  reclaimed_expired: eventMessages.reclaimedExpired,
-  released: eventMessages.released,
-  force_released: eventMessages.forceReleased,
-  taken_over: eventMessages.takenOver,
-  assigned: eventMessages.assigned,
-  reassigned: eventMessages.reassigned,
-  draft_saved: eventMessages.draftSaved,
-  completed: eventMessages.completed,
-  rejected: eventMessages.rejected,
-  removed: eventMessages.removed,
-  skipped: eventMessages.skippedAll,
-  // The legacy review's records (the document's HITLReviewHistory).
-  skip_all: eventMessages.skippedAll,
-  section_reviewed: eventMessages.sectionReviewed,
-  finalize_send_failed: eventMessages.finalizeSendFailed,
-  sent_to_review: eventMessages.sentToReview,
-  moved: eventMessages.moved,
-  withdrawn: eventMessages.withdrawn,
-  superseded: eventMessages.superseded,
-  // Written to the document's HITLReviewHistory by a reprocess (idp_common.run_plan.reprocess).
-  superseded_by_reprocess: eventMessages.supersededByReprocess,
-};
-
-/**
- * An event's label: in the UI's language with `intl`, else the English source text. An event
- * the UI does not know is shown readably, as stored ("something_new" reads "Something new").
- */
-export const eventLabel = (event: string, intl?: IntlShape): string => {
-  const message = Object.hasOwn(eventMessageByCode, event) ? eventMessageByCode[event] : undefined;
-  if (!message) return event.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
-  return intl ? intl.formatMessage(message) : String(message.defaultMessage);
-};
-
-/** The events routing and a send-back write, by event name in lower camel case. */
-const routingEventMessages = defineMessages<{
-  routed: NoMessageValues;
-  rerouted: NoMessageValues;
-  sentBack: NoMessageValues;
-  placementLimitReached: NoMessageValues;
-  routingEvaluationFailed: NoMessageValues;
-}>({
-  routed: {
-    id: 'reviewQueues.reviewHistory.event.routed',
-    defaultMessage: 'Routed to a queue',
-    description: 'Review history event: a routing rule placed the document in a review queue.',
-  },
-  rerouted: {
-    id: 'reviewQueues.reviewHistory.event.rerouted',
-    defaultMessage: 'Routed to a queue again after review',
-    description: 'Review history event: after a completed review, a routing rule sent the document to a review queue again.',
-  },
-  sentBack: {
-    id: 'reviewQueues.reviewHistory.event.sentBack',
-    defaultMessage: 'Sent back for reprocessing',
-    description: 'Review history event: the reviewer sent the document back to be processed again from a step.',
-  },
-  placementLimitReached: {
-    id: 'reviewQueues.reviewHistory.event.placementLimitReached',
-    defaultMessage: 'Not routed again: placement limit reached',
-    description:
-      'Review history event: a rule would have sent the document to a queue again, but it had been placed as many times in a row as the profile allows, so processing continued.',
-  },
-  routingEvaluationFailed: {
-    id: 'reviewQueues.reviewHistory.event.routingEvaluationFailed',
-    defaultMessage: 'Routing rules could not be evaluated',
-    description: 'Review history event: the routing table failed to evaluate after a completed review, so processing continued.',
-  },
-});
-
 const detailMessages = defineMessages<{
   queue: { readonly queue: string };
   rule: { readonly rule: string };
@@ -373,13 +175,8 @@ const detailMessages = defineMessages<{
   },
 });
 
-const camel = (value: string): string => value.replace(/_([a-z0-9])/g, (_match, letter: string) => letter.toUpperCase());
-
-/** The label of an event, in the UI's language: a routing event's message, or `eventLabel`. */
-export const eventText = (intl: IntlShape, event: string): string => {
-  const message = (routingEventMessages as Record<string, MessageDescriptor>)[camel(event)];
-  return message ? intl.formatMessage(message) : eventLabel(event, intl);
-};
+/** The label of an event, in the UI's language (`eventLabel` with `intl`). */
+export const eventText = (intl: IntlShape, event: string): string => eventLabel(event, intl);
 
 /** The events whose `reason` detail is the event's own name, not something a person chose. */
 const EVENTS_WITH_NO_CHOSEN_REASON = new Set(['sent_back']);
@@ -529,12 +326,21 @@ const reviewReasonText = (intl: IntlShape, entry: ReviewResultEntry): string => 
   return entry.reviewTarget ? intl.formatMessage(messages.reasonWithTarget, { reason, target: entry.reviewTarget }) : reason;
 };
 
+/** The Table states and paging a caller that loads the results itself passes through. */
+export type ReviewResultsTableState = Pick<TableProps<ReviewResultEntry>, 'loading' | 'loadingText' | 'empty' | 'pagination' | 'footer'>;
+
 /**
- * The review results of the document's earlier reviews, oldest first, as stored: how each
- * ended, who ended it, in which queue, the reason chosen and the review note. The same
- * Table pattern as ReviewHistoryTable.
+ * A document's review results, in the order given: how each ended, who ended it, in which
+ * queue, the reason chosen and the review note. The same Table pattern as
+ * ReviewHistoryTable. `tableState` replaces the default empty state and adds loading and paging.
  */
-export const ReviewResultsTable = ({ results }: { results: readonly ReviewResultEntry[] }): React.JSX.Element => {
+export const ReviewResultsTable = ({
+  results,
+  tableState,
+}: {
+  results: readonly ReviewResultEntry[];
+  tableState?: ReviewResultsTableState;
+}): React.JSX.Element => {
   const intl = useIntl();
   const { locale } = useFormatters();
   return (
@@ -564,6 +370,7 @@ export const ReviewResultsTable = ({ results }: { results: readonly ReviewResult
           <FormattedMessage {...messages.noEarlierReviews} />
         </Box>
       }
+      {...tableState}
     />
   );
 };

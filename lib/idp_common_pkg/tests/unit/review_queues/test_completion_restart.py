@@ -187,6 +187,11 @@ class _Env:
     def history(self):
         return [(h.event, h.details) for h in self.store.list_history(KEY, CYCLE)]
 
+    def latest_result(self):
+        """The review result recorded last, as a result event carries it."""
+        latest = self.store.get_item(KEY).recorded_results[-1]
+        return latest.model_dump(exclude_none=True)
+
     def copies(self):
         return [call.args for call in self.s3.copy_object.call_args_list]
 
@@ -244,7 +249,12 @@ class TestOnlyValuesWereCorrected:
         assert env.history() == [
             (
                 "completed",
-                {"restart_step": APPLY, "restart_sections": [], "result": "accepted"},
+                {
+                    "restart_step": APPLY,
+                    "restart_sections": [],
+                    "result": "accepted",
+                    "review": env.latest_result(),
+                },
             )
         ]
 
@@ -261,6 +271,7 @@ class TestOnlyValuesWereCorrected:
                     "restart_sections": [],
                     "note": "checked the totals",
                     "result": "accepted",
+                    "review": env.latest_result(),
                 },
             )
         ]
@@ -298,6 +309,7 @@ class TestASectionWasRegrouped:
                     "restart_step": EXTRACTION,
                     "restart_sections": ["1", "3"],
                     "result": "accepted",
+                    "review": env.latest_result(),
                 },
             )
         ]
@@ -424,6 +436,7 @@ class TestAPlanTooLargeToName:
                     "restart_step": EXTRACTION,
                     "restart_sections": [],
                     "result": "accepted",
+                    "review": env.latest_result(),
                 },
             ),
         ]

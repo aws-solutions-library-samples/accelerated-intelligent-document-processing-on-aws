@@ -397,6 +397,15 @@ operations:
       live stack (#1033), a caller in no group passed both and received 317,614
       bytes: the execution input and the step history, which name the document and
       the S3 location of its full state.
+  listDocumentHistory:
+    groups: ANY_GROUP
+    kind: read
+    scope_checked: true
+    scope_enforced_in: handler
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { objectKey: "__nonexistent__.pdf" }
+    note: >-
+      ANY_GROUP, with the same document scope and Test Studio rule as listDocumentVersions (IDP-0015). It returns the document's history entries, which carry review notes, field values before and after an edit, and who acted; every group whose scope covers the document may read them, as it may read the document's results and versions. A hidden Test Studio run document is refused.
   listDocumentVersions:
     groups: ANY_GROUP
     kind: read
@@ -1243,6 +1252,15 @@ operations:
     args: { objectKey: "__x__" }
     note: >-
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
+  saveDocumentSectionEdits:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    scope_enforced_in: _assert_caller_may_process
+    enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
+    args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
+    note: >-
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a
@@ -1840,6 +1858,13 @@ operations:
     args: {}
     note: >-
       Lists the system-wide queue definitions, a page at a time in id order (limit, nextToken). Admin only.
+  validateRoutingCondition:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: { condition: "{}" }
+    note: >-
+      A pure check of one routing condition with the check a profile save runs (IDP-0015). It reads and writes nothing: the condition and the class lists come from the caller and the answer goes back to them. Admin only, as testRoutingTable and editing routing rules are. The args are an empty condition, which an allowed caller is answered with a 400.
   testRoutingTable:
     groups: [Admin]
     kind: read

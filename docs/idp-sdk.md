@@ -112,6 +112,7 @@ client.batch.stop_workflows()
 client.document.process(...)
 client.document.get_status(...)
 client.document.get_metadata(...)
+client.document.get_history(...)
 client.document.list(...)
 client.document.download_results(...)
 client.document.download_source(...)
@@ -564,6 +565,65 @@ for field_name, field_value in metadata.fields.items():
 # Access specific fields
 invoice_number = metadata.fields.get("invoice_number")
 total_amount = metadata.fields.get("total_amount")
+```
+
+### document.get_history()
+
+Read one page of a document's [History](human-review.md#review-history), newest
+first: the same entries, event codes and English labels as **Reports › History** in
+the web UI. That is every upload, processing run, review event and review result
+(with its review note) and saved field edit the server recorded, then the history the
+document recorded before durable history existed, marked `legacy`.
+
+It reads the stack's tables and buckets with **your AWS credentials**, so it is not
+limited by a Cognito user's configuration-profile scope, as the web UI's read is.
+Entries can hold review notes and field values; treat the output as you treat the
+document's results.
+
+**Parameters:**
+- `document_id` (str, required): Document identifier (its S3 input key)
+- `kind` (str, optional): `all` (default), `field_edits`, `review` (every review
+  event, queue and outside the queues) or `review_results` (the events that ended a
+  review)
+- `limit` (int, optional): Entries read per page, 1 to 200 (default 50)
+- `next_token` (str, optional): The previous page's `next_token`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `DocumentHistoryResult` with `document_id`, `entries` (a list of
+`DocumentHistoryItem`) and `next_token` (`None` when there is nothing more). A page
+can hold fewer entries than `limit`, and even none, while `next_token` says there
+are more, because `limit` bounds the entries read before `kind` is applied; keep
+reading until `next_token` is `None`.
+
+Each `DocumentHistoryItem` carries `id` (stable), `at` (ISO-8601 UTC), `event` (the
+code, for example `completed` or `field_edited`), `label` (its English label, as the
+UI shows it), `actor`, `source` (`queue`, `doc`, `edit`, `run` or `legacy`),
+`cycle_id`, `run_id`, `legacy` and `details`. For an event that ended a review,
+`details["review"]` holds the review result (`review_result`, `review_reason`,
+`review_reason_label`, `review_target`, `review_note`, `reviewed_by`,
+`reviewed_at`, `review_queue`). For `field_edited`, `details` holds `section_id`,
+`changes` (each `{"field", "from", "to"}`), `change_count` and `baseline` (whether
+the evaluation baseline was edited too).
+
+On a stack with no review queues table (`StackResources.hitl_table` is empty, as on
+a headless stack) the queues' pre-upgrade history is not read; everything else is.
+
+**Raises:** `IDPValidationError` for an unknown `kind`, a `limit` that is not a
+number or a `next_token` that is not one this method returned;
+`IDPResourceNotFoundError` when the stack has no tracking table;
+`IDPProcessingError` when the read fails.
+
+```python
+page = client.document.get_history(document_id="batch-123/invoice.pdf", kind="review_results")
+while True:
+    for entry in page.entries:
+        review = entry.details.get("review", {})
+        print(entry.at, entry.label, entry.actor, review.get("review_reason_label"), review.get("review_note"))
+    if not page.next_token:
+        break
+    page = client.document.get_history(
+        document_id="batch-123/invoice.pdf", kind="review_results", next_token=page.next_token
+    )
 ```
 
 ---

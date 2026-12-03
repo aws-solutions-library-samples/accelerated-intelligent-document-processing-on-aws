@@ -8,7 +8,8 @@
  * breadcrumbs are Home only; an Annotator-only user who is not a member is told so,
  * with a link to Home › Queues; a key with `%` reaches the page decoded exactly once;
  * #/documents/<key> still opens the document page; and choosing the mode costs no
- * read beyond the document and the item (the item's poll then waits its interval).
+ * read beyond the document and the item (the item's poll then waits its interval: 60 s,
+ * IDP-0015 FR-3); and an edit is autosaved 2 s after it is made.
  */
 
 import React from 'react';
@@ -26,6 +27,7 @@ const state = vi.hoisted(() => ({
   keys: [] as string[],
   realMode: false,
   role: { loading: false, isAdmin: true, isAnnotator: false, isAnnotatorOnly: false, canWorkReviewQueues: true, canWrite: true },
+  editor: null as null | { autosaveMs?: number; onSave?: (sectionId: string, data: Record<string, unknown>) => Promise<void> },
 }));
 const graphql = vi.fn();
 
@@ -45,7 +47,24 @@ vi.mock('../../components/genaiidp-layout/navigation', () => ({ default: () => n
 vi.mock('../../components/genai-idp-top-navigation', () => ({ default: () => null }));
 vi.mock('../../components/genaiidp-layout', () => ({ default: () => <div data-testid="document-page" /> }));
 vi.mock('../../components/review-queues/ReviewTaskContext', () => ({ default: () => null }));
-vi.mock('../../components/edit-screen/SectionEditor', () => ({ default: () => <div data-testid="editor" /> }));
+// The editor records what the page gave it. Its "edit" button stands in for the real
+// editor's autosave debounce (SectionEditor.tsx): one save, autosaveMs after the last edit.
+vi.mock('../../components/edit-screen/SectionEditor', () => ({
+  default: (props: { autosaveMs?: number; onSave?: (sectionId: string, data: Record<string, unknown>) => Promise<void> }) => {
+    state.editor = props;
+    const edit = () => {
+      if (!props.autosaveMs) return;
+      window.setTimeout(() => void props.onSave?.('1', { total: '105.00' }), props.autosaveMs);
+    };
+    return (
+      <div data-testid="editor">
+        <button type="button" onClick={edit}>
+          edit
+        </button>
+      </div>
+    );
+  },
+}));
 vi.mock('../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }) }));
 vi.mock('../../components/edit-screen/use-edit-mode', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../components/edit-screen/use-edit-mode')>();
@@ -80,7 +99,8 @@ vi.mock('../../components/edit-screen/ProductionItemEdit', async (importOriginal
   };
 });
 
-import { getDocument, getReviewItem } from '../../graphql/generated';
+import { getDocument, getReviewItem, saveReviewDraft } from '../../graphql/generated';
+import { AUTOSAVE_MS, REVIEW_ITEM_POLL_INTERVAL_MS } from '../../components/edit-screen/production-item-edit-adapter';
 import DocumentsRoutes from '../DocumentsRoutes';
 
 const English = ({ children }: { children: React.ReactNode }) => (
@@ -121,6 +141,7 @@ beforeEach(() => {
   state.mode = { status: 'loading' };
   state.keys = [];
   state.realMode = false;
+  state.editor = null;
   graphql.mockReset();
 });
 
@@ -197,30 +218,63 @@ describe('the edit route', () => {
     expect(crumbs()).toEqual(['Document Processing', 'Documents', 'b.pdf', 'Edit']);
   });
 
-  it('costs no read beyond the document and the item, and polls the item on its interval', async () => {
-    vi.useFakeTimers();
-    state.realMode = true;
+  const count = (query: unknown) => graphql.mock.calls.filter(([arg]) => (arg as { query: unknown }).query === query).length;
+  const serve = (detail: unknown) =>
     graphql.mockImplementation(async ({ query }: { query: unknown }) => {
       if (query === getDocument) return { data: { getDocument: DOC } };
-      if (query === getReviewItem) return { data: { getReviewItem: DETAIL } };
+      if (query === getReviewItem) return { data: { getReviewItem: detail } };
+      if (query === saveReviewDraft) return { data: { saveReviewDraft: { sectionId: '1', revision: 1 } } };
       return { data: {} };
     });
-    const count = (query: unknown) => graphql.mock.calls.filter(([arg]) => (arg as { query: unknown }).query === query).length;
-    renderAt('/documents/a%2Fb.pdf/edit');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(100);
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
     });
+
+  it('costs no read beyond the document and the item', async () => {
+    vi.useFakeTimers();
+    state.realMode = true;
+    serve(DETAIL);
+    renderAt('/documents/a%2Fb.pdf/edit');
+    await advance(100);
     expect(screen.getByTestId('editor')).toBeTruthy();
     expect(count(getDocument)).toBe(1);
     expect(count(getReviewItem)).toBe(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(19_000);
-    });
+  });
+
+  it('reloads after 60 s', async () => {
+    expect(REVIEW_ITEM_POLL_INTERVAL_MS).toBe(60_000);
+    vi.useFakeTimers();
+    state.realMode = true;
+    serve(DETAIL);
+    renderAt('/documents/a%2Fb.pdf/edit');
+    await advance(100);
     expect(count(getReviewItem)).toBe(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_500);
-    });
+    // Not at the old 20 s, nor at 59 s.
+    await advance(59_000);
+    expect(count(getReviewItem)).toBe(1);
+    await advance(1_500);
     expect(count(getReviewItem)).toBe(2);
     expect(count(getDocument)).toBe(1);
+  });
+
+  it('autosaves 2 s after an edit', async () => {
+    expect(AUTOSAVE_MS).toBe(2000);
+    vi.useFakeTimers();
+    state.realMode = true;
+    serve({ ...DETAIL, item: { ...DETAIL.item, state: 'CLAIMED', isMine: true } });
+    renderAt('/documents/a%2Fb.pdf/edit');
+    await advance(100);
+    // The page hands the editor the 2 s autosave, and the save goes to the item's draft.
+    expect(state.editor?.autosaveMs).toBe(2000);
+    await act(async () => {
+      screen.getByRole('button', { name: 'edit' }).click();
+    });
+    await advance(1_900);
+    expect(count(saveReviewDraft)).toBe(0);
+    await advance(200);
+    expect(count(saveReviewDraft)).toBe(1);
+    // The reload is a separate, slower clock: no extra item read yet.
+    expect(count(getReviewItem)).toBe(1);
   });
 });

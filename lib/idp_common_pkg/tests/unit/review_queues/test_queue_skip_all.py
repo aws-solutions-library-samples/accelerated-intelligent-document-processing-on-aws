@@ -71,6 +71,7 @@ class TestSkipAllReviews:
             "source": "ui",
             "jobId": "brj-1",
             "result": "skipped",
+            "review": latest.model_dump(exclude_none=True),
         }
         service.notify.claim_released.assert_not_called()
 

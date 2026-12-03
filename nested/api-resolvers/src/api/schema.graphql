@@ -1793,6 +1793,57 @@ type RoutingDmnConversion @aws_cognito_user_pools {
   xml: String
 }
 
+# Which entries listDocumentHistory returns.
+enum DocumentHistoryKind {
+  ALL
+  FIELD_EDITS
+  REVIEW
+  REVIEW_RESULTS
+}
+
+# One server-written entry of a document's history (idp_common.document_history).
+# event is a code from idp_common.document_history.events; details is a JSON object
+# whose keys depend on the event and may hold review notes. legacy marks an entry
+# read from a source written before the history existed.
+type DocumentHistoryEntry @aws_cognito_user_pools {
+  id: ID!
+  at: String!
+  event: String!
+  actor: String
+  source: String!
+  cycleId: String
+  runId: String
+  legacy: Boolean!
+  details: AWSJSON
+}
+
+# A page of a document's history, newest first.
+type DocumentHistoryPage @aws_cognito_user_pools {
+  entries: [DocumentHistoryEntry!]!
+  nextToken: String
+}
+
+# The result of validateRoutingCondition: valid, or the message Save would refuse
+# the table with and the 1-based column of the error in the test, when known.
+type RoutingConditionCheck @aws_cognito_user_pools {
+  valid: Boolean!
+  message: String
+  column: Int
+}
+
+# The result of saveDocumentSectionEdits: the section result as saved (with the
+# server-built _editHistory), the sha256 of its text for the next save, the same for
+# the evaluation baseline when one was saved, and whether the edit was recorded in the
+# document's history.
+type SectionEditsSaved @aws_cognito_user_pools {
+  sectionId: String!
+  savedData: AWSJSON!
+  baseHash: String!
+  baselineData: AWSJSON
+  baselineBaseHash: String
+  historyRecorded: Boolean!
+}
+
 input ReviewQueueDefinitionInput {
   id: String!
   name: String
@@ -2893,6 +2944,20 @@ type Mutation {
   # review stays In Progress until processChanges or skipAllSectionsReview.
   saveSectionReviewEdits(objectKey: String!, sectionId: String!, editedData: AWSJSON!): Document
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+  # Save field edits to one section result of a document outside a review queue.
+  # baseHash is the sha256 of the section result's text as the editor loaded it: a
+  # result saved since is refused (STALE_EDIT). The server builds _editHistory and
+  # records the edit in the document's history. Refused on a document a review queue
+  # manages or one still processing.
+  saveDocumentSectionEdits(
+    objectKey: String!
+    sectionId: String!
+    editedData: AWSJSON!
+    baseHash: String!
+    baselineData: AWSJSON
+    baselineBaseHash: String
+  ): SectionEditsSaved!
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   claimReview(objectKey: String!): Document
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer", "Annotator"])
   # Admin: assign test-set documents to an Annotator listed on the set's queue (adds
@@ -3350,6 +3415,19 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
     )
+  # A document's history, newest first: field edits, every review cycle with its
+  # results and notes, uploads, runs and reprocessing. Any group whose scope covers
+  # the document may read it, notes included; a hidden Test Studio run document is
+  # refused as listDocumentVersions refuses it.
+  listDocumentHistory(
+    objectKey: String!
+    kind: DocumentHistoryKind
+    limit: Int
+    nextToken: String
+  ): DocumentHistoryPage!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
 
   # Configuration & pricing queries - Admin, Author, Viewer (not Reviewer)
   getConfigVersions: ConfigurationVersionsResponse
@@ -3523,6 +3601,19 @@ type Query @aws_cognito_user_pools @aws_iam {
   # section to try, such as one that is not saved yet; omitted, the configuration
   # the document is pinned to is tested as it is. Nothing is changed.
   testRoutingTable(objectKey: String!, routing: AWSJSON): RoutingTestResult!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # Checks one routing condition with the check a profile save runs, without saving.
+  # condition is the condition as JSON; classes and policyClasses are the editor's
+  # unsaved lists. An invalid condition returns valid false with Save's message.
+  validateRoutingCondition(
+    condition: AWSJSON!
+    classes: AWSJSON
+    policyClasses: AWSJSON
+    tableId: String
+    ruleId: String
+  ): RoutingConditionCheck!
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

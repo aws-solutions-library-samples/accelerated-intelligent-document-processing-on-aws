@@ -142,6 +142,12 @@ class FakeDocumentService:
         self.updated.append(document)
 
 
+def _content(result):
+    """A stored section result without the edit history the server adds to it
+    (IDP-0015; asserted in test_index_history.py)."""
+    return {k: v for k, v in result.items() if k != "_editHistory"}
+
+
 @pytest.fixture
 def aws(monkeypatch):
     """A moto-backed account with the tracking table, buckets and queue in place."""
@@ -1041,7 +1047,7 @@ def test_saving_edits_on_a_single_section_document_keeps_the_review_in_progress(
     )
     service, reprocess, result = run_save(mod, ["Reviewer"])
 
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     stored = read_doc(table)
     assert stored["HITLStatus"] == "InProgress"
     assert stored["HITLSectionsPending"] == ["sec-1"]
@@ -1080,7 +1086,7 @@ def test_a_reviewer_who_does_not_own_the_review_may_not_save(mod, table, owner):
 def test_an_admin_may_save_edits_on_a_review_owned_by_someone_else(mod, table):
     put_doc(table, HITLStatus="InProgress", HITLReviewOwner="someone-else")
     run_save(mod, ["Admin"], email="admin@example.com")
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     assert read_doc(table)["HITLReviewOwner"] == "someone-else"
 
 
@@ -1112,7 +1118,7 @@ def test_an_admin_may_not_save_edits_once_the_review_is_finished(mod, table, sta
 def test_the_owner_may_save_edits_while_the_review_is_open(mod, table, status):
     put_doc(table, HITLStatus=status, HITLReviewOwner="rev")
     run_save(mod, ["Reviewer"])
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
 
 
 @pytest.mark.unit
@@ -1200,7 +1206,7 @@ def test_edited_data_is_written_to_the_section_output_uri_unchanged(mod, table):
         [FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/sections/sec-1/result.json")]
     )
     run_complete(mod, document, section_id="sec-1", edited_data=json.dumps(edited))
-    assert s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json") == edited
+    assert _content(s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json")) == edited
 
 
 @pytest.mark.unit

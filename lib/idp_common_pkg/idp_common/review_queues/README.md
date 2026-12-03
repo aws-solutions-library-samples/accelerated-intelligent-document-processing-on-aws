@@ -55,7 +55,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `section_writes.py` | `assert_section_result_writable`: refuses (`QUEUE_MANAGED`) a direct write of `<document>/sections/<id>/result.json` to the Output bucket while the document is in review, reading its tracking row. Used by `uploadDocument` (`upload_resolver`) |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
 | `api_models.py` | The camelCase API views and argument models |
-| `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId` and `resubmitted`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
+| `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
 | `bulk_models.py` | The bulk contracts: `BulkOutcome` (the per-document outcomes the UI mirrors), `BulkSkipRequest`, `SendToReviewRequest`, the result and job views, and the limits |
@@ -88,6 +88,34 @@ FINALIZING (complete) ──a routing rule places the reviewed document again─
 | `COMPLETE` / `REJECTED` | Finished | `COMPLETED` / `REJECTED` |
 | `FINALIZE_FAILED` | The finalize run failed 3 times; an Admin must reprocess | `HITL_IN_PROGRESS` |
 | `WITHDRAWN` | The review no longer applies; the status object is deleted | whatever the new run sets |
+
+### History items and the document's history
+
+Each event of a cycle is a history item, `DOC#<docKey>` / `H#<cycle>#<ms>#<hex4>`,
+written by `ReviewStore.history_txn_item(s)` inside the action's transaction (or by
+`put_history`), with `event`, `actor`, `details` and a TTL.
+
+- **TTL.** `keys.history_ttl(record)` is the TTL of every history item of a cycle:
+  the item's `history_expires_after` (attribute `HistoryExpiresAfter`), which is the
+  tracking row's `ExpiresAfter` captured when the cycle is placed
+  (`routing.row_history_ttl`, or the row read Send to review already does), so the
+  history is kept for the document's retention; the item's own `expires_after` only
+  for an item that has none. A `HOLDING` item's own TTL is a provisional 2 days, so
+  using it would expire the cycle's history with the holding item. Activation fills
+  `HistoryExpiresAfter` when it is missing.
+- **The twin.** With `DOCUMENT_HISTORY_TABLE` set (`create_review_store` reads it;
+  opt-in, so a function without it writes the queue history only), every history
+  item gets its document history twin (`document_history.keys.queue_twin_put`) in
+  the same `TransactWriteItems`, appended after the items whose indices the action
+  reads, and the queue item is marked `Mirrored` so the history read does not list it
+  twice. The twin names its own table, which `transact_write_items` keeps (see the
+  [DynamoDB client](../dynamodb/README.md)). The action's `Version` condition makes
+  both idempotent together. A function with the variable needs `dynamodb:PutItem` on
+  the tracking table, or every review action it serves fails.
+- **Result events** (`completed`, `rejected`, `removed`, `skipped`, `released`,
+  `moved`, `sent_back`) carry `details.review`: the `ReviewResultEntry` just
+  recorded (`model_dump(exclude_none=True)`), which the History's Review Results tab
+  reads.
 
 ## Routing (both processing modes)
 
@@ -737,7 +765,10 @@ over, under `<docKey>/review/base/<cycle>/` (see
 [Completing a review](#completing-a-review)). The `review/` segment is
 not part of any run manifest and is deleted by Reprocess. A top-level `review`
 key in the posted result is dropped: the review record of a section result is
-written when a completed review is applied, never by a draft.
+written when a completed review is applied, never by a draft. So is `_editHistory`:
+a section's edit list is built on the server, and a queue review's edits are
+recorded once, at finalize (see
+[Dispositions and durable finalize](#dispositions-and-durable-finalize)).
 
 ## Test Studio labels and drafts
 
@@ -826,6 +857,16 @@ The tracking row then holds phase 1 plus the finalize run, while reporting, the
 finalize run's own usage only. If the message is lost or the run fails, the sweeper resends the
 same token, then retries with a new token up to 3 attempts before
 `FINALIZE_FAILED`.
+
+`finalize.apply_corrections`, on both finalize paths (the Pipeline assembly step and
+the apply-review step), writes each drafted section as a read-modify-write: it reads
+the stored result, diffs the draft against it, and writes the draft with the stored
+result's server-built `_editHistory` plus one entry for the review's changes, stamped
+with the review's `cycleId` (`document_history.field_edits`). It then records one
+`field_edited` document history entry per changed section. A retried finalize finds
+that cycle's entry at the end of the list and reuses it instead of appending another,
+so the edits are recorded once per cycle; the history entry's key is the entry's
+`historyId`, so the record is written once too. A discarded draft records nothing.
 
 ## Review results
 

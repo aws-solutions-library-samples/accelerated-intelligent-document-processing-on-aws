@@ -10,11 +10,14 @@
  * production queue's accepted, reroute, reject and release reasons, all four sent on
  * save; a Test Studio queue's release reasons only. A new queue's empty reject and
  * release lists are left out so it gets the backend's defaults; an existing queue keeps
- * at least one of each.
+ * at least one of each. Each reason list has an info popover beside its label (FR-12)
+ * saying when a reviewer is asked for a reason and how its key is used; a Test Studio
+ * queue shows the release reasons' only.
  */
 
 import React from 'react';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import type { FormFieldWrapper } from '@cloudscape-design/components/test-utils/dom';
@@ -470,5 +473,65 @@ describe('the queue dialog', () => {
     clickSave();
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect((createReviewQueue.mock.calls[0][0] as Record<string, unknown>).rejectReasons).toBeUndefined();
+  });
+});
+
+describe('the reason lists’ info popovers (FR-12)', () => {
+  const LISTS = ['Accepted reasons', 'Reroute reasons', 'Reject reasons', 'Release reasons'];
+  /** The info popover beside a list's label, if it has one. */
+  const info = (label: string) => field(label).findInfo()?.findPopover() ?? null;
+  const infoText = async (label: string) => {
+    const popover = info(label)!;
+    await userEvent.click(popover.findTrigger().getElement());
+    return popover.findContent()!.getElement().textContent ?? '';
+  };
+
+  it('gives each list of a production queue one popover, named for its list', () => {
+    open({ queue: queue() });
+    for (const label of LISTS) {
+      expect(info(label)).not.toBeNull();
+      expect(field(label).findInfo()!.findAllButtons()).toHaveLength(1);
+    }
+    expect(screen.getAllByRole('button', { name: /^About .* reasons$/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'About accepted reasons',
+      'About reroute reasons',
+      'About reject reasons',
+      'About release reasons',
+    ]);
+    // The label itself stays the list's name.
+    expect(field('Accepted reasons').findLabel()!.getElement().textContent).toBe('Accepted reasons');
+  });
+
+  it('says how accepted and reroute keys are used and what a key may hold', async () => {
+    open({ queue: queue() });
+    const accepted = await infoText('Accepted reasons');
+    expect(accepted).toContain('a reviewer who completes a review is asked to choose one');
+    expect(accepted).toContain('Routing rules test its key as review_reason.');
+    expect(accepted).toContain('A key uses lowercase letters, digits and _, and is fixed once the queue is saved.');
+
+    const reroute = await infoText('Reroute reasons');
+    expect(reroute).toContain('Routing rules test its key as review_reason, and a routing rule decides the queue');
+    expect(reroute).toContain('The target is data for downstream systems; it does not choose the queue.');
+    expect(reroute).toContain('A key uses lowercase letters, digits and _');
+  });
+
+  it('says when a reject or release reason is asked for', async () => {
+    open({ queue: queue() });
+    expect(await infoText('Reject reasons')).toContain('A reviewer who rejects a document is asked to choose one of these reasons.');
+    expect(await infoText('Release reasons')).toContain('(Release) is asked to choose one of these reasons.');
+  });
+
+  it('shows one popover on a Test Studio queue, for its release reasons', async () => {
+    open({ testSet: { testSetId: 'ts-1', name: 'Invoices', priority: 0, claimLeaseMinutes: 30, releaseReasons: ['Out of time'] } });
+    expect(screen.getAllByRole('button', { name: /^About .* reasons$/ })).toHaveLength(1);
+    expect(info('Release reasons')).not.toBeNull();
+    expect(await infoText('Release reasons')).toContain('(Release) is asked to choose one');
+  });
+
+  it('opens from the keyboard', async () => {
+    open({ queue: queue() });
+    screen.getByRole('button', { name: 'About reroute reasons' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(info('Reroute reasons')!.findContent()!.getElement().textContent).toContain('review_reason');
   });
 });

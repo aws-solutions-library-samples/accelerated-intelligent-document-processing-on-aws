@@ -89,6 +89,71 @@ def review_store():
     return _REVIEW_STORE_CACHE["store"]
 
 
+# The document history (the tracking table): every finished run is recorded there.
+# Built on first use; None when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE
+# is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: Dict[str, Any] = {}
+
+
+def history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import (
+            history_store_from_env,  # type: ignore[import-untyped]
+        )
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def record_run_finished(
+    document: Any,
+    object_key: str,
+    workflow_status: str,
+    execution_arn: Optional[str],
+    *,
+    stop_date: Optional[int] = None,
+    run_id: Optional[str] = None,
+    run_kind: Optional[str] = None,
+) -> None:
+    """Record ``run_finished`` in the document history: one per execution (keyed
+    on its ARN, stamped with its ``stopDate``), whatever its status. Never raises."""
+    if not execution_arn:
+        return
+    try:
+        # Inside the try: building the store imports and reads the environment,
+        # and a failure there must not fail tracking either.
+        store = history_store()
+        if store is None:
+            return
+        from idp_common.document_history import (
+            DocumentHistoryEntry,  # type: ignore[import-untyped]
+        )
+
+        status = getattr(document, "status", None)
+        details: Dict[str, Any] = {
+            "status": workflow_status,
+            "document_status": getattr(status, "value", status),
+            "config_version": getattr(document, "config_version", None),
+        }
+        if run_id:
+            details["run_id"] = run_id
+        if run_kind:
+            details["run_kind"] = run_kind
+        store.record(
+            DocumentHistoryEntry.new(
+                object_key,
+                "run_finished",
+                source="run",
+                source_id=execution_arn,
+                run_id=run_id,
+                details={k: v for k, v in details.items() if v is not None},
+                now_ms=stop_date,
+            )
+        )
+    except Exception as e:  # noqa: BLE001 — history never fails tracking
+        logger.warning(f"Could not record the finished run in the history: {e}")
+
+
 def review_tracker():
     """``idp_common.review_queues.tracker``, imported on first use."""
     from idp_common.review_queues import tracker  # type: ignore[import-untyped]
@@ -153,6 +218,8 @@ def _delete_superseded_original(object_key: str) -> None:
             s3_client=s3,
             input_bucket=INPUT_BUCKET,
             output_bucket=OUTPUT_BUCKET or "",
+            # So the original's review item, drafts and history go with it.
+            review_store=review_store(),
         )
         # delete_single_document reports a failed step in ``errors`` rather than
         # raising, so ``success`` is what says whether the un-redacted original —
@@ -652,6 +719,30 @@ def update_document_completion(
             getattr(tracked_document, "metering_baseline", {}) or {}
         )
     return updated_doc
+
+
+def _recorded_run_id(document: Any, event: Dict[str, Any], workflow_status: str):
+    """The run id ``record_document_run`` gives a succeeded run, or None when no
+    run is recorded for it."""
+    if workflow_status != "SUCCEEDED" or not DOCUMENT_VERSIONING_ENABLED:
+        return None
+    if not OUTPUT_BUCKET:
+        return None
+    stop_date = event["detail"].get("stopDate")
+    run_timestamp = (
+        datetime.fromtimestamp(stop_date / 1000, tz=timezone.utc).isoformat()
+        if stop_date
+        else None
+    )
+    try:
+        return build_run_id(
+            run_timestamp
+            or document.completion_time
+            or datetime.now(timezone.utc).isoformat(),
+            document.workflow_execution_arn,
+        )
+    except Exception:  # noqa: BLE001 — the id is a detail of the history entry
+        return None
 
 
 def record_document_run(
@@ -1302,6 +1393,24 @@ def handler(event, context):
             logger.info(
                 f"Workflow did not succeed (status: {workflow_status}), "
                 "skipping latency metrics"
+            )
+
+        if not superseded and updated_doc is not None:
+            record_run_finished(
+                updated_doc,
+                object_key,
+                workflow_status,
+                execution_arn,
+                stop_date=event["detail"].get("stopDate"),
+                run_id=getattr(run_ref, "run_id", None)
+                or _recorded_run_id(updated_doc, event, workflow_status),
+                run_kind=(
+                    None
+                    if review_ctx is None
+                    else "review_phase1"
+                    if review_ctx.kind == "hold"
+                    else "review_final"
+                ),
             )
 
         # Review writes come before the decrement, which runs exactly once

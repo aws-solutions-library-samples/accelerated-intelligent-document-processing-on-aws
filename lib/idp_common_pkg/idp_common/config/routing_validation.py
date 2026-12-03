@@ -227,9 +227,18 @@ QueueLookup = Callable[[str], Optional[QueueInfo]]
 
 
 def _refuse(
-    table_id: str, problem: str, *, rule: str = "", where: str = ""
+    table_id: str,
+    problem: str,
+    *,
+    rule: str = "",
+    where: str = "",
+    column: Optional[int] = None,
 ) -> NoReturn:
-    """Raise, naming the table and, when given, the rule and what in it."""
+    """Raise, naming the table and, when given, the rule and what in it.
+
+    ``column`` (1-based, in a condition's test) is set on the exception as
+    ``exc.column``; it is ``None`` when the problem has no position.
+    """
     from idp_common.config.configuration_manager import ConfigurationValidationError
 
     parts = [f"Routing table '{table_id}'"]
@@ -237,7 +246,9 @@ def _refuse(
         parts.append(f"rule '{rule}'")
     if where:
         parts.append(where)
-    raise ConfigurationValidationError(f"{', '.join(parts)}: {problem}")
+    error = ConfigurationValidationError(f"{', '.join(parts)}: {problem}")
+    error.column = column  # type: ignore[attr-defined]
+    raise error
 
 
 def _input_part(condition: RoutingCondition) -> str:
@@ -616,14 +627,58 @@ def _check_reason(
             )
 
 
+def _check_condition_size(
+    table_id: str, rule_id: str, condition: RoutingCondition
+) -> None:
+    if _size(condition.path) > MAX_PATH_BYTES:
+        _refuse(
+            table_id,
+            f"the path is longer than {MAX_PATH_BYTES} bytes",
+            rule=rule_id,
+            where=f"input '{condition.input}'",
+        )
+    if _size(condition.test) > MAX_TEST_BYTES:
+        _refuse(
+            table_id,
+            f"the test is longer than {MAX_TEST_BYTES} bytes",
+            rule=rule_id,
+            where=_input_part(condition),
+        )
+
+
+def check_routing_condition(
+    config: Any, condition: RoutingCondition, *, table_id: str, rule_id: str
+) -> None:
+    """Refuse one condition as :func:`validate_routing` refuses it on Save.
+
+    Runs the path and test size checks, then the input, path, aggregate, test and
+    literal-kind checks, with the same messages. Reads only ``config.classes``
+    and ``config.policy_classes``, so a caller may pass the editor's unsaved ones
+    on any object that has them.
+
+    Raises:
+        ConfigurationValidationError: naming the table, the rule and the input;
+            ``exc.column`` is the 1-based position in the test where parsing
+            stopped, or ``None``.
+    """
+    _check_condition_size(table_id, rule_id, condition)
+    _check_condition(config, table_id, rule_id, condition)
+
+
 def _check_condition(
-    config: Any, table: RoutingTable, rule_id: str, condition: RoutingCondition
+    config: Any, table_id: str, rule_id: str, condition: RoutingCondition
 ) -> None:
     from idp_common.decision_tables.models import UnaryTestSyntaxError
     from idp_common.decision_tables.sfeel import parse
 
-    def refuse(problem: str) -> NoReturn:
-        _refuse(table.id, problem, rule=rule_id, where=_input_part(condition))
+    def refuse(problem: str, column: Optional[int] = None) -> NoReturn:
+        _refuse(
+            table_id,
+            problem,
+            rule=rule_id,
+            where=_input_part(condition),
+            column=column,
+        )
 
     entry = routing_input(condition.input)
     if entry is None:
@@ -649,7 +704,7 @@ def _check_condition(
     try:
         tests = parse(condition.test)
     except UnaryTestSyntaxError as error:
-        refuse(f"the test is not valid: {error}")
+        refuse(f"the test is not valid: {error}", column=error.column)
 
     allowed: frozenset = frozenset()
     if entry.path_kind == PATH_FIELD:
@@ -765,20 +820,8 @@ def validate_routing(
                 rule=rule.id,
             )
         for condition in rule.conditions:
-            if _size(condition.path) > MAX_PATH_BYTES:
-                _refuse(
-                    table_id,
-                    f"the path is longer than {MAX_PATH_BYTES} bytes",
-                    rule=rule.id,
-                    where=f"input '{condition.input}'",
-                )
-            if _size(condition.test) > MAX_TEST_BYTES:
-                _refuse(
-                    table_id,
-                    f"the test is longer than {MAX_TEST_BYTES} bytes",
-                    rule=rule.id,
-                    where=_input_part(condition),
-                )
+            # The sizes are checked before the table settings, as they always were.
+            _check_condition_size(table_id, rule.id, condition)
 
     if table.stage != STAGE_AFTER_POLICY_RULE_VALIDATION:
         _refuse(
@@ -807,7 +850,9 @@ def validate_routing(
         _check_actions(table, rule.actions, rule=rule.id, queue_lookup=queue_lookup)
         _check_reason(config, table, rule.reason, rule=rule)
         for condition in rule.conditions:
-            _check_condition(config, table, rule.id, condition)
+            check_routing_condition(
+                config, condition, table_id=table_id, rule_id=rule.id
+            )
 
 
 def _policy_placeholders(reason: str) -> List[str]:

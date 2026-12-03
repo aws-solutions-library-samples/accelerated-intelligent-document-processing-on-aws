@@ -16,7 +16,7 @@ annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole
 API key,clé d’API,Noun phrase; alternative: clé API.
 assignment,attribution,Noun; feminine.
 assignments,attributions,"Noun, plural; feminine."
-attribute lookup,recherche par attribut,"Noun phrase; feminine. Finding documents by an indexed document attribute."
+attribute lookup,recherche par attribut,Noun phrase; feminine. Finding documents by an indexed document attribute.
 attribute mapping,mappage d’attribut,Noun phrase; a configuration attribute mapping.
 authentication,authentification,Noun.
 author,auteur,Role name; masculine generic.
@@ -39,6 +39,7 @@ confidence alert,alerte de confiance,Noun phrase; alternative: alerte de niveau 
 confidence score,score de confiance,Noun phrase; OQLF often prefers cote de confiance. Team to choose.
 confidence threshold,seuil de confiance,Noun phrase.
 configuration profile,profil de configuration,Noun phrase.
+configuration profiles,profils de configuration,"Noun phrase, plural."
 configuration version,version de la configuration,Noun phrase.
 conflict mode,mode de conflit,Noun phrase.
 credential,identifiant,"Noun, singular; alternative: justificatif d’identité (Termium)."
@@ -53,6 +54,7 @@ document class,classe de document,Noun phrase.
 document classes,classes de document,"Noun phrase, plural."
 document classification,classification de documents,Noun phrase.
 document extraction,extraction de documents,Noun phrase.
+document history,historique du document,Noun phrase; the History report of one document.
 document ID,identifiant de document,Noun phrase.
 document list,liste de documents,Noun phrase.
 document page,page de document,Noun phrase.
@@ -71,7 +73,9 @@ evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
+failed policy rules,règles de politique non respectées,"Noun phrase, plural."
 few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
+field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
@@ -121,6 +125,7 @@ queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
 reason code,code de motif,Noun phrase; alternative: code de raison.
 Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
+reject reasons,motifs de rejet,"Noun phrase, plural."
 release reasons,motifs de libération,"Noun phrase, plural; Release hands an item back to its queue."
 reroute reasons,motifs de réacheminement,"Noun phrase, plural."
 review history,historique des révisions,Noun phrase.
@@ -166,6 +171,7 @@ test set,jeu de tests,Noun phrase; alternative: ensemble de tests.
 test sets,jeux de tests,"Noun phrase, plural."
 Test Studio,Studio de test,Feature name. Team decides between translation and keeping English name Test Studio. Alternative: Studio d’essais.
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
+timeline,chronologie,Noun; the History report's tab of all events.
 token,jeton,Noun (a model token or an access token).
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.

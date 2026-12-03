@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from idp_common.config.feature_flags import step_enabled
 from idp_common.config_scope import normalize_scope, scope_allows
+from idp_common.document_history.field_edits import EDIT_HISTORY_KEY
 from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 from idp_common.run_plan.planned import planned_run
@@ -153,6 +154,13 @@ _METRIC_KINDS = {
     "removed": "removed",
     "skipped": "skipped",
 }
+
+
+def _review_details(entry: ReviewResultEntry) -> dict[str, Any]:
+    """A result event's ``details["review"]``: the review result just recorded."""
+    return entry.model_dump(exclude_none=True)
+
+
 #: History event recorded when a skip's finalize message could not be sent (the
 #: sweeper resends it).
 FINALIZE_SEND_FAILED_EVENT = "finalize_send_failed"
@@ -510,7 +518,9 @@ class ReviewQueueService:
         now_ms: int,
         now_iso: str,
     ) -> list[dict[str, Any]]:
-        """A history transact item (or none when the cycle's history is full).
+        """A history entry's transact items (none when the cycle's history is
+        full): the queue item and, when the store has one, its document twin.
+        Callers append them after every item whose reason code they read.
 
         Bounded per cycle: the item's ``HistoryCount`` travels with the item's
         Version condition, so two writers can't both take the last slot.
@@ -519,18 +529,16 @@ class ReviewQueueService:
             record.history_truncated = True
             return []
         record.history_count += 1
-        return [
-            self.store.history_txn_item(
-                record.doc_key,
-                record.cycle_id,
-                event,
-                actor,
-                dict(details or {}),
-                record.expires_after,
-                now_ms=now_ms,
-                now_iso=now_iso,
-            )
-        ]
+        return self.store.history_txn_items(
+            record.doc_key,
+            record.cycle_id,
+            event,
+            actor,
+            dict(details or {}),
+            keys.history_ttl(record),
+            now_ms=now_ms,
+            now_iso=now_iso,
+        )
 
     def _write(
         self,
@@ -1170,7 +1178,7 @@ class ReviewQueueService:
         new = old.model_copy(deep=True)
         new.state = OPEN
         self._release_fields(new)
-        record_result(
+        released = record_result(
             new,
             ReviewResult.RELEASED,
             by=caller.email,
@@ -1190,6 +1198,7 @@ class ReviewQueueService:
                     "reason": reason,
                     "result": ReviewResult.RELEASED.value,
                     **({"note": review_note} if review_note else {}),
+                    "review": _review_details(released),
                 },
                 now_ms,
                 now_iso,
@@ -1269,8 +1278,11 @@ class ReviewQueueService:
             )
         # The review record of a section result is written when a completed
         # review is applied. A posted one is dropped, so a draft cannot mark a
-        # section as reviewed.
-        data = {k: v for k, v in data.items() if k != REVIEW_KEY}
+        # section as reviewed. So is a posted edit trail: the server writes
+        # ``_editHistory`` when the review's edits are applied (finalize).
+        data = {
+            k: v for k, v in data.items() if k not in (REVIEW_KEY, EDIT_HISTORY_KEY)
+        }
         body = json.dumps(data, separators=(",", ":"))
         if len(body.encode("utf-8")) > MAX_DRAFT_BYTES:
             raise ReviewValidationError(
@@ -1479,7 +1491,7 @@ class ReviewQueueService:
         now, now_ms, now_iso = self._now()
         new = old.model_copy(deep=True)
         apply(new)
-        record_result(
+        recorded = record_result(
             new,
             result,
             by=caller.email,
@@ -1489,7 +1501,11 @@ class ReviewQueueService:
             note=review_note,
         )
         new.status_sequence += 1
-        details = {**dict(details), "result": result.value}
+        details = {
+            **dict(details),
+            "result": result.value,
+            "review": _review_details(recorded),
+        }
         new.state = FINALIZING
         new.disposition = disposition
         new.disposed_by = caller.email
@@ -1549,7 +1565,7 @@ class ReviewQueueService:
                     FINALIZE_SEND_FAILED_EVENT,
                     "system",
                     {k: v for k, v in details.items() if k == "jobId"},
-                    new.expires_after,
+                    keys.history_ttl(new),
                     now_ms=ms,
                     now_iso=iso_now,
                 )
@@ -2134,7 +2150,7 @@ class ReviewQueueService:
         self._release_fields(new)
         new.queue = target.id
         new.priority = target.priority
-        record_result(
+        moved = record_result(
             new,
             ReviewResult.MOVED,
             by=caller.email,
@@ -2158,6 +2174,7 @@ class ReviewQueueService:
                     "to": target.id,
                     "result": ReviewResult.MOVED.value,
                     **({"note": review_note} if review_note else {}),
+                    "review": _review_details(moved),
                 },
                 now_ms,
                 now_iso,
@@ -2476,8 +2493,9 @@ class ReviewQueueService:
         self._release_fields(new)
         new.withdrawn_reason = reason
         new.withdrawn_at = now_iso
+        result_details: dict[str, Any] = {}
         if history_event == ReviewResult.SENT_BACK.value:
-            record_result(
+            sent_back = record_result(
                 new,
                 ReviewResult.SENT_BACK,
                 by=actor,
@@ -2485,6 +2503,7 @@ class ReviewQueueService:
                 queue=old.queue,
                 note=(details or {}).get("note") or None,
             )
+            result_details["review"] = _review_details(sent_back)
         extra = (
             [self.store.counter_txn_item(former_key, -1, now_iso=now_iso)]
             if former_key
@@ -2495,7 +2514,7 @@ class ReviewQueueService:
                 new,
                 history_event or "withdrawn",
                 actor,
-                {"reason": reason, **dict(details or {})},
+                {"reason": reason, **dict(details or {}), **result_details},
                 now_ms,
                 now_iso,
             )

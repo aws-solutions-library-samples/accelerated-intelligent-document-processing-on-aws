@@ -33,7 +33,7 @@ import { generateClient } from '../../api/client-shim';
 import { getConfigVersion, listDiscoveryJobs, onDiscoveryJobStatusChange, updateConfiguration } from '../../graphql/generated';
 import { applyMultiInstance, parseMultiInstanceHint } from './multiInstanceHint';
 import { discoveryWarningMessages, hasSampleInput, parseDiscoveryWarnings } from './discovery-warnings';
-import { DISCOVERY_PATH, CONFIGURATION_PATH } from '../../routes/constants';
+import { DISCOVERY_PATH, configurationProfileHref, configurationProfilesHref } from '../../routes/constants';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
@@ -290,11 +290,9 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
   };
 
   const getConfigLink = (className: string): string => {
-    const params = new URLSearchParams();
-    if (job.version) params.set('version', job.version);
-    params.set('tab', isPolicyJob ? 'rule-schema' : 'extraction-schema');
-    params.set('highlight', className);
-    return `#${CONFIGURATION_PATH}?${params.toString()}`;
+    const query = { tab: isPolicyJob ? 'rule-schema' : 'extraction-schema', highlight: className };
+    // With no profile named, the profile list opens the active profile on that tab.
+    return job.version ? configurationProfileHref(job.version, query) : configurationProfilesHref(query);
   };
 
   return (

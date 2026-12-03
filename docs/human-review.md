@@ -231,8 +231,10 @@ are never held in a Production queue.
    stays view-only.
 3. **Review and correct.** Open the item from Tasks. It opens in the
    [edit page](#document-editor). **Review information** says why it is in review: the
-   routing rule that placed it with its reason, the policy rules the document
-   failed, and its confidence alerts, worst first. The editor opens on the fields
+   routing rule that placed it with its reason first, then, under **Show details
+   (n)**, the policy rules the document failed and its confidence alerts, worst
+   first. Earlier reviews of the document, with their results and notes, are in
+   **Reports › History**. The editor opens on the fields
    with alerts. Choose an alert to move to its field, or **Next alert** to step
    through them. Correct the values. Your edits are saved as a draft as you type, or
    at once with **Save**; saving doesn't finish the review, so you can come back to
@@ -444,7 +446,7 @@ object key under it. The actions are in one bar at the top:
 | Where | Action | What it does |
 |---|---|---|
 | Bar | **Edit \| View** | **View** shows the original file in the editor's place; unsaved edits are kept |
-| Reports | **History** | **Field Edits** (every field a save changed: **When**, **By**, **Field**, **From**, **To**) and **Review Activity** (who claimed, was assigned, skipped or completed the item) |
+| Reports | **History** | The document's [History](#review-history): **Timeline**, **Field Edits** (every field a save changed, in every section) and **Review Results** (how each review ended, with its reason and review note) |
 | Reports | **Summary** | The document's summary, once its review is complete |
 | Reports | **Policy Rule Validation Summary** | The policy rules the document passed and failed, with the reason for each; disabled for a document with no such report |
 | Reports | **Processing Report** | How the open section was extracted |
@@ -465,13 +467,15 @@ and process its changes.* with **Take over**. **Edit** and **View** keep their l
 that doesn't apply yet stays in its menu, disabled, with the reason on hover. The info
 icon opens a panel describing the screen. **Review information**, above the editor, says
 why the item is in review. First comes the routing rule that placed the document
-(**Routed by rule: …**) with its reason for the reviewer, then **Failed policy
+(**Routed by rule: …**) with its reason for the reviewer. **Show details (n)** holds
+the rest, where n counts the failed policy rules and the alerts: **Failed policy
 rules**, the policy rules the document failed with the reason policy rule validation
-gave for each, then the item's alerts, worst first: the five lowest-confidence are
-shown, **+N more alerts** lists the rest, and hovering an alert shows the field, the
-score and the threshold. Each alert is a link that moves to its field, and **Next
-alert**, in the Review information header, steps through them in turn. Long texts are
-shortened and open in full on request; see the
+gave for each, then the item's alerts, worst first. The five lowest-confidence are
+shown, **Show n more alerts** lists the rest, and hovering an alert shows the field,
+the score and the threshold. For an item no routing rule placed and nobody sent to
+review, Show details opens expanded. Each alert is a link that moves to its field, and
+**Next alert**, in the Review information header, steps through them in turn. Long
+texts are shortened and open in full on request; see the
 [Annotator guide](review-queues.md#annotator-guide).
 
 The **Document Editor** panel holds the editor: the page images beside the fields,
@@ -599,36 +603,63 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 ### Review History
 
-Each item's history records who claimed it, was assigned it, released, rejected or
-completed it, with the result, the reason and the review note of each, and
-timestamps. The **Review information** panel's **Earlier reviews** lists the review
-results of the document's earlier cycles (a reroute, a send-back or a routing hold
-starts a new one), so the next reviewer sees the earlier results and notes. It is shown in the edit page's
-**Reports › History › Review Activity**, and the document records **Review Owner** and
-**Review Completed By**.
+Every document has a **History**: a durable record, kept on the server, of each
+upload, each processing run, every review cycle with its results and review notes,
+and every saved field edit. It covers every document, reviewed or not, and every
+review cycle and run, so a reroute, a send-back, a routing hold, a Reprocess, Process
+Changes and a new upload of the same file all leave the earlier entries in place. An
+entry is kept for the document's data retention.
 
-For a document reviewed outside the queues, Review Activity lists each section a
-Reviewer completed (**Section review completed**, with the section) and each **Skip All
-Reviews** (**Skipped (Skip All Reviews)**), with who did it, when, the reason and note,
-the bulk job it ran in, and whether the document was resubmitted for downstream
-processing.
+Open it from **Reports › History**, on the Document Details page or on the edit page.
+It has three tabs, each read a page at a time with **Load more**:
+
+| Tab | What it lists |
+|---|---|
+| **Timeline** | Every entry, newest first: **Time**, **Event**, **By**, **Details** (the queue, the routing rule and its reason, the review result and note, the section, the fields changed, a run's status) and **Run or cycle** |
+| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To** |
+| **Review Results** | How each review ended, latest first: **When**, **Review result**, **By**, **Queue**, **Review reason** and **Review note** |
+
+Any user whose role and configuration scope let them open the document can read its
+History, review notes included. The SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history) and the CLI's
+[`document-history`](idp-cli.md#document-history) read the same entries with the
+operator's AWS credentials, which a Cognito user's configuration scope does not limit.
+
+The Timeline names each event as it happened, for example **Uploaded**, **Uploaded
+again**, **Processing run finished**, **Routed to a queue**, **Claimed**, **Edits
+saved**, **Completed**, **Rejected**, **Released**, **Sent back for reprocessing**,
+**Routed to a queue again after review**, **Reprocessed**, **Changes processed**,
+**Page grouping edited** and **Fields edited**. The document still records **Review
+Owner** and **Review Completed By**.
+
+History a document recorded before durable history existed is listed after the
+durable entries and marked **From the earlier review records**. Before a Reprocess,
+Process Changes or a new upload removes the records it was kept in (a section
+result's field edits, the document's earlier review entries), it is copied into the
+History, so it is kept.
+
+For a document reviewed outside the queues, the History lists each section a
+Reviewer completed (**Section review completed**, with the section) and each **Skip
+All Reviews** (**Review skipped (Skip All Reviews)**), with who did it, when, the
+reason and note, the bulk job it ran in, and whether the document was resubmitted for
+downstream processing.
 
 **Reprocessing a document whose review has finished is recorded.** It is allowed:
 an Admin or Author may reprocess a document after its review was completed,
 skipped or rejected, from the web UI, the SDK, the CLI or the MCP server. When the
 run replaces the review's result (it starts before policy rule validation, or the
-review was not completed), Review Activity lists **Finished review superseded by
+review was not completed), the History lists **Finished review superseded by
 reprocessing**, with who asked for it (for the SDK and CLI, the AWS principal they
 ran as), when, the step the run starts at, and who had finished the review. This
-applies to queue reviews and to reviews outside the queues alike, and a reprocess
-from the beginning keeps the document's earlier review entries. A reprocess that
-starts at policy rule validation or later leaves a completed review standing, and
-records nothing.
+applies to queue reviews and to reviews outside the queues alike, and the History
+keeps every earlier entry whichever step the run starts at. A reprocess that
+starts at policy rule validation or later leaves a completed review standing: the
+History lists the **Reprocessed** entry and no superseded review.
 
 **Saving edits to a document whose review has finished is recorded too.** Only an
 Admin may do it: on such a document **Process Changes** is refused to every other
-role. The Admin's saved edits change the result the review finished with, so Review
-Activity lists the same **Finished review superseded by reprocessing** entry, with
+role. The Admin's saved edits change the result the review finished with, so the
+History lists the same **Finished review superseded by reprocessing** entry, with
 the Admin who saved the edits, when, the step the run starts at and who had finished
 the review, whichever step that is.
 

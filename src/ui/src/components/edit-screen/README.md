@@ -126,6 +126,30 @@ none: the server decides where the run starts, and
   `unavailableReason`) gives the bar its Policy Rule Validation Summary item, in the
   direct edit and the Production item; `EditScreen` opens it in `DocumentReportDialog`.
 
+## History and saving field edits
+
+- **History.** `EditReady.history` (`EditHistory`) says what Reports › History shows.
+  The direct edit and the Production item give `{ objectKey }`, and
+  `EditorHistoryModal` shows the document's History report
+  (`../document-history/DocumentHistoryReport.tsx`), read from the server with
+  `listDocumentHistory`: **Timeline**, **Field Edits** (every section) and **Review
+  Results**, each tab read a page at a time with Load more. The Document Details page
+  opens the same report from its Reports menu, for every role. The Test Studio item
+  gives the open label's field edits and review activity instead, and the dialog shows
+  **Field Edits** and **Review Activity** from them.
+- **The direct save.** A direct edit's Save goes through `document-edit-save.ts`. An
+  Admin or Author saves with `saveDocumentSectionEdits`, sending the edited section
+  and `baseHash`, the sha256 of the section result's text as it was loaded or last
+  saved. The server refuses a stale base (`STALE_EDIT`), a document in a review queue
+  (`QUEUE_MANAGED`) and a document still processing; it builds the section's
+  `_editHistory`, writes the baseline at the same key when it changed, records the
+  edit in the document's history, and returns the saved text and its hash for the
+  next save. A reviewer-only caller saves the prediction with `saveSectionReviewEdits`
+  and no baseline.
+- **Reload.** A Production item is read again every 60 seconds
+  (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
+  saved as the reviewer types.
+
 ## The breadcrumbs
 
 `EditNavigation.trail` is the whole breadcrumb trail. Each mode builds it with

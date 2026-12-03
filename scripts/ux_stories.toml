@@ -451,7 +451,24 @@ rbac = "Work Production queues"
 
 [stories.match]
 docs = ["review-queues.md#annotator-guide"]
-terms = ["review information", "confidence alerts", "reason for the reviewer", "failed policy rules"]
+terms = ["review information", "show details", "confidence alerts", "reason for the reviewer", "failed policy rules"]
+
+[[stories]]
+id = "read-a-document-history"
+title = "Find out what has happened to a document"
+intent = "Someone asks what has happened to a processed document since it was uploaded. Find out when it was processed, and whether anyone reviewed it or changed its values."
+kind = "read"
+documented_steps = 3
+as = { team-lead = "allowed" }
+needs = ["complete-document"]
+tier = "p1"
+since = "0.6.17"
+origin = "changelog"
+rbac = "View document details"
+
+[stories.match]
+docs = ["human-review.md#review-history"]
+terms = ["history", "timeline", "review results"]
 
 [[stories]]
 id = "finish-a-review"

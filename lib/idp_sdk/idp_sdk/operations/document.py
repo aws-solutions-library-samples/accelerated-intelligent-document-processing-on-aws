@@ -18,11 +18,14 @@ from idp_sdk.exceptions import (
     IDPError,
     IDPProcessingError,
     IDPResourceNotFoundError,
+    IDPValidationError,
 )
 from idp_sdk.models import (
     DocumentBucket,
     DocumentDeletionResult,
     DocumentDownloadResult,
+    DocumentHistoryItem,
+    DocumentHistoryResult,
     DocumentInfo,
     DocumentListResult,
     DocumentMetadata,
@@ -568,6 +571,86 @@ class DocumentOperation:
             )
         except Exception as e:
             raise IDPProcessingError(f"Failed to list documents: {e}") from e
+
+    def get_history(
+        self,
+        document_id: str,
+        kind: str = "all",
+        limit: int = 50,
+        next_token: Optional[str] = None,
+        stack_name: Optional[str] = None,
+    ) -> DocumentHistoryResult:
+        """One page of a document's history, newest first.
+
+        The same entries, event codes and labels as the History report in the web
+        UI: the durable history, then what the document recorded before it existed
+        (``legacy`` entries). Runs with the caller's AWS credentials, so it is not
+        limited by a Cognito user's configuration scope, as the API read is.
+
+        Args:
+            document_id: Document identifier (S3 key)
+            kind: ``all``, ``field_edits``, ``review`` or ``review_results``
+            limit: Entries per page, 1 to 200 (default 50)
+            next_token: The previous page's ``next_token``
+            stack_name: Optional stack name override
+
+        Returns:
+            DocumentHistoryResult; a page may be short, or empty, with a
+            ``next_token``
+
+        Raises:
+            IDPValidationError: an unknown kind, a bad limit or a bad token
+            IDPResourceNotFoundError: the stack has no tracking table
+            IDPProcessingError: the read failed
+        """
+        from idp_common.document_history import EVENT_LABELS, HistoryKind
+        from idp_common.document_history.reader import list_history_page
+        from idp_common.dynamodb.client import DynamoDBClient
+
+        name = self._client._require_stack(stack_name)
+        resources = self._client._get_stack_resources(name)
+        tracking_table = resources.get("DocumentsTable")
+        if not tracking_table:
+            raise IDPResourceNotFoundError(f"TrackingTable not found in stack '{name}'")
+        region = self._client._region
+        hitl_table = resources.get("HITLTable")
+        try:
+            page = list_history_page(
+                DynamoDBClient(table_name=tracking_table, region=region),
+                document_id,
+                HistoryKind.parse(kind),
+                limit,
+                next_token,
+                hitl=(
+                    DynamoDBClient(table_name=hitl_table, region=region)
+                    if hitl_table
+                    else None
+                ),
+                s3=boto3.client("s3", region_name=region),
+            )
+        except ValueError as e:
+            raise IDPValidationError(str(e)) from e
+        except Exception as e:
+            raise IDPProcessingError(f"Failed to read document history: {e}") from e
+        return DocumentHistoryResult(
+            document_id=document_id,
+            entries=[
+                DocumentHistoryItem(
+                    id=entry.id,
+                    at=entry.at,
+                    event=entry.event,
+                    label=EVENT_LABELS.get(entry.event, entry.event),
+                    actor=entry.actor,
+                    source=entry.source,
+                    cycle_id=entry.cycle_id,
+                    run_id=entry.run_id,
+                    legacy=entry.legacy,
+                    details=entry.details,
+                )
+                for entry in page.entries
+            ],
+            next_token=page.next_token,
+        )
 
     def get_metadata(
         self,

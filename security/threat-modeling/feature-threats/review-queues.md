@@ -4,10 +4,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.4 |
-| **Last Updated** | 2026-11-24 |
+| **Document Version** | 1.5 |
+| **Last Updated** | 2026-12-02 |
 | **Applies to release** | v0.6.16 |
-| **Feature** | HITL review queues (Production and Test Studio), routing rules and their DMN import, review outcomes (complete, reject, send back) and the Apply Review Changes step, reprocess start steps, Send to review, bulk Skip All Reviews and its jobs, the per-user Inbox, the review finalize execution |
+| **Feature** | HITL review queues (Production and Test Studio), routing rules and their DMN import, review outcomes (complete, reject, send back) and the Apply Review Changes step, reprocess start steps, Send to review, bulk Skip All Reviews and its jobs, the per-user Inbox, the review finalize execution, the durable document history (`listDocumentHistory`), the server-side field-edit save (`saveDocumentSectionEdits`) and the routing condition check (`validateRoutingCondition`) |
 | **Classification** | Internal |
 
 > **Why this surface has its own prefix.** Review queues bring their own UI API
@@ -208,6 +208,22 @@ flowchart TD
 | **Residual risk / recommendation** | The routing *table* is Admin-only, but the settings that produce its inputs are not: an Author who may edit a profile can turn review off for it outright (`hitl.enabled`), so the reprocess skip options give an Author nothing a profile edit does not, and both are recorded only as a configuration revision or a run origin. If review is a control a deployment relies on, treat profile edit rights as part of it, or restrict Author access to the profiles concerned. A rule's correctness is the Admin's responsibility, and its inputs are values extracted from the document, so a *continue* rule keyed on extracted content is a decision the uploader can influence by design (PM.T01, PM.T03). After the placement cap, a document that has been reviewed continues without further review. A document whose `submission-source` metadata names the Test Studio producer is exempt from routing; setting that metadata needs direct write to the Input bucket. |
 | **Evidence** | `nested/api-resolvers/src/lambda/configuration_resolver/test_routing_guard.py`; `lib/idp_common_pkg/tests/unit/decision_tables/test_dmn_io.py`; `lib/idp_common_pkg/tests/unit/decision_tables/test_sfeel.py`; `lib/idp_common_pkg/tests/unit/review_queues/test_routing_step.py`; `nested/api-resolvers/src/lambda/reprocess_document_resolver/test_results_shape.py`; UNVERIFIED: the citations cover the routing write guard, DMN parsing, rule evaluation and the reprocess resolver's results; the placement cap, the fail-to-Default behaviour and the run-plan validation are not matched to a test, and nothing has been exercised against a live deployment |
 
+### HITL.T07: The Document History Keeps Review Notes and Edited Values for the Document's Retention
+
+| Attribute | Value |
+|-----------|-------|
+| **Threat ID** | HITL.T07 |
+| **Category** | STRIDE: Information Disclosure, Tampering, Repudiation |
+| **Description** | Every document now has a server-written history in the TrackingTable (`doc#<key>` / `hist#…` items, `idp_common.document_history`): every review event of every cycle with its review result and free-text review note, every field edit with its value before and after, uploads, runs, reprocessing and page edits, each with the acting user's email. Entries survive Reprocess, Process Changes and re-upload and are kept for the tracking row's retention, so a note or a corrected value a later run replaced is still readable. `listDocumentHistory` returns them, notes included, to **any assigned group** whose scope covers the document, including Authors and Viewers, who cannot open a review item. Field edits outside a review queue are now saved by the server (`saveDocumentSectionEdits`, Admin and Author) instead of a browser upload, and `validateRoutingCondition` parses a caller-supplied condition. |
+| **Attack Vector** | A Viewer in scope reads the review notes and the values before correction of a document; a writer Lambda's grant is used to write or overwrite history items; a client tries to write a history entry or forge an edit's author; a caller sends an oversized condition to the validator. |
+| **Impact** | Review notes (which may hold personal data) and superseded values disclosed to every role in the document's scope; a misleading audit trail if entries could be forged; a resolver tied up by a large input. |
+| **Likelihood** | Low |
+| **Severity** | Medium |
+| **Affected Components** | `idp_common/document_history/`, `document_versions_resolver` (`listDocumentHistory`), `process_changes_resolver` (`saveDocumentSectionEdits`), `configuration_resolver` (`validateRoutingCondition`), the history writers listed in `scripts/tests/test_document_history_wiring.py` |
+| **Mitigations** | **Reads.** `listDocumentHistory` runs the same `require_document_scope` and hidden Test Studio run-document checks as `listDocumentVersions`, is `ANY_GROUP` (never `ANY`), and seals its page token to the operation, the caller and the document. One paginated query per page, no scan. **Writes.** No API operation writes an entry: the server writes them, the actor taken from verified claims or the workflow, so a client cannot add, change or delete one. Queue entries are written in the transaction that writes the queue's own history item; other writers use a conditional put on a deterministic key, so a retry does not duplicate an entry. Entries never carry the attributes the TrackingTable's indexes key on, the GSI backfill now skips non-row items, and every delete path removes them with the document. **The edit save.** `saveDocumentSectionEdits` checks document scope, refuses a document a queue manages or one still processing, rejects a stale base (sha256 of the loaded text) and writes with `If-Match`; the server builds the section's `_editHistory`, so the browser no longer uploads section results for an edit. **Notes.** A history write failure is logged without its details; notes never reach a log line, a metric, an event or an Inbox message. **Validate.** Admin only; the condition is capped at 4 KiB and the class lists at 1 MiB, it reads and writes nothing, and it uses the same parser as a save. |
+| **Residual risk / recommendation** | Every role in a document's scope reads its review notes by design (a decision recorded in IDP-0015's requirement); a deployment that keeps sensitive content in notes should narrow profile scope rather than rely on the history being hidden. DynamoDB policies cannot restrict a sort-key prefix, so each writer's `PutItem` is table-wide; the history writers' correctness is the bound on what they write (as HITL.T04). The SDK's `document.get_history` reads with the operator's AWS credentials, which Cognito scope does not govern. |
+| **Evidence** | `lib/idp_common_pkg/tests/unit/lambdas/test_document_versions_resolver.py::TestDocumentHistory::test_history_scope_refused`; `lib/idp_common_pkg/tests/unit/lambdas/test_save_document_section_edits.py`; `lib/idp_common_pkg/tests/unit/document_history/test_store.py::TestStore::test_failed_write_logs_no_details`; `scripts/tests/test_document_history_wiring.py`; `nested/api-resolvers/src/lambda/configuration_resolver/test_validate_routing_condition.py`; UNVERIFIED: the citations cover scope refusal, the edit save's guards, the no-details failure log, the writers' grants and the validator's caps; nothing has been exercised against a live deployment |
+
 ## 4. Security Controls Summary
 
 | Control | Implementation | Threats Mitigated |
@@ -221,6 +237,8 @@ flowchart TD
 | **Self-scoped Inbox** | Partition key from verified claims; no posting operation; in-app links only, checked server- and client-side; sanitized rendering | HITL.T03 |
 | **Encryption and retention** | `HITLTable` and `NotificationsTable` on the stack CMK; Inbox TTL and per-user cap | HITL.T03 |
 | **Bounded rule evaluation** | S-FEEL parser with no interpreter, table limits, fail to the Default queue, DMN parsed with `defusedxml` and DTDs forbidden | HITL.T06 |
+| **Server-written document history** | Entries written only by platform code (queue entries in the queue's own transaction, others by conditional put); read through `listDocumentHistory` with document scope and the Test Studio rule; sealed page tokens; deleted with the document | HITL.T07 |
+| **Server-side field-edit save** | `saveDocumentSectionEdits`: scope, queue-managed and in-flight refusals, sha256 stale check and `If-Match`; server-built `_editHistory` | HITL.T02, HITL.T07 |
 | **Stack-scoped grants** | Named resources only; state-machine actions scoped to this stack's processing state machine | HITL.T04 |
 
 ## 5. Open Items
@@ -231,4 +249,5 @@ flowchart TD
 | Drafts are not validated against the section schema | HITL.T02 | **Open** — recommendation |
 | UsersTable write on a role Annotators reach | HITL.T04 | **Open** — recommendation |
 | A Reviewer can bulk-skip a whole in-scope profile with no second approver | HITL.T05 | **Open** — recorded and attributable, not prevented |
+| Review notes in the document history are readable by every role in the document's scope | HITL.T07 | **Accepted** — by design; narrow scope where notes are sensitive |
 | An Author who may edit a profile can turn its review off, or reprocess skipping the steps that feed routing | HITL.T06 | **Open** — by design; restrict profile edit rights where review is relied on |

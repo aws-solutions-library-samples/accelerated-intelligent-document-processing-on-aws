@@ -12,8 +12,6 @@ import { defineMessages, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { generateClient } from '../../api/client-shim';
-import { parseHITLReviewHistory } from '../../graphql/awsjson-parsers';
-import type { HITLReviewHistoryEntry } from '../../graphql/awsjson-types';
 import { getDocument as getDocumentQuery } from '../../graphql/generated';
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import usePolling from '../../hooks/use-polling';
@@ -27,7 +25,10 @@ import type { RawDocument } from './use-edit-mode';
 const client = generateClient();
 const logger = new ConsoleLogger('ProductionItemEditAdapter');
 
-export const REVIEW_ITEM_POLL_INTERVAL_MS = 20_000;
+// The edit page reloads the review item once a minute (IDP-0015 FR-3, superseding IDP-0002 FR-37's
+// 15-30 s): a reload re-renders the item, so a shorter interval reads as flicker. Autosave is a
+// separate debounce, AUTOSAVE_MS after the last edit.
+export const REVIEW_ITEM_POLL_INTERVAL_MS = 60_000;
 export const AUTOSAVE_MS = 2000;
 
 const messages = defineMessages<{ noResultToReview: NoMessageValues }>({
@@ -60,11 +61,6 @@ export interface ProductionItemEditModel {
   ruleValidationResultUri: string | null;
   /** The document's evaluation status (BASELINE_COPYING while a baseline copy runs). */
   evaluationStatus: string | null;
-  /**
-   * The document's own review history (its HITLReviewHistory): the records the item's cycle does not
-   * hold, such as a reprocess that replaced an earlier finished review.
-   */
-  documentReviewHistory: HITLReviewHistoryEntry[];
   /** Bumped when the open section must be re-read (a newer draft arrived). */
   reloadToken: number;
   /** What a save has to tell the user, for the page to word: `'stale-draft'`, a newer draft was found and reloaded. */
@@ -116,9 +112,6 @@ export const useProductionItemEdit = (
   const [summaryReportUri, setSummaryReportUri] = useState<string | null>(seed?.document.SummaryReportUri || null);
   const [ruleValidationResultUri, setRuleValidationResultUri] = useState<string | null>(seed?.document.RuleValidationResultUri || null);
   const [evaluationStatus, setEvaluationStatus] = useState<string | null>(seed?.document.EvaluationStatus || null);
-  const [documentReviewHistory, setDocumentReviewHistory] = useState<HITLReviewHistoryEntry[]>(() =>
-    parseHITLReviewHistory(seed?.document.HITLReviewHistory),
-  );
   const [reloadToken, setReloadToken] = useState(0);
   const [notice, setNotice] = useState<'stale-draft' | null>(null);
   const clearNotice = useCallback(() => setNotice(null), []);
@@ -170,7 +163,6 @@ export const useProductionItemEdit = (
       setSummaryReportUri(doc?.SummaryReportUri || null);
       setRuleValidationResultUri(doc?.RuleValidationResultUri || null);
       setEvaluationStatus(doc?.EvaluationStatus || null);
-      setDocumentReviewHistory(parseHITLReviewHistory(doc?.HITLReviewHistory));
       setPages(pagesOf(doc));
       setDocumentSections(sectionsOf(doc));
     } catch (err) {
@@ -266,7 +258,6 @@ export const useProductionItemEdit = (
     summaryReportUri,
     ruleValidationResultUri,
     evaluationStatus,
-    documentReviewHistory,
     reloadToken,
     notice,
     clearNotice,

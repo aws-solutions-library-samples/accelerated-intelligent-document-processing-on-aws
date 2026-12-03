@@ -67,6 +67,10 @@ OUTCOME_METRIC = "SendToReviewOutcomes"
 _COMPLETED = "COMPLETED"
 
 
+def _int_or_none(value: Any) -> Optional[int]:
+    return None if value is None else int(value)
+
+
 def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
         f"{dt.microsecond // 1000:03d}Z"
@@ -223,6 +227,9 @@ class SendToReviewService:
             announce_emails=list(default.member_emails),
             sweep_at_ms=now_ms + MANUAL_HOLDING_SWEEP_MS,
             expires_after=int(now.timestamp()) + MANUAL_HOLDING_TTL_SECONDS,
+            # The tracking row's TTL: the cycle's history is kept for the
+            # document's retention, never the provisional one above.
+            history_expires_after=_int_or_none(row.get("ExpiresAfter")),
             origin="manual",
             manual_request=ManualRequest(
                 reason=request.reason,
@@ -240,7 +247,7 @@ class SendToReviewService:
             # So the next status object published is later than the last one.
             status_sequence=old.status_sequence if old else 0,
         )
-        history = self.store.history_txn_item(
+        history = self.store.history_txn_items(
             key,
             record.cycle_id,
             SENT_EVENT,
@@ -250,7 +257,7 @@ class SendToReviewService:
                 **({"note": request.note} if request.note else {}),
                 "source": "ui",
             },
-            record.expires_after,
+            keys.history_ttl(record),
             now_ms=now_ms,
             now_iso=now_iso,
         )
@@ -374,6 +381,8 @@ class SendToReviewService:
             metering_json if len(metering_json) <= MAX_METERING_JSON else None
         )
         active.expires_after = calculate_ttl(self.retention_days, now=now)
+        if active.history_expires_after is None:
+            active.history_expires_after = active.expires_after
         active.version = fresh.version + 1
         self.store.replace_item(
             active,

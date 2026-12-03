@@ -2256,6 +2256,14 @@ def delete_documents_cmd(
         dynamodb = boto3.resource("dynamodb", region_name=region)
         s3_client = boto3.client("s3", region_name=region)
         tracking_table = dynamodb.Table(tracking_table_name)
+        # The review queues' items of each document (item, drafts, history) are
+        # purged with it, as the SDK and the UI delete do; a headless stack has none.
+        review_store = None
+        hitl_table = getattr(resources, "hitl_table", None)
+        if hitl_table:
+            from idp_common.review_queues.store import ReviewStore
+
+            review_store = ReviewStore(hitl_table, region=region)
 
         # Get document list
         if document_ids:
@@ -2346,6 +2354,7 @@ def delete_documents_cmd(
                 output_bucket=output_bucket,
                 dry_run=dry_run,
                 continue_on_error=True,
+                review_store=review_store,
             )
 
         # Show results
@@ -9139,6 +9148,11 @@ cli.add_command(_review_queues_group)
 from .attributes import attributes as _attributes_group  # noqa: E402
 
 cli.add_command(_attributes_group)
+
+# `idp-cli document-history`, likewise.
+from .document_history import document_history as _history_command  # noqa: E402
+
+cli.add_command(_history_command)
 
 # `idp-cli terraform ...` (Terraform-only commands) likewise.
 from .terraform import configure as _configure_terraform  # noqa: E402

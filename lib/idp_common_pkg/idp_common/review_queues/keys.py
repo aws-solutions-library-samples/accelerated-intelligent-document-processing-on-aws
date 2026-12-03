@@ -102,6 +102,17 @@ def history_sk(cycle_id: str, ms: int, hex4: Optional[str] = None) -> str:
     return f"{history_prefix(cycle_id)}{ms:013d}#{hex4 or secrets.token_hex(2)}"
 
 
+def history_ttl(record: Any) -> Optional[int]:
+    """The TTL of a history entry of ``record``'s cycle.
+
+    The tracking row's ``ExpiresAfter`` captured on the item
+    (``HistoryExpiresAfter``), so the history is kept for the document's
+    retention; the item's own TTL only for an item that has none (one written
+    before it was captured). A HOLDING item's own TTL is a provisional 2 days.
+    """
+    return record.history_expires_after or record.expires_after
+
+
 def owner_pk(reviewer_key: str) -> str:
     return f"R#{reviewer_key}"
 

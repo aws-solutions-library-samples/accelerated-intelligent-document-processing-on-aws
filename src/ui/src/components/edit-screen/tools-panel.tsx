@@ -194,9 +194,9 @@ const messages = defineMessages<{
   editorReviewReason: {
     id: 'editScreen.toolsPanel.editor.reviewReason',
     defaultMessage:
-      "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or <b>{nextAlert}</b>, to move to its field.",
+      "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or <b>{nextAlert}</b>, to move to its field.",
     description:
-      "Help panel note on the Review Reason of a review queue item, the panel above the editor that lists why the item is in review. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert.",
+      "Help panel note on the Review information panel of a review queue item, the panel above the editor that says why the item is in review. Show details is the label of the section of that panel that lists the failed policy rules and the alerts. {nextAlert}, in bold, is the label of that panel's Next alert button, which moves to the next field with a confidence alert.",
   },
   editorReadOnly: {
     id: 'editScreen.toolsPanel.editor.readOnly',

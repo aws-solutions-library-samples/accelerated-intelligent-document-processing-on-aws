@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from types import SimpleNamespace
 
 import boto3
 from pydantic import ValidationError
@@ -45,11 +46,16 @@ from idp_common.config.prefix_mappings import (
     resolve_config_assignment,
 )
 from idp_common.config.revisions import RevisionNotRecordedError
-from idp_common.config.routing_models import RoutingConfig
+from idp_common.config.routing_models import (
+    DEFAULT_TABLE_ID,
+    RoutingCondition,
+    RoutingConfig,
+)
 from idp_common.config.routing_references import (
     DEFAULT_PROFILES_PER_PAGE,
     find_queue_references,
 )
+from idp_common.config.routing_validation import check_routing_condition
 from idp_common.config.rule_specificity import find_document_specific_rules
 from idp_common.config.tenants import (
     TenantConflict,
@@ -262,7 +268,16 @@ _OPERATION_REQUIRED_GROUPS = {
     # nothing: what goes in comes from the caller and what comes out goes back to
     # them, so everyone who can open a configuration may use it.
     "convertRoutingDmn": {"Admin", "Author", "Viewer"},
+    # The routing condition editor's Validate: the check Save runs on one condition,
+    # over the classes the caller sends. It reads and writes nothing, and is
+    # Admin-only like testRoutingTable, because only an Admin edits routing.
+    "validateRoutingCondition": {"Admin"},
 }
+
+#: ``validateRoutingCondition``'s input bounds: the condition as JSON, and the
+#: classes plus policy classes together.
+MAX_CONDITION_CHECK_BYTES = 4 * 1024
+MAX_CONDITION_CLASSES_BYTES = 1024 * 1024
 
 #: ``convertRoutingDmn``'s two directions.
 _TO_DMN = "to_dmn"
@@ -444,6 +459,8 @@ def handler(event, context):
         )
     if operation == "convertRoutingDmn":
         return handle_convert_routing_dmn(event.get("arguments") or {})
+    if operation == "validateRoutingCondition":
+        return handle_validate_routing_condition(event.get("arguments") or {})
 
     try:
         if operation == "getConfigVersions":
@@ -934,6 +951,84 @@ def handle_convert_routing_dmn(args):
             raise ValueError(f"INVALID_DMN: {e}") from None
         return {"routing": json.dumps(routing.model_dump()), "xml": None}
     raise ValueError(f"BAD_ARGUMENT: direction must be '{_TO_DMN}' or '{_FROM_DMN}'")
+
+
+def _json_argument(args, name):
+    """An AWSJSON argument as ``(value, size in bytes)``; ``(None, 0)`` when absent."""
+    raw = args.get(name)
+    if raw is None or raw == "":
+        return None, 0
+    text = raw if isinstance(raw, str) else json.dumps(raw)
+    size = len(text.encode("utf-8"))
+    if not isinstance(raw, str):
+        return raw, size
+    try:
+        return json.loads(raw), size
+    except ValueError:
+        raise ValueError(f"BAD_ARGUMENT: {name} is not valid JSON") from None
+
+
+def _size_checked(args, name, limit, what):
+    value, size = _json_argument(args, name)
+    if size > limit:
+        raise ValueError(
+            f"TOO_LARGE: {what} is {size} bytes; the limit is {limit} bytes"
+        )
+    return value, size
+
+
+def handle_validate_routing_condition(args):
+    """Check one routing condition as Save checks it (``check_routing_condition``).
+
+    ``condition`` is the condition as JSON; ``classes`` and ``policyClasses`` are
+    the editor's unsaved lists, so the answer is the one Save gives for the same
+    table. An invalid condition is an answer, ``{valid: false, message, column}``,
+    not an error; input that is not a condition is ``BAD_ARGUMENT`` and input over
+    the bounds is ``TOO_LARGE`` (both a 400). Nothing is read or saved.
+    """
+    condition, _ = _size_checked(
+        args, "condition", MAX_CONDITION_CHECK_BYTES, "the condition"
+    )
+    if not isinstance(condition, dict):
+        raise ValueError("BAD_ARGUMENT: condition must be a JSON object")
+    classes, classes_size = _json_argument(args, "classes")
+    policy_classes, policy_size = _json_argument(args, "policyClasses")
+    if classes_size + policy_size > MAX_CONDITION_CLASSES_BYTES:
+        raise ValueError(
+            f"TOO_LARGE: the classes and policy classes are "
+            f"{classes_size + policy_size} bytes; the limit is "
+            f"{MAX_CONDITION_CLASSES_BYTES} bytes"
+        )
+    for name, value in (("classes", classes), ("policyClasses", policy_classes)):
+        if value is not None and not isinstance(value, list):
+            raise ValueError(f"BAD_ARGUMENT: {name} must be a JSON list")
+    for name in ("tableId", "ruleId"):
+        if args.get(name) is not None and not isinstance(args.get(name), str):
+            raise ValueError(f"BAD_ARGUMENT: {name} must be a string")
+    try:
+        parsed = RoutingCondition.model_validate(condition)
+    except ValidationError as e:
+        raise ValueError(
+            f"BAD_ARGUMENT: the condition is not a routing condition "
+            f"({e.error_count()} problem(s), the first at "
+            f"{'.'.join(str(part) for part in e.errors()[0]['loc']) or 'the top'})"
+        ) from None
+    # check_routing_condition reads only these two attributes.
+    config = SimpleNamespace(classes=classes or [], policy_classes=policy_classes or [])
+    try:
+        check_routing_condition(
+            config,
+            parsed,
+            table_id=args.get("tableId") or DEFAULT_TABLE_ID,
+            rule_id=args.get("ruleId") or "",
+        )
+    except ConfigurationValidationError as e:
+        return {
+            "valid": False,
+            "message": str(e),
+            "column": getattr(e, "column", None),
+        }
+    return {"valid": True, "message": None, "column": None}
 
 
 def _policy_rule_findings(default_cfg, custom_cfg) -> dict:

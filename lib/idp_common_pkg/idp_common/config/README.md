@@ -315,7 +315,7 @@ to compare, so this gate says nothing about it.
 | `tenants.py` | Tenant declarations — the prefix subtrees and profile pattern of each tenant, and the boundary checks over mappings, scopes and ingest. See [Tenant declarations](#tenant-declarations--tenantspy). |
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
 | `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
-| `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
+| `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. `check_routing_condition()` runs the same checks on one condition. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
@@ -1007,7 +1007,19 @@ in this order:
       checked for their form only.
 
 It raises `ConfigurationValidationError` naming the table, the routing rule, and the
-input, the action or the reason placeholder. The web UI's Routing Rules tab reads
+input, the action or the reason placeholder. A refusal of a condition's test also sets
+`exc.column`, the 1-based position in the test where parsing stopped (`None` when the
+problem has no position).
+
+**Checking one condition.** `check_routing_condition(config, condition, *, table_id,
+rule_id)` runs the checks `validate_routing` runs on each condition (the path and
+test sizes, then the input, path, aggregate, test and literal checks) and raises the same error with the same message;
+`validate_routing` calls it for every condition, so the two cannot drift. It reads
+only `config.classes` and `config.policy_classes`, so a caller may pass unsaved
+ones. The configuration resolver's `validateRoutingCondition` (Admin) answers the
+routing editor's **Validate** with it, as `{valid, message, column}`.
+
+The web UI's Routing Rules tab reads
 the same limits and input catalogue from a generated file
 (`scripts/generate_run_step_catalog.py` writes `routing-inputs.json`), so the form
 and the server agree.

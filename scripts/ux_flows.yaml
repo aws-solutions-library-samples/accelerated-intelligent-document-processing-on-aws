@@ -296,18 +296,23 @@ flows:
     paths:
       - src/ui/src/components/config-routing/**
       - src/ui/src/components/configuration-layout/ConfigBuilder.tsx
+      - src/ui/src/components/review-queues/QueueDefinitionModal.tsx
+      - src/ui/src/components/common/InfoPopover.tsx
     setup:
       - A configuration profile with at least one document class, and one
         document processed under it.
       - Never save the configuration. Everything on the Routing Rules tab stays
         in the editor until the configuration is saved.
     steps:
-      - Open Configuration, choose the profile and open the Routing Rules tab.
+      - Open Configuration › View/Edit Configuration, open the profile from
+        Configuration Profiles, and open its Routing Rules tab.
       - Read the built-in routing rules, the Default outcome and Maximum
         placements in a row, and any warning above the table.
       - Choose Add routing rule, give it an id and a label, add a condition on
         the document class, send matching documents to the Default queue, and
         write a reason for the reviewer with a value inserted.
+      - Write a condition's value as an expression, open How tests are written,
+        then choose Validate on a valid test and again on one with a typo.
       - Move the new routing rule above the built-in routing rules.
       - Under Test on a document, enter the processed document's key and choose
         Test.
@@ -318,6 +323,10 @@ flows:
         refuses an id that is taken or malformed.
       - The reason field counts its length, and Insert value adds a placeholder
         where the cursor is.
+      - How tests are written opens the documentation of condition tests.
+        Validate answers Valid for a test Save would accept, and for one it
+        would refuse shows the message Save would give and the column of the
+        error, without saving anything.
       - The test shows the decision, the matched routing rule, the queue, the
         reason for the reviewer and the values the table read, and changes
         nothing on the document.
@@ -376,6 +385,8 @@ flows:
       - src/ui/src/components/run-plan/**
       - src/ui/src/components/edit-screen/production-item-edit-model.tsx
       - src/ui/src/components/edit-screen/EditPage.tsx
+      - src/ui/src/components/edit-screen/EditorHistoryModal.tsx
+      - src/ui/src/components/document-history/**
     setup:
       - A document waiting in a production review queue whose queue has at
         least one reroute reason (the queue's Settings › Reroute reasons).
@@ -384,8 +395,10 @@ flows:
     steps:
       - Open the document from its queue's page.
       - Read the Review information panel above the editor, which says which
-        routing rule placed the document and gives its reason, lists any failed
-        policy rules and alerts, and shows Earlier reviews.
+        routing rule placed the document and gives its reason, then open Show
+        details to read any failed policy rules and alerts.
+      - Open Reports › History and read the Timeline, Field Edits and Review
+        Results tabs, then close it.
       - Choose Process Changes, read the endings and the steps of the run under
         each, choose Send back for reprocessing, read its warning, and cancel.
       - Choose Process Changes again, choose the reroute ending, pick a reroute
@@ -395,9 +408,9 @@ flows:
       - The Review information panel says which routing rule placed the item, or that
         the default outcome did, with the reason for the reviewer, and why it is
         in the Default queue when the routing rule named another.
-      - Failed policy rules are listed under the reason, each with the reason
-        policy rule validation gave, and a long text is shortened with a way to
-        read all of it.
+      - Show details (n) holds the failed policy rules, each with the reason
+        policy rule validation gave, and the alerts, and n is the panel's only
+        count; a long text is shortened with a way to read all of it.
       - Process Changes asks how the review ends before anything happens, and
         offers no step to choose for either ending.
       - Each ending lists the steps of its run, the step it starts at and
@@ -408,8 +421,10 @@ flows:
       - The reroute ending is offered only when the queue has reroute reasons,
         requires a reason, shows the reason's target, and takes a review note.
       - Every ending offers a review note.
-      - Earlier reviews shows each earlier review result with its reason, note,
-        who and when, or says there are no earlier reviews.
+      - Reports › History lists the document's events across every review cycle
+        and run on the Timeline, every saved field change on Field Edits, and
+        on Review Results each earlier review result with its reason, note, who
+        and when, or says there is no history yet.
     ux_watch:
       - Is the difference between completing, sending back and rejecting clear
         before the person commits to one?

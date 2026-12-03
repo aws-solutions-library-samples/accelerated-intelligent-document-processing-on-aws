@@ -136,6 +136,7 @@ class TestSkipReview:
             "note": "duplicate upload",
             "source": "review_queue",
             "result": "skipped",
+            "review": latest.model_dump(exclude_none=True),
         }
         service.notify.claim_released.assert_not_called()
 

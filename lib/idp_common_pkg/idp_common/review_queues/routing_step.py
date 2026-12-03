@@ -58,6 +58,7 @@ from idp_common.decision_tables.models import DecisionResult
 from idp_common.decision_tables.sfeel import display_values
 
 from .api_models import RoutingTestResult
+from .keys import history_ttl
 from .models import PolicyFailure, ReviewItemRecord, ReviewResultEntry, RoutedBy
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, production_queue_lookup
 from .reasons import build_reasons, hitl_threshold
@@ -70,6 +71,7 @@ from .routing import (
     is_test_studio_document,
     place_for_review,
     queue_definitions,
+    row_history_ttl,
 )
 from .routing_dmn import (
     KIND_QUEUE,
@@ -239,7 +241,7 @@ def _history(
             event,
             None,
             details,
-            item.expires_after,
+            history_ttl(item),
             now_ms=int(now.timestamp() * 1000),
             now_iso=_iso(now),
         )
@@ -836,6 +838,7 @@ def decide(
         previous_event="rerouted" if finalizing else "superseded",
         recorded_results=recorded,
         status_sequence=item.status_sequence if item is not None else 0,
+        history_expires_after=row_history_ttl(doc_key),
         s3=s3,
         output_bucket=out_bucket,
         now=now,

@@ -5,6 +5,12 @@
       "MULTI_CLASS",
       "PACKET_SPLITTING"
     ],
+    "DocumentHistoryKind": [
+      "ALL",
+      "FIELD_EDITS",
+      "REVIEW",
+      "REVIEW_RESULTS"
+    ],
     "DocumentView": [
       "PRODUCTION",
       "TEST"
@@ -1660,6 +1666,38 @@
     "listDiscoveryJobs": {
       "args": []
     },
+    "listDocumentHistory": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "kind",
+          "non_null": false,
+          "type": "DocumentHistoryKind"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "limit",
+          "non_null": false,
+          "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "nextToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "listDocumentVersions": {
       "args": [
         {
@@ -2596,6 +2634,52 @@
           "name": "overlapDays",
           "non_null": false,
           "type": "Int"
+        }
+      ]
+    },
+    "saveDocumentSectionEdits": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "sectionId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "editedData",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baseHash",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baselineData",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "baselineBaseHash",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3921,6 +4005,45 @@
           "elem_non_null": false,
           "is_list": false,
           "name": "version",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "validateRoutingCondition": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "condition",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "classes",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "policyClasses",
+          "non_null": false,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "tableId",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "ruleId",
           "non_null": false,
           "type": "String"
         }

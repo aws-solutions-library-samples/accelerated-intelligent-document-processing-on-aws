@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The reasons panel shows the five worst alerts and counts the rest.
- *
- * A document with many low-confidence fields used to list every stored reason (up to
- * the server's cap of 20) above the editor. The server sorts worst
- * first, so the first five are the ones to read; "+N more alerts" counts everything
- * else, including alerts beyond what the server stores.
+ * The Review information panel (IDP-0015 FR-1, FR-2, D8).
  *
  * The routing notice comes first: the routing rule in its header, then the reason the
- * routing rule gave and the policy rules the document failed. Both are kept short (a
- * long reason behind "Show more", the first three failed policy rules with the rest in
- * a dialog), both are rendered as text, and the counter in the header counts what the
- * panel lists.
+ * routing rule gave (a long reason behind "Show more"), rendered as text. The failed policy
+ * rules and the alert chips are behind one "Show details (n)" section, where n counts both
+ * and is the only count on the panel. An item no routing rule placed and nobody sent to
+ * review opens that section at once. Earlier reviews are in the History report, not here.
+ *
+ * Inside the section the panel shows the five worst alerts and counts the rest: the
+ * server sorts worst first, so the first five are the ones to read, and "Show N more
+ * alerts" counts everything else, including alerts beyond what the server stores. The
+ * first three failed policy rules are listed, with the rest in a dialog.
  */
 
 import React from 'react';
@@ -47,6 +47,11 @@ const renderPanel = (stored: number, total: number) => renderWithIntl(<ReviewTas
 const shownReasons = () => screen.queryAllByRole('button', { name: /^Low confidence: Field \d+/ });
 // The yellow chip inside a reason's button (Cloudscape marks a badge's colour in its class).
 const chipBadge = (button: HTMLElement) => createWrapper(button).findBadge();
+// The one Show details section: the failed policy rules and the alert chips.
+const details = () => createWrapper(document.body).findExpandableSection();
+const detailsHeader = () => details()!.findHeaderText()!.getElement().textContent;
+const isOpen = () => details()!.findExpandedContent() !== null;
+const openDetails = () => act(() => details()!.findExpandButton().click());
 
 describe('ReviewTaskContext reasons', () => {
   it('is headed Review information and shows no checklist', () => {
@@ -84,8 +89,8 @@ describe('ReviewTaskContext reasons', () => {
     expect(shownReasons()).toHaveLength(20);
     shownReasons().forEach((button) => expect(chipBadge(button)!.getElement().className).toMatch(/severity-medium/));
     // What the server did not store stays a count.
-    expect(screen.getByText('+17 more alerts')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.getByText('17 more alerts')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show fewer alerts' }));
     expect(shownReasons()).toHaveLength(TOP_REASONS);
   });
 
@@ -93,17 +98,17 @@ describe('ReviewTaskContext reasons', () => {
     renderPanel(3, 3);
     expect(shownReasons()).toHaveLength(3);
     expect(screen.queryByRole('button', { name: /more alert/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show fewer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show fewer alerts' })).toBeNull();
   });
 
   it('says one more alert in the singular', () => {
     renderPanel(6, 6);
-    expect(screen.getByRole('button', { name: 'Show 1 more alert' }).textContent).toBe('+1 more alert');
+    expect(screen.getByRole('button', { name: 'Show 1 more alert' }).textContent).toBe('Show 1 more alert');
   });
 
   it('says from the keyboard why the alerts beyond the stored ones are not listed', async () => {
     renderPanel(3, 5);
-    const more = screen.getByRole('button', { name: '+2 more alerts' });
+    const more = screen.getByRole('button', { name: '2 more alerts' });
     more.focus();
     await userEvent.keyboard('{Enter}');
     expect(screen.getByText('Only the 3 lowest-confidence alerts are listed.')).toBeInTheDocument();
@@ -216,72 +221,6 @@ describe('ReviewTaskContext escalation', () => {
   });
 });
 
-describe('ReviewTaskContext earlier reviews', () => {
-  const REROUTE = {
-    reviewResult: 'rerouted',
-    reviewReason: 'fraud_team',
-    reviewReasonLabel: 'Reroute to Fraud team',
-    reviewTarget: 'Fraud team',
-    reviewNote: 'Payee name does not match the account holder',
-    reviewedBy: 'first@example.com',
-    reviewedAt: '2026-11-30T10:00:00Z',
-    reviewQueue: 'default',
-    reviewQueueName: 'Default',
-  };
-  const RELEASE = {
-    reviewResult: 'released',
-    reviewReason: 'Out of time',
-    reviewReasonLabel: 'Out of time',
-    reviewTarget: null,
-    reviewNote: null,
-    reviewedBy: 'early@example.com',
-    reviewedAt: '2026-11-30T09:00:00Z',
-    reviewQueue: 'second_look',
-    reviewQueueName: null,
-  };
-  const withResults = (over: Record<string, unknown>) =>
-    ({
-      item: { reasons: [], reasonCount: 0, escalated: false },
-      checklist: [],
-      reviewResults: [],
-      reviewResult: null,
-      ...over,
-    }) as unknown as ReviewItemDetail;
-  const section = () => createWrapper(document.body).findExpandableSection()!;
-  const open = () => act(() => section().findExpandButton().click());
-
-  it('says there are none when the document has had no review before', () => {
-    renderWithIntl(<ReviewTaskContext detail={withResults({})} />);
-    expect(section().findHeaderText()!.getElement().textContent).toBe('Earlier reviews (0)');
-    open();
-    expect(section().findContent().getElement().textContent).toContain('No earlier reviews');
-  });
-
-  it('lists every earlier result, oldest first, with its reason, target, reviewer and review note', () => {
-    renderWithIntl(<ReviewTaskContext detail={withResults({ reviewResults: [RELEASE], reviewResult: REROUTE })} />);
-    expect(section().findHeaderText()!.getElement().textContent).toBe('Earlier reviews (2)');
-    open();
-    const rows = section().findContent().findTable()!.findRows();
-    expect(rows).toHaveLength(2);
-    const cells = (i: number) =>
-      section()
-        .findContent()
-        .findTable()!
-        .findRows()
-        [i].findAll('td')
-        .map((c) => c.getElement().textContent);
-    // The queue's name where the server sent one, else its id.
-    expect(cells(0).slice(1)).toEqual(['Released', 'early@example.com', 'second_look', 'Out of time', '-']);
-    expect(cells(1).slice(1)).toEqual([
-      'Rerouted',
-      'first@example.com',
-      'Default',
-      'Reroute to Fraud team → Fraud team',
-      'Payee name does not match the account holder',
-    ]);
-  });
-});
-
 const failure = (i: number, over: Record<string, unknown> = {}) => ({
   ruleId: `prior_auth.rule_${i}`,
   policy: 'prior_auth',
@@ -298,8 +237,6 @@ const routed = (routedBy: Record<string, unknown> | null, reasons = 0, item: Rec
   }) as unknown as ReviewItemDetail;
 const RULE = { ruleId: 'claims-over-1000', ruleLabel: 'Claims over 1000', fallbackReason: '' };
 const alerts = () => createWrapper(document.body).findAllAlerts();
-// Cloudscape puts a space between a heading and its counter.
-const counter = () => createWrapper(document.body).findHeader()!.findCounter()!.getElement().textContent?.trim();
 
 describe('ReviewTaskContext routing rule', () => {
   it('says which rule sent the document to its queue, by its label', () => {
@@ -337,6 +274,7 @@ describe('ReviewTaskContext routing rule', () => {
       <ReviewTaskContext detail={routed({ ruleId: 'builtin-confidence-alerts', ruleLabel: 'Confidence alerts', fallbackReason: '' }, 2)} />,
     );
     expect(alerts()).toHaveLength(1);
+    openDetails();
     expect(shownReasons()).toHaveLength(2);
 
     document.body.innerHTML = '';
@@ -431,7 +369,7 @@ describe('ReviewTaskContext routing reason', () => {
 describe('ReviewTaskContext failed policy rules', () => {
   const failures = (n: number) => Array.from({ length: n }, (_, i) => failure(i + 1));
   const lines = () =>
-    alerts()[0]
+    details()!
       .findContent()
       .findAll('div')
       .map((line) => line.getElement().textContent ?? '')
@@ -444,11 +382,14 @@ describe('ReviewTaskContext failed policy rules', () => {
         detail={routed({ ...RULE, reason: 'Policy rules failed.', policyFailures: failures(2), policyFailureCount: 2 })}
       />,
     );
-    const content = alerts()[0].findContent().getElement().textContent ?? '';
-
-    expect(screen.getByText('Failed policy rules (2)')).toBeInTheDocument();
+    // The reason stays in the notice; the failed policy rules are behind Show details.
+    expect(alerts()[0].findContent().getElement().textContent).toBe('Policy rules failed.');
+    expect(isOpen()).toBe(false);
+    openDetails();
+    expect(within(details()!.findExpandedContent()!.getElement()).getByText('Failed policy rules')).toBeInTheDocument();
     expect(unique(lines())).toEqual(['rule_1 · prior_auth — Requirement 1 is not met.', 'rule_2 · prior_auth — Requirement 2 is not met.']);
-    expect(content.indexOf('Policy rules failed.')).toBeLessThan(content.indexOf('Failed policy rules (2)'));
+    const panel = document.body.textContent ?? '';
+    expect(panel.indexOf('Policy rules failed.')).toBeLessThan(panel.indexOf('Failed policy rules'));
     // Everything is listed: there is no dialog to open.
     expect(screen.queryByRole('button', { name: /failed policy rule/ })).toBeNull();
   });
@@ -458,12 +399,14 @@ describe('ReviewTaskContext failed policy rules', () => {
 
     expect(screen.queryByText(/Failed policy rules/)).toBeNull();
     expect(alerts()[0].findContent().getElement().textContent).toBe('Over 1000.');
+    // Nothing to show behind it, so no Show details section.
+    expect(details()).toBeNull();
   });
 
   it('lists the first three, and opens all of them in a dialog with their pages', async () => {
     renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, policyFailures: failures(5), policyFailureCount: 5 })} />);
 
-    expect(screen.getByText('Failed policy rules (5)')).toBeInTheDocument();
+    expect(detailsHeader()).toBe('Show details (5)');
     expect(unique(lines())).toHaveLength(POLICY_FAILURE_PREVIEW);
     expect(unique(lines())[2]).toBe('rule_3 · prior_auth — Requirement 3 is not met.');
     expect(createWrapper(document.body).findModal()).toBeNull();
@@ -505,7 +448,7 @@ describe('ReviewTaskContext failed policy rules', () => {
   it('says in the dialog when the document failed more policy rules than are kept with the review', async () => {
     renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, policyFailures: failures(10), policyFailureCount: 14 })} />);
 
-    expect(screen.getByText('Failed policy rules (14)')).toBeInTheDocument();
+    expect(detailsHeader()).toBe('Show details (14)');
     await userEvent.click(screen.getByRole('button', { name: 'Show all 14 failed policy rules' }));
 
     const modal = createWrapper(document.body).findModal()!;
@@ -528,7 +471,7 @@ describe('ReviewTaskContext failed policy rules', () => {
     const short = `${long.slice(0, POLICY_FAILURE_REASON_CHARS).trimEnd()}…`;
 
     expect(unique(lines())).toEqual([`rule_1 · prior_auth — ${short}`]);
-    const popover = alerts()[0].findContent().findPopover()!;
+    const popover = details()!.findContent().findPopover()!;
     const trigger = popover.findTrigger().getElement();
     expect(trigger.tagName).toBe('BUTTON');
     expect(trigger.textContent).toBe(short);
@@ -545,7 +488,7 @@ describe('ReviewTaskContext failed policy rules', () => {
     renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, policyFailures: [failure(1, { pages: [] })], policyFailureCount: 1 })} />);
 
     expect(unique(lines())).toEqual(['rule_1 · prior_auth — Requirement 1 is not met.']);
-    expect(alerts()[0].findContent().findPopover()).toBeNull();
+    expect(details()!.findContent().findPopover()).toBeNull();
   });
 
   it('names a policy rule with no name by its id, and says when it has no reason', () => {
@@ -559,7 +502,7 @@ describe('ReviewTaskContext failed policy rules', () => {
       />,
     );
 
-    expect(alerts()[0].findContent().getElement().textContent).toContain('prior_auth.coverage · prior_auth — No reason was given.');
+    expect(details()!.findContent().getElement().textContent).toContain('prior_auth.coverage · prior_auth — No reason was given.');
   });
 
   it('shows what a failed policy rule says as text, not as markup', () => {
@@ -573,7 +516,7 @@ describe('ReviewTaskContext failed policy rules', () => {
         })}
       />,
     );
-    const content = alerts()[0].findContent().getElement();
+    const content = details()!.findContent().getElement();
 
     expect(content.textContent).toContain(`<i>coverage</i> · prior_auth — ${markup}`);
     expect(content.querySelector('script')).toBeNull();
@@ -582,31 +525,108 @@ describe('ReviewTaskContext failed policy rules', () => {
   });
 });
 
-describe('ReviewTaskContext counter', () => {
-  it('counts the alerts of an item no rule placed', () => {
-    renderWithIntl(<ReviewTaskContext detail={routed(null, 3)} />);
-    expect(counter()).toBe('(3)');
+describe('ReviewTaskContext panel (D8)', () => {
+  const many = Array.from({ length: 10 }, (_, i) => failure(i + 1));
+  // 37 alerts in all, of which two are stored; 14 failed policy rules, of which ten are stored.
+  const placed = () =>
+    routed({ ...RULE, reason: 'Policy rules failed.', policyFailures: many, policyFailureCount: 14 }, 2, { reasonCount: 37 });
+
+  it('shows the rule and its reason first', () => {
+    renderWithIntl(<ReviewTaskContext detail={placed()} />);
+
+    const [alert] = alerts();
+    expect(alert.findHeader()!.getElement().textContent).toBe('Routed by rule: Claims over 1000');
+    expect(alert.findContent().getElement().textContent).toBe('Policy rules failed.');
+    // The failed policy rules and the alerts wait behind Show details, closed.
+    expect(isOpen()).toBe(false);
+    const panel = document.body.textContent ?? '';
+    expect(panel.indexOf('Routed by rule: Claims over 1000')).toBeLessThan(panel.indexOf('Show details'));
   });
 
-  it('counts the routing notice, so a document a routing rule placed does not show zero', () => {
-    renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, reason: 'Over 1000.' })} />);
-    expect(counter()).toBe('(1)');
-  });
+  it('Show details counts failed policy rules and alerts', () => {
+    renderWithIntl(<ReviewTaskContext detail={placed()} />);
+    // 14 failed policy rules + 37 alerts; the routing notice is not counted.
+    expect(detailsHeader()).toBe('Show details (51)');
 
-  it('counts the routing notice, every alert and every failed policy rule', () => {
-    const many = Array.from({ length: 10 }, (_, i) => failure(i + 1));
-    // 37 alerts in all, of which two are stored; 14 failed policy rules, of which ten are stored.
-    const placed = routed({ ...RULE, reason: 'Policy rules failed.', policyFailures: many, policyFailureCount: 14 }, 2, {
-      reasonCount: 37,
-    });
-    renderWithIntl(<ReviewTaskContext detail={placed} />);
-
-    // 1 routing notice + 37 alerts + 14 failed policy rules.
-    expect(counter()).toBe('(52)');
+    openDetails();
+    const content = details()!.findExpandedContent()!.getElement();
+    expect(within(content).getByText('Failed policy rules')).toBeInTheDocument();
+    expect(within(content).getAllByRole('button', { name: /^Low confidence: Field \d+/ })).toHaveLength(2);
+    // The failed policy rules come before the alert chips.
+    const text = content.textContent ?? '';
+    expect(text.indexOf('Failed policy rules')).toBeLessThan(text.indexOf('Low confidence: Field 0'));
   });
 
   it('counts the failed policy rules that are listed when the count is missing', () => {
-    renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, policyFailures: [failure(1), failure(2)] })} />);
-    expect(counter()).toBe('(3)');
+    renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, policyFailures: [failure(1), failure(2)] }, 1)} />);
+    expect(detailsHeader()).toBe('Show details (3)');
+  });
+
+  it('one count only', () => {
+    renderWithIntl(<ReviewTaskContext detail={placed()} onReasonClick={vi.fn()} />);
+    openDetails();
+    // No counter beside the heading.
+    expect(createWrapper(document.body).findHeader()!.findCounter()).toBeNull();
+    // The only "(n)" on the panel is the Show details count: the heading inside carries none.
+    const counts = (document.body.textContent ?? '').match(/\(\d+\)/g) ?? [];
+    expect(counts).toEqual(['(51)']);
+    expect(screen.queryByText(/^Failed policy rules \(/)).toBeNull();
+  });
+
+  it('no Earlier reviews', () => {
+    const result = {
+      reviewResult: 'rerouted',
+      reviewReason: 'fraud_team',
+      reviewReasonLabel: 'Reroute to Fraud team',
+      reviewTarget: 'Fraud team',
+      reviewNote: 'Payee name does not match the account holder',
+      reviewedBy: 'first@example.com',
+      reviewedAt: '2026-11-30T10:00:00Z',
+      reviewQueue: 'default',
+      reviewQueueName: 'Default',
+    };
+    const withResults = { ...placed(), reviewResults: [result], reviewResult: result } as unknown as ReviewItemDetail;
+    renderWithIntl(<ReviewTaskContext detail={withResults} />);
+    openDetails();
+
+    const panel = document.body.textContent ?? '';
+    expect(panel).not.toContain('Earlier reviews');
+    expect(panel).not.toContain('Payee name does not match the account holder');
+    expect(createWrapper(document.body).findAllExpandableSections()).toHaveLength(1);
+    expect(createWrapper(document.body).findTable()).toBeNull();
+  });
+
+  it('no routing rule opens details', () => {
+    renderWithIntl(<ReviewTaskContext detail={routed(null, 3)} />);
+    expect(alerts()).toHaveLength(0);
+    expect(detailsHeader()).toBe('Show details (3)');
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps details closed under a send-to-review note', () => {
+    renderWithIntl(
+      <ReviewTaskContext
+        detail={routed(null, 3, {
+          sentToReview: { reason: 'Spot check', note: null, requestedBy: 'admin@example.com', requestedAt: '2026-11-01T00:00:00Z' },
+        })}
+      />,
+    );
+    expect(alerts().map((alert) => alert.findHeader()!.getElement().textContent)).toEqual(['Sent to review: Spot check']);
+    expect(isOpen()).toBe(false);
+  });
+
+  it('shows no Show details for an item with no failed policy rule and no alert', () => {
+    renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, reason: 'Over 1000.' })} />);
+    expect(details()).toBeNull();
+  });
+
+  it('Next alert still steps', async () => {
+    const onReasonClick = vi.fn();
+    renderWithIntl(<ReviewTaskContext detail={routed({ ...RULE, reason: 'Over 1000.' }, 3)} onReasonClick={onReasonClick} />);
+    // Details stay closed; Next alert is in the panel header and steps through the alerts all the same.
+    expect(isOpen()).toBe(false);
+    const next = screen.getByRole('button', { name: 'Next alert' });
+    for (let i = 0; i < 4; i += 1) await userEvent.click(next);
+    expect(onReasonClick.mock.calls.map(([r]) => (r as { field: string }).field)).toEqual(['field_0', 'field_1', 'field_2', 'field_0']);
   });
 });

@@ -88,6 +88,10 @@ run_plan = []
 # separate `dmn` extra, so a Lambda that only evaluates tables installs no parser.
 decision_tables = []
 
+# Document history (idp_common.document_history): server-written history entries
+# beside the tracking row. pydantic and boto3 are base dependencies.
+document_history = []
+
 # DMN XML import and export (idp_common.decision_tables.dmn). defusedxml parses
 # the uploaded file with DTDs and entities refused.
 dmn = [
@@ -343,7 +347,8 @@ test = [
 ]
 
 # Full package with all dependencies. The extras that declare no dependency of
-# their own (core, notifications, review_queues, run_plan, decision_tables) add
+# their own (core, notifications, review_queues, run_plan, decision_tables,
+# document_history) add
 # nothing here.
 all = [
   "stickler-eval[docsplit]==1.0.2",

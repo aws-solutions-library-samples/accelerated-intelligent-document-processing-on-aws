@@ -50,7 +50,6 @@ import type { EditAction } from './EditScreen';
 import { EditPageError, editPageErrorText, editScreenSharedMessages, failedActionMessages } from './edit-messages';
 import type { EditModel, EditNavigation } from './edit-model';
 import { itemFailedModel, notAMemberModel } from './edit-mode-states';
-import { documentReviewHistory, mergeReviewActivity } from './direct-edit-model';
 import { AUTOSAVE_MS, useProductionItemEdit } from './production-item-edit-adapter';
 import { useLeavePath } from './use-edit-exit';
 import type { RawDocument } from './use-edit-mode';
@@ -477,7 +476,7 @@ export const useProductionItemEditModel = (
   const intl = useIntl();
   const adapter = useProductionItemEdit(objectKey, seed);
   const { detail, loadError, reload, notice, clearNotice } = adapter;
-  const { user, setErrorMessage, setSuccessMessage } = useAppContext();
+  const { setErrorMessage, setSuccessMessage } = useAppContext();
   const { isAdmin, isQueueWorker, canWrite } = useUserRole();
   const reviewWork = useOptionalReviewWork();
   const leavePath = useLeavePath();
@@ -717,7 +716,6 @@ export const useProductionItemEditModel = (
         ) : undefined,
         loadSection: adapter.loadSection,
         saveSection,
-        recordEditHistory: { editedBy: user?.username || 'unknown', source: 'review-queue' },
         reloadToken: adapter.reloadToken,
         autosaveMs: canEdit ? AUTOSAVE_MS : undefined,
         confirmSectionSwitch: false,
@@ -752,8 +750,8 @@ export const useProductionItemEditModel = (
           return message;
         },
       },
-      // With the document's own records, such as a reprocess that replaced an earlier review.
-      history: { reviewActivity: mergeReviewActivity(detail.history, documentReviewHistory(adapter.documentReviewHistory, intl)) },
+      // The document's History report: every review cycle and run, read from the server.
+      history: { objectKey },
       release: {
         header: intl.formatMessage(messages.skipHeader),
         reasons: detail.releaseReasons,

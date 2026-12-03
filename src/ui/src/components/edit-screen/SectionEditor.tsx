@@ -46,7 +46,7 @@ import FormFieldRenderer from '../document-viewer/FormFieldRenderer';
 import JSONEditorTab from '../document-viewer/JSONEditorTab';
 import { valueSourceLabel } from '../common/labels';
 import { SectionClassEvaluation } from '../common/ClassMismatchIndicator';
-import { buildEditEntry, diffLeafPaths } from './document-edit-save';
+import { diffLeafPaths } from './document-edit-save';
 import { collapseKeysAbove, focusFieldNode } from './field-focus';
 import type { FieldFocusRequest } from './field-focus';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -345,11 +345,6 @@ export interface SectionEditorProps {
   unsavedChangesMessage?: string;
   /** Filled with the editor's save, discard and dirty check, for the page's bar. */
   controllerRef?: React.MutableRefObject<SectionEditorController | null>;
-  /**
-   * Append an `_editHistory` entry (who, when, which fields) to every save that changes
-   * a field, for a save path that doesn't record one itself (a review draft).
-   */
-  recordEditHistory?: { editedBy: string; source: string };
   onSavingChange?: (saving: boolean) => void;
   onSelectedSectionChange?: (sectionId: string | null) => void;
   /** The document's configuration, for the field renderer's per-field thresholds. */
@@ -415,7 +410,6 @@ const SectionEditor = ({
   confirmSectionSwitch = true,
   unsavedChangesMessage,
   controllerRef,
-  recordEditHistory,
   onSavingChange,
   onSelectedSectionChange,
   mergedConfig,
@@ -594,14 +588,8 @@ const SectionEditor = ({
     setIsSaving(true);
     setError(null);
     try {
-      let dataToSave: Record<string, unknown> = { ...localData };
-      if (recordEditHistory && originalJson !== null) {
-        const changes = diffLeafPaths(JSON.parse(originalJson), localData);
-        if (changes.size > 0) {
-          const entry = { ...buildEditEntry(recordEditHistory.editedBy, changes, new Map()), source: recordEditHistory.source };
-          dataToSave = { ...dataToSave, _editHistory: [...((localData._editHistory as unknown[]) ?? []), entry] };
-        }
-      }
+      // The server records the field edits (the section's `_editHistory` and the document's history).
+      const dataToSave: Record<string, unknown> = { ...localData };
       const stored = await onSave(selectedSection.sectionId, dataToSave);
       const saved = (stored as Record<string, unknown> | undefined) ?? dataToSave;
       setLocalData(saved);

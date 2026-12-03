@@ -157,7 +157,7 @@ const asAdmin = () => Object.assign(state.role, { isAdmin: true, isAnnotator: fa
 /** Save the open section through the real section editor, wired to a document's direct save, refused as the server refuses it. */
 const renderRefusedSave = async (options: IntlOptions = {}) => {
   state.graphql.mockImplementation(async ({ query }: { query: unknown }) => {
-    if (String(query).includes('uploadDocument')) {
+    if (String(query).includes('saveDocumentSectionEdits')) {
       throw { errors: [{ message: 'QUEUE_MANAGED: this document is in a review queue', errorType: 'BadRequest' }] };
     }
     return { data: {} };
@@ -172,11 +172,10 @@ const renderRefusedSave = async (options: IntlOptions = {}) => {
     const saved = await saveDirectSectionEdits({
       objectKey: 'in/doc.pdf',
       sectionId,
-      outputUri: 's3://out/in/doc.pdf/sections/1/result.json',
-      username: 'reviewer',
       reviewerOnly: false,
       prediction: edited,
       originalPrediction: original,
+      baseHash: 'base-hash',
       baseline: null,
       originalBaseline: null,
     });

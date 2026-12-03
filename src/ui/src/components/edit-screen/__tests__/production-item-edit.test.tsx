@@ -14,8 +14,9 @@
  * offered only to the assignee; and the screen gives the breadcrumbs the item's queue. The bar adds Save
  * and Discard Changes (through the editor's controller), Processing Report, the Policy
  * Rule Validation Summary (available during the review), and an Edit Page Grouping for the
- * item's holder that a BDA-mode document does not offer; History has the item's
- * review activity; and there is no "Queue · profile · priority" meta line.
+ * item's holder that a BDA-mode document does not offer; History is the document's
+ * History report, with the earlier reviews' results and notes; and there is no
+ * "Queue · profile · priority" meta line.
  */
 
 import React, { useCallback, useState } from 'react';
@@ -32,8 +33,9 @@ import type { ReviewItem, ReviewItemDetail } from '../../../graphql/generated/op
 const server: {
   detail: ReviewItemDetail | null;
   ruleValidationResultUri: string | null;
-  documentReviewHistory?: Record<string, unknown>[];
 } = { detail: null, ruleValidationResultUri: null };
+/** listDocumentHistory, as the History report calls it. */
+const listDocumentHistory = vi.fn();
 const saveSection = vi.fn();
 const complete = vi.fn();
 const claimItem = vi.fn();
@@ -93,7 +95,6 @@ vi.mock('../production-item-edit-adapter', () => ({
       summaryReportUri: 's3://out/in/w2.pdf/summary/summary.md',
       ruleValidationResultUri: server.ruleValidationResultUri,
       evaluationStatus: null,
-      documentReviewHistory: server.documentReviewHistory ?? [],
       reloadToken: 0,
       loadSection: vi.fn(),
       saveSection: (...a: unknown[]) => saveSection(...a),
@@ -162,6 +163,10 @@ vi.mock('../../document-viewer/MarkdownViewer', () => ({
 }));
 /** The props the Review Reason panel was last rendered with. */
 let contextProps: { onReasonClick?: (r: { sectionId: string; field?: string | null }) => void } | null = null;
+vi.mock('../../document-history/history-api', () => ({
+  HISTORY_PAGE_SIZE: 50,
+  listDocumentHistory: (...a: unknown[]) => listDocumentHistory(...a),
+}));
 vi.mock('../../review-queues/ReviewTaskContext', () => ({
   default: (props: typeof contextProps) => {
     contextProps = props;
@@ -792,11 +797,12 @@ describe('the actions', () => {
     expect(buttons()).not.toContain('Release');
   });
 
-  it('open History, with the review activity, which is not on the screen otherwise', () => {
-    server.detail = {
-      ...mine(),
-      history: [{ at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, details: null }],
-    } as ReviewItemDetail;
+  it('open the document’s History report, which is not on the screen otherwise, read for the item’s document', async () => {
+    server.detail = mine();
+    listDocumentHistory.mockReset().mockResolvedValue({
+      entries: [{ id: 'h1', at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, source: 'queue', legacy: false }],
+      nextToken: null,
+    });
     renderScreen();
     expect(menuItems('Reports').map((i) => i.text)).toContain('History');
     expect(createWrapper(document.body).findModal()).toBeNull();
@@ -804,34 +810,49 @@ describe('the actions', () => {
     const modal = createWrapper(document.body).findModal()!;
     expect(modal.findHeader().getElement().textContent).toBe('History');
     const tabs = createWrapper(document.body).findTabs()!;
-    expect(tabs.findTabLinks().map((t) => t.getElement().textContent)).toEqual(['Field Edits', 'Review Activity']);
-    tabs.findTabLinkByIndex(2)!.click();
-    expect(modal.findContent().getElement().textContent).toContain('Claimed');
+    expect(tabs.findTabLinks().map((t) => t.getElement().textContent)).toEqual(['Timeline', 'Field Edits', 'Review Results']);
+    await waitFor(() => expect(modal.findContent().getElement().textContent).toContain('Claimed'));
+    expect(listDocumentHistory).toHaveBeenCalledWith(expect.objectContaining({ objectKey: 'in/w2.pdf', kind: 'ALL' }));
   });
 
-  it.each([
-    ['before the cycle', '2026-10-19T09:00:00+00:00', ['Claimed', 'Finished review superseded by reprocessing']],
-    ['after the cycle', '2026-10-21T09:00:00+00:00', ['Finished review superseded by reprocessing', 'Claimed']],
-  ])("list the document's own review records in History in time order with the cycle's: one %s", (_when, at, newestFirst) => {
-    server.detail = {
-      ...mine(),
-      history: [{ at: '2026-10-20T09:00:00.000Z', event: 'claimed', actor: ADMIN, details: null }],
-    } as ReviewItemDetail;
-    server.documentReviewHistory = [
-      { action: 'superseded_by_reprocess', timestamp: at, user: 'author@example.com', startStep: 'beginning' },
-    ];
-    try {
-      renderScreen();
-      chooseMenuItem('Reports', 'History');
-      createWrapper(document.body).findTabs()!.findTabLinkByIndex(2)!.click();
-      const content = createWrapper(document.body).findModal()!.findContent().getElement().textContent ?? '';
-      expect(content).toContain('author@example.com');
-      // The table lists the newest first.
-      expect(content.indexOf(newestFirst[0])).toBeGreaterThan(-1);
-      expect(content.indexOf(newestFirst[0])).toBeLessThan(content.indexOf(newestFirst[1]));
-    } finally {
-      server.documentReviewHistory = undefined;
-    }
+  it('list the earlier reviews’ results with their notes under History › Review Results', async () => {
+    server.detail = mine();
+    const review = {
+      review_result: 'rerouted',
+      review_reason: 'needs_legal',
+      review_reason_label: 'Needs legal review',
+      review_target: 'legal',
+      review_note: 'Clause 4 is unclear',
+      reviewed_by: 'ann@example.com',
+      reviewed_at: '2026-10-19T09:00:00Z',
+      review_queue: 'claims',
+    };
+    listDocumentHistory.mockReset().mockImplementation(async ({ kind }: { kind: string }) => ({
+      entries:
+        kind === 'REVIEW_RESULTS'
+          ? [
+              {
+                id: 'h1',
+                at: '2026-10-19T09:00:00Z',
+                event: 'completed',
+                actor: 'ann@example.com',
+                source: 'queue',
+                legacy: false,
+                details: JSON.stringify({ review }),
+              },
+            ]
+          : [],
+      nextToken: null,
+    }));
+    renderScreen();
+    chooseMenuItem('Reports', 'History');
+    createWrapper(document.body).findTabs()!.findTabLinkByIndex(3)!.click();
+    const modal = createWrapper(document.body).findModal()!;
+    await waitFor(() => expect(modal.findContent().getElement().textContent).toContain('Clause 4 is unclear'));
+    const content = modal.findContent().getElement().textContent ?? '';
+    expect(content).toContain('Needs legal review → legal');
+    expect(content).toContain('ann@example.com');
+    expect(content).toContain('claims');
   });
 
   it("offer Edit | View first in the bar, showing the source in the editor's place", async () => {

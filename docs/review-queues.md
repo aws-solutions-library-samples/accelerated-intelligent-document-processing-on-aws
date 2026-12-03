@@ -161,10 +161,17 @@ refused. A reroute needs the queue to have reroute reasons.
 **Earlier results follow the document.** The results of the document's current
 processing are carried forward, oldest first, across the cycles a reroute, a
 send-back or a routing hold starts, and the last 20 are kept. The next reviewer
-sees them under **Earlier reviews** in the **Review information** panel, and they
-reach the [review status object](#review-status-for-downstream-consumers), the
-section results' `review` record, the SDK, the CLI and MCP. A Reprocess or a new
-upload of the document starts again with no earlier results.
+reads them in **Reports › History › Review Results**, and they reach the
+[review status object](#review-status-for-downstream-consumers), the section
+results' `review` record, the SDK, the CLI and MCP. A Reprocess or a new upload of
+the document starts the carried-forward list again with no earlier results; the
+document's [History](./human-review.md#review-history) keeps every result.
+
+**Each review event is also a history entry.** Every claim, release, completion,
+reject, reroute, send-back, move and routing placement is written to the item's own
+history and, in the same write, to the document's History, so the two always agree.
+An entry that ends a review carries its review result. The entry is kept for the
+document's data retention, not for the time the queue keeps a finished item.
 
 Review notes are free text and may hold personal data. They reach the review
 status object, the section results' `review` record and single-document views
@@ -342,22 +349,24 @@ can no longer be loaded and offers **Load from the start**.
     fields, with a **Section** dropdown at its top left (for a document with more
     than one section) listing each section with its class, for example
     **Section 1 (Letter)** and **Section 2 (Form)**.
-  - **History** has two tabs. **Field Edits** and **Review Activity** are tables
-    of the same shape, newest first. **Field Edits** has a row for every field a
-    save changed in the open section: **When**, **By**, **Field**, **From** and
-    **To**, plus **Applies to** (prediction or baseline) when a baseline was edited.
-    Every save that changes a field records it, including a Production draft
-    autosave and a Test Studio label save. **Review Activity** lists who claimed,
-    was assigned, released, rejected or completed the item, with the result, the
-    reason and the review note of each. For
-    a Production item it also lists the routing rule that placed it and its reason
-    (**Routing rule: …**, **Routing reason: …**), for a completed review the step
+  - **History**, on a Production item, is the document's
+    [History](./human-review.md#review-history), with three tabs. **Timeline** lists
+    every entry of every review cycle and run, newest first: who claimed, was
+    assigned, released, rejected or completed the item, with the result, the reason
+    and the review note of each; the routing rule that placed it and its reason
+    (**Routing rule: …**, **Routing reason: …**); for a completed review the step
     the run after it starts at and the sections it extracts again (**Run starts
-    at: …**, **Sections extracted again: …**), a send-back with its start step and
-    note, and a document that reached the placement limit. The document's own
-    records, such as a reprocess that replaced a finished review (**Finished review
-    superseded by reprocessing**; see [Review History](./human-review.md#review-history)),
-    are listed in the same table, in time order with the item's own entries.
+    at: …**, **Sections extracted again: …**); a send-back with its start step and
+    note; a document that reached the placement limit; and the document's own
+    records, such as uploads, runs and a reprocess that replaced a finished review
+    (**Finished review superseded by reprocessing**). **Field Edits** has a row for
+    every field a save changed, in every section: **When**, **By**, **Section**,
+    **Field**, **From** and **To**. A queue review's edits are recorded once, when
+    the review is completed. **Review Results** lists how each review of the
+    document ended, with its reason and review note, so a document rerouted to your
+    queue shows the first reviewer's result and note there. On a Test Studio item,
+    **History** has **Field Edits** for the open label (with **Applies to**,
+    prediction or baseline) and **Review Activity**.
   - **Policy Rule Validation Summary** shows the policy rules the document passed
     and failed, with the reason for each. It is the whole report; the Review
     information panel lists the failed policy rules only.
@@ -366,8 +375,10 @@ can no longer be loaded and offers **Load from the start**.
     unsaved edits, it asks before discarding them; anything already saved, such as
     a Production draft, is kept.
   - **Production item**: above the editor, the **Review information** panel says why
-    the document is in review. Its header counts what it lists: the routing notice,
-    the alerts and the failed policy rules.
+    the document is in review. The routing notice and any **Sent to review** note
+    come first; the failed policy rules and the alerts are under **Show details
+    (n)**, where n counts both. For an item no routing rule placed and nobody sent
+    to review, Show details opens expanded.
     - **The routing notice** comes first. Its heading names the routing rule that
       placed the document, **Routed by rule: …**, or reads **Routed by the default
       outcome**. Under it is the **reason**: what the routing rule's author wrote
@@ -377,7 +388,7 @@ can no longer be loaded and offers **Load from the start**.
       beginning, with **Show more** and **Show less**. When the document is in the
       Default queue because the routing rule's own queue was missing or disabled,
       the notice says so.
-    - **Failed policy rules (n)** follows, when policy rule validation gave the
+    - **Failed policy rules (n)**, the first part of Show details, is there when policy rule validation gave the
       document failed policy rules, whichever routing rule placed it. The first
       three are listed, each as the policy rule's name, its policy and the reason
       policy rule validation gave. A long reason is shortened: choose it to read
@@ -390,16 +401,15 @@ can no longer be loaded and offers **Load from the start**.
     - **The alerts** are listed worst first, each as its own yellow chip: the
       confidence alerts, the required fields that have no value and the sections
       whose extraction failed (**Extraction failed**). The five
-      lowest-confidence alerts are shown; **+N more alerts** lists the rest and
-      **Show fewer** collapses them again. Hover a chip to see the field, the score
+      lowest-confidence alerts are shown; **Show n more alerts** lists the rest and
+      **Show fewer alerts** collapses them again. Hover a chip to see the field, the score
       and the threshold; choose it (or press Enter on it) to move to that field.
       **Next alert**, in the Review information header, steps through the alerts' fields
       in turn.
-    - **Earlier reviews (n)** follows, collapsed: every earlier review result of
-      the document's current processing, with **When**, **Result**, **By**,
-      **Queue**, **Reason** (with a reroute's target) and **Review note**. A
-      document with none reads **No earlier reviews**. A document rerouted to your
-      queue shows the first reviewer's result and note here.
+    - The document's earlier reviews, with their results and review notes, are in
+      **Reports › History › Review Results**.
+    - The item is read again every 60 seconds while it is open, so a release, a
+      takeover or an Admin's move made elsewhere shows without a reload.
 
     Your edits are saved as a draft as
     you type, or straight away with **Save**. **Process Changes** saves
@@ -532,7 +542,16 @@ has:
 | Reject reasons | The reasons a reviewer must choose one of to **Reject** an item (1 to 20). A queue saved without a list gets the defaults | Illegible or poor-quality document; Wrong document type; Pages missing or out of order; Duplicate document; Other (see note) |
 | Release reasons | The reasons an Annotator chooses from to give an item back unfinished (1 to 20) | Needs expert review; Document unclear or incomplete; Conflict of interest; Out of time; Other (see note) |
 
-The queue dialog edits every reason list with the same list editor. A key is the
+The queue dialog edits every reason list with the same list editor. The info icon
+beside each list says when a reviewer is asked for one of its reasons and what
+happens to it: an accepted reason is asked on **Complete review** when the list has
+entries, a reroute reason lets the reviewer reroute on Complete and a routing rule
+decides the queue (the target is data for downstream systems and does not choose the
+queue), and a reject or release reason is asked on **Reject** or **Release** and kept
+with the review result. The accepted and reroute popovers also say that routing rules
+test the key as `review_reason`, and how a key is written (see
+[Routing on a review's result](./review-routing.md#routing-on-a-reviews-result)).
+A key is the
 stable name routing rules test as `review_reason` (see
 [Inputs](./review-routing.md#inputs)): lowercase letters, digits and `_`, up to 64
 characters, unique in its list. The editor fills it in from the label when you add

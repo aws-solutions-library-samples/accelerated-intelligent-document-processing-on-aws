@@ -76,6 +76,7 @@ from .document import (
     ReviewPolicyFailure,
     ReviewResultEntry,
 )
+from .document_history import DocumentHistoryItem, DocumentHistoryResult
 from .evaluation import (
     BaselineInfo,
     BaselineResult,
@@ -244,6 +245,9 @@ __all__ = [
     "AttributeIndexBackfillResult",
     "AttributeLookupDocument",
     "AttributeLookupResult",
+    # Document history models
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     # Review queue models
     "ReviewQueueDefinition",
     "ReviewQueuePage",

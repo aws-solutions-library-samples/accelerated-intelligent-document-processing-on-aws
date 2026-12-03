@@ -3,7 +3,7 @@
 //
 // The edit screen, the same for a direct edit of a document, a production queue item
 // and a Test Studio item: one action bar, the title "<document> (<status>)", the
-// object key under it, the notices, the task context (a queue item's Review Reason)
+// object key under it, the notices, the task context (a queue item's Review information panel)
 // and the Document Editor panel.
 //
 // The bar is one row, left to right: Edit | View (the source document, where it can be
@@ -451,7 +451,7 @@ interface EditScreenProps {
   actions: EditActionsProps;
   /** Alerts about the item's state (one EditorNotices). */
   notices?: React.ReactNode;
-  /** The task context: a queue item's Review Reason. */
+  /** The task context: a queue item's Review information panel. */
   context?: React.ReactNode;
   /** Dialogs the actions open (the skip reason, History, page grouping). */
   dialogs?: React.ReactNode;

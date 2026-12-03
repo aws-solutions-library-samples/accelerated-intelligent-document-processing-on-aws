@@ -678,6 +678,29 @@ export type DocumentCount = {
   count: Scalars['Int']['output'];
 };
 
+export type DocumentHistoryEntry = {
+  actor?: Maybe<Scalars['String']['output']>;
+  at: Scalars['String']['output'];
+  cycleId?: Maybe<Scalars['String']['output']>;
+  details?: Maybe<Scalars['AWSJSON']['output']>;
+  event: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  legacy: Scalars['Boolean']['output'];
+  runId?: Maybe<Scalars['String']['output']>;
+  source: Scalars['String']['output'];
+};
+
+export type DocumentHistoryKind =
+  | 'ALL'
+  | 'FIELD_EDITS'
+  | 'REVIEW'
+  | 'REVIEW_RESULTS';
+
+export type DocumentHistoryPage = {
+  entries: Array<DocumentHistoryEntry>;
+  nextToken?: Maybe<Scalars['String']['output']>;
+};
+
 export type DocumentList = {
   Documents?: Maybe<Array<Maybe<DocumentListItem>>>;
   nextToken?: Maybe<Scalars['String']['output']>;
@@ -1179,6 +1202,7 @@ export type Mutation = {
   resumeCircuitBreaker?: Maybe<CircuitBreakerStatus>;
   revokeMcpCredential?: Maybe<McpCredential>;
   rotateMcpCredential?: Maybe<McpCredentialIssued>;
+  saveDocumentSectionEdits: SectionEditsSaved;
   saveReviewDraft?: Maybe<ReviewDraft>;
   saveSectionReviewEdits?: Maybe<Document>;
   saveTestSetDocumentSection?: Maybe<TestSetSectionSaveResult>;
@@ -1704,6 +1728,16 @@ export type MutationRevokeMcpCredentialArgs = {
 export type MutationRotateMcpCredentialArgs = {
   clientId: Scalars['ID']['input'];
   overlapDays?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type MutationSaveDocumentSectionEditsArgs = {
+  baseHash: Scalars['String']['input'];
+  baselineBaseHash?: InputMaybe<Scalars['String']['input']>;
+  baselineData?: InputMaybe<Scalars['AWSJSON']['input']>;
+  editedData: Scalars['AWSJSON']['input'];
+  objectKey: Scalars['String']['input'];
+  sectionId: Scalars['String']['input'];
 };
 
 
@@ -2246,6 +2280,7 @@ export type Query = {
   listConfigProfileRevisions?: Maybe<ConfigProfileRevisionsResponse>;
   listConfigurationLibrary?: Maybe<ConfigurationLibraryResponse>;
   listDiscoveryJobs?: Maybe<DiscoveryJobList>;
+  listDocumentHistory: DocumentHistoryPage;
   listDocumentVersions?: Maybe<Array<Maybe<DocumentVersion>>>;
   listDocuments?: Maybe<DocumentPage>;
   listDocumentsByDateRange?: Maybe<DocumentPage>;
@@ -2275,6 +2310,7 @@ export type Query = {
   resolveConfigPrefixMapping?: Maybe<ConfigAssignmentPreviewResponse>;
   submitAgentQuery?: Maybe<AgentJob>;
   testRoutingTable: RoutingTestResult;
+  validateRoutingCondition: RoutingConditionCheck;
   validateTestFileName?: Maybe<TestSetValidationResponse>;
   validateTestSetForFinetuning?: Maybe<TestSetValidationResult>;
 };
@@ -2538,6 +2574,14 @@ export type QueryListConfigurationLibraryArgs = {
 };
 
 
+export type QueryListDocumentHistoryArgs = {
+  kind?: InputMaybe<DocumentHistoryKind>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+  objectKey: Scalars['String']['input'];
+};
+
+
 export type QueryListDocumentVersionsArgs = {
   objectKey: Scalars['ID']['input'];
 };
@@ -2639,6 +2683,15 @@ export type QuerySubmitAgentQueryArgs = {
 export type QueryTestRoutingTableArgs = {
   objectKey: Scalars['String']['input'];
   routing?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
+export type QueryValidateRoutingConditionArgs = {
+  classes?: InputMaybe<Scalars['AWSJSON']['input']>;
+  condition: Scalars['AWSJSON']['input'];
+  policyClasses?: InputMaybe<Scalars['AWSJSON']['input']>;
+  ruleId?: InputMaybe<Scalars['String']['input']>;
+  tableId?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -3005,6 +3058,12 @@ export type ReviewerLoad = {
   email: Scalars['String']['output'];
 };
 
+export type RoutingConditionCheck = {
+  column?: Maybe<Scalars['Int']['output']>;
+  message?: Maybe<Scalars['String']['output']>;
+  valid: Scalars['Boolean']['output'];
+};
+
 export type RoutingDmnConversion = {
   routing?: Maybe<Scalars['AWSJSON']['output']>;
   xml?: Maybe<Scalars['String']['output']>;
@@ -3063,6 +3122,15 @@ export type Section = {
   OutputJSONUri?: Maybe<Scalars['String']['output']>;
   PageIds?: Maybe<Array<Maybe<Scalars['Int']['output']>>>;
   ProcessingIssues?: Maybe<Array<Maybe<ProcessingIssue>>>;
+};
+
+export type SectionEditsSaved = {
+  baseHash: Scalars['String']['output'];
+  baselineBaseHash?: Maybe<Scalars['String']['output']>;
+  baselineData?: Maybe<Scalars['AWSJSON']['output']>;
+  historyRecorded: Scalars['Boolean']['output'];
+  savedData: Scalars['AWSJSON']['output'];
+  sectionId: Scalars['String']['output'];
 };
 
 export type SectionInput = {
@@ -4179,6 +4247,18 @@ export type RotateMcpCredentialMutationVariables = Exact<{
 
 export type RotateMcpCredentialMutation = { rotateMcpCredential?: { clientId: string, clientSecret: string, tokenUrl?: string | null, gatewayUrl?: string | null, secretArn?: string | null, oauthScopes?: Array<string | null> | null, credential?: { clientId: string, name?: string | null, role?: string | null, allowedConfigVersions?: Array<string | null> | null, tenant?: string | null, writeTools?: boolean | null, enabled?: boolean | null, status?: string | null, kind?: string | null, createdBy?: string | null, createdAt?: string | null, updatedBy?: string | null, updatedAt?: string | null, expiresAt?: string | null, lastUsedAt?: string | null, rotatedFrom?: string | null, replacedBy?: string | null, secretArn?: string | null, activating?: boolean | null } | null } | null };
 
+export type SaveDocumentSectionEditsMutationVariables = Exact<{
+  objectKey: Scalars['String']['input'];
+  sectionId: Scalars['String']['input'];
+  editedData: Scalars['AWSJSON']['input'];
+  baseHash: Scalars['String']['input'];
+  baselineData?: InputMaybe<Scalars['AWSJSON']['input']>;
+  baselineBaseHash?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type SaveDocumentSectionEditsMutation = { saveDocumentSectionEdits: { sectionId: string, savedData: string, baseHash: string, baselineData?: string | null, baselineBaseHash?: string | null, historyRecorded: boolean } };
+
 export type SaveReviewDraftMutationVariables = Exact<{
   objectKey: Scalars['String']['input'];
   cycleId: Scalars['String']['input'];
@@ -4897,6 +4977,16 @@ export type ListDiscoveryJobsQueryVariables = Exact<{ [key: string]: never; }>;
 
 export type ListDiscoveryJobsQuery = { listDiscoveryJobs?: { nextToken?: string | null, DiscoveryJobs?: Array<{ jobId: string, documentKey?: string | null, groundTruthKey?: string | null, status: string, createdAt?: string | null, updatedAt?: string | null, errorMessage?: string | null, version?: string | null, discoveredClassName?: string | null, statusMessage?: string | null, pageRange?: string | null, multiInstanceHint?: string | null, warnings?: string | null, jobType?: string | null, currentStep?: string | null, totalDocuments?: number | null, clustersFound?: number | null, discoveredClasses?: string | null, reflectionReport?: string | null } | null> | null } | null };
 
+export type ListDocumentHistoryQueryVariables = Exact<{
+  objectKey: Scalars['String']['input'];
+  kind?: InputMaybe<DocumentHistoryKind>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  nextToken?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type ListDocumentHistoryQuery = { listDocumentHistory: { nextToken?: string | null, entries: Array<{ id: string, at: string, event: string, actor?: string | null, source: string, cycleId?: string | null, runId?: string | null, legacy: boolean, details?: string | null }> } };
+
 export type ListDocumentVersionsQueryVariables = Exact<{
   objectKey: Scalars['ID']['input'];
 }>;
@@ -5065,6 +5155,17 @@ export type TestRoutingTableQueryVariables = Exact<{
 
 
 export type TestRoutingTableQuery = { testRoutingTable: { decision: string, matchedRuleId?: string | null, ruleLabel?: string | null, outcomeKind: string, outcomeQueue?: string | null, placedQueue?: string | null, fallbackReason?: string | null, inputs?: string | null, staleReferences?: Array<string> | null, reason?: string | null, reasonSource?: string | null } };
+
+export type ValidateRoutingConditionQueryVariables = Exact<{
+  condition: Scalars['AWSJSON']['input'];
+  classes?: InputMaybe<Scalars['AWSJSON']['input']>;
+  policyClasses?: InputMaybe<Scalars['AWSJSON']['input']>;
+  tableId?: InputMaybe<Scalars['String']['input']>;
+  ruleId?: InputMaybe<Scalars['String']['input']>;
+}>;
+
+
+export type ValidateRoutingConditionQuery = { validateRoutingCondition: { valid: boolean, message?: string | null, column?: number | null } };
 
 export type ValidateTestFileNameQueryVariables = Exact<{
   fileName: Scalars['String']['input'];

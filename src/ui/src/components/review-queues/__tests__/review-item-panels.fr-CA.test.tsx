@@ -1,9 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The edit page's two review panels under `fr-CA`. Review Reason reads its title, the
- * Escalated header, a reason chip, the "+N more alerts" button for 1 and 3 and Show fewer in
- * French. The review history dialog reads its title with the count, a column header, the
+ * The edit page's two review panels under `fr-CA`. Review information reads its title, its
+ * Show details header, a reason chip, the "Show N more alerts" button for 1 and 3 and Show
+ * fewer alerts in French. The review history dialog reads its title with the count, a column header, the
  * claimed and skipped events and the empty text in French, and shows an event the UI does
  * not know readably, as stored. Escalation notes, reasons and field names stay as written.
  * Under `en` the same renders read today's English.
@@ -52,8 +52,9 @@ const history = (): ReviewItemDetail['history'] => [
 /** The strings the assertions read; the rest fall back to English, as the app's error policy allows. */
 const FR = {
   'reviewQueues.taskContext.title': 'Informations de révision',
-  'reviewQueues.taskContext.moreAlerts': '+{count, plural, one {# autre alerte} other {# autres alertes}}',
-  'reviewQueues.taskContext.showFewer': 'Afficher moins',
+  'reviewQueues.taskContext.showDetails': 'Afficher les détails ({count, number})',
+  'reviewQueues.taskContext.showMoreAlerts': 'Afficher {count, plural, one {# autre alerte} other {# autres alertes}}',
+  'reviewQueues.taskContext.showFewer': 'Afficher moins d’alertes',
   'reviewQueues.reasons.lowConfidenceField': 'Confiance faible : {field} {score, number, ::.00} < {threshold, number, ::.00}',
   'reviewQueues.reviewHistory.title': 'Historique de la révision ({count})',
   'reviewQueues.reviewHistory.column.event': 'Événement',
@@ -89,26 +90,27 @@ const eventCells = () => {
   return table.findRows().map((_, i) => table.findBodyCell(i + 1, 2)?.getElement().textContent);
 };
 
-describe('Review Reason under fr-CA', () => {
+describe('Review information under fr-CA', () => {
   it('reads its title and a reason chip in French', async () => {
     renderWithIntl(<ReviewTaskContext detail={detail(3)} />, FR_CA);
     // Awaited: the catalog arrives asynchronously, as the chunk does in the browser.
     expect(await screen.findByRole('heading', { name: /Informations de révision/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confiance faible : Field 0 0,10 < 0,80' })).toBeInTheDocument();
+    expect(screen.getByText('Afficher les détails (3)')).toBeInTheDocument();
   });
 
   it.each([
-    [6, '+1 autre alerte'],
-    [8, '+3 autres alertes'],
+    [6, 'Afficher 1 autre alerte'],
+    [8, 'Afficher 3 autres alertes'],
   ])('counts the reasons beyond the first five in French (%s stored)', async (stored, text) => {
     renderWithIntl(<ReviewTaskContext detail={detail(stored)} />, FR_CA);
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
-  it('collapses with Show fewer in French', async () => {
+  it('collapses with Show fewer alerts in French', async () => {
     renderWithIntl(<ReviewTaskContext detail={detail(8)} />, FR_CA);
-    await userEvent.click(await screen.findByText('+3 autres alertes'));
-    expect(screen.getByRole('button', { name: 'Afficher moins' })).toBeInTheDocument();
+    await userEvent.click(await screen.findByText('Afficher 3 autres alertes'));
+    expect(screen.getByRole('button', { name: 'Afficher moins d’alertes' })).toBeInTheDocument();
   });
 });
 
@@ -128,25 +130,26 @@ describe('the review history under fr-CA', () => {
   });
 });
 
-describe('Review Reason under en', () => {
+describe('Review information under en', () => {
   it('reads the inline English for its title and a reason chip', () => {
     renderWithIntl(<ReviewTaskContext detail={detail(3)} />);
     expect(screen.getByRole('heading', { name: /Review information/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Low confidence: Field 0 0.10 < 0.80' })).toBeInTheDocument();
+    expect(screen.getByText('Show details (3)')).toBeInTheDocument();
   });
 
   it.each([
-    [6, '+1 more alert'],
-    [8, '+3 more alerts'],
+    [6, 'Show 1 more alert'],
+    [8, 'Show 3 more alerts'],
   ])('counts the reasons beyond the first five (%s stored)', (stored, text) => {
     renderWithIntl(<ReviewTaskContext detail={detail(stored)} />);
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
-  it('collapses with Show fewer', async () => {
+  it('collapses with Show fewer alerts', async () => {
     renderWithIntl(<ReviewTaskContext detail={detail(8)} />);
-    await userEvent.click(screen.getByText('+3 more alerts'));
-    expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Show 3 more alerts'));
+    expect(screen.getByRole('button', { name: 'Show fewer alerts' })).toBeInTheDocument();
   });
 });
 

@@ -227,7 +227,7 @@ describe('the routing rules that use the queue', () => {
     expect(referencesSection().findHeader()!.getElement().textContent).toContain('(4)');
     // Each profile opens on its Routing Rules tab.
     expect(referencesTable().findBodyCell(1, 1)!.findLink()!.getElement().getAttribute('href')).toBe(
-      '#/documents/config?version=lending&tab=routing',
+      '#/documents/config/lending?tab=routing',
     );
   });
 

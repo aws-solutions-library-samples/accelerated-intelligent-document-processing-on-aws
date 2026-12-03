@@ -242,6 +242,57 @@ Notes on the values:
   when policy rule validation did not run. [Tests](#tests) says how an empty
   value compares.
 
+### Routing on a review's result
+
+`review_result` and `review_reason` let a routing rule act on how a reviewer ended
+the review. They have a value only on the run that follows a completed review
+(**Complete**, with or without a reroute reason), which is the run that evaluates
+the routing table again. On every other run, including a document's first, they are
+empty.
+
+- `review_result` is `accepted` when the reviewer completed the review with an
+  accepted reason or with none, and `rerouted` when they completed it with a reroute
+  reason.
+- `review_reason` is the reason's **key**, not its label. Accepted reasons and
+  reroute reasons are two separate lists of the queue (see
+  [Creating a queue](./review-queues.md#creating-a-queue)), so the same key can mean
+  different things in each. Test `review_result` beside `review_reason` to say which
+  list you mean.
+- A reroute reason's **target** is data for the systems downstream of the review: it
+  is published with the document's review results, and it does **not** place the
+  document anywhere. Only a routing rule places a document, so a reroute reaches
+  another queue only when a routing rule like the first one below holds it there.
+
+Worked routing rules, in the order they would sit in the table:
+
+| Routing rule | Conditions | Outcome |
+|---|---|---|
+| Hand rerouted documents to the fraud team | `review_result` test `"rerouted"`; `review_reason` test `"fraud_team"` | Send to the `fraud` queue |
+| Second look at accepted exceptions | `review_result` test `"accepted"`; `review_reason` test `"accepted_with_exception"` | Send to the `compliance` queue |
+| Hold unreviewed invoices over a limit | `reviewed` test `false`; `review_result` test `null`; `field_value` path `Invoice:GrossTotal`, any, test `> 10000` | Send to the `approvals` queue |
+| Never hold a rerouted document again for alerts | `review_result` test `!= "rerouted"`; `confidence_alert_count` test `> 0`; `reviewed` test `false` | Send to the Default queue |
+
+How to write them:
+
+- **Guard with `null`** to keep a routing rule to documents no reviewer has ended
+  yet: `review_result` test `null` holds on a document's first run and on every run
+  that is not the one after a completed review.
+- **Guard with `!= "rerouted"`** to keep a routing rule from catching a document a
+  reviewer has just handed on. Remember that `!= "rerouted"` also holds when the
+  input is empty.
+- **Pair with `reviewed`.** `reviewed` is true only when every section has been
+  confirmed by a completed review; a document whose pages were regrouped in the
+  review has sections nobody confirmed, so `reviewed` is false on its next run while
+  `review_result` still has the review's value.
+- **The placement limit applies.** A routing rule that holds a reviewed document
+  counts as a placement in a row, so a reroute chain stops at
+  **Maximum placements in a row** (see
+  [Reviewed documents and the placement limit](#reviewed-documents-and-the-placement-limit)).
+- **Test such a rule on a reviewed document.** **Test on a document** reads the
+  result of the document's latest review when that review was completed (see
+  [Testing a table](#testing-a-table)). Complete a review of a test document with
+  the reason you route on, then test the table on that document's key.
+
 ## Tests
 
 A test is written in the cell syntax of DMN decision tables (S-FEEL unary tests).
@@ -278,7 +329,9 @@ How values are compared:
   not hold, and neither does `not(> 1000)`. Use `null` to test for emptiness.
 
 A test that cannot be read is refused when the profile is saved, with the routing
-rule, the input and the position of the error.
+rule, the input and the position of the error. **Validate**, beside a test written
+as an expression, runs the same check before you save (see
+[Editing the table](#editing-the-table)).
 
 ## Inputs that are lists
 
@@ -454,8 +507,9 @@ Two things keep this from looping:
   to 10, default 3) limits how many times in a row a document can be placed: the
   first time, and each time a routing rule sends the reviewed document to a queue
   again. Above the limit the document continues without another review, and the
-  event is recorded in its review history. A reroute that a routing rule holds
-  again counts toward the limit like any other placement.
+  event is recorded in its document history. A reroute that a routing rule holds
+  again counts toward the limit like any other placement (see
+  [Routing on a review's result](#routing-on-a-reviews-result)).
 
 **A review completed after the page grouping was changed.** When the reviewer added
 a section or changed a section's pages, the run after the review extracts those
@@ -506,7 +560,13 @@ table.
 
   **Edit as expression** shows the value as a [test](#tests) to type, for a test the
   controls do not offer, and **Use guided controls** goes back when the controls can
-  show what was typed. A date field, and a field whose type the schema does not
+  show what was typed. Beside the expression, a link opens the explanation of
+  [tests](#tests), and an Admin's **Validate** asks the server to check the
+  expression with the check a save runs, using the profile's classes and policy
+  rules as they are in the editor, unsaved changes included. It shows **Valid**, or
+  the message the save would refuse the profile with, and the position of the error
+  in the test. Nothing is saved; a check that cannot reach the server shows an
+  error, never **Valid**. A date field, and a field whose type the schema does not
   state, are entered as an expression. The menu at the top right of a condition has
   **Duplicate**, **Move up**, **Move down** and **Remove**.
 - **Outcome and reason**: **Send to a review queue**, with the **Review queue**, or
@@ -589,7 +649,10 @@ Enter the document's key and choose **Test**. The result shows:
   policy rule result).
 
 A test reads the document's stored results and changes nothing: no review is
-created and the document's status does not change. The answer is about the table
+created and the document's status does not change. For a document whose latest
+review was completed, the test also reads that review's `review_result` and
+`review_reason`, as the run after the review reads them (see
+[Routing on a review's result](#routing-on-a-reviews-result)). The answer is about the table
 only. Whether a run reaches the table (Review Routing on, the Default queue
 enabled, not a Test Studio document) is not part of the test. Testing is available
 to Admins.

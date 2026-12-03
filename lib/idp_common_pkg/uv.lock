@@ -1140,7 +1140,7 @@ requires-dist = [
     { name = "z3-solver", marker = "extra == 'rule-validation'", specifier = "==4.15.4.0" },
     { name = "z3-solver", marker = "extra == 'test'", specifier = "==4.15.4.0" },
 ]
-provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
+provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "document-history", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
 
 [package.metadata.requires-dev]
 first-party-siblings = [

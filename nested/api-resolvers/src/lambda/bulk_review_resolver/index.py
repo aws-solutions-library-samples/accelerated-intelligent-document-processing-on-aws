@@ -67,12 +67,14 @@ class _Services:
         from idp_common.dynamodb.client import DynamoDBClient
         from idp_common.review_queues.bulk_jobs import BulkJobStore, BulkSkipService
         from idp_common.review_queues.bulk_selection import PendingReviewQuery
-        from idp_common.review_queues.store import ReviewStore
+        from idp_common.review_queues.store import create_review_store
 
         hitl_table = os.environ["HITL_TABLE_NAME"]
         tracking_table = os.environ["TRACKING_TABLE"]
         self._local = threading.local()
-        self.store = ReviewStore(hitl_table)
+        # create_review_store, so the document history twin (DOCUMENT_HISTORY_TABLE)
+        # reaches the Send to review entries this function writes.
+        self.store = create_review_store(hitl_table)
         self.tracking_client = DynamoDBClient(table_name=tracking_table)
         self.sqs = boto3.client("sqs", config=_FAST)
         self.job_queue_url = os.environ.get("JOB_QUEUE_URL", "")

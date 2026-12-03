@@ -452,6 +452,13 @@
       "Admin",
       "Author"
     ],
+    "listDocumentHistory": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
     "listDocumentVersions": [
       "Admin",
       "Annotator",
@@ -657,6 +664,10 @@
     "rotateMcpCredential": [
       "Admin"
     ],
+    "saveDocumentSectionEdits": [
+      "Admin",
+      "Author"
+    ],
     "saveReviewDraft": [
       "Admin",
       "Annotator",
@@ -817,6 +828,9 @@
     "uploadSampleDocument": [
       "Admin",
       "Author"
+    ],
+    "validateRoutingCondition": [
+      "Admin"
     ],
     "validateTestFileName": [
       "Admin",

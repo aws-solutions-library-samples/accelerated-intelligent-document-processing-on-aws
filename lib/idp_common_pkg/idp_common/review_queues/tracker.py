@@ -357,6 +357,8 @@ def after_completion(
             metering_json = None
         active.phase1_metering_json = metering_json
         active.expires_after = calculate_ttl(retention_days, now=now)
+        if active.history_expires_after is None:
+            active.history_expires_after = active.expires_after
         active.version = fresh.version + 1
         try:
             store.replace_item(

@@ -171,7 +171,10 @@ beside it, left to right:
 - **Details | Source** — Source shows the original file in place of the page's panels;
   Details brings them back, as you left them.
 - **Reports** — read-only views, each in a dialog of the same width as the edit page's
-  Reports dialogs (Evaluation Report opens wider): **Summary**, **Evaluation Report**
+  Reports dialogs (Evaluation Report opens wider): **History** (the document's
+  [History](human-review.md#review-history): its **Timeline** of uploads, runs,
+  reviews and edits, the **Field Edits** of every section and its **Review
+  Results**, with their review notes), **Summary**, **Evaluation Report**
   (see [Evaluation report](#evaluation-report)), **Policy Rule Validation Summary**,
   **Estimated Cost** (the document's metering, priced, with the cost per page in the
   dialog's title; for the roles that may read the pricing, Admin, Author and Viewer) and
@@ -555,9 +558,32 @@ Automation produced the values, and the workflow skips it for any document that 
 has sections, so the affected sections would come back empty. **View Page Text** is
 always available and changes nothing.
 
+## Configuration Profiles and the profile page
+
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`). Its table, **Configuration Profiles (n)**, lists the profiles
+you can see; here you compare, activate (only here), import, create and delete
+profiles and open a profile's revision history. Opening a profile goes to its page,
+**Configuration: <profile>** (`#/documents/config/<profile>`), with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. The profile page holds its
+tabs (**Processing Settings**, **Document Schema** and, where they apply, **Policy
+Schema** and **Routing Rules**), **Save changes**, the **Actions** menu and an **Active** badge when the
+profile is the active one. Unsaved changes are guarded: leaving the page, by a link or
+the browser's **Back**, asks first. A profile that is not there shows **Configuration
+profile not found**, with a link to Configuration Profiles. Creating, importing or
+saving edits as a new profile opens the new profile's page. A link in the earlier
+form, `?version=<profile>` with `tab=` and `highlight=`, opens the profile's page on
+the same tab. See
+[Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui).
+
+The profile page, **Pricing** and **View / Edit Model Limits** switch views with one
+**View** drop-down: **Form View**, **JSON View** and **YAML View** (Form View first)
+on the profile page and Pricing, and **Table View**, **JSON View** and **YAML View**
+(Table View first) on Model Limits.
+
 ## Document Schema Builder
 
-The **Document Schema** tab on the Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
+The **Document Schema** tab on a profile's Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
 
 ![Schema Builder with the Payslip document type selected: the class list, its attributes, and the class inspector](../images/webui-schema-builder.png)
 
@@ -596,7 +622,7 @@ in a warning notice on the job.
 
 ## Routing Rules Tab
 
-The **Routing Rules** tab on the Configuration page, after **Policy Schema**, holds
+The **Routing Rules** tab on a profile's Configuration page, after **Policy Schema**, holds
 the profile's routing table: the routing rules that decide whether a processed
 document is reviewed and in which review queue. It lists the routing rules in the
 order they are tried, with each one's id, label, conditions, outcome and **Enabled**
@@ -641,7 +667,7 @@ DMN format are described in [Review Routing](review-routing.md).
 
 ## Prompt Preview
 
-The **Preview prompts** button on the Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
+The **Preview prompts** button on a profile's Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
 
 ![Prompt Preview for the classification step, with configuration-derived values highlighted in the task prompt](../images/webui-prompt-preview.png)
 
@@ -661,7 +687,7 @@ The **Preview prompts** button on the Configuration page (beside **Refresh**) op
 
 ### How to Use
 
-1. Navigate to the Configuration page
+1. Open the profile's page from **Configuration › View/Edit Configuration**
 2. Choose **Preview prompts** in the editor's header, beside **Refresh**. It previews the values in the editor, saved or not, and opens over the **Processing Settings**, **Document Schema** and **Policy Schema** tabs
 3. Select a **Processing Step** from the dropdown: the classification step or steps your configured strategy makes (see above), Extraction, Confidence Assessment, or Summarization
 4. For Extraction or Confidence Assessment, select a **Document Class** to preview its schema in the prompt
@@ -794,7 +820,7 @@ For unattended or very large extractions, use the CLI instead — `idp-cli downl
 
 ## Document Versions
 
-The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key — or reprocessing it — no longer discards the prior results; each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
+The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key, or reprocessing it, keeps the prior results: each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
 
 From the panel you can, using each row's **⋮** menu:
 
@@ -933,8 +959,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   Reviewer on a direct edit, the item's holder on a queue item, Annotator or Admin;
   disabled with the reason otherwise, for example "Claim this item first"). They are hidden while the original file is shown.
   The page's actions are in one bar at the top, left to right: **Edit | View** (the original
-  file in the editor's place); **Reports** (**History**, field edits and review
-  activity; **Summary**; **Policy Rule Validation Summary**, the policy rules the
+  file in the editor's place); **Reports** (**History**, the document's
+  [History](human-review.md#review-history) with its Timeline, Field Edits and Review
+  Results; **Summary**; **Policy Rule Validation Summary**, the policy rules the
   document passed and failed with the reason for each; **Processing Report**; each in a
   dialog of the same width); **More Actions** (**Use As Evaluation
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
@@ -963,7 +990,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   the notice for an item nobody holds (*View only. Claim this item to work on it; it is
   then assigned to you and shows in Home › Tasks.*), or, for an Admin, **Take over** on
   an item assigned to someone else (*Assigned to {name}. Take over to edit it and process
-  its changes.*). Each alert under **Review information** is a link that moves to its field,
+  its changes.*). Each alert under **Review information** › **Show details (n)** is a link that moves to its field,
   and **Next alert** in its header steps through them (see
   [Why a document is in review](#why-a-document-is-in-review)). A direct edit also shows the evaluation
   baseline when the document has one: the class comparison, **Show Evaluation** to
@@ -985,9 +1012,9 @@ it, or a generated sentence when the routing rule has no reason (see
 
 | Where | What it shows |
 |---|---|
-| The **Review information** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages**. **Earlier reviews (n)** lists the document's earlier review results (result, by, when, queue, reason and review note), or **No earlier reviews** |
+| The **Review information** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. **Show details (n)** holds **Failed policy rules (n)** and the alerts as chips, and n counts both; it opens expanded for an item no routing rule placed and nobody sent to review. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages**. The document's earlier review results, with their review notes, are in **Reports › History › Review Results** |
 | **Home › Tasks** and a queue's **Documents** table | The **Reason** column: the routing rule's reason, otherwise the first alert, then how many policy rules the document failed. A long reason is shortened, and choosing it shows the whole text |
-| **Reports › History › Review Activity** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
+| **Reports › History › Timeline** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
 | The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** (see [Document Details](#document-details)) |
 
 Both work-item tables have **Preferences** (the gear icon), with the page size and

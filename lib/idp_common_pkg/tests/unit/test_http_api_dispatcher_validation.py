@@ -463,8 +463,11 @@ def test_required_arg_count_is_stable(spec):
     the 163rd, and lookupDocumentsByAttribute (key, value) the 164th;
     listIndexedAttributeKeys takes none; putConfigAttributeMapping (attributeKey,
     attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
-    attributeValue) 165-166; listConfigAttributeMappings takes none)."""
+    attributeValue) 165-166; listConfigAttributeMappings takes none; and
+    listDocumentHistory (objectKey), validateRoutingCondition (condition) and
+    saveDocumentSectionEdits (objectKey, sectionId, editedData, baseHash)
+    167-169)."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 166
+    assert len(required) == 169

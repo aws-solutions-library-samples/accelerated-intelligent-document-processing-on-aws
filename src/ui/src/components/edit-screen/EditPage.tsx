@@ -297,15 +297,18 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       dialogs={
         <>
           {/* Mounted only while open, so their buttons are not on the screen otherwise. */}
-          {showHistory && (
-            <EditorHistoryModal
-              visible
-              onDismiss={() => setShowHistory(false)}
-              sectionData={session.sectionData}
-              baselineData={history.baseline}
-              reviewHistory={history.reviewActivity}
-            />
-          )}
+          {showHistory &&
+            ('objectKey' in history ? (
+              <EditorHistoryModal visible onDismiss={() => setShowHistory(false)} objectKey={history.objectKey} />
+            ) : (
+              <EditorHistoryModal
+                visible
+                onDismiss={() => setShowHistory(false)}
+                sectionData={session.sectionData}
+                baselineData={history.baseline}
+                reviewHistory={history.reviewActivity}
+              />
+            ))}
           {cancelDialog}
           {discard.dialog}
           {r.process.confirm && r.process.confirm.kind !== 'review-completion' && confirmProcess && (
@@ -387,7 +390,6 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
             buildFieldLink={editor.buildFieldLink}
             autosaveMs={editor.autosaveMs}
             confirmSectionSwitch={editor.confirmSectionSwitch}
-            recordEditHistory={editor.recordEditHistory}
             mergedConfig={editor.mergedConfig}
             evaluation={editor.evaluation}
             defaultFilter={editor.defaultFilter}
