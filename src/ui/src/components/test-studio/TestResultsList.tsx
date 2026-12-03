@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Alert,
   Table,
@@ -160,7 +160,9 @@ const messages = defineMessages<
     emptyBody: NoMessageValues;
     title: NoMessageValues;
     counter: { readonly count: number };
-    deselectedOutOfRange: { readonly count: number; readonly runs: string };
+    refresh: NoMessageValues;
+    download: NoMessageValues;
+    deleteSelected: NoMessageValues;
   }
 >({
   title: {
@@ -168,17 +170,25 @@ const messages = defineMessages<
     defaultMessage: 'Test Results',
     description: 'Heading of the Test Studio list of test runs.',
   },
+  refresh: {
+    id: 'testStudio.resultsList.refresh',
+    defaultMessage: 'Refresh test runs',
+    description: 'Screen-reader label of the icon button that reloads the Test Studio list of test runs.',
+  },
+  download: {
+    id: 'testStudio.resultsList.download',
+    defaultMessage: 'Download test runs as CSV',
+    description: 'Screen-reader label of the icon button that downloads the loaded test runs as a CSV file.',
+  },
+  deleteSelected: {
+    id: 'testStudio.resultsList.deleteSelected',
+    defaultMessage: 'Delete selected test runs',
+    description: 'Screen-reader label of the icon button that deletes the selected test runs, after a confirmation.',
+  },
   counter: {
     id: 'testStudio.resultsList.counter',
     defaultMessage: '({count, number})',
     description: 'Count beside the heading of the Test Studio list of test runs: how many runs the list loaded.',
-  },
-  deselectedOutOfRange: {
-    id: 'testStudio.resultsList.deselectedOutOfRange',
-    defaultMessage:
-      '{count, plural, one {# selected run is not in this date range, so it was deselected: {runs}.} other {# selected runs are not in this date range, so they were deselected: {runs}.}}',
-    description:
-      'Notice above the Test Studio list of test runs after a new date range was loaded without some selected runs. {count} is how many; {runs} lists their test run IDs.',
   },
   ceilingReached: {
     id: 'testStudio.resultsList.ceilingReached',
@@ -299,13 +309,6 @@ const TestResultsList = ({
   const [reachedCeiling, setReachedCeiling] = useState(false);
   // Narrows the table to the selected runs, pausing the filter, whose tokens stay as they were.
   const [showOnlySelected, setShowOnlySelected] = useState(false);
-  // Selected runs a newly loaded range no longer holds, deselected and named in a notice.
-  const [deselectedOutOfRange, setDeselectedOutOfRange] = useState<string[]>([]);
-  // The selection as it is now, for a fetch that settles after the render that started it.
-  const selectedRef = useRef(selectedItems);
-  useEffect(() => {
-    selectedRef.current = selectedItems;
-  }, [selectedItems]);
   // Nothing left to show only, so the toggle switches itself off.
   useEffect(() => {
     if (selectedItems.length === 0) setShowOnlySelected(false);
@@ -385,12 +388,16 @@ const TestResultsList = ({
   });
   const { actions, filteredItemsCount, propertyFilterProps } = list;
 
-  // The selected runs, as the list last loaded them: what "Show only selected" lists. Its own
-  // collection, so its sorting and page are its own and turning it off returns to the list
-  // exactly as it was.
+  // A selection outlives the range it was made in: select run A, load another range to find
+  // run B, select it, compare. A selected run the loaded range does not hold stays selected
+  // with the row it had when it was selected, which is all the strip, Compare (by id), Delete
+  // and Abort need. "Show only selected" lists every selected run: the loaded row where there
+  // is one, the held row otherwise. It is its own collection, so its sorting and page are its
+  // own and turning it off returns to the list exactly as it was.
+  const loadedRunIds = useMemo(() => new Set(testRuns.map((run) => run.testRunId)), [testRuns]);
   const selectedRuns = useMemo(() => {
-    const selectedIds = new Set(selectedItems.map((item) => item.testRunId));
-    return testRuns.filter((run) => selectedIds.has(run.testRunId));
+    const loaded = new Map(testRuns.map((run) => [run.testRunId, run]));
+    return selectedItems.map((item) => loaded.get(item.testRunId) ?? item);
   }, [testRuns, selectedItems]);
   const selectedOnly = useCollection(selectedRuns, {
     pagination: { pageSize },
@@ -469,7 +476,6 @@ const TestResultsList = ({
   const fetchTestRuns = async () => {
     try {
       setLoading(true);
-      setDeselectedOutOfRange([]);
       const variables = customDateRange
         ? { startDateTime: customDateRange.startDateTime, endDateTime: customDateRange.endDateTime, maxItems: TEST_RUNS_CEILING }
         : { timePeriodHours, maxItems: TEST_RUNS_CEILING };
@@ -503,14 +509,6 @@ const TestResultsList = ({
       const allRuns = [...activeRunsWithProgress, ...filteredCompletedRuns];
       setTestRuns(allRuns);
       setError(null);
-
-      // A selection outlives a new range only where the range still holds the run.
-      const loaded = new Set(allRuns.map((run) => run.testRunId));
-      const outOfRange = selectedRef.current.filter((item) => !loaded.has(item.testRunId));
-      if (outOfRange.length > 0) {
-        setSelectedItems(selectedRef.current.filter((item) => loaded.has(item.testRunId)));
-        setDeselectedOutOfRange(outOfRange.map((item) => item.testRunId));
-      }
     } catch (err) {
       console.error('Error fetching test runs:', err);
       const typedErr = err as { errors?: Array<{ message: string }> };
@@ -666,14 +664,6 @@ const TestResultsList = ({
         />
       )}
       {reachedCeiling && <Alert type="info">{intl.formatMessage(messages.ceilingReached, { count: TEST_RUNS_CEILING })}</Alert>}
-      {deselectedOutOfRange.length > 0 && (
-        <Alert type="info" dismissible onDismiss={() => setDeselectedOutOfRange([])}>
-          {intl.formatMessage(messages.deselectedOutOfRange, {
-            count: deselectedOutOfRange.length,
-            runs: intl.formatList(deselectedOutOfRange, { type: 'conjunction' }),
-          })}
-        </Alert>
-      )}
       <TableHeader
         // The counter is the runs loaded, and nothing else: the filter shows how many of them
         // match, and the strip under it how many are selected. The parent ``TestStudioLayout``
@@ -694,10 +684,23 @@ const TestResultsList = ({
                   })()
                 : `Load: ${TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours)?.text || ''}`}
             </ButtonDropdown>
-            <Button iconName="refresh" variant="normal" loading={loading} onClick={handleRefresh} />
-            <Button iconName="download" variant="normal" loading={loading} onClick={downloadToExcel} />
+            <Button
+              iconName="refresh"
+              variant="normal"
+              loading={loading}
+              onClick={handleRefresh}
+              ariaLabel={intl.formatMessage(messages.refresh)}
+            />
+            <Button
+              iconName="download"
+              variant="normal"
+              loading={loading}
+              onClick={downloadToExcel}
+              ariaLabel={intl.formatMessage(messages.download)}
+            />
             <Button
               iconName="remove"
+              ariaLabel={intl.formatMessage(messages.deleteSelected)}
               variant="normal"
               onClick={() => setIsDeleteModalVisible(true)}
               disabled={selectedItems.length === 0}
@@ -808,7 +811,7 @@ const TestResultsList = ({
             />
             {selectedItems.length > 0 && (
               <SelectedRunsStrip
-                runIds={selectedItems.map((item) => item.testRunId)}
+                runs={selectedItems.map((item) => ({ runId: item.testRunId, inRange: loadedRunIds.has(item.testRunId) }))}
                 onDeselect={(index) => setSelectedItems(selectedItems.filter((_, i) => i !== index))}
                 showOnlySelected={showingOnlySelected}
                 onShowOnlySelectedChange={setShowOnlySelected}

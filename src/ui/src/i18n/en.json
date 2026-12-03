@@ -14599,9 +14599,13 @@
     "defaultMessage": "({count, number})",
     "description": "Count beside the heading of the Test Studio list of test runs: how many runs the list loaded."
   },
-  "testStudio.resultsList.deselectedOutOfRange": {
-    "defaultMessage": "{count, plural, one {# selected run is not in this date range, so it was deselected: {runs}.} other {# selected runs are not in this date range, so they were deselected: {runs}.}}",
-    "description": "Notice above the Test Studio list of test runs after a new date range was loaded without some selected runs. {count} is how many; {runs} lists their test run IDs."
+  "testStudio.resultsList.deleteSelected": {
+    "defaultMessage": "Delete selected test runs",
+    "description": "Screen-reader label of the icon button that deletes the selected test runs, after a confirmation."
+  },
+  "testStudio.resultsList.download": {
+    "defaultMessage": "Download test runs as CSV",
+    "description": "Screen-reader label of the icon button that downloads the loaded test runs as a CSV file."
   },
   "testStudio.resultsList.emptyBody": {
     "defaultMessage": "No test runs available for the selected time period.",
@@ -14627,6 +14631,10 @@
     "defaultMessage": "{shown, number} of {total, plural, one {# run} other {# runs}}",
     "description": "Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded."
   },
+  "testStudio.resultsList.refresh": {
+    "defaultMessage": "Refresh test runs",
+    "description": "Screen-reader label of the icon button that reloads the Test Studio list of test runs."
+  },
   "testStudio.resultsList.title": {
     "defaultMessage": "Test Results",
     "description": "Heading of the Test Studio list of test runs."
@@ -14638,6 +14646,14 @@
   "testStudio.selectedRuns.deselect": {
     "defaultMessage": "Deselect {runId}",
     "description": "Screen-reader label of the button on a selected run’s token that deselects it. {runId} is the test run ID."
+  },
+  "testStudio.selectedRuns.notInRange": {
+    "defaultMessage": "Not in the current date range",
+    "description": "Under the token of a selected test run that the loaded date range does not hold. The run stays selected."
+  },
+  "testStudio.selectedRuns.outsideRange": {
+    "defaultMessage": "{count, plural, one {# selected run is outside the current date range} other {# selected runs are outside the current date range}}",
+    "description": "Hint in the strip of selected test runs: runs selected while another date range was loaded stay selected. {count} is how many are outside the loaded range."
   },
   "testStudio.selectedRuns.region": {
     "defaultMessage": "Selected test runs",

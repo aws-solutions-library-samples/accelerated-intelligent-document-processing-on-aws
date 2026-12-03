@@ -14599,9 +14599,13 @@
     "message": "({count, number})",
     "sourceHash": "129bbf4d20671ba7"
   },
-  "testStudio.resultsList.deselectedOutOfRange": {
-    "message": "{count, plural, one {# exécution sélectionnée n’est pas dans cette plage de dates; elle a été désélectionnée : {runs}.} other {# exécutions sélectionnées ne sont pas dans cette plage de dates; elles ont été désélectionnées : {runs}.}}",
-    "sourceHash": "9df2b6c98025ec17"
+  "testStudio.resultsList.deleteSelected": {
+    "message": "Supprimer les exécutions de test sélectionnées",
+    "sourceHash": "65f84bde7c4b99c0"
+  },
+  "testStudio.resultsList.download": {
+    "message": "Télécharger les exécutions de test au format CSV",
+    "sourceHash": "344f2461f19cc4d1"
   },
   "testStudio.resultsList.emptyBody": {
     "message": "Aucune exécution de test pour la période sélectionnée.",
@@ -14627,6 +14631,10 @@
     "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
     "sourceHash": "e8bb68f2c05c06ab"
   },
+  "testStudio.resultsList.refresh": {
+    "message": "Actualiser les exécutions de test",
+    "sourceHash": "69917de498c3765a"
+  },
   "testStudio.resultsList.title": {
     "message": "Résultats des tests",
     "sourceHash": "b07e5da9b64b9449"
@@ -14638,6 +14646,14 @@
   "testStudio.selectedRuns.deselect": {
     "message": "Désélectionner {runId}",
     "sourceHash": "38cb5f55d702abe3"
+  },
+  "testStudio.selectedRuns.notInRange": {
+    "message": "Hors de la plage de dates actuelle",
+    "sourceHash": "51e58d919fd0f70d"
+  },
+  "testStudio.selectedRuns.outsideRange": {
+    "message": "{count, plural, one {# exécution sélectionnée est hors de la plage de dates actuelle} other {# exécutions sélectionnées sont hors de la plage de dates actuelle}}",
+    "sourceHash": "45f213d92285d813"
   },
   "testStudio.selectedRuns.region": {
     "message": "Exécutions de test sélectionnées",

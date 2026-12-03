@@ -11,8 +11,8 @@
  * page changes and filter changes, so a user can find run A, select it, find run B, select
  * it, and compare the two; and the filter is written to the URL and read back from it, a
  * malformed one ignored. The selected runs are listed under the filter, where a run can be
- * deselected and the table narrowed to the selection, and a newly loaded range keeps the
- * selected runs it still holds. The matching rules themselves are in runFilter.test.ts.
+ * deselected and the table narrowed to the selection; a run stays selected when another date
+ * range is loaded, and the strip marks it. The matching rules themselves are in runFilter.test.ts.
  */
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -300,6 +300,10 @@ const tokenLabels = (): string[] =>
     .findTokenGroup()!
     .findTokens()
     .map((token) => token.findLabel().getElement().textContent ?? '');
+const loadOneDay = (): void => {
+  act(() => createWrapper(document.body).findButtonDropdown()!.openDropdown());
+  act(() => createWrapper(document.body).findButtonDropdown()!.findItemById('refresh-1d')!.click());
+};
 const showOnlySelected = (): void => {
   act(() => createWrapper(strip()!.getElement()).findToggle()!.findNativeInput().click());
 };
@@ -375,12 +379,13 @@ describe('the selected runs', () => {
     expect(header.getElement().textContent).not.toContain('2 of');
   });
 
-  it('survive loading another range that still holds them, and the ones it does not are named', async () => {
+  it('stay selected when another range is loaded, and the strip marks the ones it does not hold', async () => {
     await showList(25);
     select('run-025');
     goToPage(3);
     select('run-001');
-    // The one-day range no longer holds run-001.
+    // The one-day range no longer holds run-001: select run A, load another range to find
+    // run B, select it, compare.
     graphql.mockImplementation(async ({ variables }: { variables: { timePeriodHours?: number } }) => ({
       data: {
         getTestRuns: runs(25)
@@ -388,12 +393,42 @@ describe('the selected runs', () => {
           .filter((run) => variables.timePeriodHours !== 24 || run.testRunId !== 'run-001'),
       },
     }));
-    act(() => createWrapper(document.body).findButtonDropdown()!.openDropdown());
-    act(() => createWrapper(document.body).findButtonDropdown()!.findItemById('refresh-1d')!.click());
-    await waitFor(() => expect(screen.getByText(/1 selected run is not in this date range, so it was deselected: run-001\./)).toBeTruthy());
-    expect(tokenLabels()).toEqual(['run-025']);
-    goToPage(1);
-    expect(selectedIds()).toEqual(['run-025']);
+    loadOneDay();
+    await waitFor(() =>
+      expect(graphql).toHaveBeenLastCalledWith(expect.objectContaining({ variables: expect.objectContaining({ timePeriodHours: 24 }) })),
+    );
+    await waitFor(() => expect(createWrapper(document.body).findTable()).not.toBeNull());
+    goToPage(3);
+    select('run-002');
+
+    expect(tokenLabels()).toEqual(['run-025', 'run-001', 'run-002']);
+    const tokens = createWrapper(strip()!.getElement()).findTokenGroup()!.findTokens();
+    expect(tokens.map((token) => token.getElement().textContent?.includes('Not in the current date range'))).toEqual([false, true, false]);
+    expect(strip()!.getElement().textContent).toContain('1 selected run is outside the current date range');
+    expect(screen.queryByText(/deselected/)).toBeNull();
+
+    showOnlySelected();
+    expect(shownIds()).toEqual(['run-025', 'run-002', 'run-001']);
+    showOnlySelected();
+
+    // Compare resolves runs by id, so the one outside the range goes too.
+    act(() => screen.getByRole('button', { name: /Test Comparison \(3\)/ }).click());
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('testIds')).toBe('run-025,run-001,run-002');
+  });
+
+  it('are all listed by the delete confirmation, the ones outside the range too', async () => {
+    await showList(25);
+    select('run-025');
+    graphql.mockImplementation(async ({ variables }: { variables: { timePeriodHours?: number } }) => ({
+      data: { getTestRuns: variables.timePeriodHours === 24 ? runs(25).reverse().slice(5) : runs(25).reverse() },
+    }));
+    loadOneDay();
+    await waitFor(() => expect(shownIds()[0]).toBe('run-020'));
+    select('run-020');
+    act(() => screen.getByRole('button', { name: 'Delete selected test runs' }).click());
+    const question = screen.getByText(/Are you sure you want to delete the following test run/);
+    const listed = Array.from(question.nextElementSibling!.querySelectorAll('li strong')).map((item) => item.textContent);
+    expect(listed).toEqual(['run-025', 'run-020']);
   });
 });
 
@@ -402,8 +437,7 @@ describe('a long run id', () => {
     const id = 'quarterly-insurance-claims-regression-suite-20261203-101010';
     await showList(1);
     graphql.mockResolvedValue({ data: { getTestRuns: [{ ...runs(1)[0], testRunId: id }] } });
-    act(() => createWrapper(document.body).findButtonDropdown()!.openDropdown());
-    act(() => createWrapper(document.body).findButtonDropdown()!.findItemById('refresh-1d')!.click());
+    loadOneDay();
     await waitFor(() => expect(shownIds()).toEqual([id]));
     select(id);
     const token = createWrapper(strip()!.getElement()).findTokenGroup()!.findToken(1)!;

@@ -1730,7 +1730,7 @@ The abort then waits for the run's documents to reach a final status. A document
 - Lists every test run in the selected date range, up to 5,000. A range with more shows its newest 5,000 and says so; narrow the range to see older runs
 - Filter on any column. Combine filters with **and**, **or** and groups, and use `*` for any characters and `?` for one in text, for example `Test Run ID = invoices-2026*`. Free text searches every text column
 - The filter stays in the page address, so you can share or reload a filtered list
-- Selected runs stay selected while you change the filter or the page, so you can find two runs one after the other and compare them. They are listed under the filter: dismiss one to deselect it, or turn on **Show only selected** to see just them. Loading a date range that leaves a selected run out deselects it and says so
+- Selected runs stay selected while you change the filter or the page, so you can find two runs one after the other and compare them. They are listed under the filter: dismiss one to deselect it, or turn on **Show only selected** to see just them. A selected run stays selected when you load another date range, marked as outside it, so you can compare runs from different ranges
 - Multi-select for comparison
 - Navigate to detailed results view
 - Abort running test runs
