@@ -589,10 +589,11 @@ class TestCallerLimits:
         )
 
 
-#: The only code that may record the operator as a turn's caller: the two chat
+#: Exactly the code that records the operator as a turn's caller (the test asserts
+#: equality, so this is the expected set, not a carve-out): the two chat
 #: front ends that run in the operator's own process with the operator's own AWS
 #: credentials. Each reason is that file's own.
-OPERATOR_SCOPE_ALLOWED = {
+OPERATOR_SCOPE_CALLERS = {
     # IDPClient.chat.send_message: the SDK's chat, run with the caller's boto3
     # credentials.
     "lib/idp_sdk/idp_sdk/_core/chat_processor.py",
@@ -625,4 +626,4 @@ def test_operator_scope_is_used_only_by_the_operators_own_chat():
         and not path.endswith("agents/common/caller_context.py")
         and "operator_scope(" in (root / path).read_text(errors="ignore")
     }
-    assert users == OPERATOR_SCOPE_ALLOWED
+    assert users == OPERATOR_SCOPE_CALLERS
