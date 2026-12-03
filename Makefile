@@ -1496,7 +1496,9 @@ _TRANSFORM_ARGS = $(if $(REGION),--region $(REGION),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(KEEP),--keep,) $(if $(SKIP_DOC_TEST),--skip-doc-test,) \
-	$(if $(JSON_OUT),--json-out $(JSON_OUT),)
+	$(if $(JSON_OUT),--json-out $(JSON_OUT),) \
+	$(if $(PHASE),--phase $(PHASE),) \
+	$(if $(STATE_FILE),--state-file $(STATE_FILE),)
 
 transform-deploy-test-list: ## List the transform deploy-tests
 	$(RUN_FIRST_PARTY) scripts/sdlc/transform_deploy_test.py --list

@@ -519,6 +519,38 @@ pricing:
       - name: cacheWriteInputTokens
         price: "4.5E-6"
 
+  # GovCloud Claude Sonnet 5.5 and Claude Haiku 5.5, through their us-gov.
+  # inference profiles, which the GovCloud preset selects. Same source as the
+  # Sonnet 4.5 row above: the AmazonBedrockFoundationModels offer file as
+  # recorded in tests/unit/reporting/data/bedrock_govcloud_rates.json, where
+  # each model is priced identically in us-gov-west-1 and us-gov-east-1, and
+  # test_govcloud_pricing_rates.py asserts every rate here against it. The cache
+  # write is the five-minute rate, for the reason given on the Sonnet 4.5 row.
+  # Per MTok: Sonnet 5.5 $2.40 input, $12.00 output, $0.12 cache read and $3.00
+  # cache write; Haiku 5.5 $0.12 input, $0.60 output, $0.012 cache read and
+  # $0.15 cache write. Haiku 5.5's long-context band (input above 100K tokens)
+  # is not modelled here, the same as on its commercial row.
+  - name: bedrock/us-gov.anthropic.claude-sonnet-5-5
+    units:
+      - name: inputTokens
+        price: "2.4E-6"
+      - name: outputTokens
+        price: "1.2E-5"
+      - name: cacheReadInputTokens
+        price: "1.2E-7"
+      - name: cacheWriteInputTokens
+        price: "3E-6"
+  - name: bedrock/us-gov.anthropic.claude-haiku-5-5
+    units:
+      - name: inputTokens
+        price: "1.2E-7"
+      - name: outputTokens
+        price: "6E-7"
+      - name: cacheReadInputTokens
+        price: "1.2E-8"
+      - name: cacheWriteInputTokens
+        price: "1.5E-7"
+
   # GovCloud Nova models are invoked with bare model IDs (the us. cross-region
   # inference-profile prefix is invalid in GovCloud), so the us.-prefixed entries
   # above never match at cost-calc time: save_reporting_data._get_unit_cost
