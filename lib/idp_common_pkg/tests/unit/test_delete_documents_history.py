@@ -83,3 +83,22 @@ class TestHistoryDeleted:
         table, s3 = env
         delete_single_document(KEY, table, s3, "in-bucket", "out-bucket", dry_run=True)
         assert len(_partition(table, KEY)) == 5
+
+    def test_a_failed_history_delete_is_reported_and_the_rest_still_runs(
+        self, env, monkeypatch
+    ):
+        table, s3 = env
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("secret detail")
+
+        monkeypatch.setattr("idp_common.delete_documents._delete_history_records", boom)
+        result = delete_single_document(KEY, table, s3, "in-bucket", "out-bucket")
+
+        # Reported by exception type only, so the message carries no AWS detail.
+        assert result["errors"] == ["Error deleting history records: RuntimeError"]
+        assert result["deleted"]["history_records"] == 0
+        assert result["deleted"]["run_records"] == 1
+        assert [
+            i["SK"] for i in _partition(table, KEY) if not i["SK"].startswith("hist#")
+        ] == []

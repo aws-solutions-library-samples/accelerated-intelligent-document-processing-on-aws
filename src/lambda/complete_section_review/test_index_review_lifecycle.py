@@ -2573,3 +2573,32 @@ def test_a_legacy_review_run_starts_a_new_list_of_review_results(mod, queue):
 
     assert document.review_results == []
     assert service.removed == [["ReviewResults"]]
+
+
+@pytest.mark.unit
+def test_a_json_string_payload_is_written_as_the_object_it_holds(mod):
+    mod.save_edited_data_to_s3(
+        f"s3://{OUTPUT_BUCKET}/str.json", json.dumps({"inference_result": {"a": 1}})
+    )
+    assert s3_json(mod, OUTPUT_BUCKET, "str.json") == {"inference_result": {"a": 1}}
+
+
+@pytest.mark.unit
+def test_a_write_that_fails_raises_to_the_caller(mod):
+    """The section save reads the stored result first, so its own failure tests
+    stop before the write; the write's failure is asserted here directly."""
+    with pytest.raises(Exception):  # noqa: B017 - botocore ClientError subclass
+        mod.save_edited_data_to_s3("s3://no-such-bucket-anywhere/result.json", {"a": 1})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("edited_data", ["[1, 2]", ["a"], '"text"'])
+def test_edits_that_are_not_a_json_object_are_refused(mod, table, edited_data):
+    put_doc(table, HITLPendingReview="true")
+    document = FakeDocument([FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/1.json")])
+    service = FakeDocumentService(document)
+    with patch.object(mod, "create_document_service", return_value=service):
+        with pytest.raises(ValueError, match="editedData must be a JSON object"):
+            mod.complete_section_review(OBJECT_KEY, "sec-1", edited_data=edited_data)
+    assert "HITLCompleted" not in read_doc(table)
+    assert service.updated == []
