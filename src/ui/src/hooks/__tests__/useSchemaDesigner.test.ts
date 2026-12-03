@@ -612,3 +612,49 @@ describe('useSchemaDesigner composition branches', () => {
     expect(Object.keys(exported![0].$defs || {})).toContain('Paid');
   });
 });
+
+describe('useSchemaDesigner keeps a rule marked as reviewed', () => {
+  it('x-aws-idp-specificity-reviewed survives load, an edit elsewhere, and export', () => {
+    const mark = { name: 'balance_dated', description: 'Is the statement dated 10/31/2024?' };
+    const policyClass = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: 'statement_checks',
+      'x-aws-idp-policy-type': 'statement_checks',
+      type: 'object',
+      rule_properties: {
+        balance_dated: { type: 'string', description: mark.description, 'x-aws-idp-specificity-reviewed': mark },
+        other_rule: { type: 'string', description: 'Is B true?' },
+      },
+    };
+    const { result } = renderHook(() => useSchemaDesigner([policyClass], true));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateAttribute(classId, 'other_rule', { description: 'Is B still true?' });
+    });
+
+    const exported = result.current.exportSchema();
+    const cls = exported!.find((c) => c.$id === 'statement_checks') as Record<string, unknown>;
+    const rules = cls.rule_properties as Record<string, Record<string, unknown>>;
+    expect(rules.balance_dated['x-aws-idp-specificity-reviewed']).toEqual(mark);
+    expect(rules.other_rule['x-aws-idp-specificity-reviewed']).toBeUndefined();
+  });
+
+  it('a mark set through updateAttribute is exported with the rule', () => {
+    const policyClass = {
+      $id: 'statement_checks',
+      'x-aws-idp-policy-type': 'statement_checks',
+      type: 'object',
+      rule_properties: { balance_dated: { type: 'string', description: 'Q?' } },
+    };
+    const { result } = renderHook(() => useSchemaDesigner([policyClass], true));
+    const classId = result.current.classes[0].id;
+    act(() => {
+      result.current.updateAttribute(classId, 'balance_dated', {
+        'x-aws-idp-specificity-reviewed': { name: 'balance_dated', description: 'Q?' },
+      });
+    });
+    const exported = result.current.exportSchema();
+    const rules = (exported![0] as Record<string, unknown>).rule_properties as Record<string, Record<string, unknown>>;
+    expect(rules.balance_dated['x-aws-idp-specificity-reviewed']).toEqual({ name: 'balance_dated', description: 'Q?' });
+  });
+});

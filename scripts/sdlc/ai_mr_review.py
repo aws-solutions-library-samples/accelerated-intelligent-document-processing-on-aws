@@ -2172,6 +2172,92 @@ NEUTRALISED_CREDENTIAL_SETTINGS = {
 #: review quoting the job's first credential is still withheld.
 _RETIRED_CREDENTIALS: list[str] = []
 
+#: How long a review-role session is asked for. A session assumed from another
+#: role's session (role chaining) cannot last longer than an hour, whatever the
+#: role's ``MaxSessionDuration``, so a run that outlives it renews it instead.
+REVIEW_SESSION_SECONDS = 3600
+
+#: A review never starts on a session with less than its own timeout plus this
+#: left, so no review outlives the credentials it started with.
+SESSION_RENEWAL_MARGIN_SECONDS = 300
+
+#: The environment names that say where the job's own credentials come from: the
+#: static keys, the profile, the shared files and the home directory they default
+#: to. They are copied, in memory only, before the switch replaces or neutralises
+#: them, so the session can be renewed from the same source later.
+_SOURCE_LOCATOR_KEYS = (
+    *_CREDENTIAL_FILE_KEYS,
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "HOME",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+)
+
+
+@dataclass
+class AssumedSession:
+    """The review-role session this process assumed, and how to assume it again.
+
+    ``source`` holds the copied locator values, and so can hold the job's own
+    static keys; it is kept out of ``repr`` so no log line can print it.
+    """
+
+    expected: str
+    role_arn: str
+    expires: datetime.datetime
+    source: dict[str, str] = field(repr=False)
+
+
+#: Set by :func:`assume_review_role` when this process switched roles itself; None
+#: when the job already held the review role (GitHub's OIDC session).
+_ASSUMED_SESSION: AssumedSession | None = None
+
+
+def _assume(
+    role_arn: str, source: Mapping[str, str]
+) -> tuple[dict[str, str], datetime.datetime]:
+    """AssumeRole with ``source``'s credentials: the three values, and when they
+    expire (taken as a full session from now when STS does not say)."""
+    asked = datetime.datetime.now(datetime.timezone.utc)
+    answer = _sts(
+        "Action=AssumeRole&"
+        + urllib.parse.urlencode(
+            {
+                "RoleArn": role_arn,
+                "RoleSessionName": f"ai-mr-review-{os.getpid()}",
+                "DurationSeconds": str(REVIEW_SESSION_SECONDS),
+            }
+        ),
+        source,
+    )
+    issued: dict[str, str] = {}
+    for name in ("AccessKeyId", "SecretAccessKey", "SessionToken"):
+        found = re.search(rf"<{name}>([^<]+)</{name}>", answer)
+        if not found:
+            raise Failure("STS AssumeRole answered without a complete credential")
+        issued[name] = found.group(1)
+    stated = re.search(r"<Expiration>([^<]+)</Expiration>", answer)
+    expires = asked + datetime.timedelta(seconds=REVIEW_SESSION_SECONDS)
+    if stated:
+        try:
+            expires = datetime.datetime.fromisoformat(
+                stated.group(1).strip().replace("Z", "+00:00")
+            )
+        except ValueError:
+            pass
+    return issued, expires
+
+
+def _install_session(
+    environ: MutableMapping[str, str], issued: Mapping[str, str]
+) -> None:
+    environ["AWS_ACCESS_KEY_ID"] = issued["AccessKeyId"]
+    environ["AWS_SECRET_ACCESS_KEY"] = issued["SecretAccessKey"]
+    environ["AWS_SESSION_TOKEN"] = issued["SessionToken"]
+
 
 def assume_review_role(
     expected: str, role_arn: str, environ: MutableMapping[str, str] | None = None
@@ -2198,23 +2284,9 @@ def assume_review_role(
             f"was given to assume it; set the masked CI variable named by "
             f"--assume-role-from"
         )
-    answer = _sts(
-        "Action=AssumeRole&"
-        + urllib.parse.urlencode(
-            {
-                "RoleArn": role_arn,
-                "RoleSessionName": f"ai-mr-review-{os.getpid()}",
-                "DurationSeconds": "3600",
-            }
-        ),
-        environ,
-    )
-    issued: dict[str, str] = {}
-    for name in ("AccessKeyId", "SecretAccessKey", "SessionToken"):
-        found = re.search(rf"<{name}>([^<]+)</{name}>", answer)
-        if not found:
-            raise Failure("STS AssumeRole answered without a complete credential")
-        issued[name] = found.group(1)
+    global _ASSUMED_SESSION
+    source = {key: environ[key] for key in _SOURCE_LOCATOR_KEYS if key in environ}
+    issued, expires = _assume(role_arn, source)
     # The first session may have come from the shared files rather than the
     # environment (GitLab's runner fleet), so retire whatever was actually used.
     _RETIRED_CREDENTIALS.extend(job_credentials(environ).values())
@@ -2224,10 +2296,45 @@ def assume_review_role(
     for key in CREDENTIAL_SOURCE_KEYS:
         environ.pop(key, None)
     environ.update(NEUTRALISED_CREDENTIAL_SETTINGS)
-    environ["AWS_ACCESS_KEY_ID"] = issued["AccessKeyId"]
-    environ["AWS_SECRET_ACCESS_KEY"] = issued["SecretAccessKey"]
-    environ["AWS_SESSION_TOKEN"] = issued["SessionToken"]
+    _install_session(environ, issued)
+    _ASSUMED_SESSION = AssumedSession(expected, role_arn, expires, source)
     print(f"Assumed the review role {expected!r} from the job's own credentials.")
+    return True
+
+
+def renew_review_role(
+    needed_seconds: float,
+    environ: MutableMapping[str, str] | None = None,
+    now: datetime.datetime | None = None,
+) -> bool:
+    """Renew the review role's session before work that needs ``needed_seconds``.
+
+    A session assumed from the job's own session lasts an hour at most, and one
+    process can run reviews for longer than that. Before each review this asks
+    STS for a new session from the same source credentials when the current one
+    would end within the review's time plus :data:`SESSION_RENEWAL_MARGIN_SECONDS`,
+    puts it in the environment the next ``claude`` inherits, and confirms the role
+    again. True when it renewed; False when the session has time left, or when
+    this process never switched roles itself. A source session that has itself
+    expired, or any STS refusal, raises :class:`Failure`.
+    """
+    session = _ASSUMED_SESSION
+    if session is None:
+        return False
+    environ = os.environ if environ is None else environ
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    left = (session.expires - now).total_seconds()
+    if left >= needed_seconds + SESSION_RENEWAL_MARGIN_SECONDS:
+        return False
+    issued, expires = _assume(session.role_arn, session.source)
+    _RETIRED_CREDENTIALS.extend(job_credentials(session.source).values())
+    _RETIRED_CREDENTIALS.extend(
+        environ[key] for key in _CREDENTIAL_FILE_KEYS if environ.get(key)
+    )
+    _install_session(environ, issued)
+    session.expires = expires
+    require_role(session.expected, environ)
+    print(f"Renewed the review role's session, {int(max(left, 0))}s before it ended.")
     return True
 
 
@@ -2680,6 +2787,15 @@ def _review_all(
             f"\n=== {args.platform.unit} {merge_request.iid} {merge_request.title}",
             flush=True,
         )
+        try:
+            renew_review_role(args.timeout)
+        except Failure as error:
+            reason = f"the review role's session could not be renewed: {error}"
+            print(f"STOPPED: {reason}")
+            unreached = targets[targets.index(merge_request) :]
+            outcomes.append(Outcome(merge_request.iid, "failed", reason))
+            outcomes.extend(Outcome(m.iid, "skipped", reason) for m in unreached[1:])
+            break
         try:
             outcome = review_one(forge, merge_request, args, args.artifact_dir)
         except Skip as skip:

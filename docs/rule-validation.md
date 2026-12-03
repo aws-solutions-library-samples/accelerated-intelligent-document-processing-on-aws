@@ -63,8 +63,8 @@ Rule validation works for any industry using this two-step process:
 **How to do it:** Use **Policy Discovery** — see [docs/policy-discovery.md](./policy-discovery.md) for the full walkthrough. In short:
 
 1. In the Web UI, open the **Discovery** tab and switch to **Policy Discovery** mode.
-2. Upload your policy PDF. Policy Discovery parses it into structured rules and writes them to the active configuration profile's `policy_classes` field.
-3. Review the extracted rules in **Configuration → Policy Schema**, then save the profile.
+2. Choose the configuration profile to save the rules to (a named profile is required), and upload your policy PDF. Policy Discovery parses it into general rules and writes them to that profile's `policy_classes` field, never to another one.
+3. Review the extracted rules in **Configuration → Policy Schema**, then save the profile. A rule that may hold values from one document is flagged there: reword it, or mark it as reviewed (see [Document-specific rules](./policy-discovery.md#document-specific-rules)).
 
 **Skip this step if:** You already have your rules in a structured format — paste them directly into the Policy Schema editor.
 
@@ -184,7 +184,8 @@ reviewed with its policy rule validation results available, and its review recor
 lists the policy rules it failed, with the explanation given for each, whichever
 routing rule placed it (see
 [Failed policy rules](./review-routing.md#failed-policy-rules)). The reviewer reads
-them in the queue item's **Review Reason** panel, and opens the whole report with
+them in the queue item's **Review information** panel, under **Show details (n)**
+(see the [Annotator guide](./review-queues.md#annotator-guide)), and opens the whole report with
 **Reports › Policy Rule Validation Summary** on the edit page.
 
 A routing rule that reads a policy rule result has nothing to read while policy rule

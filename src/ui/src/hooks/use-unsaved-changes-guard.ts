@@ -30,11 +30,12 @@
  * the guard itself is undoing, which is cleared by the event that step produces.
  *
  * A `navigate()` call from code (a Cloudscape `Link` with `onFollow` and no `href`,
- * for instance) is not a click on an anchor and is not seen here; a screen with
- * unsaved edits asks before such an action itself (see `use-edit-cancel`).
+ * for instance) is not a click on an anchor and is not seen here. The returned
+ * `confirmLeave()` is for such a call: call it first and navigate only when it
+ * returns true. It returns true without asking when nothing is unsaved.
  */
 
-import { useContext, useEffect, useRef } from 'react';
+import { useCallback, useContext, useEffect, useRef } from 'react';
 import { UNSAFE_LocationContext } from 'react-router';
 
 /**
@@ -82,11 +83,13 @@ const currentEntry = (): Entry => ({
   state: window.history.state,
 });
 
-export const useUnsavedChangesGuard = (hasUnsavedChanges: boolean, message: string): void => {
+export const useUnsavedChangesGuard = (hasUnsavedChanges: boolean, message: string): (() => boolean) => {
   // Read at the event, so a new message (in another language) does not subscribe the
   // listeners again.
   const messageRef = useRef(message);
   messageRef.current = message;
+  const unsavedRef = useRef(hasUnsavedChanges);
+  unsavedRef.current = hasUnsavedChanges;
 
   // Where the user is, as the router last rendered it. `popstate` fires after the URL
   // has moved, so the entry being left has to be known beforehand. Outside a router
@@ -174,6 +177,8 @@ export const useUnsavedChangesGuard = (hasUnsavedChanges: boolean, message: stri
       window.removeEventListener('popstate', onPopStateCapture, true);
     };
   }, [hasUnsavedChanges]);
+
+  return useCallback(() => !unsavedRef.current || window.confirm(messageRef.current), []);
 };
 
 export default useUnsavedChangesGuard;

@@ -3,6 +3,7 @@
 
 """Lambda function to complete HITL section review."""
 
+import hashlib
 import json
 import logging
 import os
@@ -47,6 +48,21 @@ TEST_SET_BUCKET = os.environ.get("TEST_SET_BUCKET", "")
 MAX_SKIP_NOTE = 1000
 # Per-container cache of callers' configuration scopes (see config_scope).
 _user_scope_cache: dict = {}
+#: ``_editHistory`` entries of a legacy section review's saves carry this source.
+SECTION_REVIEW_EDIT_SOURCE = "section-review"
+
+# The document history (idp_common.document_history), built on first use: None
+# when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is
+# recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import history_store_from_env
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
 
 
 def handler(event, context):
@@ -399,8 +415,13 @@ def _read_review_row(object_key):
     return legacy_skip.read_review_row(dynamodb.Table(TRACKING_TABLE_NAME), object_key)
 
 
-def _save_section_edits(document, object_key, section_id, edited_data):
-    """Write a section's edited result JSON to its output URI, or raise."""
+def _save_section_edits(document, object_key, section_id, edited_data, actor=""):
+    """Write a section's edited result JSON to its output URI, or raise.
+
+    The server builds the result's ``_editHistory``: the stored list (the edited
+    data's own list is not kept) plus one entry for the changes, which is also
+    recorded as a ``field_edited`` entry in the document's history.
+    """
     section = next((s for s in document.sections if s.section_id == section_id), None)
     if section is None:
         raise ValueError(
@@ -412,7 +433,24 @@ def _save_section_edits(document, object_key, section_id, edited_data):
             f"Cannot save edited data: section '{section_id}' in document "
             f"'{object_key}' has no output URI to write to"
         )
-    save_edited_data_to_s3(section.extraction_result_uri, edited_data)
+    from idp_common.document_history.field_edits import entry_to_history, server_edit
+
+    data = json.loads(edited_data) if isinstance(edited_data, str) else edited_data
+    if not isinstance(data, dict):
+        raise ValueError("editedData must be a JSON object")
+    stored, tag = _read_section_result(section.extraction_result_uri)
+    saved, entry = server_edit(
+        stored,
+        data,
+        edited_by=actor or "unknown",
+        section_id=str(section_id),
+        base_tag=str(tag),
+        source=SECTION_REVIEW_EDIT_SOURCE,
+    )
+    save_edited_data_to_s3(section.extraction_result_uri, saved)
+    store = _history_store()
+    if entry is not None and store is not None:
+        store.record(entry_to_history(object_key, str(section_id), entry))
 
 
 def save_section_review_edits(
@@ -449,7 +487,7 @@ def save_section_review_edits(
             "Only the review owner or an admin can save edits; start the review first"
         )
 
-    _save_section_edits(document, object_key, section_id, edited_data)
+    _save_section_edits(document, object_key, section_id, edited_data, username)
     logger.info(
         f"Saved review edits for section {section_id} of {object_key} by {username}"
     )
@@ -475,7 +513,9 @@ def complete_section_review(
     # loudly instead of marking the section reviewed with the edits silently
     # dropped (which would return success while losing the reviewer's work).
     if edited_data:
-        _save_section_edits(document, object_key, section_id, edited_data)
+        _save_section_edits(
+            document, object_key, section_id, edited_data, user_email or username
+        )
         write_correction_to_test_set_baseline(
             object_key, section_id, edited_data, username, user_email
         )
@@ -546,6 +586,11 @@ def complete_section_review(
         "reviewedByEmail": user_email or "",
         "reviewedAt": datetime.now(timezone.utc).isoformat(),
     }
+    # The document history entry recording the same event has this id, so a read
+    # of the review history does not show it twice.
+    review_record["historyId"] = hashlib.sha256(
+        json.dumps([object_key, review_record], sort_keys=True).encode("utf-8")
+    ).hexdigest()[:32]
     # Appended by DynamoDB rather than by this process, so a second annotator
     # finishing another section in the same window cannot overwrite this record.
     # Reading the array, appending in Python and writing the whole array back is
@@ -582,6 +627,7 @@ def complete_section_review(
     logger.info(
         f"Section {section_id} marked complete. Remaining: {len(pending)}. All done: {all_completed}"
     )
+    _record_section_reviewed(object_key, review_record, all_completed)
 
     # If all sections are completed, trigger reprocessing for summarization/evaluation
     if all_completed:
@@ -589,6 +635,47 @@ def complete_section_review(
 
     # Return document data
     return build_document_response(object_key)
+
+
+def _read_section_result(s3_uri):
+    """The stored section result and a tag naming it (its ETag); ``({}, "none")``
+    when there is none yet."""
+    from idp_common.document_history.field_edits import sha256_hex
+    from idp_common.utils import parse_s3_uri
+
+    bucket, key = parse_s3_uri(s3_uri)
+    try:
+        response = s3_client.get_object(Bucket=bucket, Key=key)
+    except s3_client.exceptions.NoSuchKey:
+        return {}, "none"
+    body = response["Body"].read()
+    return json.loads(body), response.get("ETag") or sha256_hex(body)
+
+
+def _record_section_reviewed(object_key, review_record, all_completed):
+    """Record ``section_reviewed`` in the document history, keyed on the review
+    history record's ``historyId``. Best-effort, after the review is written."""
+    store = _history_store()
+    if store is None:
+        return
+    from idp_common.document_history import DocumentHistoryEntry
+
+    at = datetime.fromisoformat(review_record["reviewedAt"])
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "section_reviewed",
+            source="doc",
+            source_id=review_record["historyId"],
+            actor=review_record.get("reviewedByEmail")
+            or review_record.get("reviewedBy"),
+            details={
+                "section_id": review_record["sectionId"],
+                "review_completed": bool(all_completed),
+            },
+            now_ms=int(at.timestamp() * 1000),
+        )
+    )
 
 
 def save_edited_data_to_s3(s3_uri, edited_data):

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import datetime
 import importlib.util
 import json
 import os
@@ -3771,6 +3772,7 @@ def _scripted_sts(mod, monkeypatch, caller: str, assume_fails: bool = False):
 
     monkeypatch.setattr(mod, "_sts", answer)
     monkeypatch.setattr(mod, "_RETIRED_CREDENTIALS", [])
+    monkeypatch.setattr(mod, "_ASSUMED_SESSION", None)
     return calls
 
 
@@ -3856,6 +3858,147 @@ def test_a_failed_switch_refuses_the_run(
     assert code == 1 and read == []
     assert "FAILED:" in out
     assert os.environ["AWS_ACCESS_KEY_ID"] == _OLD["AWS_ACCESS_KEY_ID"]
+
+
+# --- renewing the review role's session ---------------------------------------
+
+_NEWER = {
+    "AWS_ACCESS_KEY_ID": "ASIA" + "NEWERKEY" * 1 + "XEXAMPLE",
+    "AWS_SECRET_ACCESS_KEY": "newer-secret-" + "w" * 20,
+    "AWS_SESSION_TOKEN": "newer-token-" + "v" * 30,
+}
+
+
+def _renewing_sts(mod, monkeypatch, renewal_fails: bool = False):
+    """STS that issues ``_NEW`` first and ``_NEWER`` on the next AssumeRole, and
+    records which access key signed each AssumeRole."""
+    signed: list[str] = []
+    issued = [_NEW, _NEWER]
+
+    def answer(body: str, environ) -> str:
+        action = body.split("&", 1)[0].removeprefix("Action=")
+        if action == "AssumeRole":
+            signed.append(mod.job_credentials(environ).get("AWS_ACCESS_KEY_ID", ""))
+            if renewal_fails and len(signed) > 1:
+                raise mod.Failure("STS AssumeRole failed (403): ExpiredToken")
+            values = issued[len(signed) - 1]
+            return (
+                f"<AccessKeyId>{values['AWS_ACCESS_KEY_ID']}</AccessKeyId>"
+                f"<SecretAccessKey>{values['AWS_SECRET_ACCESS_KEY']}</SecretAccessKey>"
+                f"<SessionToken>{values['AWS_SESSION_TOKEN']}</SessionToken>"
+                "<Expiration>2026-12-03T02:00:00Z</Expiration>"
+            )
+        key = environ.get("AWS_ACCESS_KEY_ID")
+        role = (
+            "idp-sdlc-GitLabReview"
+            if key in (_NEW["AWS_ACCESS_KEY_ID"], _NEWER["AWS_ACCESS_KEY_ID"])
+            else "idp-sdlc-GitLab"
+        )
+        return f"<Arn>arn:aws:sts::111122223333:assumed-role/{role}/s</Arn>"
+
+    monkeypatch.setattr(mod, "_sts", answer)
+    monkeypatch.setattr(mod, "_RETIRED_CREDENTIALS", [])
+    monkeypatch.setattr(mod, "_ASSUMED_SESSION", None)
+    return signed
+
+
+_EXPIRES = datetime.datetime(2026, 12, 3, 2, 0, tzinfo=datetime.timezone.utc)
+
+
+@pytest.mark.unit
+def test_a_session_near_its_end_is_renewed_from_the_job_s_own_credentials(
+    mod, monkeypatch, capsys
+) -> None:
+    """The renewal is signed with the job's first session, not the expiring one,
+    and the next ``claude`` inherits the new session."""
+    signed = _renewing_sts(mod, monkeypatch)
+    for key, value in {**_OLD, "AWS_REGION": "us-east-1"}.items():
+        monkeypatch.setenv(key, value)
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN)
+    assert mod._ASSUMED_SESSION.expires == _EXPIRES
+    soon = _EXPIRES - datetime.timedelta(seconds=900)
+    assert mod.renew_review_role(900, now=soon)
+    assert signed == [_OLD["AWS_ACCESS_KEY_ID"], _OLD["AWS_ACCESS_KEY_ID"]]
+    child = mod.child_env(mod.DEFAULT_MODEL)
+    for key, value in _NEWER.items():
+        assert child[key] == value
+    quoted = f"{_PLAIN}the session was {_NEW['AWS_SECRET_ACCESS_KEY']}"
+    assert "a credential or token" in mod.posting_refusals(quoted, environ=child)
+    printed = capsys.readouterr().out + repr(mod._ASSUMED_SESSION)
+    for value in (*_OLD.values(), *_NEW.values(), *_NEWER.values()):
+        assert value not in printed
+
+
+@pytest.mark.unit
+def test_a_session_with_time_left_is_not_renewed(mod, monkeypatch) -> None:
+    signed = _renewing_sts(mod, monkeypatch)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    margin = mod.SESSION_RENEWAL_MARGIN_SECONDS
+    early = _EXPIRES - datetime.timedelta(seconds=900 + margin + 1)
+    assert not mod.renew_review_role(900, environ, now=early)
+    assert len(signed) == 1
+    assert environ["AWS_ACCESS_KEY_ID"] == _NEW["AWS_ACCESS_KEY_ID"]
+
+
+@pytest.mark.unit
+def test_nothing_is_renewed_when_the_job_already_held_the_role(
+    mod, monkeypatch
+) -> None:
+    """GitHub's OIDC session is the review role; this process assumed nothing."""
+    signed = _renewing_sts(mod, monkeypatch)
+    assert mod._ASSUMED_SESSION is None
+    assert not mod.renew_review_role(900, {}, now=_EXPIRES)
+    assert signed == []
+
+
+@pytest.mark.unit
+def test_a_session_that_cannot_be_renewed_is_a_failure(mod, monkeypatch) -> None:
+    _renewing_sts(mod, monkeypatch, renewal_fails=True)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    with pytest.raises(mod.Failure, match="ExpiredToken"):
+        mod.renew_review_role(900, environ, now=_EXPIRES)
+
+
+@pytest.mark.unit
+def test_a_failed_renewal_stops_the_reviews_that_remain(
+    mod, monkeypatch, tmp_path
+) -> None:
+    args = mod.parse_args(["--all-open", "--artifact-dir", str(tmp_path)])
+    args.platform = mod.GITLAB
+    targets = [
+        mod.MergeRequest(
+            iid, f"MR {iid}", "a", "s", "develop", "u", str(iid) * 40, False
+        )
+        for iid in (1, 2, 3)
+    ]
+    renewals: list[float] = []
+
+    def renew(needed: float) -> bool:
+        renewals.append(needed)
+        if len(renewals) > 1:
+            raise mod.Failure("STS AssumeRole failed (403): ExpiredToken")
+        return False
+
+    reviewed: list[int] = []
+    monkeypatch.setattr(mod, "renew_review_role", renew)
+    monkeypatch.setattr(
+        mod,
+        "review_one",
+        lambda forge, mr, a, d: (
+            reviewed.append(mr.iid) or mod.Outcome(mr.iid, "reviewed", "")
+        ),
+    )
+    outcomes = mod._review_all(None, targets, args)
+    assert reviewed == [1]
+    assert renewals == [args.timeout, args.timeout]
+    assert [(o.iid, o.status) for o in outcomes] == [
+        (1, "reviewed"),
+        (2, "failed"),
+        (3, "skipped"),
+    ]
+    assert all("could not be renewed" in o.detail for o in outcomes[1:])
 
 
 @pytest.mark.unit

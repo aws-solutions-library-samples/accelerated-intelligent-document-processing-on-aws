@@ -57,7 +57,13 @@ class TestAnswering:
             None,
         )
         kwargs = module._SERVICE.complete.call_args.kwargs
-        assert kwargs == {"answers": {"approve_change": True}, "channel": "web_ui"}
+        assert kwargs == {
+            "review_result": "accepted",
+            "reason": None,
+            "review_note": None,
+            "answers": {"approve_change": True},
+            "channel": "web_ui",
+        }
 
     def test_reject_passes_the_answers(self, module):
         module._SERVICE.reject.return_value = MagicMock(model_dump=lambda **_: {})

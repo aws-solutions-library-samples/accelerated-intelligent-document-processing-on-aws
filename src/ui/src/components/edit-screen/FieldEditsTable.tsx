@@ -1,13 +1,15 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// History › Field Edits on the edit screen: every saved change to the open section's
-// fields, one row per field, newest first, in the same table as Review Activity.
+// History › Field Edits: saved changes to a document's fields, one row per field, newest
+// first.
 //
-// It reads the `_editHistory` entries each save path writes, whichever wrote them: the
-// edit screen itself (a direct edit, a production draft), and the review API for a Test
-// Studio label, which records its changes as `baselineEdits` (the label is ground truth).
-// An entry that changed no field (a label confirmed as correct) is not a field edit.
+// The document's History report passes its rows, read from the document history's
+// `field_edited` entries across all sections (with a Section column). The Test Studio
+// label editor, which has no document history, passes the open section instead: its
+// rows come from the section's `_editHistory`, which the review API writes for a label
+// (as `baselineEdits`: the label is ground truth). An entry that changed no field (a
+// label confirmed as correct) is not a field edit.
 import React from 'react';
 import { Box, Table } from '@cloudscape-design/components';
 import type { TableProps } from '@cloudscape-design/components';
@@ -19,6 +21,7 @@ import { formatDateTime } from '../../utils/date-time';
 const messages = defineMessages<{
   columnWhen: NoMessageValues;
   columnBy: NoMessageValues;
+  columnSection: NoMessageValues;
   columnField: NoMessageValues;
   columnFrom: NoMessageValues;
   columnTo: NoMessageValues;
@@ -39,6 +42,11 @@ const messages = defineMessages<{
     id: 'editScreen.fieldEdits.column.by',
     defaultMessage: 'By',
     description: 'Column header of History › Field Edits on the edit page: who saved the edit.',
+  },
+  columnSection: {
+    id: 'editScreen.fieldEdits.column.section',
+    defaultMessage: 'Section',
+    description: "Column header of History › Field Edits in a document's History report: the id of the section whose field was changed.",
   },
   columnField: {
     id: 'editScreen.fieldEdits.column.field',
@@ -112,14 +120,20 @@ export interface FieldEditRow {
   at: string;
   /** Who saved the edit: their e-mail address or user id, as the entry records it; null when it names nobody. */
   by: string | null;
+  /** The section the field belongs to; set by the document's History report, which lists every section. */
+  section?: string;
   field: string;
   from: unknown;
   to: unknown;
   /** Which values the edit changed: the extracted prediction or the evaluation baseline. */
-  appliesTo: 'Prediction' | 'Baseline';
+  appliesTo: typeof APPLIES_TO_PREDICTION | typeof APPLIES_TO_BASELINE;
   /** False for an entry that recorded which fields changed but not their values. */
   hasValues: boolean;
 }
+
+/** The values of a row's `appliesTo`: an edit of the extracted prediction, or of the evaluation baseline. */
+export const APPLIES_TO_PREDICTION = 'Prediction' as const;
+const APPLIES_TO_BASELINE = 'Baseline' as const;
 
 /** How the Applies to column words a row's `appliesTo`. */
 const appliesToMessages: Record<FieldEditRow['appliesTo'], TypedMessageDescriptor<NoMessageValues>> = {
@@ -161,8 +175,8 @@ export const fieldEditRows = (
       const key = `${entry.timestamp ?? ''}|${entry.editedBy ?? ''}`;
       if (seen.has(key)) return;
       seen.add(key);
-      rows.push(...rowsOf(entry, `${file}${i}`, entry.predictionEdits, 'Prediction'));
-      rows.push(...rowsOf(entry, `${file}${i}`, entry.baselineEdits, 'Baseline'));
+      rows.push(...rowsOf(entry, `${file}${i}`, entry.predictionEdits, APPLIES_TO_PREDICTION));
+      rows.push(...rowsOf(entry, `${file}${i}`, entry.baselineEdits, APPLIES_TO_BASELINE));
     });
   read(historyOf(sectionData), 'p');
   read(historyOf(baselineData), 'b');
@@ -174,20 +188,36 @@ const formatValue = (value: unknown, intl: IntlShape): string => {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 };
 
-interface FieldEditsTableProps {
-  /** The open section's result; null while no section is open. */
-  sectionData: Record<string, unknown> | null;
-  baselineData?: Record<string, unknown> | null;
-}
+/** The Table states and paging a caller that loads the rows itself passes through. */
+export type FieldEditsTableState = Pick<TableProps<FieldEditRow>, 'loading' | 'loadingText' | 'empty' | 'pagination' | 'footer'>;
 
-const FieldEditsTable = ({ sectionData, baselineData }: FieldEditsTableProps): React.JSX.Element => {
+type FieldEditsTableProps =
+  | {
+      /** The open section's result; null while no section is open. */
+      sectionData: Record<string, unknown> | null;
+      baselineData?: Record<string, unknown> | null;
+    }
+  | {
+      /** The rows to list (the document's History report), newest first. */
+      rows: readonly FieldEditRow[];
+      tableState?: FieldEditsTableState;
+    };
+
+const FieldEditsTable = (props: FieldEditsTableProps): React.JSX.Element => {
   const intl = useIntl();
   const { locale } = useFormatters();
-  const rows = fieldEditRows(sectionData, baselineData);
+  const rows = 'rows' in props ? props.rows : fieldEditRows(props.sectionData, props.baselineData);
   const showAppliesTo = rows.some((r) => r.appliesTo === 'Baseline');
+  // The document's History lists every section: Time, Section, Field, From, To, By. The open section's: Time, By, Field, From, To.
+  const acrossSections = 'rows' in props;
+  const byColumn: TableProps.ColumnDefinition<FieldEditRow> = {
+    id: 'by',
+    header: intl.formatMessage(messages.columnBy),
+    cell: (r) => r.by ?? intl.formatMessage(messages.unknownEditor),
+  };
   const columns: TableProps.ColumnDefinition<FieldEditRow>[] = [
     { id: 'at', header: intl.formatMessage(messages.columnWhen), cell: (r) => (r.at ? formatDateTime(r.at, locale) : '-') },
-    { id: 'by', header: intl.formatMessage(messages.columnBy), cell: (r) => r.by ?? intl.formatMessage(messages.unknownEditor) },
+    acrossSections ? { id: 'section', header: intl.formatMessage(messages.columnSection), cell: (r) => r.section ?? '-' } : byColumn,
     { id: 'field', header: intl.formatMessage(messages.columnField), cell: (r) => <code>{r.field}</code> },
     {
       id: 'from',
@@ -195,6 +225,7 @@ const FieldEditsTable = ({ sectionData, baselineData }: FieldEditsTableProps): R
       cell: (r) => (r.hasValues ? <Box color="text-body-secondary">{formatValue(r.from, intl)}</Box> : '-'),
     },
     { id: 'to', header: intl.formatMessage(messages.columnTo), cell: (r) => (r.hasValues ? formatValue(r.to, intl) : '-') },
+    ...(acrossSections ? [byColumn] : []),
     ...(showAppliesTo
       ? [
           {
@@ -205,6 +236,9 @@ const FieldEditsTable = ({ sectionData, baselineData }: FieldEditsTableProps): R
         ]
       : []),
   ];
+  if ('rows' in props) {
+    return <Table variant="embedded" items={[...props.rows]} trackBy="id" columnDefinitions={columns} {...props.tableState} />;
+  }
   return (
     <Table
       variant="embedded"
@@ -213,7 +247,7 @@ const FieldEditsTable = ({ sectionData, baselineData }: FieldEditsTableProps): R
       columnDefinitions={columns}
       empty={
         <Box color="text-body-secondary">
-          {sectionData ? <FormattedMessage {...messages.emptyNoEdits} /> : <FormattedMessage {...messages.emptyNoSection} />}
+          {props.sectionData ? <FormattedMessage {...messages.emptyNoEdits} /> : <FormattedMessage {...messages.emptyNoSection} />}
         </Box>
       }
     />

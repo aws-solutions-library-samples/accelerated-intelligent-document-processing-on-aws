@@ -26,6 +26,7 @@ import { documentEditStatusMessages, isEditableStatus } from '../edit-screen/doc
 import { actionReasonMessages } from './action-reasons';
 
 export type DocumentActionId =
+  | 'history'
   | 'summary'
   | 'evaluation'
   | 'rule-validation'
@@ -54,6 +55,7 @@ type GatedAction = Exclude<DocumentActionId, 'edit'>;
 
 /** The API operations each action calls; its users must be admitted by every one. */
 export const ACTION_OPERATIONS: Record<GatedAction, { operations: string[] }> = {
+  history: { operations: ['listDocumentHistory'] },
   summary: { operations: ['getFileContents'] },
   evaluation: { operations: ['getFileContents'] },
   'rule-validation': { operations: ['getFileContents'] },
@@ -85,6 +87,7 @@ const ADMIN_AUTHOR: readonly AppGroup[] = ['Admin', 'Author'];
  * (`object_scoped_roles`, an Annotator's test sets) is not offered it here.
  */
 export const ACTION_GROUPS: Record<GatedAction, readonly AppGroup[]> = {
+  history: ALL_GROUPS,
   summary: ALL_GROUPS,
   evaluation: ALL_GROUPS,
   'rule-validation': ALL_GROUPS,
@@ -229,7 +232,9 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
   const editInQueue = inQueue && roles.canWorkReviewQueues;
 
   return {
-    // Reports. Summary is about the document as shown: a past version's summary is
+    // Reports. History is the document's, whichever version is shown.
+    history: gate('history'),
+    // Summary is about the document as shown: a past version's summary is
     // available whatever the live document is doing.
     summary: gate(
       'summary',

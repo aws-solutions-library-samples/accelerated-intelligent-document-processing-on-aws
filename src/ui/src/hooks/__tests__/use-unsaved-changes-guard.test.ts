@@ -167,4 +167,27 @@ describe('useUnsavedChangesGuard', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
   });
+
+  describe('confirmLeave', () => {
+    it('asks before a programmatic navigation and returns the answer', () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+      const { result } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+      expect(result.current()).toBe(false);
+      expect(result.current()).toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(confirm).toHaveBeenCalledWith('discard?');
+    });
+
+    it('returns true without asking when nothing is unsaved', () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const { result, rerender } = renderHook(({ dirty }) => useUnsavedChangesGuard(dirty, 'discard?'), {
+        initialProps: { dirty: true },
+      });
+      rerender({ dirty: false });
+
+      expect(result.current()).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+    });
+  });
 });

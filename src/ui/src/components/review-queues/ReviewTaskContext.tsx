@@ -1,19 +1,21 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Why the document is in review: first the routing rule that sent it to its queue, with
-// the reason the routing rule gives and the policy rules the document failed; then any
-// escalation or send-to-review note; then the reason chips. The one panel above the
-// editor, kept to what the reviewer needs to review.
+// Review information: why the document is in review. First the routing rule that sent it
+// to its queue, with the reason the routing rule gives (and why it is in the Default queue
+// instead, when that applies); then any send-to-review note. The failed policy rules and the
+// alert chips are behind one "Show details (n)" section, where n counts both: the only count
+// on the panel. An item no routing rule placed and nobody sent to review has nothing to show
+// first, so that section opens expanded. The document's earlier reviews are in the History
+// report, not here. The one panel above the editor, kept to what the reviewer needs first.
 //
 // The reason the document is in review (the routing notice, or the note of whoever sent
 // it to review) is a warning alert: the yellow notice this UI uses wherever something
 // needs the reader's attention before they act (the Test Studio editor's notices, the
-// dialogs' cautions). An escalation note adds to the reason and stays an info alert.
+// dialogs' cautions).
 //
 // The panel stays short. A long routing reason and a long list of failed policy rules
-// are shortened, with the rest one click away (RoutedBy.tsx). The counter in the header
-// counts what the panel lists: the routing notice, the alerts and the failed policy rules.
+// are shortened, with the rest one click away (RoutedBy.tsx).
 //
 // Reasons arrive worst first (largest gap below the threshold), so the first few are
 // the ones to look at. Only TOP_REASONS are shown until the reviewer asks for the
@@ -23,7 +25,7 @@
 // keyboard. Its details are on the popover, and Next alert steps through the stored
 // reasons in order.
 import React, { useState } from 'react';
-import { Alert, Badge, Box, Button, Container, Header, Popover, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Badge, Box, Button, Container, ExpandableSection, Header, Popover, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
@@ -34,8 +36,7 @@ import { useFormatters } from '../../i18n/format';
 
 const messages = defineMessages<{
   title: NoMessageValues;
-  counter: { readonly count: number };
-  escalated: NoMessageValues;
+  showDetails: { readonly count: number };
   sentToReview: { readonly reason: string };
   sentBy: { readonly requestedBy: string };
   sentByWithNote: { readonly requestedBy: string; readonly note: string };
@@ -51,20 +52,15 @@ const messages = defineMessages<{
 }>({
   title: {
     id: 'reviewQueues.taskContext.title',
-    defaultMessage: 'Review Reason',
+    defaultMessage: 'Review information',
     description:
-      'Heading of the panel above the editor of a review item that says why the document is in review: the routing notice first, then one chip per reason.',
+      'Heading of the panel above the editor of a review item that says why the document is in review: the routing rule and its reason first, then the failed policy rules and the alerts behind Show details.',
   },
-  counter: {
-    id: 'reviewQueues.taskContext.counter',
-    defaultMessage: '({count, number})',
+  showDetails: {
+    id: 'reviewQueues.taskContext.showDetails',
+    defaultMessage: 'Show details ({count, number})',
     description:
-      'Counter beside the Review Reason heading. {count} is how many things the panel lists: the routing notice, the alerts and the failed policy rules.',
-  },
-  escalated: {
-    id: 'reviewQueues.taskContext.escalated',
-    defaultMessage: 'Escalated',
-    description: "Header of the info alert on an escalated review item; the alert's text is the escalation note, as written.",
+      'Header of the expandable section of the Review information panel that holds the failed policy rules and the alert chips. {count} is how many failed policy rules and alerts the item has in all; it is the only count on the panel.',
   },
   extractionFailed: {
     id: 'reviewQueues.taskContext.extractionFailed',
@@ -113,14 +109,14 @@ const messages = defineMessages<{
   },
   moreAlerts: {
     id: 'reviewQueues.taskContext.moreAlerts',
-    defaultMessage: '+{count, plural, one {# more alert} other {# more alerts}}',
-    description:
-      'After the first review reason chips: how many more reasons the item has. A button that shows the rest, or a grey badge when the rest are not listed. {count} is at least 1.',
+    defaultMessage: '{count, plural, one {# more alert} other {# more alerts}}',
+    description: 'Grey badge after the review reason chips: how many more reasons the item has that are not listed. {count} is at least 1.',
   },
   showMoreAlerts: {
     id: 'reviewQueues.taskContext.showMoreAlerts',
     defaultMessage: 'Show {count, plural, one {# more alert} other {# more alerts}}',
-    description: 'Screen-reader label of the button that shows the rest of the review reason chips. {count} is at least 1.',
+    description:
+      'Button after the first review reason chips that shows the rest of them. {count} is how many more alerts the item has, at least 1.',
   },
   onlyLowest: {
     id: 'reviewQueues.taskContext.onlyLowest',
@@ -130,7 +126,7 @@ const messages = defineMessages<{
   },
   showFewer: {
     id: 'reviewQueues.taskContext.showFewer',
-    defaultMessage: 'Show fewer',
+    defaultMessage: 'Show fewer alerts',
     description: 'Button that collapses the review reason chips back to the first few.',
   },
 });
@@ -156,8 +152,11 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
   const collapsed = item.reasons.length - shown.length;
   const unlisted = Math.max(item.reasonCount - item.reasons.length, 0);
   const { routedBy } = item;
-  // What the panel lists: the routing notice, the alerts and the failed policy rules.
-  const listed = (routedBy ? 1 : 0) + item.reasonCount + policyFailureTotal(routedBy);
+  const failedPolicyRules = policyFailureTotal(routedBy);
+  // The one count on the panel: the failed policy rules and the alerts behind Show details.
+  const detailCount = failedPolicyRules + item.reasonCount;
+  // Nothing says first why the item is in review, so its details open at once.
+  const openDetails = !routedBy && !item.sentToReview;
 
   const handleNextAlert = () => {
     if (!onReasonClick || item.reasons.length === 0) return;
@@ -171,7 +170,6 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
       header={
         <Header
           variant="h2"
-          counter={intl.formatMessage(messages.counter, { count: listed })}
           actions={
             onReasonClick && item.reasons.length > 0 ? (
               <Button onClick={handleNextAlert}>
@@ -190,13 +188,7 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
             <SpaceBetween size="xs">
               <RoutedByReason routedBy={routedBy} />
               {routedByFallbackText(intl, routedBy)}
-              <PolicyFailureList failures={routedBy.policyFailures ?? []} count={policyFailureTotal(routedBy)} />
             </SpaceBetween>
-          </Alert>
-        )}
-        {item.escalated && item.escalationNote && (
-          <Alert type="info" header={intl.formatMessage(messages.escalated)}>
-            {item.escalationNote}
           </Alert>
         )}
         {item.sentToReview && (
@@ -211,80 +203,85 @@ const ReviewTaskContext = ({ detail, onReasonClick }: ReviewTaskContextProps): R
             )}
           </Alert>
         )}
-        <SpaceBetween direction="horizontal" size="xs">
-          {shown.map((reason) => (
-            <Popover
-              key={`${reason.sectionId}-${reason.kind}-${reason.field ?? ''}-${reason.score}`}
-              triggerType="custom"
-              dismissButton={false}
-              size="small"
-              content={
-                <SpaceBetween size="xxs">
-                  <Box>
-                    <FormattedMessage {...messages.section} values={{ sectionId: reason.sectionId }} />
-                  </Box>
-                  {reason.field && (
-                    <Box>
-                      <FormattedMessage {...messages.field} values={{ field: reason.field }} />
-                    </Box>
+        {detailCount > 0 && (
+          <ExpandableSection headerText={intl.formatMessage(messages.showDetails, { count: detailCount })} defaultExpanded={openDetails}>
+            <SpaceBetween size="m">
+              {routedBy && <PolicyFailureList failures={routedBy.policyFailures ?? []} count={failedPolicyRules} />}
+              {item.reasonCount > 0 && (
+                <SpaceBetween direction="horizontal" size="xs">
+                  {shown.map((reason) => (
+                    <Popover
+                      key={`${reason.sectionId}-${reason.kind}-${reason.field ?? ''}-${reason.score}`}
+                      triggerType="custom"
+                      dismissButton={false}
+                      size="small"
+                      content={
+                        <SpaceBetween size="xxs">
+                          <Box>
+                            <FormattedMessage {...messages.section} values={{ sectionId: reason.sectionId }} />
+                          </Box>
+                          {reason.field && (
+                            <Box>
+                              <FormattedMessage {...messages.field} values={{ field: reason.field }} />
+                            </Box>
+                          )}
+                          {reason.kind === EXTRACTION_FAILED_KIND ? (
+                            <>
+                              <Box>
+                                <FormattedMessage {...messages.extractionFailed} />
+                              </Box>
+                              {reason.label && <Box>{reason.label}</Box>}
+                            </>
+                          ) : reason.kind === MISSING_REQUIRED_KIND ? (
+                            <Box>
+                              <FormattedMessage {...messages.missingValue} />
+                            </Box>
+                          ) : (
+                            <Box>
+                              <FormattedMessage
+                                {...messages.confidence}
+                                values={{ score: formatFixed(reason.score, 2), threshold: formatFixed(reason.threshold, 2) }}
+                              />
+                            </Box>
+                          )}
+                        </SpaceBetween>
+                      }
+                    >
+                      <Button variant="inline-link" ariaLabel={reasonText(reason, intl)} onClick={() => onReasonClick?.(reason)}>
+                        <Badge color="severity-medium">{reasonText(reason, intl)}</Badge>
+                      </Button>
+                    </Popover>
+                  ))}
+                  {collapsed > 0 && (
+                    <Button variant="inline-link" onClick={() => setShowAll(true)}>
+                      <FormattedMessage {...messages.showMoreAlerts} values={{ count: collapsed + unlisted }} />
+                    </Button>
                   )}
-                  {reason.kind === EXTRACTION_FAILED_KIND ? (
-                    <>
-                      <Box>
-                        <FormattedMessage {...messages.extractionFailed} />
-                      </Box>
-                      {reason.label && <Box>{reason.label}</Box>}
-                    </>
-                  ) : reason.kind === MISSING_REQUIRED_KIND ? (
-                    <Box>
-                      <FormattedMessage {...messages.missingValue} />
-                    </Box>
-                  ) : (
-                    <Box>
-                      <FormattedMessage
-                        {...messages.confidence}
-                        values={{ score: formatFixed(reason.score, 2), threshold: formatFixed(reason.threshold, 2) }}
-                      />
-                    </Box>
+                  {collapsed === 0 && unlisted > 0 && (
+                    <Popover
+                      triggerType="custom"
+                      dismissButton={false}
+                      size="small"
+                      content={intl.formatMessage(messages.onlyLowest, { count: item.reasons.length })}
+                    >
+                      {/* A button, so the popover opens from the keyboard too. */}
+                      <Button variant="inline-link">
+                        <Badge color="grey">
+                          <FormattedMessage {...messages.moreAlerts} values={{ count: unlisted }} />
+                        </Badge>
+                      </Button>
+                    </Popover>
+                  )}
+                  {showAll && item.reasons.length > TOP_REASONS && (
+                    <Button variant="inline-link" onClick={() => setShowAll(false)}>
+                      <FormattedMessage {...messages.showFewer} />
+                    </Button>
                   )}
                 </SpaceBetween>
-              }
-            >
-              <Button variant="inline-link" ariaLabel={reasonText(reason, intl)} onClick={() => onReasonClick?.(reason)}>
-                <Badge color="severity-medium">{reasonText(reason, intl)}</Badge>
-              </Button>
-            </Popover>
-          ))}
-          {collapsed > 0 && (
-            <Button
-              variant="inline-link"
-              onClick={() => setShowAll(true)}
-              ariaLabel={intl.formatMessage(messages.showMoreAlerts, { count: collapsed + unlisted })}
-            >
-              <FormattedMessage {...messages.moreAlerts} values={{ count: collapsed + unlisted }} />
-            </Button>
-          )}
-          {collapsed === 0 && unlisted > 0 && (
-            <Popover
-              triggerType="custom"
-              dismissButton={false}
-              size="small"
-              content={intl.formatMessage(messages.onlyLowest, { count: item.reasons.length })}
-            >
-              {/* A button, so the popover opens from the keyboard too. */}
-              <Button variant="inline-link">
-                <Badge color="grey">
-                  <FormattedMessage {...messages.moreAlerts} values={{ count: unlisted }} />
-                </Badge>
-              </Button>
-            </Popover>
-          )}
-          {showAll && item.reasons.length > TOP_REASONS && (
-            <Button variant="inline-link" onClick={() => setShowAll(false)}>
-              <FormattedMessage {...messages.showFewer} />
-            </Button>
-          )}
-        </SpaceBetween>
+              )}
+            </SpaceBetween>
+          </ExpandableSection>
+        )}
       </SpaceBetween>
     </Container>
   );

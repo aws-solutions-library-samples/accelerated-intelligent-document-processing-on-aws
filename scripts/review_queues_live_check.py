@@ -94,11 +94,12 @@ EXIT_INCOMPLETE = 2
 
 APP_GROUP = "Annotator"
 ADMIN_GROUP = "Admin"
-#: The ``ReviewQueueDefinitionInput`` fields an update resets when it leaves them
-#: out, so they are sent back as read. ``skipReasons`` and ``enabled`` are left out on
-#: purpose: an update keeps the stored value of both, and echoing a value read from
+#: The ``ReviewQueueDefinitionInput`` fields sent back as read on an update.
+#: ``enabled`` and the release, accepted and rerouted reason lists are left out on
+#: purpose: an update keeps the stored value of each, and echoing a value read from
 #: the resolver's 30-second cache could undo an Admin's change made inside it, such
-#: as switching the Default queue off.
+#: as switching the Default queue off. ``rejectReasons`` is kept too when left out;
+#: it is sent so the check exercises an update that names a list.
 QUEUE_INPUT_FIELDS = (
     "id",
     "name",

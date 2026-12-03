@@ -300,8 +300,11 @@ the code that queues a run first clears the output of the start step and of ever
 later step. The skip checks in the Lambdas stay, for a run with no plan.
 
 `clear_for_start(document, start, *, sections=(), s3=None, output_bucket=None,
-keep_objects=False)` clears the document object and deletes the matching objects
-from S3:
+keep_objects=False, before_delete=None)` clears the document object and deletes the
+matching objects from S3. `before_delete` is called with each section result's URI
+just before the result is deleted; `ReprocessService` and the `processChanges`
+resolver pass one that copies the result's pre-history field edits into the
+document history (`document_history.carry_section_edits`):
 
 | Start | Cleared |
 |---|---|
@@ -526,7 +529,7 @@ document's review history, the tracking row's `HITLReviewHistory`. A finished
 review is a legacy review completed or skipped, or a queue review that ended
 complete or rejected (`review_queues.statuses.is_review_finished`). The entry is in
 the shape of the legacy review's own entries, which the web UI's Review Activity
-lists:
+lists, with a `historyId`:
 
 | Key | Holds |
 |---|---|
@@ -550,6 +553,14 @@ entry (`append_review_history`) before the row is written for the run. The recor
 is part of the run: when the review record cannot be read or the entry cannot be
 written, the document is `FAILED` and nothing is queued, and the read comes before
 the purge and the withdrawal so that such a failure changes nothing.
+
+**The run is recorded in the document history.** After the run is queued, the
+service records a `reprocessed` entry in the
+[document history](../document_history/README.md), keyed on the run's message id
+(`details`: `start`, `skip`, `kind`, and `version` and `sections` when set), and,
+for a review the run superseded, a `superseded_by_reprocess` entry keyed on the
+review-history entry's `historyId` and stamped with its time
+(`superseded_history_entry`). Both are best-effort and never fail the run.
 
 `superseded_review_entry(record, document, *, actor, requested_via, run_kind,
 start)` builds the entry, and is the one builder of its shape. The service calls

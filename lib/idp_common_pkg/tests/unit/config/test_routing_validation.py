@@ -251,8 +251,15 @@ class TestAcceptedTables:
         assert routing_input("policy_rule_verdict").choices == VERDICT_CHOICES
         assert routing_input("processing_mode").choices == MODE_CHOICES
         assert MODE_CHOICES == ("pipeline", "bda")
+        assert routing_input("review_result").choices == ("accepted", "rerouted")
+        # A reason key is a queue's own: entered freely, not offered from a list.
+        assert routing_input("review_reason").choices == ()
         with_choices = {entry.name for entry in ROUTING_INPUTS if entry.choices}
-        assert with_choices == {"policy_rule_verdict", "processing_mode"}
+        assert with_choices == {
+            "policy_rule_verdict",
+            "processing_mode",
+            "review_result",
+        }
 
     def test_the_verdict_choices_are_the_verdicts_of_policy_rule_validation(self):
         """Restated in the routing module, which must not load the solver."""
@@ -1597,3 +1604,85 @@ class TestWarningsReturnedByASave:
             )
             is True
         )
+
+
+#: One condition per refusal ``check_routing_condition`` makes, both sizes included.
+_REFUSED_CONDITIONS = {
+    "path-too-long": _condition(
+        "field_value", "> 1", path="Invoice:" + "x" * MAX_PATH_BYTES
+    ),
+    "test-too-long": _condition(
+        "document_class", '"' + "x" * (MAX_TEST_BYTES - 1) + '"'
+    ),
+    "unknown-input": _condition("document_colour"),
+    "needs-path": _condition("field_value"),
+    "takes-no-path": _condition("reviewed", "true", path="Total"),
+    "unknown-aggregate": _condition("section_classes", '"W2"', aggregate="median"),
+    "aggregate-on-single": _condition("page_count", "> 1", aggregate="all"),
+    "syntax": _condition("page_count", "> "),
+    "field-class": _condition("field_value", "> 1", path="Receipt:Total"),
+    "field-missing": _condition("field_value", "> 1", path="Invoice:Totl"),
+    "policy-rule": _condition(
+        "policy_rule_verdict", '"fail"', path="invoice_controls.missing"
+    ),
+    "policy-type": _condition("failed_policy_rule_count", "> 0", path="tax_x"),
+    "class": _condition("class_present", "false", path="Receipt"),
+    "literal-kind": _condition("page_count", '"ten"'),
+    "count-literal": _condition("section_classes", '"W2"', aggregate="count"),
+}
+
+
+class TestCheckRoutingCondition:
+    """``check_routing_condition``: one condition, the check Save runs (IDP-0015)."""
+
+    @staticmethod
+    def _checked(condition):
+        from types import SimpleNamespace
+
+        from idp_common.config.routing_models import RoutingCondition
+        from idp_common.config.routing_validation import check_routing_condition
+
+        # Only the classes and policy classes are read, as the Validate action
+        # sends them.
+        config = SimpleNamespace(
+            classes=copy.deepcopy(_CLASSES),
+            policy_classes=copy.deepcopy(_POLICY_CLASSES),
+        )
+        with pytest.raises(ConfigurationValidationError) as raised:
+            check_routing_condition(
+                config,
+                RoutingCondition(**condition),
+                table_id="review-routing",
+                rule_id="the-rule",
+            )
+        return raised.value
+
+    @pytest.mark.parametrize(
+        "condition", list(_REFUSED_CONDITIONS.values()), ids=list(_REFUSED_CONDITIONS)
+    )
+    def test_same_message_as_validate_routing(self, condition):
+        assert str(self._checked(condition)) == _condition_refused(condition)
+
+    def test_column_reported(self):
+        error = self._checked(_condition("page_count", "> "))
+        assert error.column == 3
+        assert "column 3" in str(error)
+        assert self._checked(_condition("document_colour")).column is None
+
+    def test_a_valid_condition_passes(self):
+        from idp_common.config.routing_models import RoutingCondition
+        from idp_common.config.routing_validation import check_routing_condition
+
+        check_routing_condition(
+            _config(),
+            RoutingCondition(**_condition("field_value", "> 1", path="Invoice:Total")),
+            table_id="review-routing",
+            rule_id="r1",
+        )
+
+    def test_validate_routing_reports_the_column_too(self):
+        with pytest.raises(ConfigurationValidationError) as raised:
+            validate_routing(
+                _config([_rule("the-rule", [_condition("page_count", "> ")])])
+            )
+        assert raised.value.column == 3

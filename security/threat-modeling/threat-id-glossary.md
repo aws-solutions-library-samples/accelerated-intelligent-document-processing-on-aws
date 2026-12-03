@@ -8,7 +8,7 @@
 | **Last Updated** | 2026-11-24 |
 | **Applies to release** | v0.6.9 |
 | **Classification** | Internal |
-| **Total Threat IDs** | 123 |
+| **Total Threat IDs** | 124 |
 
 ## 1. Threat ID Naming Convention
 

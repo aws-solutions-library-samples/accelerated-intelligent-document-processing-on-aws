@@ -8,6 +8,7 @@ import json
 import os
 import logging
 from datetime import datetime
+from typing import Optional
 import boto3
 import requests
 from aws_requests_auth.aws_auth import AWSRequestsAuth
@@ -495,7 +496,7 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
                 f"version '{saved_version}' by an earlier delivery of the same job; nothing "
                 f"was saved again. View in Configuration → Policy Schema."
             )
-            result = {**result, "warnings": []}
+            result = {**result, "warnings": [], "discoveryWarnings": []}
         elif policy_group:
             success_message = _group_change_message(
                 num_rules, policy_group, saved_type, saved_version, result.get("groupChange") or {}
@@ -519,11 +520,16 @@ def process_rules_discovery_job(job_id, document_key, bucket, version=None, poli
                 len(warnings),
             )
 
+        # The structured warnings (a sample upload, rules that may hold values
+        # from one document) go in their own attribute, written only when there
+        # are any. statusMessage keeps its text: other readers parse it.
+        discovery_warnings = result.get("discoveryWarnings") or []
         update_job_status(
             job_id,
             'COMPLETED',
             discovered_class_name=saved_type,
             status_message=success_message,
+            warnings=json.dumps(discovery_warnings) if discovery_warnings else None,
         )
 
         return {
@@ -574,7 +580,7 @@ def _group_change_message(num_rules, policy_group, saved_type, saved_version, ch
     return head + tail + " View in Configuration → Policy Schema."
 
 
-def update_job_status_via_appsync(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def update_job_status_via_appsync(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Update discovery job status via AppSync GraphQL mutation to trigger subscriptions.
     
@@ -588,19 +594,20 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
     try:
         if not APPSYNC_API_URL:
             logger.warning("APPSYNC_API_URL not configured, falling back to direct DynamoDB update")
-            update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+            update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)
             return
 
         # Prepare the GraphQL mutation with all optional fields
         mutation = """
-        mutation UpdateDiscoveryJobStatus($jobId: ID!, $status: String!, $errorMessage: String, $discoveredClassName: String, $statusMessage: String, $multiInstanceHint: String) {
-            updateDiscoveryJobStatus(jobId: $jobId, status: $status, errorMessage: $errorMessage, discoveredClassName: $discoveredClassName, statusMessage: $statusMessage, multiInstanceHint: $multiInstanceHint) {
+        mutation UpdateDiscoveryJobStatus($jobId: ID!, $status: String!, $errorMessage: String, $discoveredClassName: String, $statusMessage: String, $multiInstanceHint: String, $warnings: AWSJSON) {
+            updateDiscoveryJobStatus(jobId: $jobId, status: $status, errorMessage: $errorMessage, discoveredClassName: $discoveredClassName, statusMessage: $statusMessage, multiInstanceHint: $multiInstanceHint, warnings: $warnings) {
                 jobId
                 status
                 errorMessage
                 discoveredClassName
                 statusMessage
                 multiInstanceHint
+                warnings
             }
         }
         """
@@ -621,6 +628,8 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
             variables["statusMessage"] = status_message
         if multi_instance_hint:
             variables["multiInstanceHint"] = multi_instance_hint
+        if warnings:
+            variables["warnings"] = warnings
         
         # Set up AWS authentication
         region = session.region_name or os.environ.get('AWS_REGION', 'us-east-1')
@@ -676,11 +685,11 @@ def update_job_status_via_appsync(job_id, status, error_message=None, discovered
         import traceback
         logger.error(f"Error traceback: {traceback.format_exc()}")
         # Fall back to direct DynamoDB update
-        update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+        update_job_status_direct(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)
         return False
 
 
-def update_job_status_direct(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def update_job_status_direct(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Fallback method to update discovery job status directly in DynamoDB.
     Used when AppSync is not available or fails.
@@ -723,6 +732,10 @@ def update_job_status_direct(job_id, status, error_message=None, discovered_clas
             update_expression += ", multiInstanceHint = :multi_instance_hint"
             expression_attribute_values[':multi_instance_hint'] = multi_instance_hint
 
+        if warnings:
+            update_expression += ", warnings = :warnings"
+            expression_attribute_values[':warnings'] = warnings
+
         table.update_item(
             Key={'jobId': job_id},
             UpdateExpression=update_expression,
@@ -738,8 +751,11 @@ def update_job_status_direct(job_id, status, error_message=None, discovered_clas
 
 
 # Keep the old function name for backward compatibility
-def update_job_status(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None):
+def update_job_status(job_id, status, error_message=None, discovered_class_name=None, status_message=None, multi_instance_hint=None, *, warnings: Optional[str] = None):
     """
     Update discovery job status. This now uses AppSync by default.
+
+    ``warnings`` is the job's structured warnings as a JSON string, written only
+    when given.
     """
-    update_job_status_via_appsync(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint)
+    update_job_status_via_appsync(job_id, status, error_message, discovered_class_name, status_message, multi_instance_hint, warnings=warnings)
