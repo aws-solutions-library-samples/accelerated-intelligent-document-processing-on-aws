@@ -2142,9 +2142,10 @@ const ConfigurationLayout = (): React.JSX.Element => {
         visible={showCreateProfileModal}
         onDismiss={() => setShowCreateProfileModal(false)}
         defaultSourceVersion={selectedVersionsForCompare.length === 1 ? selectedVersionsForCompare[0] : currentVersionName}
-        onCreated={async (versionName) => {
+        onCreated={async (versionName, warnings) => {
           setShowCreateProfileModal(false);
-          setSuccessMessage(`Created configuration profile "${versionName}".`);
+          // Replaces the save's own message, so its warnings are repeated here.
+          setSuccessMessage([`Created configuration profile "${versionName}".`, ...warnings].join(' '));
           // Open the new profile in the editor — creating one is how you start
           // editing it.
           setSelectedVersion(versionName);

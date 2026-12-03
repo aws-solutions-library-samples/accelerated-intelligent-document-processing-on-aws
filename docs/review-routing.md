@@ -528,6 +528,12 @@ schema, a policy rule in the Policy Schema and a `class_present` class among the
 profile's classes, that every outcome's actions and reason are valid, and, on a
 stack that has review queues, that every queue a routing rule names exists.
 
+These checks run when a save writes the routing table. A save that changes
+something else, such as the classes, can leave a routing rule that names a class
+the profile no longer has. **Create profile** still copies that profile: when the
+copy's routing rules are the source's, unchanged, a failed check is a warning and
+the copy is saved.
+
 ## Warnings
 
 **On the Routing Rules tab.**
