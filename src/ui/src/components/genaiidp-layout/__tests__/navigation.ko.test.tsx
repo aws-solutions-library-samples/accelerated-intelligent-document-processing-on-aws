@@ -12,7 +12,7 @@
 
 import React from 'react';
 import { render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { IntlProvider } from 'react-intl';
 import type { SideNavigationProps } from '@cloudscape-design/components';
 import { beforeEach, describe, expect, it, vi } from 'vitest';

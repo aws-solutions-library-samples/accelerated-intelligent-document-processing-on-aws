@@ -1027,6 +1027,10 @@
     "message": "{action} 실패: {error}",
     "sourceHash": "13b3d59836fa6edb"
   },
+  "common.apiError.pageTokenRefused": {
+    "message": "{action}할 수 없습니다. 이 목록의 현재 위치가 더 이상 유효하지 않습니다. 목록을 처음부터 다시 로드하세요.",
+    "sourceHash": "507fb53515ca7fde"
+  },
   "common.apiError.permissionDenied": {
     "message": "{action} 권한이 없습니다. 새 계정인 경우 관리자에게 역할 할당을 요청하세요.",
     "sourceHash": "d80dedd1a576a01c"
@@ -1350,6 +1354,14 @@
   "common.learnMoreLinks.heading": {
     "message": "자세히 알아보기",
     "sourceHash": "1445799c033a2d17"
+  },
+  "common.listRestartAlert.body": {
+    "message": "이 목록의 현재 위치가 만료되어 목록의 나머지를 더 이상 로드할 수 없습니다. 표시된 항목은 변경되지 않습니다. 목록을 처음부터 로드하면 표시된 항목이 첫 페이지로 바뀝니다.",
+    "sourceHash": "8b34ca101dd9415e"
+  },
+  "common.listRestartAlert.restart": {
+    "message": "처음부터 로드",
+    "sourceHash": "3810fab669f7fbc6"
   },
   "common.loadState.retry": {
     "message": "다시 시도",
@@ -1791,6 +1803,118 @@
     "message": "일치 항목 없음",
     "sourceHash": "2df01a03ff43400b"
   },
+  "configMappings.attributes.add": {
+    "message": "속성 매핑 추가",
+    "sourceHash": "2ee9e2653fafd118"
+  },
+  "configMappings.attributes.column.key": {
+    "message": "속성",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "configMappings.attributes.column.profile": {
+    "message": "구성 프로필",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.column.status": {
+    "message": "상태",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "configMappings.attributes.column.value": {
+    "message": "값",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.delete.body": {
+    "message": "지금부터 속성 {key}이(가) 이 값으로 설정된 상태로 업로드되는 문서는 더 이상 프로필 {profile}을(를) 사용하지 않습니다.",
+    "sourceHash": "0de8c2df3192c72c"
+  },
+  "configMappings.attributes.delete.title": {
+    "message": "속성 매핑 삭제",
+    "sourceHash": "1b5e75f2afc35e77"
+  },
+  "configMappings.attributes.disabled": {
+    "message": "비활성화됨",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configMappings.attributes.empty": {
+    "message": "속성 매핑 없음",
+    "sourceHash": "bb9f69faae4a161a"
+  },
+  "configMappings.attributes.enabled": {
+    "message": "활성화됨",
+    "sourceHash": "92c1cdfdf4cb9cf6"
+  },
+  "configMappings.attributes.failed": {
+    "message": "속성 매핑 작업에 실패했습니다.",
+    "sourceHash": "7936c411d41e19aa"
+  },
+  "configMappings.attributes.form.cancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configMappings.attributes.form.description": {
+    "message": "설명(선택 사항)",
+    "sourceHash": "f6cbe2f0c1f8a38b"
+  },
+  "configMappings.attributes.form.key": {
+    "message": "속성 키",
+    "sourceHash": "5a2421d4e0ab7ad5"
+  },
+  "configMappings.attributes.form.keyInvalid": {
+    "message": "영문 소문자, 숫자, _ 및 -만 사용할 수 있으며 문자나 숫자로 시작해야 합니다(최대 63자).",
+    "sourceHash": "449c2ccf99bfca2a"
+  },
+  "configMappings.attributes.form.profile": {
+    "message": "구성 프로필",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "configMappings.attributes.form.save": {
+    "message": "저장",
+    "sourceHash": "1509f561f2416598"
+  },
+  "configMappings.attributes.form.title": {
+    "message": "속성 매핑",
+    "sourceHash": "1c57faca2eb3c93c"
+  },
+  "configMappings.attributes.form.type": {
+    "message": "값 유형",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "configMappings.attributes.form.type.boolean": {
+    "message": "참 또는 거짓",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "configMappings.attributes.form.type.number": {
+    "message": "숫자",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "configMappings.attributes.form.type.string": {
+    "message": "텍스트",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "configMappings.attributes.form.value": {
+    "message": "값",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "configMappings.attributes.form.valueHint": {
+    "message": "대소문자를 포함하여 정확히 일치해야 합니다. 목록 속성은 항목 중 하나가 이 값이면 일치합니다.",
+    "sourceHash": "c67bb3559c2b47e7"
+  },
+  "configMappings.attributes.form.valueInvalid": {
+    "message": "선택한 유형에 맞게 숫자 또는 true나 false를 입력하세요.",
+    "sourceHash": "0f5f1fa8cfc12e3b"
+  },
+  "configMappings.attributes.intro": {
+    "message": "속성에 해당 값이 있는 문서는 업로드 시 매핑의 프로필을 지정한 것처럼 그 프로필로 처리됩니다. 문서에 적용되는 접두사 매핑이 있으면 해당 매핑의 충돌 모드에 따라 둘 중 하나가 결정됩니다. 프로필을 지정하는 업로드 메타데이터가 있으면 그것이 대신 사용됩니다.",
+    "sourceHash": "8f7babb257f523c1"
+  },
+  "configMappings.attributes.remove": {
+    "message": "삭제",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configMappings.attributes.title": {
+    "message": "속성 매핑",
+    "sourceHash": "8de25d262a360f76"
+  },
   "configPrefixMappings.history.action.create": {
     "message": "생성됨",
     "sourceHash": "d70b9e24bca26b40"
@@ -1943,6 +2067,354 @@
     "message": "먼저 구성 프로필을 여세요.",
     "sourceHash": "e5ef714cc7d40492"
   },
+  "configuration.promptPreview.about.body": {
+    "message": "이 미리 보기는 LLM에 실제로 전송되는 프롬프트를 보여 줍니다. <green>녹색으로 강조 표시된 텍스트</green>는 구성에서 대체된 구성 기반 값(클래스 이름, 속성 스키마)입니다. <yellow>노란색으로 강조 표시된 텍스트</yellow>는 처리 중에 실제 문서 내용으로 채워지는 런타임 자리 표시자입니다.",
+    "sourceHash": "9cf1afff601d52ed"
+  },
+  "configuration.promptPreview.about.header": {
+    "message": "프롬프트 미리 보기 정보",
+    "sourceHash": "60e757e33a08e1d2"
+  },
+  "configuration.promptPreview.bboxAppended": {
+    "message": "경계 상자 지침 블록이 추가됩니다(Geometry 모드: {geometry}).",
+    "sourceHash": "c80cc81b1b95cf00"
+  },
+  "configuration.promptPreview.bboxNone": {
+    "message": "경계 상자 블록이 없습니다(Geometry 모드: {geometry}).",
+    "sourceHash": "ba7ad43846df616d"
+  },
+  "configuration.promptPreview.classDescription": {
+    "message": "클래스를 선택하여 스키마가 프롬프트에 표시되는 방식을 확인하세요",
+    "sourceHash": "46c46d9e49fb861a"
+  },
+  "configuration.promptPreview.classEmpty": {
+    "message": "구성된 문서 클래스 없음",
+    "sourceHash": "9d4798dcd70858e9"
+  },
+  "configuration.promptPreview.classLabel": {
+    "message": "문서 클래스",
+    "sourceHash": "a45108f6c0c90b45"
+  },
+  "configuration.promptPreview.classPlaceholder": {
+    "message": "문서 클래스 선택...",
+    "sourceHash": "abdc4be711f87d9a"
+  },
+  "configuration.promptPreview.classSystemPrompt": {
+    "message": "이 클래스는 자체 추출 시스템 프롬프트(<code>{key}</code>)를 설정하므로 System Prompt 탭에 <code>{setting}</code> 대신 해당 프롬프트가 표시됩니다.",
+    "sourceHash": "efac3d0023ff6aab"
+  },
+  "configuration.promptPreview.classSystemPromptUnused": {
+    "message": "이 클래스는 자체 추출 시스템 프롬프트(<code>{key}</code>)를 설정하며, 이 프롬프트는 Simple 추출 모드에서만 전송됩니다. Advanced 모드에서는 에이전트가 자체 기본 제공 시스템 프롬프트를 사용하며 이 미리 보기는 이를 표시하지 않으므로, 이 클래스 키와 <code>{setting}</code> 모두 전송되지 않습니다.",
+    "sourceHash": "5255437551e029fd"
+  },
+  "configuration.promptPreview.classTaskPrompt": {
+    "message": "이 클래스는 자체 추출 Task 프롬프트(<code>{key}</code>)를 설정하므로 Task Prompt 탭에 표시됩니다. 백엔드는 구성된 추출 프롬프트 대신 이 프롬프트를 전송합니다.",
+    "sourceHash": "4dfd1974bbc7670e"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallback": {
+    "message": "이 클래스 프롬프트는 신뢰도를 요청하지 않으므로, 에이전트가 자체적으로 보고하지 않는 한 독립 Assessment 단계가 대신 이 클래스의 점수를 매기며 추론이 한 번 더 발생합니다. 단일 추론을 유지하려면 <code>{setting}</code>의 <code>{block}</code> 블록을 클래스 프롬프트에 추가하세요.",
+    "sourceHash": "25c0cd627f27b9fd"
+  },
+  "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
+    "message": "Simple 모드는 1S-TopK 후보 형식(<code>{g1}</code>/<code>{p1}</code>)의 응답에서만 인라인 신뢰도를 읽습니다. 이 클래스 프롬프트가 해당 형식을 요청하지 않으면 응답에 인라인 신뢰도가 포함되지 않으며, 독립 Assessment 단계가 대신 이 클래스의 점수를 매기므로 추론이 한 번 더 발생합니다.",
+    "sourceHash": "d6e3478339d27eec"
+  },
+  "configuration.promptPreview.classTaskPromptIntegrated": {
+    "message": "통합 신뢰도가 구성되어 있고 클래스 프롬프트가 추출 + 신뢰도 템플릿도 대체하므로, 이 클래스에는 해당 템플릿의 신뢰도 지침이 전송되지 않습니다.",
+    "sourceHash": "e2bde5aed9d45e0a"
+  },
+  "configuration.promptPreview.classTaskPromptNoBoxes": {
+    "message": "지오메트리 모드 <code>{geometry}</code>는 <code>{setting}</code>을(를) 통해 모델에 경계 상자를 요청하지만, 이는 이 클래스 프롬프트에 추가되지 않습니다. 이 클래스의 신뢰도가 인라인으로 보고되면 그 지침을 전달할 Assessment 단계가 실행되지 않으므로, 클래스 자체 프롬프트가 요청하지 않는 한 이 클래스는 모델 경계 상자를 받지 못합니다.",
+    "sourceHash": "d9f59c7401c78f22"
+  },
+  "configuration.promptPreview.confidenceIntegrated": {
+    "message": "통합 신뢰도 모드: 신뢰도는 Extraction 추론 내에서 생성되며, 이 신뢰도 전용 프롬프트는 사용되지 않습니다. Extraction 단계를 참조하세요.",
+    "sourceHash": "72c95f896a17c5db"
+  },
+  "configuration.promptPreview.confidenceOff": {
+    "message": "신뢰도 점수 모드가 Off이므로 이 프롬프트는 사용되지 않습니다.",
+    "sourceHash": "59d7f16f3d908799"
+  },
+  "configuration.promptPreview.confidenceSeparate": {
+    "message": "별도 신뢰도 모드: 이 프롬프트는 두 번째 추론(Advanced 샤드 내) 또는 독립 Assessment 단계로 실행됩니다.",
+    "sourceHash": "ae553436a051095d"
+  },
+  "configuration.promptPreview.confidenceStepClassFallback": {
+    "message": "통합 신뢰도가 구성되어 있지만, 선택한 클래스가 통합 템플릿을 대체하는 자체 추출 Task 프롬프트를 설정합니다. 이 클래스의 신뢰도가 인라인으로 반환되지 않으면 독립 Assessment 단계가 이 프롬프트로 점수를 매깁니다. Extraction 단계를 참조하세요.",
+    "sourceHash": "33de377db2c390d3"
+  },
+  "configuration.promptPreview.copy.failed": {
+    "message": "복사 실패",
+    "sourceHash": "0cf23c448974220c"
+  },
+  "configuration.promptPreview.copy.rawSuccess": {
+    "message": "원시 템플릿 복사됨",
+    "sourceHash": "2c61a484a044152f"
+  },
+  "configuration.promptPreview.copy.rawSystemAria": {
+    "message": "원시 시스템 템플릿 복사",
+    "sourceHash": "6c6a27fba681f852"
+  },
+  "configuration.promptPreview.copy.rawTaskAria": {
+    "message": "원시 Task 템플릿 복사",
+    "sourceHash": "c56b8a13fccc21c2"
+  },
+  "configuration.promptPreview.copy.systemAria": {
+    "message": "시스템 프롬프트 복사",
+    "sourceHash": "577f93fcff5c471a"
+  },
+  "configuration.promptPreview.copy.systemSuccess": {
+    "message": "시스템 프롬프트 복사됨",
+    "sourceHash": "c596d01fe7df33e9"
+  },
+  "configuration.promptPreview.copy.taskAria": {
+    "message": "Task 프롬프트 복사",
+    "sourceHash": "b52ff9b0ebc972c6"
+  },
+  "configuration.promptPreview.copy.taskSuccess": {
+    "message": "Task 프롬프트 복사됨",
+    "sourceHash": "5382e3eb9af7ea8f"
+  },
+  "configuration.promptPreview.copy.toolAria": {
+    "message": "도구 스키마 복사",
+    "sourceHash": "1f4ffde0efeb6932"
+  },
+  "configuration.promptPreview.copy.toolSuccess": {
+    "message": "도구 스키마 복사됨",
+    "sourceHash": "b9db916a6269df2a"
+  },
+  "configuration.promptPreview.divergence.authoritative": {
+    "message": "섹션에 저장된 메타데이터가 실제 전송된 내용의 신뢰할 수 있는 기록입니다.",
+    "sourceHash": "a7464d25a9cfce9e"
+  },
+  "configuration.promptPreview.divergence.forcedTool": {
+    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 스키마가 필수 도구로도 전송됩니다. 토큰 합계에 포함되는 <strong>Tool Schema</strong> 탭을 참조하세요. <code>{pattern}</code>에 맞지 않는 속성 이름은 요청 시 전송에 안전한 철자로 바뀌고 저장된 결과에서는 작성한 그대로 복원되므로, 탭에는 정리된 이름이 아닌 작성한 이름이 표시됩니다{count, plural, =0 {} other {(이 클래스에서 #개)}}.",
+    "sourceHash": "041c620295bcdd45"
+  },
+  "configuration.promptPreview.divergence.header": {
+    "message": "실제 프롬프트는 이 미리 보기와 다릅니다",
+    "sourceHash": "e8ddf768b888c2fd"
+  },
+  "configuration.promptPreview.divergence.probe": {
+    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 모든 클래스에 전송되는 스키마에 추가 속성(<code>{property}</code>) 하나가 더해져, 페이지에 포함된 인스턴스 수를 모델에 묻습니다. Advanced 모드에서는 섹션이 페이지 범위 샤드로 분할되면 추가되지 않습니다. 이 속성은 결과에서 제거되며 추출된 데이터에 나타나지 않습니다.",
+    "sourceHash": "746e61642599981f"
+  },
+  "configuration.promptPreview.divergence.restatesSchema": {
+    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 에이전트의 기본 제공 시스템 프롬프트는 <code>{label}</code> 블록으로 끝나며, 아래 <strong>System Prompt</strong> 탭에 <strong>근삿값</strong>으로 표시됩니다. 백엔드는 클래스 스키마 자체가 아니라 이 클래스로 빌드한 Pydantic 모델에서 생성한 JSON Schema를 다시 기술합니다. 여기서 모든 필드에 <code>title</code>이 추가되고, 모든 선택적 필드는 <code>{nullType}</code>을(를) 포함한 <code>anyOf</code>가 되며, 객체 수준 설명은 삭제됩니다. 따라서 실제 블록은 표시된 것보다 상당히 더 큽니다(기본 제공 대출 사전 설정에서 약 1.7–2.9배). 이를 재기술을 켜 둘 때 비용의 하한으로 간주하세요.",
+    "sourceHash": "17e3f4051d566d8a"
+  },
+  "configuration.promptPreview.divergence.wrapped": {
+    "message": "이 클래스에 <strong>{setting}</strong>이(가) 켜져 있으므로 실제로 전송되는 스키마는 아래 필드를 <code>instances[]</code> 배열로 감쌉니다. 섹션에서 찾은 인스턴스마다 항목이 하나씩 생깁니다.",
+    "sourceHash": "512883ae2bc08c86"
+  },
+  "configuration.promptPreview.extractionDowngraded": {
+    "message": "통합 신뢰도가 구성되어 있지만 이 클래스는 목록 필드를 선언하므로(다중 인스턴스 클래스의 instances 배열 포함) 백엔드는 이 클래스의 섹션에 여기 표시된 일반 추출 프롬프트({setting})를 보내고 신뢰도는 별도 패스에서 점수를 매깁니다. Simple + 통합 모드에서는 목록 행이 알림 없이 누락됩니다. 이 클래스에서 1S-TopK를 유지하려면 목록이 완전하게 반환되는지 확인한 후 클래스에 {snippet}을(를) 설정하세요.",
+    "sourceHash": "eec9fdb10c6ef2be"
+  },
+  "configuration.promptPreview.extractionIntegrated": {
+    "message": "통합 신뢰도 모드: 추출 + 신뢰도 템플릿을 표시합니다(한 번의 추론으로 값과 신뢰도를 출력).",
+    "sourceHash": "2df9b7fde343793c"
+  },
+  "configuration.promptPreview.extractionOnly": {
+    "message": "추출 전용 템플릿을 표시합니다(신뢰도 점수 계산이 꺼져 있거나 별도로 실행됨).",
+    "sourceHash": "8fa789fd4fa97eb4"
+  },
+  "configuration.promptPreview.noClassSelected": {
+    "message": "선택한 클래스 없음",
+    "sourceHash": "f3cafc81ac74a01a"
+  },
+  "configuration.promptPreview.noPromptTemplate": {
+    "message": "이 단계에 구성된 프롬프트 템플릿이 없습니다.",
+    "sourceHash": "6e7bda9e9acdd86c"
+  },
+  "configuration.promptPreview.noSystemTemplate": {
+    "message": "구성된 시스템 프롬프트 템플릿이 없습니다.",
+    "sourceHash": "dc4b92d9a6510871"
+  },
+  "configuration.promptPreview.noTaskTemplate": {
+    "message": "구성된 Task 프롬프트 템플릿이 없습니다.",
+    "sourceHash": "9c721d616af6d648"
+  },
+  "configuration.promptPreview.placeholder.actualValue": {
+    "message": "실행 시 실제 추출된 값이 여기에 삽입됩니다",
+    "sourceHash": "d208bd868fc7ddf2"
+  },
+  "configuration.promptPreview.placeholder.documentImage": {
+    "message": "실행 시 문서 페이지 이미지가 여기에 삽입됩니다",
+    "sourceHash": "125d5401f2c144b8"
+  },
+  "configuration.promptPreview.placeholder.documentText": {
+    "message": "실행 시 문서 OCR 텍스트가 여기에 삽입됩니다",
+    "sourceHash": "56ccac8f7ba1f5b0"
+  },
+  "configuration.promptPreview.placeholder.expectedValue": {
+    "message": "실행 시 예상 값이 여기에 삽입됩니다",
+    "sourceHash": "758266d6f3d30467"
+  },
+  "configuration.promptPreview.placeholder.extractionResults": {
+    "message": "실행 시 추출 결과 JSON이 여기에 삽입됩니다",
+    "sourceHash": "d79fef3f1d812b7d"
+  },
+  "configuration.promptPreview.placeholder.fewShotExamples": {
+    "message": "실행 시 클래스 구성의 퓨샷 예제가 여기에 삽입됩니다",
+    "sourceHash": "1fc6bc6690f6deb2"
+  },
+  "configuration.promptPreview.placeholder.ocrTextConfidence": {
+    "message": "실행 시 신뢰도 점수가 포함된 OCR 텍스트가 여기에 삽입됩니다",
+    "sourceHash": "d45fda9f10c9e892"
+  },
+  "configuration.promptPreview.rawSystemNotSent": {
+    "message": "Advanced 추출 모드에서는 전송되지 않습니다. 에이전트가 자체 기본 제공 시스템 프롬프트를 사용합니다.",
+    "sourceHash": "dfa33d6ef030ad4b"
+  },
+  "configuration.promptPreview.stat.covers": {
+    "message": "시스템 프롬프트와 Task 프롬프트를 포함합니다. 문서 텍스트와 페이지 이미지, 퓨샷 예제, 모델의 응답은 제외됩니다.",
+    "sourceHash": "e43d0b4641575c85"
+  },
+  "configuration.promptPreview.stat.coversAdvanced": {
+    "message": "Task 프롬프트를 포함합니다. 에이전트의 기본 제공 시스템 프롬프트와 추출 도구의 스키마, 문서 텍스트와 페이지 이미지, 퓨샷 예제, 모델의 응답은 제외됩니다.",
+    "sourceHash": "c03aca8a2c75128c"
+  },
+  "configuration.promptPreview.stat.coversAdvancedRestated": {
+    "message": "Task 프롬프트와 시스템 프롬프트에 다시 명시된 스키마를 포함합니다. 요청에 함께 포함되는 에이전트의 기본 제공 시스템 프롬프트와 추출 도구의 스키마, 문서 텍스트와 페이지 이미지, 퓨샷 예제, 모델의 응답은 제외됩니다.",
+    "sourceHash": "dce4a6a77caa1ff0"
+  },
+  "configuration.promptPreview.stat.coversTool": {
+    "message": "시스템 프롬프트, Task 프롬프트, 도구 스키마를 포함합니다. 문서 텍스트와 페이지 이미지, 퓨샷 예제, 모델의 응답은 제외됩니다.",
+    "sourceHash": "2f23518262680d40"
+  },
+  "configuration.promptPreview.stat.model": {
+    "message": "모델",
+    "sourceHash": "5e2c614c23f02239"
+  },
+  "configuration.promptPreview.stat.modelFromClass": {
+    "message": "(이 클래스의 <code>{key}</code>)",
+    "sourceHash": "4693ad358974c83c"
+  },
+  "configuration.promptPreview.stat.modelNotConfigured": {
+    "message": "구성되지 않음",
+    "sourceHash": "dd1841d295024256"
+  },
+  "configuration.promptPreview.stat.restatedSchema": {
+    "message": "재명시 스키마",
+    "sourceHash": "703b366c528c87d7"
+  },
+  "configuration.promptPreview.stat.system": {
+    "message": "시스템",
+    "sourceHash": "6725e7bbcd28f3a8"
+  },
+  "configuration.promptPreview.stat.task": {
+    "message": "Task",
+    "sourceHash": "4bc74b21357c6cf5"
+  },
+  "configuration.promptPreview.stat.tokens": {
+    "message": "{count, plural, other {~토큰 #개}}",
+    "sourceHash": "1fab232c36dfcb7a"
+  },
+  "configuration.promptPreview.stat.toolSchema": {
+    "message": "도구 스키마",
+    "sourceHash": "31f4c90c41dd9af9"
+  },
+  "configuration.promptPreview.stat.total": {
+    "message": "합계(추정)",
+    "sourceHash": "1440e7340920425e"
+  },
+  "configuration.promptPreview.step.classification": {
+    "message": "분류: 분할 및 분류 동시 수행",
+    "sourceHash": "8e7caddf401869ec"
+  },
+  "configuration.promptPreview.step.classificationSection": {
+    "message": "분류: 섹션 분류(분할 후 분류)",
+    "sourceHash": "4b203890e40e86d7"
+  },
+  "configuration.promptPreview.step.classificationSplitting": {
+    "message": "분류: 분할(분할 후 분류)",
+    "sourceHash": "632db46046925222"
+  },
+  "configuration.promptPreview.step.confidence": {
+    "message": "신뢰도 평가",
+    "sourceHash": "19c5e6631c0cb469"
+  },
+  "configuration.promptPreview.step.extraction": {
+    "message": "추출",
+    "sourceHash": "3ded2af71d1e6250"
+  },
+  "configuration.promptPreview.step.summarization": {
+    "message": "요약",
+    "sourceHash": "30f5b09d7e66bc25"
+  },
+  "configuration.promptPreview.stepDescription": {
+    "message": "프롬프트를 미리 볼 파이프라인 단계 선택",
+    "sourceHash": "f9ac7033f2fbb895"
+  },
+  "configuration.promptPreview.stepLabel": {
+    "message": "처리 단계",
+    "sourceHash": "dcde666de7c9d8d3"
+  },
+  "configuration.promptPreview.substitution.attributesBody": {
+    "message": "<strong>선택적 자리 표시자입니다.</strong> 각 클래스의 이름, 설명 <em>및</em> 스키마 속성(추출 필드)의 이름으로 확장됩니다. 이름은 비슷하지만 추출 스키마가 다른 클래스를 구분하는 데 유용합니다. 템플릿이 참조할 때만 프롬프트에 포함되므로 사용하지 않는 사용자의 토큰 비용은 변하지 않습니다. 클래스별 속성 수는 최대 {cap}개로 제한되며 <code>{marker}</code> 잘림 표시가 붙습니다. 자세한 내용은 <link>issue #262</link>를 참조하세요.",
+    "sourceHash": "90076ce281dd7fd9"
+  },
+  "configuration.promptPreview.substitution.attributesHeading": {
+    "message": "{placeholder} → 스키마 속성 이름이 포함된 클래스 목록(선택)",
+    "sourceHash": "a4420bdaa58742dd"
+  },
+  "configuration.promptPreview.substitution.classListBody": {
+    "message": "분류 프롬프트에 삽입되는 설명 포함 클래스 목록입니다. LLM은 이를 사용하여 문서 페이지를 분류합니다.",
+    "sourceHash": "af63b26efa4cb7c4"
+  },
+  "configuration.promptPreview.substitution.classListHeading": {
+    "message": "{placeholder} → 서식이 지정된 클래스 목록",
+    "sourceHash": "c12af096589d4a89"
+  },
+  "configuration.promptPreview.substitution.header": {
+    "message": "대체 세부 정보",
+    "sourceHash": "8f1922d73a7013a1"
+  },
+  "configuration.promptPreview.substitution.schemaBody": {
+    "message": "프롬프트에 삽입되는 클래스 JSON Schema의 정리된 버전입니다(x-aws-idp-* 사용자 지정 필드 제거). LLM이 속성을 추출하거나 평가할 때 보는 내용입니다.",
+    "sourceHash": "d470aa7ba7121632"
+  },
+  "configuration.promptPreview.substitution.schemaHeading": {
+    "message": "{placeholder} → \"{className}\"의 정리된 JSON Schema",
+    "sourceHash": "a3e1768b0f896f38"
+  },
+  "configuration.promptPreview.systemBuiltIn": {
+    "message": "Advanced 추출 모드에서는 에이전트가 자체 기본 제공 시스템 프롬프트를 받으며, 이 미리 보기에는 표시되지 않고 <code>{setting}</code>은(는) 전송되지 않습니다. 기본 제공 프롬프트는 토큰 합계에 포함되지 않습니다.",
+    "sourceHash": "32676e09d55aeacd"
+  },
+  "configuration.promptPreview.systemRestated": {
+    "message": "아래는 Advanced(에이전트) 추출이 기본 제공 프롬프트에 추가하는, 구성에서 파생된 <code>{label}</code> 블록으로, <strong>근사치</strong>로 표시됩니다. 실제 블록은 이 클래스로 만든 Pydantic 모델에서 생성되며 약 1.7~2.9배 더 큽니다. 위의 경고를 참조하세요.",
+    "sourceHash": "cc04ab8ade91f393"
+  },
+  "configuration.promptPreview.tab.rawSystem": {
+    "message": "원시 시스템 템플릿",
+    "sourceHash": "2d57280874a3bc3b"
+  },
+  "configuration.promptPreview.tab.rawTask": {
+    "message": "원시 Task 템플릿",
+    "sourceHash": "a97a2c795cd7cc6a"
+  },
+  "configuration.promptPreview.tab.system": {
+    "message": "{count, plural, other {시스템 프롬프트(~토큰 #개)}}",
+    "sourceHash": "48004fb3cad48f4c"
+  },
+  "configuration.promptPreview.tab.systemBuiltIn": {
+    "message": "시스템 프롬프트(기본 제공)",
+    "sourceHash": "8b46bce63e050181"
+  },
+  "configuration.promptPreview.tab.task": {
+    "message": "{count, plural, other {Task 프롬프트(~토큰 #개)}}",
+    "sourceHash": "48c90b7017351151"
+  },
+  "configuration.promptPreview.tab.toolSchema": {
+    "message": "{count, plural, other {도구 스키마(~토큰 #개)}}",
+    "sourceHash": "dbc6e33510f0953a"
+  },
+  "configuration.promptPreview.toolSchemaNote": {
+    "message": "위 프롬프트와 함께 Converse <code>toolConfig</code>로 전송되며, 모델이 반드시 호출하도록 <code>{toolChoice}</code>이(가) 지정됩니다. 해당 토큰은 요청의 다른 부분처럼 입력으로 청구되므로 위 합계에 포함되며, 여기서 가독성을 위해 추가한 들여쓰기가 아니라 요청에 실제로 직렬화된 압축 형식을 기준으로 계산됩니다. 속성 이름은 <strong>작성한 그대로</strong> 표시됩니다. <code>{pattern}</code>에 맞지 않는 이름은 요청 시 전송 안전 철자로 바뀌고 저장된 결과에서 복원됩니다{count, plural, =0 { — 이 클래스에는 없음} other { — 이 클래스의 이름 #개({names})}}. <code>x-aws-idp-*</code> 확장과 스키마 문서 키워드(<code>$id</code>, <code>$schema</code>)는 전송 시와 마찬가지로 제거됩니다.",
+    "sourceHash": "772411ce95798652"
+  },
   "configuration.toolsPanel.editingTabsAndPreview": {
     "message": "<strong>Processing Settings</strong> 탭에는 처리 단계의 설정(OCR, 분류, 추출, 신뢰도 평가, 요약, 검토 라우팅 등)이 있습니다. <strong>Document Schema</strong> 및 <strong>Policy Schema</strong> 탭에서 문서 클래스와 검증 규칙을 편집하고, <strong>Preview prompts</strong> 버튼으로 구성 값이 채워진 각 단계의 프롬프트 내용을 확인하세요. 미리 보기는 단계에 포함된 자리 표시자와 비어 있는 자리 표시자를 보여 주며, 요청의 정확한 바이트는 아닙니다.",
     "sourceHash": "45526c37ae89f806"
@@ -2038,6 +2510,22 @@
   "discovery.policyGroupChange.supersedeDescription": {
     "message": "추가 조항용: 선택한 규칙이 제거되고 이 업로드의 규칙이 추가됩니다. 대체된 규칙과 이름이 같은 새 규칙이 그 자리를 대신하며, 나머지는 함께 추가됩니다.",
     "sourceHash": "8d94c398a5a055a4"
+  },
+  "discovery.writableProfiles.noneWritable": {
+    "message": "디스커버리는 찾은 내용을 구성 프로필에 저장합니다. default 프로필과 스택 관리 프로필은 관리자만 변경할 수 있으며, 프로필 생성도 관리자만 할 수 있습니다. 관리자에게 프로필 생성을 요청하세요.",
+    "sourceHash": "ce731bbc40362ac9"
+  },
+  "discovery.writableProfiles.noneWritableHeader": {
+    "message": "저장할 수 있는 구성 프로필 없음",
+    "sourceHash": "54039b515f12c716"
+  },
+  "discovery.writableProfiles.noneWritablePlaceholder": {
+    "message": "저장할 수 있는 프로필 없음",
+    "sourceHash": "48a607178ddb0e6d"
+  },
+  "discovery.writableProfiles.pickerDescription": {
+    "message": "검색된 스키마를 저장할 구성 프로필을 선택하세요. 변경할 수 있는 프로필만 나열됩니다.",
+    "sourceHash": "5e3ce58d7d55b2dd"
   },
   "documentActions.bar.details": {
     "message": "세부 정보",
@@ -2552,8 +3040,8 @@
     "sourceHash": "1c58c8fb7099f0f8"
   },
   "documents.abortModal.onlyActive": {
-    "message": "문서는 활성 워크플로가 있는 경우에만 중단할 수 있습니다(상태: QUEUED, RUNNING, PREPROCESSING, OCR, CLASSIFYING, EXTRACTING, ASSESSING, POSTPROCESSING, HITL_IN_PROGRESS, SUMMARIZING 또는 EVALUATING).",
-    "sourceHash": "8046ef39c5990e0e"
+    "message": "문서는 맬웨어 검사 결과를 기다리거나, 대기열에서 대기 중이거나, 활성 워크플로가 있을 때만 중단할 수 있습니다(상태: {statuses}).",
+    "sourceHash": "d187e0f5443ca96c"
   },
   "documents.abortModal.title": {
     "message": "{count, plural, =0 {워크플로를 중단할 수 없음} other {워크플로 #개 중단}}",
@@ -2774,6 +3262,10 @@
   "documents.configSource.activeProfile": {
     "message": "활성 프로필",
     "sourceHash": "5608b89a81125b78"
+  },
+  "documents.configSource.attributeMapping": {
+    "message": "속성 매핑으로 할당됨",
+    "sourceHash": "760e2b8ae0499fe7"
   },
   "documents.configSource.documentPin": {
     "message": "이전 실행에서 유지됨",
@@ -3771,6 +4263,78 @@
     "message": "테스트 세트에 추가",
     "sourceHash": "12880f2e402e3041"
   },
+  "documents.list.attributeFilter.active": {
+    "message": "속성 {key}의 값이 {value}인 문서를 표시합니다.",
+    "sourceHash": "310390eaefcb0948"
+  },
+  "documents.list.attributeFilter.apply": {
+    "message": "필터",
+    "sourceHash": "638e249f4a15ebb8"
+  },
+  "documents.list.attributeFilter.clear": {
+    "message": "속성 필터 지우기",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.attributeFilter.failed": {
+    "message": "속성 조회에 실패했습니다. 다시 시도하세요.",
+    "sourceHash": "6687bc1e2aab7c8f"
+  },
+  "documents.list.attributeFilter.keyAriaLabel": {
+    "message": "필터링할 속성 키",
+    "sourceHash": "a1a481db470a0eb6"
+  },
+  "documents.list.attributeFilter.keyPlaceholder": {
+    "message": "속성",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "documents.list.attributeFilter.keysFailed": {
+    "message": "속성 키를 로드할 수 없습니다.",
+    "sourceHash": "0526fb5335df3520"
+  },
+  "documents.list.attributeFilter.keysLoading": {
+    "message": "속성 키 로드 중",
+    "sourceHash": "1dc5533fe7d8616b"
+  },
+  "documents.list.attributeFilter.keysRetry": {
+    "message": "다시 시도",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "documents.list.attributeFilter.looking": {
+    "message": "이 속성이 있는 문서 찾는 중",
+    "sourceHash": "a252b5c5c98f391b"
+  },
+  "documents.list.attributeFilter.outside": {
+    "message": "{count, plural, other {일치하는 문서 #개가}} 로드된 기간을 벗어났습니다. 포함하려면 Load로 범위를 넓히세요.",
+    "sourceHash": "58210424d11a2f75"
+  },
+  "documents.list.attributeFilter.truncated": {
+    "message": "처음 {count, number}개 일치 항목만 읽었습니다. 모두 나열하려면 CLI 또는 SDK 조회를 사용하세요.",
+    "sourceHash": "1b547c907af94125"
+  },
+  "documents.list.attributeFilter.type.boolean": {
+    "message": "참 또는 거짓",
+    "sourceHash": "67c38c7093b9bc37"
+  },
+  "documents.list.attributeFilter.type.number": {
+    "message": "숫자",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "documents.list.attributeFilter.type.string": {
+    "message": "텍스트",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "documents.list.attributeFilter.typeAriaLabel": {
+    "message": "값 유형",
+    "sourceHash": "5582ca4d29b5eb05"
+  },
+  "documents.list.attributeFilter.valueAriaLabel": {
+    "message": "필터링할 속성 값",
+    "sourceHash": "a14d22a201e09fad"
+  },
+  "documents.list.attributeFilter.valuePlaceholder": {
+    "message": "값",
+    "sourceHash": "8e37953d23daca5f"
+  },
   "documents.list.bulkSkipJobStarted": {
     "message": "모든 검토 건너뛰기가 백그라운드 Job으로 실행 중입니다.",
     "sourceHash": "4f82161c065a1141"
@@ -3810,6 +4374,18 @@
   "documents.list.empty.title": {
     "message": "문서 없음",
     "sourceHash": "d36a9d93a116f0f1"
+  },
+  "documents.list.emptyAttribute.body": {
+    "message": "이 기간에 로드된 문서 중 해당 속성 값을 가진 문서가 없습니다.",
+    "sourceHash": "d60a52e051b157a8"
+  },
+  "documents.list.emptyAttribute.clear": {
+    "message": "속성 필터 지우기",
+    "sourceHash": "39c66e7138757aa7"
+  },
+  "documents.list.emptyAttribute.title": {
+    "message": "일치하는 문서 없음",
+    "sourceHash": "4e0ae55148f95f35"
   },
   "documents.list.emptyReviewer.body": {
     "message": "현재 내 검토를 기다리는 문서가 없습니다.",
@@ -4678,6 +5254,10 @@
   "documents.processingIssue.code.assessmentIncomplete": {
     "message": "신뢰도 평가 불완전",
     "sourceHash": "c84f86d6c5af8ab0"
+  },
+  "documents.processingIssue.code.assessmentOcrConfidenceUnavailable": {
+    "message": "신뢰도 평가 중 OCR 신뢰도 없음",
+    "sourceHash": "b365494834d76032"
   },
   "documents.processingIssue.code.assessmentPagesMissing": {
     "message": "신뢰도 평가 페이지 누락",
@@ -5959,6 +6539,18 @@
     "message": "문서 문제 해결",
     "sourceHash": "f197fc6e507f92c2"
   },
+  "documents.upload.attributes.description": {
+    "message": "각 문서와 함께 저장되고 결과와 함께 반환되는 키-값 JSON 객체입니다(예: {example}). 키에는 소문자, 숫자, _ 및 -를 사용합니다.",
+    "sourceHash": "4fa6f7cdeeb92b5b"
+  },
+  "documents.upload.attributes.invalid": {
+    "message": "문서 속성은 {example} 같은 JSON 객체여야 합니다.",
+    "sourceHash": "ddc7f05ea1797fe1"
+  },
+  "documents.upload.attributes.label": {
+    "message": "문서 속성(선택 사항)",
+    "sourceHash": "29a9dfc22c07c3b6"
+  },
   "documents.upload.autoImport.alreadyImported": {
     "message": "이 샘플은 이미 가져온 \"{configId}\" 구성 프로필에 맞게 조정되었으며, 이 프로필이 위에서 미리 선택되었습니다. 원하는 경우 다른 버전을 선택할 수 있습니다.",
     "sourceHash": "5b3b37a981aed2e8"
@@ -6659,6 +7251,10 @@
     "message": "초안 저장",
     "sourceHash": "86afe915b36d1bd7"
   },
+  "editScreen.productionItem.action.saveAnswers": {
+    "message": "답변 저장",
+    "sourceHash": "17e09db3ceed269a"
+  },
   "editScreen.productionItem.action.saveGrouping": {
     "message": "페이지 그룹화 저장",
     "sourceHash": "26a23cb3c5b30e4b"
@@ -6671,9 +7267,25 @@
     "message": "항목 건너뛰기",
     "sourceHash": "1abcb8c8ac5370f3"
   },
+  "editScreen.productionItem.action.submit": {
+    "message": "검토 제출",
+    "sourceHash": "6f0e8d2d30c0221e"
+  },
   "editScreen.productionItem.action.takeOver": {
     "message": "항목 인계받기",
     "sourceHash": "a9d65c5747eb6e0d"
+  },
+  "editScreen.productionItem.answerFirst": {
+    "message": "제출하기 전에 필수 질문에 답변하세요: {questions}",
+    "sourceHash": "0687a5229078cb95"
+  },
+  "editScreen.productionItem.answersNotSaved": {
+    "message": "최신 답변을 저장할 수 없습니다",
+    "sourceHash": "400c35b9427de711"
+  },
+  "editScreen.productionItem.answersRefused": {
+    "message": "다음 답변이 수락되지 않았습니다: {questions}",
+    "sourceHash": "48c679f1e8bd9c73"
   },
   "editScreen.productionItem.assignedElsewhere": {
     "message": "이 항목은 방금 다른 사용자에게 할당되었습니다",
@@ -6699,6 +7311,10 @@
     "message": "페이지 그룹화를 변경하려면 먼저 이 항목을 가져오세요",
     "sourceHash": "2e03038fc355caf6"
   },
+  "editScreen.productionItem.documentHeader": {
+    "message": "문서",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
   "editScreen.productionItem.finalizeFailedNotice": {
     "message": "이 검토의 수정 사항을 적용하지 못해 여기에서 더 이상 편집할 수 없습니다. 관리자는 검토 관리에서 확인할 수 있습니다.",
     "sourceHash": "59ae544ec4706775"
@@ -6722,6 +7338,10 @@
   "editScreen.productionItem.finished.withdrawn": {
     "message": "이 검토는 끝났습니다. 항목이 철회되어 더 이상 편집할 수 없습니다.",
     "sourceHash": "f568be6b2752fb1c"
+  },
+  "editScreen.productionItem.fixAnswers": {
+    "message": "제출하기 전에 다음 답변을 수정하세요: {questions}",
+    "sourceHash": "6f3c4252ddbb30a4"
   },
   "editScreen.productionItem.holdingNotice": {
     "message": "이 항목은 검토를 위해 준비 중입니다. 대기열에 도달하면 편집할 수 있습니다.",
@@ -6783,6 +7403,10 @@
     "message": "아직 할당되지 않았습니다. 편집하거나 {processChanges} 버튼을 선택하면 나에게 할당됩니다.",
     "sourceHash": "99e4415b9e11b694"
   },
+  "editScreen.productionItem.nothingShown": {
+    "message": "이 대기열은 문서 페이지를 표시하지 않으며, 이 항목에는 답변할 질문이 없습니다. 대기열에 추가된 이유는 위에 있습니다.",
+    "sourceHash": "2b6bdd03ab60115e"
+  },
   "editScreen.productionItem.primaryHint": {
     "message": "검토를 마칩니다. 수정 사항으로 검토를 완료하거나 문서를 다시 처리하도록 돌려보냅니다.",
     "sourceHash": "fd6a89e09563923e"
@@ -6831,9 +7455,21 @@
     "message": "이 항목 건너뛰기",
     "sourceHash": "beb1f1ac024a0e35"
   },
+  "editScreen.productionItem.staleAnswers": {
+    "message": "다른 탭 등에서 이 질문지에 대한 최신 답변이 저장되어 다시 로드되었습니다. 제출하기 전에 확인하세요.",
+    "sourceHash": "6662e337edd791b3"
+  },
   "editScreen.productionItem.staleDraft": {
     "message": "다른 사용자가 이 섹션의 최신 초안을 저장했습니다. 섹션을 다시 로드했으니 마지막 변경 사항을 다시 적용하세요.",
     "sourceHash": "5055baca8df789b0"
+  },
+  "editScreen.productionItem.submit": {
+    "message": "제출",
+    "sourceHash": "155f816c0407310c"
+  },
+  "editScreen.productionItem.submitHint": {
+    "message": "검토를 마칩니다. 답변과 함께 제출하거나 문서를 다시 처리하도록 반송하세요.",
+    "sourceHash": "68e0dec2ad58410e"
   },
   "editScreen.productionItem.takeOver": {
     "message": "인수",
@@ -6859,6 +7495,10 @@
     "message": "보기 전용입니다. 작업하려면 이 항목을 가져오세요. 그러면 나에게 할당되고 홈 › Tasks에 표시됩니다.",
     "sourceHash": "796c65cb7ffb2df1"
   },
+  "editScreen.productionItem.viewOnlyQueue": {
+    "message": "이 대기열에서는 추출된 데이터를 변경할 수 없습니다. 값이 잘못된 경우 항목을 건너뛰거나 문서를 거부하고 이유를 입력하세요.",
+    "sourceHash": "88bfe4bbdaf8ae21"
+  },
   "editScreen.reviewActivity.job": {
     "message": "Job {jobId}",
     "sourceHash": "33a188b1d592f69a"
@@ -6867,9 +7507,21 @@
     "message": "다운스트림 처리를 위해 다시 제출되지 않음",
     "sourceHash": "8bd13245f775615d"
   },
+  "editScreen.reviewActivity.requestedViaDirectInvoke": {
+    "message": "SDK 또는 CLI를 통해 요청됨",
+    "sourceHash": "e0b75e1d499a3d0b"
+  },
+  "editScreen.reviewActivity.requestedViaMcp": {
+    "message": "MCP 서버를 통해 요청됨",
+    "sourceHash": "e4e565af18bfe7fc"
+  },
   "editScreen.reviewActivity.section": {
     "message": "섹션 {sectionId}",
     "sourceHash": "dd091722d1e9a519"
+  },
+  "editScreen.reviewActivity.supersededReviewBy": {
+    "message": "대체된 검토를 완료한 사용자: {reviewer}",
+    "sourceHash": "55d221ae73aff1a1"
   },
   "editScreen.sectionEditor.baselineHint": {
     "message": "이 문서에는 평가 기준선이 있습니다. 클래스뿐 아니라 모든 필드를 기준선과 비교하려면 <b>Show Evaluation</b>을 켜세요.",
@@ -8503,6 +9155,14 @@
     "message": "문서 지식 기반 쿼리 도구",
     "sourceHash": "093c14271db77cea"
   },
+  "mcp.configuration.activatingNote": {
+    "message": "이 자격 증명이 작동하기까지 잠시 걸릴 수 있습니다. MCP 서버가 이 자격 증명을 수락하도록 아직 업데이트 중이며, 그때까지 요청은 거부됩니다. 업데이트가 완료되지 않으면 일일 유지 관리 실행에서 추가합니다.",
+    "sourceHash": "53f41bdaaa1252c4"
+  },
+  "mcp.configuration.activatingStatus": {
+    "message": "활성화 중",
+    "sourceHash": "5bbd546f39b5d7c0"
+  },
   "mcp.configuration.adminOnly": {
     "message": "MCP 구성은 관리자 사용자만 사용할 수 있습니다.",
     "sourceHash": "5feb4f94d0349456"
@@ -9222,6 +9882,638 @@
   "pricing.layout.restoreDefaultPriceDisabledReason": {
     "message": "이 단위는 이미 기본 가격입니다.",
     "sourceHash": "19f33ef11cbca172"
+  },
+  "questionnaire.answer.no": {
+    "message": "아니요",
+    "sourceHash": "1ea442a134b2a184"
+  },
+  "questionnaire.answer.yes": {
+    "message": "예",
+    "sourceHash": "85a39ab345d672ff"
+  },
+  "questionnaire.editor.addQuestion": {
+    "message": "질문 추가",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.editor.always": {
+    "message": "항상",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.editor.checklistNote": {
+    "message": "이 대기열의 체크리스트 항목은 예/아니요 질문 check_1, check_2 등으로 표시됩니다. 질문지를 처음 저장하면 이 항목이 질문이 되고 체크리스트를 대체합니다.",
+    "sourceHash": "1e6f7d4060175de6"
+  },
+  "questionnaire.editor.choiceCount": {
+    "message": "{count, plural, other {선택지 #개}}",
+    "sourceHash": "4acb54394dc3c398"
+  },
+  "questionnaire.editor.column.actions": {
+    "message": "작업",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "questionnaire.editor.column.key": {
+    "message": "키",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.editor.column.question": {
+    "message": "질문",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.editor.column.required": {
+    "message": "필수",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.column.shown": {
+    "message": "표시 조건",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.column.type": {
+    "message": "유형",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.editor.displayNote": {
+    "message": "Hidden 및 Not shown은 항목에 표시되는 내용만 바꿉니다. 액세스 제어가 아니므로 다른 곳에서 열 수 있는 항목은 여전히 사용자의 역할에 따라 결정됩니다.",
+    "sourceHash": "12c9255564743c4e"
+  },
+  "questionnaire.editor.edit": {
+    "message": "편집",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "questionnaire.editor.editDescription": {
+    "message": "모든 필드를 보고 수정합니다. 기본값입니다.",
+    "sourceHash": "1f7b4cd163b2aff0"
+  },
+  "questionnaire.editor.editQuestion": {
+    "message": "{label} 편집",
+    "sourceHash": "b8e282e0beb8d825"
+  },
+  "questionnaire.editor.empty": {
+    "message": "질문이 없습니다. 질문을 추가하면 이 대기열의 모든 항목에서 묻습니다. 질문이 없으면 대기열의 항목에서 아무것도 묻지 않습니다.",
+    "sourceHash": "a7d91761a9156ab8"
+  },
+  "questionnaire.editor.extractedDescription": {
+    "message": "항목을 처리하는 사람이 문서에서 추출된 필드로 할 수 있는 작업입니다.",
+    "sourceHash": "1159f94e5d910cef"
+  },
+  "questionnaire.editor.extractedLabel": {
+    "message": "추출된 데이터",
+    "sourceHash": "3db3f112cddf1050"
+  },
+  "questionnaire.editor.hidden": {
+    "message": "숨김",
+    "sourceHash": "7e6fefff0f0aeb6c"
+  },
+  "questionnaire.editor.hiddenDescription": {
+    "message": "문서와 질문만 봅니다. 수정과 페이지 재그룹화는 거부됩니다.",
+    "sourceHash": "22b98d3c265af7e4"
+  },
+  "questionnaire.editor.moveDown": {
+    "message": "{label} 아래로 이동",
+    "sourceHash": "b2722e0bb5972562"
+  },
+  "questionnaire.editor.moveUp": {
+    "message": "{label} 위로 이동",
+    "sourceHash": "fd8c7294bc77ccc8"
+  },
+  "questionnaire.editor.notSaved": {
+    "message": "아직 저장되지 않음",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.editor.notShown": {
+    "message": "표시 안 함",
+    "sourceHash": "a08f0f94673a9902"
+  },
+  "questionnaire.editor.notShownDescription": {
+    "message": "항목에 질문과 대기열에 추가된 이유만 표시되고 문서는 전혀 표시되지 않습니다.",
+    "sourceHash": "488f6d52e66eee61"
+  },
+  "questionnaire.editor.optional": {
+    "message": "선택 사항",
+    "sourceHash": "59be71333c960fd0"
+  },
+  "questionnaire.editor.pagesDescription": {
+    "message": "문서가 필요 없는 질문을 위해 항목에 문서 페이지를 표시할지 여부입니다.",
+    "sourceHash": "7033a471033271d6"
+  },
+  "questionnaire.editor.pagesLabel": {
+    "message": "문서 페이지",
+    "sourceHash": "d21f7add8ca81006"
+  },
+  "questionnaire.editor.problemsHeader": {
+    "message": "저장하기 전에 아래에 표시된 질문을 수정하세요.",
+    "sourceHash": "d920df39625f322f"
+  },
+  "questionnaire.editor.questionLimit": {
+    "message": "질문지의 질문은 최대 {max, number}개입니다",
+    "sourceHash": "6628ec61f8ad0a31"
+  },
+  "questionnaire.editor.questionsDescription": {
+    "message": "이 대기열의 모든 항목에서 묻습니다. 답변은 키별로 검토 이후 단계에 전달됩니다.",
+    "sourceHash": "ac75fca1525b88a6"
+  },
+  "questionnaire.editor.questionsHeader": {
+    "message": "질문",
+    "sourceHash": "9a72221a27476f3e"
+  },
+  "questionnaire.editor.removeChecklist": {
+    "message": "체크리스트 항목은 처음 저장할 때 질문이 됩니다. 저장한 후 제거하세요.",
+    "sourceHash": "62a3a34ec3cf76b1"
+  },
+  "questionnaire.editor.removeQuestion": {
+    "message": "{label} 제거",
+    "sourceHash": "57ce3c2ced60637f"
+  },
+  "questionnaire.editor.required": {
+    "message": "필수",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.editor.shown": {
+    "message": "표시",
+    "sourceHash": "6ba2a0e0afd03fb0"
+  },
+  "questionnaire.editor.shownDescription": {
+    "message": "페이지가 질문 옆에 표시됩니다. 기본값입니다.",
+    "sourceHash": "6ae1e7b727a725ff"
+  },
+  "questionnaire.editor.shownWhen": {
+    "message": "조건: {question} {operator} {values}",
+    "sourceHash": "f6ea9d65dd19ac2b"
+  },
+  "questionnaire.editor.textLimit": {
+    "message": "최대 {count, number}자",
+    "sourceHash": "8c43f12d31a92fdd"
+  },
+  "questionnaire.editor.untitled": {
+    "message": "(제목 없음)",
+    "sourceHash": "3bc7cc17b7e16697"
+  },
+  "questionnaire.editor.version": {
+    "message": "버전 {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.editor.versionNote": {
+    "message": "변경 사항을 저장하면 새 버전이 만들어집니다. 새 버전은 저장 후 대기열에 추가된 항목에 적용되며, 이미 대기열에 있는 항목은 추가될 때의 버전을 유지합니다.",
+    "sourceHash": "f5a4194c337e2a1f"
+  },
+  "questionnaire.editor.viewOnly": {
+    "message": "보기 전용",
+    "sourceHash": "9b4c6c8590e918ed"
+  },
+  "questionnaire.editor.viewOnlyDescription": {
+    "message": "승인을 위해 필드를 보기만 하고 변경하지 않습니다. 수정과 페이지 재그룹화는 거부됩니다.",
+    "sourceHash": "2c9ada8643ee77c1"
+  },
+  "questionnaire.form.add": {
+    "message": "질문 추가",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.addChoice": {
+    "message": "선택지 추가",
+    "sourceHash": "a1827a12bb439024"
+  },
+  "questionnaire.form.addTitle": {
+    "message": "질문 추가",
+    "sourceHash": "f9496b764efa5ff2"
+  },
+  "questionnaire.form.cancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "questionnaire.form.choiceKey": {
+    "message": "선택지 {n, number}의 키",
+    "sourceHash": "34c45dbe51fe2ed7"
+  },
+  "questionnaire.form.choiceLabel": {
+    "message": "선택지 {n, number}",
+    "sourceHash": "df6b6869c3f7e1ae"
+  },
+  "questionnaire.form.choiceLimit": {
+    "message": "질문 하나에 선택지는 최대 {max, number}개입니다",
+    "sourceHash": "4f997fa71814ce60"
+  },
+  "questionnaire.form.choices": {
+    "message": "선택지",
+    "sourceHash": "2f75b64ac9163e81"
+  },
+  "questionnaire.form.choicesConstraint": {
+    "message": "선택지는 최대 {max, number}개입니다. 각 선택지에는 텍스트에서 생성된 키가 있으며 답변에 이 키가 저장됩니다. 키는 질문지를 저장하기 전까지 변경할 수 있습니다.",
+    "sourceHash": "c800ec9cffecf691"
+  },
+  "questionnaire.form.editTitle": {
+    "message": "질문 편집",
+    "sourceHash": "3696c7108ec30024"
+  },
+  "questionnaire.form.help": {
+    "message": "도움말 텍스트(선택 사항)",
+    "sourceHash": "93608461d0d5d658"
+  },
+  "questionnaire.form.helpConstraint": {
+    "message": "질문 아래에 표시됩니다. 최대 {max, number}자입니다.",
+    "sourceHash": "124a33607c4d1a6c"
+  },
+  "questionnaire.form.key": {
+    "message": "키",
+    "sourceHash": "99a52df3ff3d4994"
+  },
+  "questionnaire.form.keyChecklist": {
+    "message": "대기열의 체크리스트 항목이므로 키가 고정되어 있습니다.",
+    "sourceHash": "f73da98c9ebd80ed"
+  },
+  "questionnaire.form.keyDescription": {
+    "message": "검토 이후 단계에서 이 키로 답변을 읽습니다. 질문에서 생성되며 질문지를 저장하기 전까지 변경할 수 있습니다.",
+    "sourceHash": "2d94c03df642baab"
+  },
+  "questionnaire.form.keyLocked": {
+    "message": "저장된 질문이므로 키가 고정되어 있습니다.",
+    "sourceHash": "01e81087a886ea3c"
+  },
+  "questionnaire.form.label": {
+    "message": "질문",
+    "sourceHash": "289aff12b04274cb"
+  },
+  "questionnaire.form.labelConstraint": {
+    "message": "최대 {max, number}자입니다.",
+    "sourceHash": "3f776901a64221bd"
+  },
+  "questionnaire.form.maxLength": {
+    "message": "최대 답변 길이(자)",
+    "sourceHash": "ef74670cd8091c2e"
+  },
+  "questionnaire.form.maxLengthConstraint": {
+    "message": "1~{max, number}입니다. 비워 두면 {max, number}입니다.",
+    "sourceHash": "5883b2374d4ebb3a"
+  },
+  "questionnaire.form.maximum": {
+    "message": "최댓값(선택 사항)",
+    "sourceHash": "33982c34b4f5a766"
+  },
+  "questionnaire.form.minimum": {
+    "message": "최솟값(선택 사항)",
+    "sourceHash": "6411ed43c14ab405"
+  },
+  "questionnaire.form.multiline": {
+    "message": "여러 줄",
+    "sourceHash": "8ff970f870bf2dd5"
+  },
+  "questionnaire.form.noSources": {
+    "message": "이전의 Yes / No 또는 Choice 질문만 이 질문의 표시 조건이 될 수 있습니다.",
+    "sourceHash": "d821b0c60d6732d3"
+  },
+  "questionnaire.form.operator": {
+    "message": "조건",
+    "sourceHash": "39b36d38d6eb03c8"
+  },
+  "questionnaire.form.rangeConstraint": {
+    "message": "범위를 벗어난 답변은 거부됩니다.",
+    "sourceHash": "bbc52db6e33ccf4f"
+  },
+  "questionnaire.form.removeChoice": {
+    "message": "선택지 {n, number} 제거",
+    "sourceHash": "a8f2a008e35e62f7"
+  },
+  "questionnaire.form.required": {
+    "message": "필수",
+    "sourceHash": "4850b174b713d88c"
+  },
+  "questionnaire.form.requiredText": {
+    "message": "Submit 전에 이 질문에 답변해야 합니다. Show when으로 숨겨진 질문은 필수가 아닙니다.",
+    "sourceHash": "0934df9b08983419"
+  },
+  "questionnaire.form.show": {
+    "message": "표시",
+    "sourceHash": "0df6f1cad36c49da"
+  },
+  "questionnaire.form.showAlways": {
+    "message": "항상",
+    "sourceHash": "de9f057a471cdb8d"
+  },
+  "questionnaire.form.showWhen": {
+    "message": "조건 충족 시에만",
+    "sourceHash": "3ddcbfe612b2f8d3"
+  },
+  "questionnaire.form.source": {
+    "message": "이전 질문",
+    "sourceHash": "50d034718d266ec2"
+  },
+  "questionnaire.form.type": {
+    "message": "유형",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "questionnaire.form.typeLocked": {
+    "message": "저장된 질문의 유형은 변경할 수 없습니다. 다른 유형으로 질문하려면 새 질문을 추가하세요.",
+    "sourceHash": "e3776bd21e439ba5"
+  },
+  "questionnaire.form.update": {
+    "message": "질문 업데이트",
+    "sourceHash": "91753e7e07795ce3"
+  },
+  "questionnaire.form.value": {
+    "message": "답변",
+    "sourceHash": "b2a3aa602762a782"
+  },
+  "questionnaire.form.valuePlaceholder": {
+    "message": "답변 선택",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.operator.is": {
+    "message": "같음",
+    "sourceHash": "fa51fd49abf67705"
+  },
+  "questionnaire.operator.isNot": {
+    "message": "같지 않음",
+    "sourceHash": "e1bf1560b1c24336"
+  },
+  "questionnaire.operator.isOneOf": {
+    "message": "다음 중 하나",
+    "sourceHash": "4b1120d9c84d33b9"
+  },
+  "questionnaire.panel.answerRequired": {
+    "message": "이 질문에 답변하세요.",
+    "sourceHash": "96993407206bebfc"
+  },
+  "questionnaire.panel.atLeast": {
+    "message": "{min} 이상입니다.",
+    "sourceHash": "37e20a60bb8967f5"
+  },
+  "questionnaire.panel.atMost": {
+    "message": "{max} 이하입니다.",
+    "sourceHash": "9f9267ba57283121"
+  },
+  "questionnaire.panel.characters": {
+    "message": "{count, number}/{max, number}자",
+    "sourceHash": "409c632042235446"
+  },
+  "questionnaire.panel.choose": {
+    "message": "답변 선택",
+    "sourceHash": "8cf0e32e72353790"
+  },
+  "questionnaire.panel.clear": {
+    "message": "{label}의 답변 지우기",
+    "sourceHash": "84a4c584810c07ef"
+  },
+  "questionnaire.panel.datePlaceholder": {
+    "message": "YYYY/MM/DD",
+    "sourceHash": "347d4684107e08e2"
+  },
+  "questionnaire.panel.failed": {
+    "message": "저장되지 않음",
+    "sourceHash": "22b3467c1ba90e48"
+  },
+  "questionnaire.panel.header": {
+    "message": "질문지",
+    "sourceHash": "eba9e2c82b451da6"
+  },
+  "questionnaire.panel.noAnswer": {
+    "message": "답변 없음",
+    "sourceHash": "7e49c68db30e39dc"
+  },
+  "questionnaire.panel.openCalendar": {
+    "message": "날짜 선택",
+    "sourceHash": "cfd9ae53103441b0"
+  },
+  "questionnaire.panel.openCalendarSelected": {
+    "message": "날짜 선택, 선택한 날짜: {selectedDate}",
+    "sourceHash": "d8a3973f8b397d10"
+  },
+  "questionnaire.panel.pending": {
+    "message": "아직 저장되지 않음",
+    "sourceHash": "35c5fe43950d9ac1"
+  },
+  "questionnaire.panel.problem.aboveMaximum": {
+    "message": "숫자가 최댓값보다 큽니다.",
+    "sourceHash": "cf3ce3bb542d3aa9"
+  },
+  "questionnaire.panel.problem.belowMinimum": {
+    "message": "숫자가 최솟값보다 작습니다.",
+    "sourceHash": "1b000725891cbd51"
+  },
+  "questionnaire.panel.problem.notADate": {
+    "message": "날짜를 입력하세요.",
+    "sourceHash": "ca2dd53d71429621"
+  },
+  "questionnaire.panel.problem.notANumber": {
+    "message": "숫자를 입력하세요.",
+    "sourceHash": "7b2968fb595b02f1"
+  },
+  "questionnaire.panel.problem.tooLong": {
+    "message": "답변이 너무 깁니다.",
+    "sourceHash": "7222fd7c45fbdde5"
+  },
+  "questionnaire.panel.range": {
+    "message": "{min}~{max}.",
+    "sourceHash": "135157610c3c392a"
+  },
+  "questionnaire.panel.refused": {
+    "message": "허용되지 않음: {reason}",
+    "sourceHash": "d42d833ba542a2be"
+  },
+  "questionnaire.panel.required": {
+    "message": "(필수)",
+    "sourceHash": "89db19f651b18285"
+  },
+  "questionnaire.panel.saved": {
+    "message": "자동 저장됨",
+    "sourceHash": "6287c63b8610979d"
+  },
+  "questionnaire.panel.saving": {
+    "message": "저장 중…",
+    "sourceHash": "23e39291d6135814"
+  },
+  "questionnaire.panel.version": {
+    "message": "버전 {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.problem.choiceKeyRule": {
+    "message": "각 선택지 키: 영문 소문자, 숫자, \"_\"만 사용하고 문자로 시작해야 합니다(최대 40자).",
+    "sourceHash": "87857ce7818793c4"
+  },
+  "questionnaire.problem.choiceKeyTaken": {
+    "message": "두 선택지의 키가 같습니다.",
+    "sourceHash": "ba53f9402d44fe05"
+  },
+  "questionnaire.problem.choiceLabelRequired": {
+    "message": "모든 선택지를 입력하세요.",
+    "sourceHash": "ddc454e834f5ae11"
+  },
+  "questionnaire.problem.choiceLabelTooLong": {
+    "message": "각 선택지는 200자 이내로 입력하세요.",
+    "sourceHash": "88f9c97e079c4791"
+  },
+  "questionnaire.problem.choicesRequired": {
+    "message": "선택지를 하나 이상 추가하세요.",
+    "sourceHash": "e4a4c891a5cf0236"
+  },
+  "questionnaire.problem.helpTooLong": {
+    "message": "도움말 텍스트는 500자 이내로 입력하세요.",
+    "sourceHash": "0fbcb65fb0c7f4f2"
+  },
+  "questionnaire.problem.keyRule": {
+    "message": "영문 소문자, 숫자, \"_\"만 사용하고 문자로 시작해야 합니다(최대 40자).",
+    "sourceHash": "5990e5ed2d24c333"
+  },
+  "questionnaire.problem.keyTaken": {
+    "message": "다른 질문에 이 키가 있습니다.",
+    "sourceHash": "fb58be6f2f63b959"
+  },
+  "questionnaire.problem.labelRequired": {
+    "message": "질문을 입력하세요.",
+    "sourceHash": "f1568b8a3073f84f"
+  },
+  "questionnaire.problem.labelTooLong": {
+    "message": "질문은 200자 이내로 입력하세요.",
+    "sourceHash": "2b8d9bbb3cf33f24"
+  },
+  "questionnaire.problem.maxLengthRange": {
+    "message": "1~2,000 사이의 정수를 입력하거나 비워 두세요.",
+    "sourceHash": "bd38eec34e571332"
+  },
+  "questionnaire.problem.maximumNumber": {
+    "message": "숫자를 입력하거나 비워 두세요.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.minimumNumber": {
+    "message": "숫자를 입력하거나 비워 두세요.",
+    "sourceHash": "0d25c7d3020bbe46"
+  },
+  "questionnaire.problem.rangeOrder": {
+    "message": "최솟값이 최댓값보다 큽니다.",
+    "sourceHash": "d5a2f87f982d915d"
+  },
+  "questionnaire.problem.showWhenEarlier": {
+    "message": "Show when은 앞에 있는 Yes / No 또는 Choice 질문을 참조해야 합니다. 다른 질문을 선택하거나 이 질문을 아래로 옮기세요.",
+    "sourceHash": "ff99209a0614826a"
+  },
+  "questionnaire.problem.showWhenValue": {
+    "message": "조건이 되는 답변을 선택하세요(\"is\"와 \"is not\"은 하나만 선택).",
+    "sourceHash": "69b7d18f45ce7cfc"
+  },
+  "questionnaire.problem.tooManyChoices": {
+    "message": "선택지는 20개 이하로 입력하세요.",
+    "sourceHash": "528213e588ea4220"
+  },
+  "questionnaire.result.answers": {
+    "message": "답변",
+    "sourceHash": "4ad0a0a6ae56d6bc"
+  },
+  "questionnaire.result.complete": {
+    "message": "완료",
+    "sourceHash": "143b270a32602d41"
+  },
+  "questionnaire.result.content": {
+    "message": "항목에 표시된 내용",
+    "sourceHash": "77e00e4ccd0f8b95"
+  },
+  "questionnaire.result.documentVersion": {
+    "message": "{key}, 버전 {version}",
+    "sourceHash": "3837822c825bdb6f"
+  },
+  "questionnaire.result.earlierDescription": {
+    "message": "이 문서가 마지막으로 처리된 이후 이전 검토 항목에 기록된 내용으로, 오래된 순서입니다.",
+    "sourceHash": "fb8b2e8654da1ce7"
+  },
+  "questionnaire.result.earlierHeader": {
+    "message": "{count, plural, other {이전 결과(#)}}",
+    "sourceHash": "f335520a10a42d7c"
+  },
+  "questionnaire.result.earlierItem": {
+    "message": "{queue}: {outcome}",
+    "sourceHash": "e5ea79b2a778ede3"
+  },
+  "questionnaire.result.header": {
+    "message": "제출된 결과",
+    "sourceHash": "a5352946a2fa293e"
+  },
+  "questionnaire.result.noAnswers": {
+    "message": "기록된 답변이 없습니다.",
+    "sourceHash": "4a5be8afb7284b1e"
+  },
+  "questionnaire.result.noVersion": {
+    "message": "기록되지 않음",
+    "sourceHash": "ea80f83bbd64e8ff"
+  },
+  "questionnaire.result.note": {
+    "message": "{actor}({event}): {note}",
+    "sourceHash": "af8d772dd154f99b"
+  },
+  "questionnaire.result.notes": {
+    "message": "메모",
+    "sourceHash": "8a7525b1492fb848"
+  },
+  "questionnaire.result.outcome": {
+    "message": "결과",
+    "sourceHash": "4e80abb5b14656d4"
+  },
+  "questionnaire.result.questionnaireVersion": {
+    "message": "질문지 버전",
+    "sourceHash": "de5c86f2ae79f439"
+  },
+  "questionnaire.result.rejected": {
+    "message": "거부됨",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "questionnaire.result.sectionVersion": {
+    "message": "섹션 {id}: 추출된 데이터 버전 {version}",
+    "sourceHash": "376c031a7c3f6cd7"
+  },
+  "questionnaire.result.sectionsTruncated": {
+    "message": "결과에 나열된 것보다 많은 섹션이 표시되었습니다.",
+    "sourceHash": "c8c1c614a2f70cc3"
+  },
+  "questionnaire.result.submittedAt": {
+    "message": "제출 시간",
+    "sourceHash": "64900440a8c9a5ed"
+  },
+  "questionnaire.result.submittedBy": {
+    "message": "제출자",
+    "sourceHash": "1c84cbb4698b4c11"
+  },
+  "questionnaire.result.versionValue": {
+    "message": "버전 {version, number}",
+    "sourceHash": "ede0e9750b0d6c9f"
+  },
+  "questionnaire.result.via": {
+    "message": "제출 경로",
+    "sourceHash": "afc6abac44c4184c"
+  },
+  "questionnaire.result.viaApi": {
+    "message": "API",
+    "sourceHash": "c8e5998f6a3955c2"
+  },
+  "questionnaire.result.viaCli": {
+    "message": "CLI",
+    "sourceHash": "e759793341ff3757"
+  },
+  "questionnaire.result.viaSdk": {
+    "message": "SDK",
+    "sourceHash": "95ed80a9188ddc42"
+  },
+  "questionnaire.result.viaWebUi": {
+    "message": "웹 UI",
+    "sourceHash": "aadbcf9e94b123ed"
+  },
+  "questionnaire.type.choice": {
+    "message": "단일 선택",
+    "sourceHash": "efa0389ac6fce142"
+  },
+  "questionnaire.type.date": {
+    "message": "날짜",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "questionnaire.type.multiChoice": {
+    "message": "다중 선택",
+    "sourceHash": "79fefc32357d38fa"
+  },
+  "questionnaire.type.number": {
+    "message": "숫자",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "questionnaire.type.text": {
+    "message": "텍스트",
+    "sourceHash": "71988c4d8e0803ba"
+  },
+  "questionnaire.type.yesNo": {
+    "message": "예/아니요",
+    "sourceHash": "c00e6554e94dc663"
   },
   "reviewBulk.bulkResultsModal.close": {
     "message": "닫기",
@@ -10443,6 +11735,14 @@
     "message": "예: {example}",
     "sourceHash": "cc921aaa05754257"
   },
+  "reviewQueues.queueSettings.finishQuestion": {
+    "message": "먼저 Questionnaire 탭에서 편집 중인 질문을 추가하거나 취소하세요.",
+    "sourceHash": "f7f481da3346517c"
+  },
+  "reviewQueues.queueSettings.fixQuestions": {
+    "message": "먼저 Questionnaire 탭에 표시된 질문을 수정하세요.",
+    "sourceHash": "92f480649b785360"
+  },
   "reviewQueues.queueSettings.goneQueue": {
     "message": "이 대기열이 더 이상 존재하지 않습니다. 삭제되었을 수 있습니다. 이 대화 상자를 닫으세요.",
     "sourceHash": "9db0dc8dff3ef3fb"
@@ -10499,6 +11799,10 @@
     "message": "정수를 입력하세요.",
     "sourceHash": "b0a800d6ab5e582d"
   },
+  "reviewQueues.queueSettings.questionnaireRefused": {
+    "message": "질문지가 저장되지 않았습니다: {reason}",
+    "sourceHash": "9f487d223cc7a335"
+  },
   "reviewQueues.queueSettings.reasonRequired": {
     "message": "이유를 하나 이상 입력하세요.",
     "sourceHash": "743ed5769274a93a"
@@ -10534,6 +11838,14 @@
   "reviewQueues.queueSettings.skipReasons.label": {
     "message": "건너뛰기 이유",
     "sourceHash": "f988944924f8bb85"
+  },
+  "reviewQueues.queueSettings.tab.general": {
+    "message": "일반",
+    "sourceHash": "c910d474dcd724bf"
+  },
+  "reviewQueues.queueSettings.tab.questionnaire": {
+    "message": "질문지",
+    "sourceHash": "eba9e2c82b451da6"
   },
   "reviewQueues.queueSettings.testSetNote": {
     "message": "이 테스트 스튜디오 대기열은 테스트 세트 {name}(이)며, 문서는 이 세트에서 가져옵니다.",
@@ -11062,6 +12374,10 @@
   "reviewQueues.reviewHistory.event.superseded": {
     "message": "대체됨",
     "sourceHash": "e5830d265452f1ed"
+  },
+  "reviewQueues.reviewHistory.event.supersededByReprocess": {
+    "message": "재처리로 대체된 완료 검토",
+    "sourceHash": "855cd738d5d7514e"
   },
   "reviewQueues.reviewHistory.event.takenOver": {
     "message": "인수됨",
