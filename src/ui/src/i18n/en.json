@@ -14595,6 +14595,14 @@
     "defaultMessage": "Test Set Name",
     "description": "Column header of the Test Studio list of test runs, and the name of that field in its filter."
   },
+  "testStudio.resultsList.counter": {
+    "defaultMessage": "({count, number})",
+    "description": "Count beside the heading of the Test Studio list of test runs: how many runs the list loaded."
+  },
+  "testStudio.resultsList.deselectedOutOfRange": {
+    "defaultMessage": "{count, plural, one {# selected run is not in this date range, so it was deselected: {runs}.} other {# selected runs are not in this date range, so they were deselected: {runs}.}}",
+    "description": "Notice above the Test Studio list of test runs after a new date range was loaded without some selected runs. {count} is how many; {runs} lists their test run IDs."
+  },
   "testStudio.resultsList.emptyBody": {
     "defaultMessage": "No test runs available for the selected time period.",
     "description": "Text of the Test Studio list of test runs when the selected date range holds none."
@@ -14618,6 +14626,26 @@
   "testStudio.resultsList.matchCount": {
     "defaultMessage": "{shown, number} of {total, plural, one {# run} other {# runs}}",
     "description": "Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded."
+  },
+  "testStudio.resultsList.title": {
+    "defaultMessage": "Test Results",
+    "description": "Heading of the Test Studio list of test runs."
+  },
+  "testStudio.selectedRuns.count": {
+    "defaultMessage": "{count, plural, one {# selected} other {# selected}}",
+    "description": "Start of the strip of selected test runs, under the Test Studio run list filter. {count} is how many runs are selected."
+  },
+  "testStudio.selectedRuns.deselect": {
+    "defaultMessage": "Deselect {runId}",
+    "description": "Screen-reader label of the button on a selected run’s token that deselects it. {runId} is the test run ID."
+  },
+  "testStudio.selectedRuns.region": {
+    "defaultMessage": "Selected test runs",
+    "description": "Screen-reader name of the strip under the Test Studio run list filter that lists the selected runs."
+  },
+  "testStudio.selectedRuns.showOnlySelected": {
+    "defaultMessage": "Show only selected",
+    "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
   },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",

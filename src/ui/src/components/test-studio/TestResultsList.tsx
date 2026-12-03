@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Alert,
   Table,
@@ -30,6 +30,7 @@ import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
+import SelectedRunsStrip from './SelectedRunsStrip';
 import { PropertyFilterDateForm, usePropertyFilterI18nStrings, usePropertyFilterValuesLabel } from '../common/property-filter';
 import {
   EMPTY_RUN_FILTER,
@@ -157,8 +158,28 @@ const messages = defineMessages<
     matchCount: { readonly shown: number; readonly total: number };
     emptyTitle: NoMessageValues;
     emptyBody: NoMessageValues;
+    title: NoMessageValues;
+    counter: { readonly count: number };
+    deselectedOutOfRange: { readonly count: number; readonly runs: string };
   }
 >({
+  title: {
+    id: 'testStudio.resultsList.title',
+    defaultMessage: 'Test Results',
+    description: 'Heading of the Test Studio list of test runs.',
+  },
+  counter: {
+    id: 'testStudio.resultsList.counter',
+    defaultMessage: '({count, number})',
+    description: 'Count beside the heading of the Test Studio list of test runs: how many runs the list loaded.',
+  },
+  deselectedOutOfRange: {
+    id: 'testStudio.resultsList.deselectedOutOfRange',
+    defaultMessage:
+      '{count, plural, one {# selected run is not in this date range, so it was deselected: {runs}.} other {# selected runs are not in this date range, so they were deselected: {runs}.}}',
+    description:
+      'Notice above the Test Studio list of test runs after a new date range was loaded without some selected runs. {count} is how many; {runs} lists their test run IDs.',
+  },
   ceilingReached: {
     id: 'testStudio.resultsList.ceilingReached',
     defaultMessage: 'Showing the newest {count, number} runs in this range. Narrow the range to see older ones.',
@@ -276,6 +297,19 @@ const TestResultsList = ({
   // When that many come back the range may hold older ones, and the user is told to
   // narrow it rather than left wondering where a run went.
   const [reachedCeiling, setReachedCeiling] = useState(false);
+  // Narrows the table to the selected runs, pausing the filter, whose tokens stay as they were.
+  const [showOnlySelected, setShowOnlySelected] = useState(false);
+  // Selected runs a newly loaded range no longer holds, deselected and named in a notice.
+  const [deselectedOutOfRange, setDeselectedOutOfRange] = useState<string[]>([]);
+  // The selection as it is now, for a fetch that settles after the render that started it.
+  const selectedRef = useRef(selectedItems);
+  useEffect(() => {
+    selectedRef.current = selectedItems;
+  }, [selectedItems]);
+  // Nothing left to show only, so the toggle switches itself off.
+  useEffect(() => {
+    if (selectedItems.length === 0) setShowOnlySelected(false);
+  }, [selectedItems.length]);
 
   // Load saved time period from localStorage on mount
   useEffect(() => {
@@ -339,7 +373,7 @@ const TestResultsList = ({
   );
   const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
 
-  const { items, actions, filteredItemsCount, collectionProps, paginationProps, propertyFilterProps } = useCollection(testRuns, {
+  const list = useCollection(testRuns, {
     propertyFiltering: {
       filteringProperties,
       defaultQuery: parseRunFilter(urlFilter) ?? EMPTY_RUN_FILTER,
@@ -349,6 +383,21 @@ const TestResultsList = ({
     pagination: { pageSize },
     sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
   });
+  const { actions, filteredItemsCount, propertyFilterProps } = list;
+
+  // The selected runs, as the list last loaded them: what "Show only selected" lists. Its own
+  // collection, so its sorting and page are its own and turning it off returns to the list
+  // exactly as it was.
+  const selectedRuns = useMemo(() => {
+    const selectedIds = new Set(selectedItems.map((item) => item.testRunId));
+    return testRuns.filter((run) => selectedIds.has(run.testRunId));
+  }, [testRuns, selectedItems]);
+  const selectedOnly = useCollection(selectedRuns, {
+    pagination: { pageSize },
+    sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
+  });
+  const showingOnlySelected = showOnlySelected && selectedItems.length > 0;
+  const { items, collectionProps, paginationProps } = showingOnlySelected ? selectedOnly : list;
 
   /** Filters the list, and writes the filter to the URL (or removes it, when there is none). */
   function applyFilter(query: PropertyFilterQuery): void {
@@ -420,6 +469,7 @@ const TestResultsList = ({
   const fetchTestRuns = async () => {
     try {
       setLoading(true);
+      setDeselectedOutOfRange([]);
       const variables = customDateRange
         ? { startDateTime: customDateRange.startDateTime, endDateTime: customDateRange.endDateTime, maxItems: TEST_RUNS_CEILING }
         : { timePeriodHours, maxItems: TEST_RUNS_CEILING };
@@ -453,6 +503,14 @@ const TestResultsList = ({
       const allRuns = [...activeRunsWithProgress, ...filteredCompletedRuns];
       setTestRuns(allRuns);
       setError(null);
+
+      // A selection outlives a new range only where the range still holds the run.
+      const loaded = new Set(allRuns.map((run) => run.testRunId));
+      const outOfRange = selectedRef.current.filter((item) => !loaded.has(item.testRunId));
+      if (outOfRange.length > 0) {
+        setSelectedItems(selectedRef.current.filter((item) => loaded.has(item.testRunId)));
+        setDeselectedOutOfRange(outOfRange.map((item) => item.testRunId));
+      }
     } catch (err) {
       console.error('Error fetching test runs:', err);
       const typedErr = err as { errors?: Array<{ message: string }> };
@@ -608,18 +666,21 @@ const TestResultsList = ({
         />
       )}
       {reachedCeiling && <Alert type="info">{intl.formatMessage(messages.ceilingReached, { count: TEST_RUNS_CEILING })}</Alert>}
+      {deselectedOutOfRange.length > 0 && (
+        <Alert type="info" dismissible onDismiss={() => setDeselectedOutOfRange([])}>
+          {intl.formatMessage(messages.deselectedOutOfRange, {
+            count: deselectedOutOfRange.length,
+            runs: intl.formatList(deselectedOutOfRange, { type: 'conjunction' }),
+          })}
+        </Alert>
+      )}
       <TableHeader
-        // ``Test Results (K of N)`` when any row is selected — matches
-        // Cloudscape's counter convention and makes the "why is this row
-        // already checked?" state legible after tab switches. The parent
-        // ``TestStudioLayout`` holds ``selectedTestItems`` in React state,
-        // so selections persist across the Sets / Executions / Results /
-        // Comparison tabs of Test Studio until the user clears them or
-        // the whole Test Studio unmounts. The "Clear selection" button
-        // below is the easy escape.
-        title={
-          selectedItems.length > 0 ? `Test Results (${selectedItems.length} of ${testRuns.length})` : `Test Results (${testRuns.length})`
-        }
+        // The counter is the runs loaded, and nothing else: the filter shows how many of them
+        // match, and the strip under it how many are selected. The parent ``TestStudioLayout``
+        // holds the selection, so it persists across the Sets / Executions / Results /
+        // Comparison tabs until the user clears it or Test Studio unmounts.
+        title={intl.formatMessage(messages.title)}
+        counter={intl.formatMessage(messages.counter, { count: testRuns.length })}
         actionButtons={
           <SpaceBetween direction="horizontal" size="xs">
             <ButtonDropdown loading={loading} onItemClick={handleTimePeriodChange} items={TIME_PERIOD_OPTIONS}>
@@ -730,19 +791,30 @@ const TestResultsList = ({
         ]}
         selectionType="multi"
         filter={
-          <PropertyFilter
-            query={propertyFilterProps.query}
-            onChange={({ detail }) => applyFilter(detail)}
-            filteringProperties={propertyFilterProps.filteringProperties}
-            filteringOptions={filteringOptions}
-            enableTokenGroups
-            i18nStrings={propertyFilterI18nStrings}
-            filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
-            filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
-            filteringConstraintText={intl.formatMessage(messages.filterConstraint)}
-            countText={intl.formatMessage(messages.matchCount, { shown: filteredItemsCount ?? testRuns.length, total: testRuns.length })}
-            expandToViewport
-          />
+          <SpaceBetween size="s">
+            <PropertyFilter
+              query={propertyFilterProps.query}
+              onChange={({ detail }) => applyFilter(detail)}
+              filteringProperties={propertyFilterProps.filteringProperties}
+              filteringOptions={filteringOptions}
+              enableTokenGroups
+              i18nStrings={propertyFilterI18nStrings}
+              filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
+              filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
+              filteringConstraintText={intl.formatMessage(messages.filterConstraint)}
+              countText={intl.formatMessage(messages.matchCount, { shown: filteredItemsCount ?? testRuns.length, total: testRuns.length })}
+              expandToViewport
+              disabled={showingOnlySelected}
+            />
+            {selectedItems.length > 0 && (
+              <SelectedRunsStrip
+                runIds={selectedItems.map((item) => item.testRunId)}
+                onDeselect={(index) => setSelectedItems(selectedItems.filter((_, i) => i !== index))}
+                showOnlySelected={showingOnlySelected}
+                onShowOnlySelectedChange={setShowOnlySelected}
+              />
+            )}
+          </SpaceBetween>
         }
         empty={collectionProps.empty}
         loading={loading}

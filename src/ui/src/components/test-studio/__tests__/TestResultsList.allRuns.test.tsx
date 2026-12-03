@@ -10,7 +10,9 @@
  * counts its matches and offers to clear itself when nothing matches; a selection survives
  * page changes and filter changes, so a user can find run A, select it, find run B, select
  * it, and compare the two; and the filter is written to the URL and read back from it, a
- * malformed one ignored. The matching rules themselves are in runFilter.test.ts.
+ * malformed one ignored. The selected runs are listed under the filter, where a run can be
+ * deselected and the table narrowed to the selection, and a newly loaded range keeps the
+ * selected runs it still holds. The matching rules themselves are in runFilter.test.ts.
  */
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -31,6 +33,7 @@ vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => ({ 
 vi.mock('../TestRunnerStatus', () => ({ default: () => null }));
 
 import TestResultsList from '../TestResultsList';
+import { shortRunId } from '../SelectedRunsStrip';
 import { TEST_RUNS_CEILING } from '../testRunsCeiling';
 import { RUN_FILTER_PARAM, serializeRunFilter } from '../runFilter';
 
@@ -71,10 +74,11 @@ const LocationProbe = (): null => {
 const List = (): React.JSX.Element => {
   // The selection lives in the parent, as in TestStudioLayout.
   const [selected, setSelected] = useState<Run[]>([]);
+  const [hours, setHours] = useState(336);
   return (
     <TestResultsList
-      timePeriodHours={336}
-      setTimePeriodHours={() => undefined}
+      timePeriodHours={hours}
+      setTimePeriodHours={setHours}
       selectedItems={selected as never}
       setSelectedItems={setSelected as never}
       activeTestRuns={NO_ACTIVE_RUNS}
@@ -283,5 +287,130 @@ describe('the filter in the URL', () => {
     expect(propertyFilter().findTokens()).toHaveLength(0);
     await waitFor(() => expect(filterInUrl()).toBeNull());
     expect(new URLSearchParams(currentSearch).get('tab')).toBe('executions');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The selected runs strip
+// ---------------------------------------------------------------------------
+
+const strip = () => createWrapper(document.body).find('[role="region"][aria-label="Selected test runs"]');
+const tokenLabels = (): string[] =>
+  createWrapper(strip()!.getElement())
+    .findTokenGroup()!
+    .findTokens()
+    .map((token) => token.findLabel().getElement().textContent ?? '');
+const showOnlySelected = (): void => {
+  act(() => createWrapper(strip()!.getElement()).findToggle()!.findNativeInput().click());
+};
+
+describe('the selected runs', () => {
+  it('are listed under the filter in the order they were selected, wherever they are', async () => {
+    await showList(25);
+    expect(strip()).toBeNull();
+    goToPage(3);
+    select('run-002');
+    goToPage(1);
+    select('run-024');
+    filterFor('run-013');
+    select('run-013');
+    expect(tokenLabels()).toEqual(['run-002', 'run-024', 'run-013']);
+    expect(strip()!.getElement().textContent).toContain('3 selected');
+  });
+
+  it('are deselected by dismissing their token', async () => {
+    await showList(25);
+    select('run-025');
+    select('run-024');
+    act(() => createWrapper(strip()!.getElement()).findTokenGroup()!.findToken(1)!.findDismiss().click());
+    expect(tokenLabels()).toEqual(['run-024']);
+    expect(selectedIds()).toEqual(['run-024']);
+    expect(screen.queryByRole('button', { name: /Test Comparison/ })).toBeNull();
+  });
+
+  it('can be the only rows shown, pausing the filter, and the list comes back as it was', async () => {
+    await showList(25);
+    select('run-025');
+    addFilter('Test Run ID = run-01?');
+    select('run-012');
+    goToPage(1);
+    showOnlySelected();
+    expect(shownIds()).toEqual(['run-025', 'run-012']);
+    expect(selectedIds()).toEqual(['run-025', 'run-012']);
+    expect(propertyFilter().findTokens()).toHaveLength(1);
+    showOnlySelected();
+    expect(shownIds()).toEqual([
+      'run-019',
+      'run-018',
+      'run-017',
+      'run-016',
+      'run-015',
+      'run-014',
+      'run-013',
+      'run-012',
+      'run-011',
+      'run-010',
+    ]);
+  });
+
+  it('switch the toggle off when the last one is deselected', async () => {
+    await showList(25);
+    select('run-025');
+    showOnlySelected();
+    expect(shownIds()).toEqual(['run-025']);
+    act(() => createWrapper(strip()!.getElement()).findTokenGroup()!.findToken(1)!.findDismiss().click());
+    expect(strip()).toBeNull();
+    expect(shownIds()).toHaveLength(10);
+    select('run-020');
+    expect(shownIds()).toHaveLength(10);
+  });
+
+  it('are counted in the strip, and the heading counts the runs loaded', async () => {
+    await showList(25);
+    select('run-025');
+    select('run-024');
+    const header = createWrapper(document.body).findHeader()!;
+    expect(header.findHeadingText().getElement().textContent).toBe('Test Results');
+    expect(header.findCounter()!.getElement().textContent?.trim()).toBe('(25)');
+    expect(header.getElement().textContent).not.toContain('2 of');
+  });
+
+  it('survive loading another range that still holds them, and the ones it does not are named', async () => {
+    await showList(25);
+    select('run-025');
+    goToPage(3);
+    select('run-001');
+    // The one-day range no longer holds run-001.
+    graphql.mockImplementation(async ({ variables }: { variables: { timePeriodHours?: number } }) => ({
+      data: {
+        getTestRuns: runs(25)
+          .reverse()
+          .filter((run) => variables.timePeriodHours !== 24 || run.testRunId !== 'run-001'),
+      },
+    }));
+    act(() => createWrapper(document.body).findButtonDropdown()!.openDropdown());
+    act(() => createWrapper(document.body).findButtonDropdown()!.findItemById('refresh-1d')!.click());
+    await waitFor(() => expect(screen.getByText(/1 selected run is not in this date range, so it was deselected: run-001\./)).toBeTruthy());
+    expect(tokenLabels()).toEqual(['run-025']);
+    goToPage(1);
+    expect(selectedIds()).toEqual(['run-025']);
+  });
+});
+
+describe('a long run id', () => {
+  it('is shortened in its token, keeping both ends, and shown whole beneath it', async () => {
+    const id = 'quarterly-insurance-claims-regression-suite-20261203-101010';
+    await showList(1);
+    graphql.mockResolvedValue({ data: { getTestRuns: [{ ...runs(1)[0], testRunId: id }] } });
+    act(() => createWrapper(document.body).findButtonDropdown()!.openDropdown());
+    act(() => createWrapper(document.body).findButtonDropdown()!.findItemById('refresh-1d')!.click());
+    await waitFor(() => expect(shownIds()).toEqual([id]));
+    select(id);
+    const token = createWrapper(strip()!.getElement()).findTokenGroup()!.findToken(1)!;
+    expect(token.findLabel().getElement().textContent).toBe(shortRunId(id));
+    expect(token.getElement().textContent).toContain(id);
+    expect(shortRunId(id)).toBe('quarterly-insuranc…suite-20261203-101010');
+    expect(shortRunId(id)).toHaveLength(40);
+    expect(shortRunId('invoices-20261203-101010')).toBe('invoices-20261203-101010');
   });
 });

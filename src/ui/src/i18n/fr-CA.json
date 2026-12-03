@@ -14595,6 +14595,14 @@
     "message": "Nom du jeu de tests",
     "sourceHash": "465d6e56e0e45367"
   },
+  "testStudio.resultsList.counter": {
+    "message": "({count, number})",
+    "sourceHash": "129bbf4d20671ba7"
+  },
+  "testStudio.resultsList.deselectedOutOfRange": {
+    "message": "{count, plural, one {# exécution sélectionnée n’est pas dans cette plage de dates; elle a été désélectionnée : {runs}.} other {# exécutions sélectionnées ne sont pas dans cette plage de dates; elles ont été désélectionnées : {runs}.}}",
+    "sourceHash": "9df2b6c98025ec17"
+  },
   "testStudio.resultsList.emptyBody": {
     "message": "Aucune exécution de test pour la période sélectionnée.",
     "sourceHash": "8d335ad418d88875"
@@ -14618,6 +14626,26 @@
   "testStudio.resultsList.matchCount": {
     "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
     "sourceHash": "e8bb68f2c05c06ab"
+  },
+  "testStudio.resultsList.title": {
+    "message": "Résultats des tests",
+    "sourceHash": "b07e5da9b64b9449"
+  },
+  "testStudio.selectedRuns.count": {
+    "message": "{count, plural, one {# sélectionnée} other {# sélectionnées}}",
+    "sourceHash": "5f13640072cd510d"
+  },
+  "testStudio.selectedRuns.deselect": {
+    "message": "Désélectionner {runId}",
+    "sourceHash": "38cb5f55d702abe3"
+  },
+  "testStudio.selectedRuns.region": {
+    "message": "Exécutions de test sélectionnées",
+    "sourceHash": "1988d2e79c39644f"
+  },
+  "testStudio.selectedRuns.showOnlySelected": {
+    "message": "Afficher uniquement la sélection",
+    "sourceHash": "92849c6735455b0f"
   },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",
