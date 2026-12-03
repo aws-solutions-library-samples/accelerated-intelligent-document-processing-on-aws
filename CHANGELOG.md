@@ -79,6 +79,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The configuration guidance is re-measured on v0.6.16.** Every section of [Configuration Guidance](docs/benchmarking/config-guidance.md) whose suite ran again now carries v0.6.16 figures, including the classification-variant benchmark. On table-heavy documents advanced extraction now costs about half what it did and is cheaper than simple extraction, Claude Opus 5.5 remains the cheapest model at ceiling cell accuracy on an essentially full denominator, and the advice to use advanced extraction for lists above about 400 rows is unchanged. Sections whose suites did not run keep their earlier figures and say so. The pages that quote the guidance, including the [extraction scaling guide](docs/extraction-scaling-guide.md), [Extraction and Confidence](docs/extraction-and-confidence.md) and the [configuration best practices](docs/idp-configuration-best-practices.md), now quote the v0.6.16 figures and cite the section each comes from.
 
+- **The nightly cross-feature edge sweep keeps an unfixed finding in view without paying to find it again.** It now remembers each edge's last review, so an edge none of whose sides changed since is not reviewed again, and its earlier findings are listed in that night's report as still open. Edges never reviewed, or changed since, are reviewed first, so none waits behind the nightly cap. See `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
 ### Fixed
 
 - **Review queue history no longer expires after 2 days.** A cycle's history took the holding item's provisional 2-day TTL, so an item's history could expire while its document was kept. It now takes the document's retention. See [Review History](docs/human-review.md#review-history).
