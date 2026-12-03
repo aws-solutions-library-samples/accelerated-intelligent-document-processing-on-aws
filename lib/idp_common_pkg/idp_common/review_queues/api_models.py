@@ -19,7 +19,11 @@ from pydantic.alias_generators import to_camel
 
 from idp_common import page_tokens
 from idp_common.notifications.api_models import summarize_validation_error
-from idp_common.review_queues.queue_defs import QUEUE_REF_PATTERN
+from idp_common.review_queues.queue_defs import (
+    MAX_REASONS,
+    QUEUE_REF_PATTERN,
+    REASON_KEY_PATTERN,
+)
 from idp_common.run_plan.planned import PlannedRun
 
 __all__ = ["summarize_validation_error"]
@@ -139,6 +143,30 @@ class RoutingTestResult(_View):
     reason_source: Optional[str] = None
 
 
+class ReviewReasonEntryView(_View):
+    """One entry of a queue's reason list (accepted or rerouted reasons)."""
+
+    key: str
+    label: str
+    target: Optional[str] = None
+
+
+class ReviewResultView(_View):
+    """How one review ended (``ReviewResultEntry``)."""
+
+    review_result: str
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    review_queue: Optional[str] = None
+    #: The queue's name as people see it (a readable form of the id when the
+    #: queue is no longer defined). In views only, not in the status object.
+    review_queue_name: Optional[str] = None
+
+
 class ReviewItemView(_View):
     object_key: str
     cycle_id: str
@@ -161,11 +189,11 @@ class ReviewItemView(_View):
     draft_updated_at: Optional[str] = None
     draft_updated_by: Optional[str] = None
     escalated: bool = False
-    escalation_note: Optional[str] = None
-    disposition: Optional[str] = None
-    disposed_by: Optional[str] = None
-    disposed_at: Optional[str] = None
-    reject_reason: Optional[str] = None
+    #: The latest review result, without its note (listings carry no notes).
+    review_result: Optional[str] = None
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
     version: int = 0
     sent_to_review: Optional[ReviewSendInfoView] = None
     #: ``None`` for an item placed before routing rules existed, or by hand.
@@ -247,7 +275,14 @@ class ReviewItemDetail(_View):
     sections: list[ReviewSectionDetail] = Field(default_factory=list)
     checklist: list[str] = Field(default_factory=list)
     reject_reasons: list[str] = Field(default_factory=list)
-    skip_reasons: list[str] = Field(default_factory=list)
+    release_reasons: list[str] = Field(default_factory=list)
+    accepted_reasons: list[ReviewReasonEntryView] = Field(default_factory=list)
+    rerouted_reasons: list[ReviewReasonEntryView] = Field(default_factory=list)
+    #: The latest review result of the document's current processing, note
+    #: included; ``None`` before any review ended.
+    review_result: Optional[ReviewResultView] = None
+    #: The earlier review results, oldest first.
+    review_results: list[ReviewResultView] = Field(default_factory=list)
     claim_cap: int = 10
     my_claim_count: int = 0
     history: list[ReviewHistoryEntryView] = Field(default_factory=list)
@@ -414,7 +449,11 @@ class _AnswerArgs(ItemArgs):
 
 class CompleteArgs(_AnswerArgs):
     checklist: Optional[list[bool]] = Field(default=None, max_length=20)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    #: ``rerouted`` completes with a reroute reason: routing decides the queue.
+    review_result: Literal["accepted", "rerouted"] = "accepted"
+    #: A key of the queue's accepted or rerouted list.
+    reason: Optional[str] = Field(default=None, max_length=200)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class SaveAnswersArgs(ItemArgs):
@@ -434,16 +473,19 @@ class QuestionnaireVersionArgs(_Args):
 
 class ReleaseArgs(ItemArgs):
     reason: str = Field(min_length=1, max_length=200)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class RejectArgs(_AnswerArgs):
     reason: str = Field(min_length=1, max_length=200)
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
-class RemoveArgs(ItemArgs):
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+class SkipReviewArgs(ItemArgs):
+    """An Admin's Skip review: one of the Skip All Reviews reasons."""
+
+    reason: str = Field(min_length=1, max_length=200)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class ReassignArgs(ItemArgs):
@@ -454,6 +496,7 @@ class ReassignArgs(ItemArgs):
 
 class MoveArgs(ItemArgs):
     target_queue: str = Field(pattern=QUEUE_REF_PATTERN)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class SendBackArgs(ItemArgs):
@@ -463,7 +506,7 @@ class SendBackArgs(ItemArgs):
     decision.
     """
 
-    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+    review_note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
 class TestRoutingArgs(ItemKeyArgs):
@@ -477,12 +520,20 @@ class TestRoutingArgs(ItemKeyArgs):
     routing: Optional[Any] = None
 
 
+class ReasonEntryArgs(_Args):
+    """One accepted or rerouted reason (``ReviewReasonEntryInput``)."""
+
+    key: str = Field(pattern=REASON_KEY_PATTERN)
+    label: str = Field(min_length=1, max_length=200)
+    target: Optional[str] = Field(default=None, min_length=1, max_length=200)
+
+
 class _QueueDefinitionArgs(_Args):
     """A queue definition as the API takes it (``ReviewQueueDefinitionInput``).
 
     Every field but ``id`` may be left out. The service fills what is missing:
     with the defaults for a new queue, and for an update with the stored
-    ``enabled`` and ``skipReasons``.
+    ``enabled`` and the stored reason lists.
     """
 
     id: str = Field(min_length=1, max_length=64)
@@ -491,7 +542,13 @@ class _QueueDefinitionArgs(_Args):
     priority: Optional[int] = None
     checklist: Optional[list[str]] = None
     reject_reasons: Optional[list[str]] = None
-    skip_reasons: Optional[list[str]] = None
+    release_reasons: Optional[list[str]] = None
+    accepted_reasons: Optional[list[ReasonEntryArgs]] = Field(
+        default=None, max_length=MAX_REASONS
+    )
+    rerouted_reasons: Optional[list[ReasonEntryArgs]] = Field(
+        default=None, max_length=MAX_REASONS
+    )
     time_limit_minutes: Optional[int] = None
     eligible_annotators: Optional[list[str]] = None
     enabled: Optional[bool] = None

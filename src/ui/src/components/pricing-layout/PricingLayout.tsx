@@ -12,7 +12,6 @@ import {
   Alert,
   Spinner,
   Form,
-  SegmentedControl,
   ExpandableSection,
   Table,
   Input,
@@ -27,6 +26,10 @@ import usePricing from '../../hooks/use-pricing';
 import useUserRole from '../../hooks/use-user-role';
 import { defaultUnitPriceLookup, hasPricingCustomizations, pricesDiffer } from './pricing-customizations';
 import { findInvalidPrices, parsePrice } from './price-format';
+import ViewModeDropdown, { type ViewMode } from '../common/ViewModeDropdown';
+
+/** The views this page offers in its view switch; the first is the default. */
+const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
 const messages = defineMessages<{
   invalidPrice: NoMessageValues;
@@ -129,7 +132,7 @@ const PricingLayout = (): React.JSX.Element => {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
-  const [viewMode, setViewMode] = useState('form');
+  const [viewMode, setViewMode] = useState<ViewMode>('form');
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
   const [exportFileName, setExportFileName] = useState('pricing');
@@ -803,15 +806,7 @@ const PricingLayout = (): React.JSX.Element => {
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <SegmentedControl
-                  selectedId={viewMode}
-                  onChange={({ detail }) => setViewMode(detail.selectedId)}
-                  options={[
-                    { id: 'form', text: 'Form View' },
-                    { id: 'json', text: 'JSON View' },
-                    { id: 'yaml', text: 'YAML View' },
-                  ]}
-                />
+                <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 <Button variant="normal" onClick={() => setShowExportModal(true)}>
                   Export
                 </Button>

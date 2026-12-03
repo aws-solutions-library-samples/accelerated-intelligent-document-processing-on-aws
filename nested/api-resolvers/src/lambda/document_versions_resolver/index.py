@@ -21,6 +21,15 @@ table and apply the same configuration scope:
   (``idp_common.attribute_lookup.lookup_documents``)
 - ``listIndexedAttributeKeys`` — the attribute keys the stack indexes
 
+and the document's durable history (IDP-0015), under the same document scope and
+Test Studio rule as the version fields:
+
+- ``listDocumentHistory(objectKey, kind, limit, nextToken)`` — history entries,
+  newest first, then the pre-upgrade (legacy) history
+  (``idp_common.document_history.list_history``). ``HITL_TABLE_NAME`` names the
+  review queues' table the legacy phase reads; without it (a headless stack) that
+  part is skipped.
+
 A "version" is an immutable record of one successful processing run: the
 workflow tracker snapshots the S3 VersionId of every output object into a
 per-run manifest (``<key>/runs/<run_id>/manifest.json``) and writes a run item
@@ -38,6 +47,7 @@ import boto3
 
 from idp_common import (
     attribute_lookup,
+    document_history,
     document_scope,
     page_tokens,
     testrun_documents,
@@ -499,6 +509,66 @@ def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any
     return {"documents": page.documents, "nextToken": next_token}
 
 
+_HISTORY_PAGING_OPERATION = "listDocumentHistory"
+# Per-container DynamoDB wrappers of the history read, by table name.
+_history_clients: Dict[str, Any] = {}
+
+
+def _history_client(table_name: str):
+    client = _history_clients.get(table_name)
+    if client is None:
+        from idp_common.dynamodb.client import DynamoDBClient
+
+        client = DynamoDBClient(table_name=table_name)
+        _history_clients[table_name] = client
+    return client
+
+
+def list_document_history(event, object_key: str, args: Dict[str, Any]):
+    """One page of the document's history. The caller's scope was checked first.
+
+    Every group in scope reads every entry, review notes included. The token is
+    sealed and bound to the caller, the document and the kind.
+    """
+    kind = document_history.HistoryKind.parse(args.get("kind"))
+    principal = page_tokens.principal_from_claims(document_scope.caller_claims(event))
+    listing = {"objectKey": object_key, "kind": kind.value}
+    position = None
+    if args.get("nextToken"):
+        try:
+            position = page_tokens.unseal(
+                args["nextToken"],
+                operation=_HISTORY_PAGING_OPERATION,
+                principal=principal,
+                listing=listing,
+            )
+        except page_tokens.PageTokenRefused:
+            raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+    hitl_table = os.environ.get("HITL_TABLE_NAME")
+    read = document_history.list_history(
+        _history_client(os.environ["TRACKING_TABLE"]),
+        object_key,
+        kind,
+        # Default 50, at most 200 (``reader.clamp_limit``).
+        args.get("limit"),
+        position,
+        hitl=_history_client(hitl_table) if hitl_table else None,
+        s3=s3_client,
+    )
+    next_token = None
+    if read.next_position is not None:
+        next_token = page_tokens.seal(
+            read.next_position,
+            operation=_HISTORY_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return {
+        "entries": [entry.to_api() for entry in read.entries],
+        "nextToken": next_token,
+    }
+
+
 def handler(event, context):
     logger.info(
         "Document versions resolver invoked: %s",
@@ -537,6 +607,8 @@ def handler(event, context):
         tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
     )
 
+    if field == "listDocumentHistory":
+        return list_document_history(event, object_key, args)
     if field == "listDocumentVersions":
         return list_document_versions(object_key)
     if field == "getDocumentVersion":

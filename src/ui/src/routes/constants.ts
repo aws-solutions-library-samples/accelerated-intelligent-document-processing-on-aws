@@ -11,11 +11,41 @@ export const DOCUMENTS_ANALYTICS_PATH = `${DOCUMENTS_PATH}/agents`;
 export const CONFIGURATION_PATH = `${DOCUMENTS_PATH}/config`;
 /** `?tab=` value of the configuration page's Routing tab. */
 export const CONFIGURATION_ROUTING_TAB = 'routing';
-/** Hash-link helper: href for the Routing tab of one configuration profile. */
-export const configurationRoutingHref = (profile: string): string => {
-  const params = new URLSearchParams({ version: profile, tab: CONFIGURATION_ROUTING_TAB });
-  return `#${CONFIGURATION_PATH}?${params.toString()}`;
+/**
+ * What a configuration profile's page opens on: a tab (`?tab=`, for example
+ * `extraction-schema` or `routing`) and a class to highlight in it (`?highlight=`).
+ */
+export interface ConfigurationProfileQuery {
+  tab?: string;
+  highlight?: string;
+}
+/**
+ * Route path of one configuration profile's page, `/documents/config/<profile>`, with
+ * only the query keys given, in the order tab, highlight. The profile is one encoded
+ * segment. Every in-app link to a profile is built here; the list page,
+ * CONFIGURATION_PATH, also redirects an earlier `?version=<profile>` link to it.
+ */
+const configurationQuery = (query: ConfigurationProfileQuery): string => {
+  const params = new URLSearchParams();
+  if (query.tab) params.set('tab', query.tab);
+  if (query.highlight) params.set('highlight', query.highlight);
+  const search = params.toString();
+  return search ? `?${search}` : '';
 };
+export const configurationProfilePath = (profile: string, query: ConfigurationProfileQuery = {}): string =>
+  `${CONFIGURATION_PATH}/${encodeURIComponent(profile)}${configurationQuery(query)}`;
+/**
+ * Hash-link helper: the Configuration Profiles list. With a tab or a class to highlight,
+ * the list opens the active profile's page on it, for a link that does not know which
+ * profile it is about.
+ */
+export const configurationProfilesHref = (query: ConfigurationProfileQuery = {}): string =>
+  `#${CONFIGURATION_PATH}${configurationQuery(query)}`;
+/** Hash-link helper: href for one configuration profile's page (see configurationProfilePath). */
+export const configurationProfileHref = (profile: string, query: ConfigurationProfileQuery = {}): string =>
+  `#${configurationProfilePath(profile, query)}`;
+/** Hash-link helper: href for the Routing tab of one configuration profile. */
+export const configurationRoutingHref = (profile: string): string => configurationProfileHref(profile, { tab: CONFIGURATION_ROUTING_TAB });
 export const PRICING_PATH = `${DOCUMENTS_PATH}/pricing`;
 export const MODEL_CONFIG_LIMITS_PATH = `${DOCUMENTS_PATH}/model-limits`;
 export const UPLOAD_DOCUMENT_PATH = `${DOCUMENTS_PATH}/upload`;

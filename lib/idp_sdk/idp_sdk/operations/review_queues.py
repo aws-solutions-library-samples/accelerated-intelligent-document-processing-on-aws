@@ -171,10 +171,11 @@ class ReviewQueueOperation:
     ) -> ReviewQueueDefinition:
         """Replace a review queue's definition.
 
-        The definition replaces the stored one: a field left out is reset to its
-        default, except ``enabled``, ``skip_reasons``, ``questionnaire``,
-        ``extracted_data`` and ``document_pages``, which keep their stored
-        values. To change one setting, read the queue with ``list``, change the
+        The definition replaces the stored one. A reason list left out keeps its
+        stored value, as do ``enabled``, ``questionnaire``, ``extracted_data`` and
+        ``document_pages``; other fields reset. An empty ``accepted_reasons`` or
+        ``rerouted_reasons`` clears that list. To change one setting, read the
+        queue with ``list``, change the
         field and send the whole definition back.
 
         A ``questionnaire`` whose questions differ from the stored ones is saved

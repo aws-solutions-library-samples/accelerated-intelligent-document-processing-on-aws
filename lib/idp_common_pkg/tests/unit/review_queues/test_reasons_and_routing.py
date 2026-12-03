@@ -128,13 +128,15 @@ class _Store:
     def put_history(self, doc_key, cycle_id, event, actor, details, expires, **kw):
         self.cycle_history.append((event, dict(details)))
 
-    def put_holding(self, record, *, supersede=None, history=None):
-        self.holding.append((record, supersede, history))
+    def put_holding(self, record, *, supersede=None, history=()):
+        self.holding.append((record, supersede, list(history)))
 
-    def history_txn_item(self, doc_key, cycle_id, event, actor, details, expires, **kw):
+    def history_txn_items(
+        self, doc_key, cycle_id, event, actor, details, expires, **kw
+    ):
         entry = (doc_key, cycle_id, event, details)
         self.history.append(entry)
-        return entry
+        return [entry]
 
     def list_drafts(self, doc_key, cycle_id):
         return []
@@ -544,7 +546,7 @@ class TestRouteForReview:
         assert decision.sections == ["1"]
         assert s3.reads == []
         [(record, supersede, history)] = store.holding
-        assert supersede is None and history is None
+        assert supersede is None and history == []
         assert record.queue == DEFAULT_QUEUE_ID and record.priority == 70
         assert record.state == QueueItemState.HOLDING.value
         assert record.version == 1
@@ -616,12 +618,14 @@ class TestRouteForReview:
         assert supersede is old
         assert record.version == old.version + 1
         assert record.cycle_id != old.cycle_id == "c-old"
-        assert history == (
-            "in/doc.pdf",
-            "c-old",
-            "superseded",
-            {"by_cycle": decision.cycle_id},
-        )
+        assert history == [
+            (
+                "in/doc.pdf",
+                "c-old",
+                "superseded",
+                {"by_cycle": decision.cycle_id},
+            )
+        ]
 
     def test_a_retry_of_the_same_execution_keeps_its_cycle(self):
         old = _live_item(phase1_execution_arn=ARN)
@@ -645,7 +649,9 @@ class TestRouteForReview:
     ):
         applied = []
         monkeypatch.setattr(
-            routing, "apply_corrections", lambda *a: applied.append(a) or 0
+            routing,
+            "apply_corrections",
+            lambda *a, **k: applied.append((a, k)) or 0,
         )
         item = _live_item(
             state=QueueItemState.FINALIZING.value,
@@ -661,6 +667,8 @@ class TestRouteForReview:
         assert decision.cycle_id == "c-old" and decision.queue == "claims"
         # Only a completed review applies the reviewer's corrections.
         assert bool(applied) is (disposition == "complete")
+        # ...and passes the item, so the cycle's edits reach the document history.
+        assert all(k.get("item") is item for _, k in applied)
         # A finalize run never writes a new holding item.
         assert store.holding == []
 

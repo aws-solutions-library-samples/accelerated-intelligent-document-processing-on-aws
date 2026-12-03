@@ -11,8 +11,15 @@
 // is entered with guided controls when its test has one of the shapes they show, and as
 // a DMN expression otherwise. The stored test changes only when one of its own controls
 // is edited.
+//
+// A value written as an expression links to the published explanation of condition tests,
+// and an Admin can Validate it: the server's routing validator runs the check Save runs on
+// this condition, with the profile's unsaved classes and policy classes, and answers Valid
+// or Save's message with its column. A failed call is an error, never a pass, and the
+// answer is cleared as soon as the condition is edited.
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   ButtonDropdown,
@@ -20,10 +27,12 @@ import {
   FormField,
   Grid,
   Input,
+  Link,
   Multiselect,
   SegmentedControl,
   Select,
   SpaceBetween,
+  StatusIndicator,
   TokenGroup,
   type ButtonDropdownProps,
   type ButtonProps,
@@ -31,6 +40,10 @@ import {
 } from '@cloudscape-design/components';
 import { arrayMove } from '@dnd-kit/sortable';
 import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+
+import { DOCS_BASE_URL } from '../../constants/github';
+import { describeApiError } from '../../hooks/utils/graphql-error';
+import { validateRoutingCondition } from './routing-api';
 
 import {
   NUMBER_OPERATORS,
@@ -232,6 +245,146 @@ const messages = defineMessages<{
   },
 });
 
+/** The text of the docs link and of Validate, under a value written as an expression. */
+const validateMessages = defineMessages<{
+  testsDocs: NoMessageValues;
+  validate: NoMessageValues;
+  validateAria: { readonly position: number };
+  validating: NoMessageValues;
+  valid: NoMessageValues;
+  invalidHeader: NoMessageValues;
+  column: { readonly column: number };
+  failedHeader: NoMessageValues;
+  validateAction: NoMessageValues;
+}>({
+  testsDocs: {
+    id: 'routing.conditions.testsDocs',
+    defaultMessage: 'How tests are written',
+    description:
+      'External link under the value of a routing condition written as an expression, to the documentation page that explains condition tests (DMN S-FEEL unary tests).',
+  },
+  validate: {
+    id: 'routing.conditions.validate',
+    defaultMessage: 'Validate',
+    description:
+      'Button under a routing condition written as an expression: asks the server whether Save would accept the condition, without saving. Shown to Admins only.',
+  },
+  validateAria: {
+    id: 'routing.conditions.validateAria',
+    defaultMessage: 'Validate condition {position, number}',
+    description: 'Accessible name of the Validate button of one routing condition. {position} is the number of the condition, from 1.',
+  },
+  validating: {
+    id: 'routing.conditions.validating',
+    defaultMessage: 'Validating',
+    description: 'Shown with a spinner while the server checks a routing condition after Validate.',
+  },
+  valid: {
+    id: 'routing.conditions.valid',
+    defaultMessage: 'Valid',
+    description: 'Shown with a green tick after Validate when the server would accept the routing condition on Save.',
+  },
+  invalidHeader: {
+    id: 'routing.conditions.invalidHeader',
+    defaultMessage: 'Save would refuse this condition',
+    description:
+      "Header of the error after Validate when the server's routing validator refuses the condition. The body is the server's message, as Save shows it.",
+  },
+  column: {
+    id: 'routing.conditions.column',
+    defaultMessage: 'The error is at column {column, number} of the test.',
+    description: 'Line of the error after Validate: where in the expression the problem is. {column} is the 1-based character position.',
+  },
+  failedHeader: {
+    id: 'routing.conditions.failedHeader',
+    defaultMessage: 'The condition was not validated',
+    description:
+      'Header of the error after Validate when the call to the server failed: nothing is known about the condition yet. The body says why the call failed.',
+  },
+  validateAction: {
+    id: 'routing.conditions.validateAction',
+    defaultMessage: 'validate the condition',
+    description:
+      'Action phrase completing an API error sentence ("Failed to …: <error>" / "You do not have permission to …") when Validate cannot reach the routing validator.',
+  },
+});
+
+/** What Validate last answered, for the condition it was asked about. */
+type ValidateAnswer =
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'valid' }
+  | { readonly kind: 'invalid'; readonly message: string; readonly column: number | null }
+  | { readonly kind: 'failed'; readonly error: unknown };
+
+interface ConditionValidateProps {
+  condition: RoutingCondition;
+  position: number;
+  /** The profile's unsaved classes and policy classes, so the answer is Save's. */
+  classes: unknown;
+  policyClasses: unknown;
+  tableId?: string;
+  ruleId?: string;
+}
+
+/**
+ * Validate for one condition: the button (disabled while the test is empty), then a
+ * spinner, then Valid or an error. The answer is kept with the condition it was asked
+ * about, so any edit of the condition clears it.
+ */
+const ConditionValidate = ({ condition, position, classes, policyClasses, tableId, ruleId }: ConditionValidateProps): React.JSX.Element => {
+  const intl = useIntl();
+  const asked = JSON.stringify(condition);
+  const [answer, setAnswer] = useState<{ asked: string; answer: ValidateAnswer } | null>(null);
+  const current = answer?.asked === asked ? answer.answer : null;
+
+  const handleValidate = async (): Promise<void> => {
+    setAnswer({ asked, answer: { kind: 'checking' } });
+    let next: ValidateAnswer;
+    try {
+      const check = await validateRoutingCondition(condition, { classes, policyClasses, tableId, ruleId });
+      // Only a server that says valid makes it valid: a refusal with no message is still a refusal.
+      next = check.valid
+        ? { kind: 'valid' }
+        : { kind: 'invalid', message: check.message ?? '', column: typeof check.column === 'number' ? check.column : null };
+    } catch (error) {
+      next = { kind: 'failed', error };
+    }
+    // An answer for a condition edited since is dropped.
+    setAnswer((held) => (held?.asked === asked ? { asked, answer: next } : held));
+  };
+
+  return (
+    <SpaceBetween size="xs">
+      <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+        <Button
+          disabled={!condition.test.trim() || current?.kind === 'checking'}
+          ariaLabel={intl.formatMessage(validateMessages.validateAria, { position })}
+          onClick={() => void handleValidate()}
+        >
+          {intl.formatMessage(validateMessages.validate)}
+        </Button>
+        {current?.kind === 'checking' && (
+          <StatusIndicator type="loading">{intl.formatMessage(validateMessages.validating)}</StatusIndicator>
+        )}
+        {current?.kind === 'valid' && <StatusIndicator type="success">{intl.formatMessage(validateMessages.valid)}</StatusIndicator>}
+      </SpaceBetween>
+      {current?.kind === 'invalid' && (
+        <Alert type="error" header={intl.formatMessage(validateMessages.invalidHeader)}>
+          <SpaceBetween size="xxs">
+            <Box>{current.message}</Box>
+            {current.column !== null && <Box>{intl.formatMessage(validateMessages.column, { column: current.column })}</Box>}
+          </SpaceBetween>
+        </Alert>
+      )}
+      {current?.kind === 'failed' && (
+        <Alert type="error" header={intl.formatMessage(validateMessages.failedHeader)}>
+          {describeApiError(current.error, validateMessages.validateAction, intl)}
+        </Alert>
+      )}
+    </SpaceBetween>
+  );
+};
+
 /** The text of the guided controls of a condition's value. */
 const guidedMessages = defineMessages<{
   editAsExpression: NoMessageValues;
@@ -430,6 +583,8 @@ const inputMessages = defineMessages<{
   policyRuleVerdict: NoMessageValues;
   failedPolicyRuleCount: NoMessageValues;
   reviewed: NoMessageValues;
+  reviewResult: NoMessageValues;
+  reviewReason: NoMessageValues;
   processingMode: NoMessageValues;
 }>({
   documentClass: {
@@ -496,6 +651,17 @@ const inputMessages = defineMessages<{
     id: 'routing.input.reviewed',
     defaultMessage: 'Reviewed',
     description: 'Routing input: whether a review of the document has been completed.',
+  },
+  reviewResult: {
+    id: 'routing.input.reviewResult',
+    defaultMessage: 'Review result',
+    description:
+      'Routing input: how the review that just ended finished (accepted, or rerouted with a reroute reason). Read on the run after a completed review.',
+  },
+  reviewReason: {
+    id: 'routing.input.reviewReason',
+    defaultMessage: 'Review reason',
+    description: "Routing input: the key of the reason the reviewer chose from the queue's list when the review ended.",
   },
   processingMode: {
     id: 'routing.input.processingMode',
@@ -655,6 +821,8 @@ interface ConditionValueProps {
   readOnly: boolean;
   /** What is wrong with the value, shown under the field that holds it. */
   errorText?: string;
+  /** Validate for this condition, shown under the value while it is an expression; none when read-only. */
+  validate?: React.ReactNode;
   state: ValueState;
   /** Called with the state to keep and, when a control changed the value, the test to store. */
   onChange: (state: ValueState, test?: string) => void;
@@ -674,6 +842,7 @@ const ConditionValue = ({
   examples,
   readOnly,
   errorText,
+  validate,
   state,
   onChange,
 }: ConditionValueProps): React.JSX.Element => {
@@ -707,13 +876,19 @@ const ConditionValue = ({
   );
 
   let control: React.JSX.Element;
-  if (state.expression || kind === null) {
+  const expression = state.expression || kind === null;
+  if (expression) {
     control = (
       <FormField
         stretch
         label={intl.formatMessage(guidedMessages.expressionLabel)}
         errorText={errorText}
         constraintText={examples ? intl.formatMessage(messages.examples, { first: examples[0], second: examples[1] }) : undefined}
+        secondaryControl={
+          <Link external href={`${DOCS_BASE_URL}/review-routing/#tests`}>
+            {intl.formatMessage(validateMessages.testsDocs)}
+          </Link>
+        }
       >
         <Input
           value={test}
@@ -842,6 +1017,7 @@ const ConditionValue = ({
   return (
     <SpaceBetween size="xs">
       {control}
+      {expression && !readOnly && validate}
       {!readOnly &&
         (state.expression ? (
           <Button
@@ -883,8 +1059,11 @@ interface RoutingConditionsEditorProps {
   policyClasses: unknown;
   /** Show what is wrong with each condition (after a save was attempted). */
   showProblems?: boolean;
-  /** Show the conditions and offer no change. */
+  /** Show the conditions and offer no change (and no Validate). */
   readOnly?: boolean;
+  /** The routing table and the routing rule the conditions belong to, so Validate words its message as Save does. */
+  tableId?: string;
+  ruleId?: string;
 }
 
 const RoutingConditionsEditor = ({
@@ -894,6 +1073,8 @@ const RoutingConditionsEditor = ({
   policyClasses,
   showProblems = false,
   readOnly = false,
+  tableId,
+  ruleId,
 }: RoutingConditionsEditorProps): React.JSX.Element => {
   const intl = useIntl();
   // The menus of the conditions, by position, and the Add button: where the focus goes
@@ -1116,6 +1297,18 @@ const RoutingConditionsEditor = ({
                     examples={TEST_EXAMPLES[input.type]}
                     readOnly={readOnly}
                     errorText={problem(condition, 'test')}
+                    validate={
+                      readOnly ? undefined : (
+                        <ConditionValidate
+                          condition={condition}
+                          position={position}
+                          classes={classes}
+                          policyClasses={policyClasses}
+                          tableId={tableId}
+                          ruleId={ruleId}
+                        />
+                      )
+                    }
                     state={held?.scope === scope ? held : valueStateOf(scope, condition.test, kind)}
                     onChange={(state, test) => {
                       setValueStates((states) => ({ ...states, [keys[index]]: state }));

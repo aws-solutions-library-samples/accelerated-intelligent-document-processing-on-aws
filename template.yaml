@@ -9062,15 +9062,21 @@ Resources:
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
           # A refusal that is the LAST file in a /Jobs batch to go terminal has
           # to produce results.zip, and this function cannot: it is 128 MB with
-          # a 30 s timeout and no get/put on the output bucket, because it is
+          # a 30 s timeout and no put on the output bucket, because it is
           # invoked once per upload. JobTracker carries 3008 MB, 900 s, 5 GB of
           # ephemeral storage and S3CrudPolicy for exactly this, so the gate
           # hands the job to it asynchronously instead. Conditional because
           # JobTracker is: with no Jobs API there are no jobs/ documents.
           JOB_TRACKER_FUNCTION_NAME:
             !If [DeployApiGateway, !Ref JobTracker, ""]
+          # The uploaded and reuploaded document history entries, and the earlier
+          # history carried forward on a re-upload, are written to the tracking
+          # table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
-        # httpapi: the doc service writes the TrackingTable directly.
+        # httpapi: the doc service writes the TrackingTable directly, including
+        # the document history entries (SK hist#...); a DynamoDB policy cannot
+        # restrict a sort-key prefix, so PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
         # A quarantined or unscannable document is announced on the same topic as
@@ -9102,6 +9108,15 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucket}/*"
+            # Before a re-upload purges the prior run's section results, their
+            # field edit history (_editHistory) is read and carried forward into
+            # the document history (idp_common.document_history.carry). Read
+            # only, and only the section result objects: no put, and nothing a
+            # job's results.zip would need, so zipping stays with JobTracker.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucket}/*/sections/*/result.json"
         # Emit this Lambda's metrics so operators can alarm on them rather
         # than scraping ERROR logs: ``StaleOutputPurgeFailed`` on
         # partial-purge failure (issue #719), and the five prefix-mapping
@@ -9945,6 +9960,9 @@ Resources:
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTable
           USER_POOL_ID: !Ref UserPool
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
+          # Document history entries (run_finished, review finalize) are written
+          # to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
@@ -9986,7 +10004,9 @@ Resources:
               Action:
                 - cognito-idp:ListUsersInGroup
               Resource: !GetAtt UserPool.Arn
-        # httpapi: the doc service writes the TrackingTable directly.
+        # httpapi: the doc service writes the TrackingTable directly, including
+        # the document history entries (SK hist#...); a DynamoDB policy cannot
+        # restrict a sort-key prefix, so PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
         - DynamoDBCrudPolicy:
@@ -11438,6 +11458,9 @@ Resources:
           OUTPUT_BUCKET: !Ref OutputBucket
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTable
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
+          # Document history entries (lease expiry, finalize) are written to the
+          # tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
         - Statement:
             - Effect: Allow
@@ -11452,9 +11475,13 @@ Resources:
                 - !GetAtt HITLTable.Arn
                 - !Sub "${HITLTable.Arn}/index/*"
             # Tracking row: existence check, finalize message body, withdraw.
+            # PutItem writes the document history entries (SK hist#...) in the
+            # queue's own transaction; a DynamoDB policy cannot restrict a
+            # sort-key prefix, so it is table-wide.
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
@@ -17660,6 +17687,11 @@ Resources:
           # A Test Studio save is accepted only from the document's assignee
           # (TSDOC# item), and completing the document ends the assignment.
           HITL_TABLE_NAME: !Ref HITLTable
+          # The section_reviewed, field_edited and skip_all document history
+          # entries are written to the tracking table (Crud grant below; a
+          # DynamoDB policy cannot restrict a sort-key prefix, so PutItem is
+          # table-wide).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref CompleteSectionReviewFunctionLogGroup
       Policies:
