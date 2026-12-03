@@ -90,9 +90,11 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
   const [storeMapping, setStoreMapping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ initiating: string; companion: string } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{
+    initiating: string;
+    companion: string;
+    warnings: string[];
+  } | null>(null);
 
   const refresh = React.useCallback(() => {
     if (!enabled) return;
@@ -136,7 +138,7 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
       // processed normally under this version).
       const companion = { ...baseConfig };
       delete (companion as Record<string, unknown>).preprocessing;
-      await saveConfigVersion(
+      const companionWarnings = await saveConfigVersion(
         companionName,
         companion,
         `PII companion of ${base.value} — processes the redacted copy (no preprocessing hook).`,
@@ -168,13 +170,17 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
           args,
         },
       };
-      await saveConfigVersion(
+      const initiatingWarnings = await saveConfigVersion(
         initiatingName,
         initiating,
         `PII ${mode.label} of ${base.value} — redacts before processing.`,
       );
 
-      setResult({ initiating: initiatingName, companion: companionName });
+      setResult({
+        initiating: initiatingName,
+        companion: companionName,
+        warnings: [...new Set([...companionWarnings, ...initiatingWarnings])],
+      });
       refresh();
     } catch (e) {
       setError(graphqlErrorMessage(e));
@@ -326,6 +332,17 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
                     uploaded under it are redacted first; the redacted copy is
                     processed under the companion profile.
                   </Box>
+                  <Box>
+                    A document's profile can also come from its upload metadata,
+                    a prefix mapping or an attribute mapping, ahead of the active
+                    profile. A document processed under a profile other than the
+                    initiating one is not redacted.
+                  </Box>
+                  {result.warnings.length > 0 && (
+                    <Box>
+                      <b>Note:</b> {result.warnings.join(' ')}
+                    </Box>
+                  )}
                   <Button onClick={activate} loading={busy}>
                     Activate {result.initiating}
                   </Button>

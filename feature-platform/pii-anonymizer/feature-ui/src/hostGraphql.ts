@@ -23,6 +23,8 @@
  * server-side in configuration_resolver.py). A non-Admin sees a friendly error.
  */
 
+import { baseConfig, saveWarnings } from './hostConfig';
+
 interface GraphqlClient {
   graphql: (operation: {
     query: string;
@@ -85,6 +87,7 @@ const UPDATE_CONFIGURATION = /* GraphQL */ `
     ) {
       success
       message
+      warnings
       error { message }
     }
   }
@@ -148,9 +151,9 @@ export async function listConfigVersions(): Promise<ConfigVersion[]> {
 }
 
 /**
- * Fetch a version's *effective* config as a plain object. The resolver returns
- * Custom (overrides) and Default (built-in) as JSON strings; we merge shallowly
- * with Custom winning, matching how the host presents an "effective" config.
+ * Fetch a version's *effective* config as a plain object, Custom over Default as
+ * the host presents it. Throws, before anything is saved, when a profile other
+ * than `default` reads as empty (see `baseConfig`).
  */
 export async function getConfig(versionName: string): Promise<Record<string, unknown>> {
   const result = await getClient().graphql({
@@ -160,47 +163,46 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
   const data = unwrap<{
     getConfigVersion?: {
       success: boolean;
-      Custom?: string;
-      Default?: string;
+      Custom?: unknown;
+      Default?: unknown;
       error?: { message?: string };
     };
   }>(result);
   const r = data.getConfigVersion;
   if (!r?.success) throw new Error(r?.error?.message || `Could not read ${versionName}`);
-  const parse = (s?: string): Record<string, unknown> => {
-    if (!s) return {};
-    try {
-      const v = JSON.parse(s) as unknown;
-      return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  };
-  return { ...parse(r.Default), ...parse(r.Custom) };
+  const read = baseConfig(versionName, r.Default, r.Custom);
+  if ('problem' in read) throw new Error(read.problem);
+  return read.config;
 }
 
 /**
  * Create (or overwrite) a configuration profile with the given full config object.
  * Sets saveAsVersion:true so the host writes it as a NEW non-active version.
+ * Returns the warnings the host gives about what the saved config will not do.
  */
 export async function saveConfigVersion(
   versionName: string,
   config: Record<string, unknown>,
   description: string,
-): Promise<void> {
+): Promise<string[]> {
   const customConfig = JSON.stringify({ ...config, saveAsVersion: true });
   const result = await getClient().graphql({
     query: UPDATE_CONFIGURATION,
     variables: { versionName, customConfig, description },
   });
   const data = unwrap<{
-    updateConfiguration?: { success: boolean; error?: { message?: string } };
+    updateConfiguration?: {
+      success: boolean;
+      warnings?: unknown;
+      error?: { message?: string };
+    };
   }>(result);
   if (!data.updateConfiguration?.success) {
     throw new Error(
       data.updateConfiguration?.error?.message || `Could not save ${versionName}`,
     );
   }
+  return saveWarnings(data.updateConfiguration.warnings);
 }
 
 export async function activateVersion(versionName: string): Promise<void> {

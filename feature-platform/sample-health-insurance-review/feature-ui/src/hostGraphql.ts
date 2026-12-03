@@ -25,6 +25,8 @@
  */
 
 // Minimal structural type for the bits of the host client we use.
+import { policyClassesFrom, type PolicyClass } from './policyClasses';
+
 interface GraphqlClient {
   graphql: (operation: {
     query: string;
@@ -111,6 +113,7 @@ const GET_CONFIG_VERSION = /* GraphQL */ `
       success
       Custom
       Default
+      error { message }
     }
   }
 `;
@@ -221,65 +224,18 @@ export async function listRulesDiscoveryJobs(): Promise<DiscoveryJob[]> {
   return jobs.filter((j) => j.jobType === 'rules');
 }
 
-export interface PolicyRule {
-  name: string;
-  description?: string;
-}
-
-export interface PolicyClass {
-  policyType: string;
-  description?: string;
-  rules: PolicyRule[];
-}
+export type { PolicyClass, PolicyRule } from './policyClasses';
 
 /**
  * Read the config version the discovery job wrote into and pull out the
  * `policy_classes`. Each class carries `x-aws-idp-policy-type` plus a
- * `rule_properties` map (ruleName -> { description }). The configuration
- * resolver returns Custom/Default as JSON-encoded strings.
+ * `rule_properties` map (ruleName -> { description }). See `policyClassesFrom`.
  */
 export async function getPolicyClasses(versionName: string): Promise<PolicyClass[]> {
   const result = await getClient().graphql({
     query: GET_CONFIG_VERSION,
     variables: { versionName },
   });
-  const data = unwrap<{
-    getConfigVersion?: { success: boolean; Custom?: string; Default?: string };
-  }>(result);
-  const raw = data.getConfigVersion?.Custom || data.getConfigVersion?.Default;
-  if (!raw) return [];
-  let config: Record<string, unknown>;
-  try {
-    config = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return [];
-  }
-  const policyClasses = config.policy_classes;
-  if (!Array.isArray(policyClasses)) return [];
-  return policyClasses.map((pc) => {
-    const entry = pc as Record<string, unknown>;
-    const policyType =
-      (entry['x-aws-idp-policy-type'] as string) ||
-      (entry.$id as string) ||
-      'unknown';
-    const ruleProps = entry.rule_properties;
-    const rules: PolicyRule[] =
-      ruleProps && typeof ruleProps === 'object'
-        ? Object.entries(ruleProps as Record<string, unknown>).map(
-            ([name, def]) => ({
-              name,
-              description:
-                def && typeof def === 'object'
-                  ? ((def as Record<string, unknown>).description as string)
-                  : undefined,
-            }),
-          )
-        : [];
-    return {
-      policyType,
-      description:
-        typeof entry.description === 'string' ? entry.description : undefined,
-      rules,
-    };
-  });
+  const data = unwrap<{ getConfigVersion?: unknown }>(result);
+  return policyClassesFrom(data.getConfigVersion);
 }

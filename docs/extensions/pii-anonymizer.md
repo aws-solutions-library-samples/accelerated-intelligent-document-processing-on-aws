@@ -112,7 +112,19 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
+
+   Both start from the base's own configuration. If the wizard cannot read it, it
+   saves nothing and says so. Any warning the host gives about a saved profile is
+   shown with the result.
 4. Click **Activate** to make the initiating profile active.
+
+   Activation decides the profile only for documents nothing else assigns one to.
+   A document's profile can also come from its upload metadata, a
+   [prefix mapping](../configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+   or an
+   [attribute mapping](../configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute),
+   ahead of the active profile, and a document processed under a profile other
+   than the initiating one is not redacted.
 
 The preprocessing step is **generic** — a Lambda ARN plus key/value args — so the
 `preprocessing` section in **View/Edit Configuration** works for any preprocessing
