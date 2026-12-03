@@ -1744,9 +1744,12 @@ ai_mr_review:
 # job's own session with AI_REVIEW_GITLAB_ROLE_ARN and confirmed with STS before
 # any review runs, and the same pinned CLI and model. GITLAB_REVIEW_TOKEN is used
 # only to GET the earlier scheduled sweeps' edge-sweep/state.json, which says where
-# the last sweep stopped; it is stripped from the model's environment. The cost
-# bounds are the script's (--max-edges, --max-usd, --timeout and a deadline that
-# fires before this job's timeout), and a day that touches no edge runs no model.
+# the last sweep stopped; it is stripped from the model's environment. The edge
+# and dollar caps are set on the command line below, at the weekly full sweep's
+# values, so a busy night reviews every edge it touched rather than the script's
+# much smaller defaults; the script's per-review timeout and a deadline that fires
+# before this job's timeout bound the rest, and a day that touches no edge runs no
+# model.
 edge_sweep:
   stage: ux_nightly
   interruptible: false
@@ -1797,6 +1800,8 @@ edge_sweep:
       --since-last-sweep
       --scope "$IDP_EDGE_SWEEP_SCOPE"
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
+      --max-edges 25
+      --max-usd 50
       --artifact-dir edge-sweep
   artifacts:
     when: always
