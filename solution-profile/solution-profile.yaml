@@ -89,8 +89,9 @@ docs_url: https://aws-solutions-library-samples.github.io/accelerated-intelligen
 # The solution as a whole is generally available; experimental and preview parts
 # carry their own `status` in capabilities.yaml and deployment.yaml.
 maturity: stable
-# The kinds of customer data the accelerator processes by design: the content of
-# the documents it reads. Its shipped presets show each one: personal data and
+# The kinds of customer data the accelerator can process. Which of them a
+# deployment handles depends on the customer's documents, not on the accelerator:
+# it extracts whatever the documents contain. Its shipped presets show each one: personal data and
 # earnings on W-2s (config_library/unified/fake-w2), account numbers and
 # transactions on bank statements (config_library/unified/bank-statement-sample),
 # patient records (config_library/unified/healthcare-multisection-package) and

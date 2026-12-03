@@ -135,14 +135,17 @@ metrics:
       - docs/review-queues.md
       - docs/reporting-database.md#document-reviews-table
       - docs/monitoring.md#review-routing
-    metric_type: quality
-    unit: "% of documents"
+    metric_type: operational
+    unit: "%"
     measured_by: [capability:hitl-review-queues, capability:assessment-confidence, capability:reporting-database]
     how: >-
-      With review routing on, process a representative batch and count review rows in
-      the document_reviews table with Athena (or the review queues in the web UI) against
-      documents processed. Raise or lower the per-field thresholds and compare on the
-      same batch.
+      A counted rate, not a judged score: the documents routed to review divided by the
+      documents processed, over the same batch. With review routing on, process a
+      representative batch, then count the distinct document_id values with a
+      review_status of in_review in the document_reviews table (Athena), or the documents
+      in the review queues in the web UI, and divide by the batch's document count. For a
+      field-level rate, divide the fields below their confidence threshold by the fields
+      extracted. Change the per-field thresholds and recount on the same batch.
     typical_target: >-
       Planning value: agree an affordable review rate with the customer's operations
       team, then set thresholds so that known-wrong values in a labelled sample fall below

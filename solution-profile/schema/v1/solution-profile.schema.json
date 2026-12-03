@@ -151,7 +151,7 @@
         "docs_url": { "type": "string", "pattern": "^https://\\S+$" },
         "maturity": { "enum": ["experimental", "preview", "stable"] },
         "data_classes": {
-          "description": "The kinds of customer data the solution processes by design.",
+          "description": "The kinds of customer data the solution can process. Which of them a deployment handles is decided by the customer's documents, not by the solution.",
           "type": "array",
           "uniqueItems": true,
           "items": { "enum": ["pii", "phi", "financial", "payment-card", "government-id", "credentials", "public", "other"] }
@@ -396,10 +396,22 @@
               "required": { "enum": ["always", "feature"] },
               "needed_by": { "$ref": "#/$defs/neededByList" },
               "alternative": { "type": "string", "minLength": 1, "maxLength": 1000 },
+              "if_blocked": {
+                "description": "What happens when an account denies the service to a deployment that uses it (for a feature service, with the feature on): deploy (stack creation fails), processing (the stack deploys but documents cannot be processed), feature (only the capabilities in needed_by stop working), none (nothing a deployment relies on breaks).",
+                "enum": ["deploy", "processing", "feature", "none"]
+              },
               "evidence": { "$ref": "#/$defs/evidence" }
             },
-            "if": { "properties": { "required": { "const": "feature" } } },
-            "then": { "required": ["needed_by"], "properties": { "needed_by": { "minItems": 1 } } }
+            "allOf": [
+              {
+                "if": { "properties": { "required": { "const": "feature" } } },
+                "then": { "required": ["needed_by"], "properties": { "needed_by": { "minItems": 1 } } }
+              },
+              {
+                "if": { "properties": { "if_blocked": { "const": "feature" } }, "required": ["if_blocked"] },
+                "then": { "required": ["needed_by"], "properties": { "needed_by": { "minItems": 1 } } }
+              }
+            ]
           }
         }
       }
@@ -498,7 +510,10 @@
             "unevaluatedProperties": false,
             "required": ["metric_type", "unit", "measured_by", "how"],
             "properties": {
-              "metric_type": { "enum": ["accuracy", "latency", "throughput", "cost", "quality", "reliability"] },
+              "metric_type": {
+                "description": "operational is a counted share or volume of the workflow's own outcomes, such as the share of documents routed to human review; quality is a judged score.",
+                "enum": ["accuracy", "latency", "throughput", "cost", "quality", "reliability", "operational"]
+              },
               "unit": { "type": "string", "minLength": 1, "maxLength": 60 },
               "measured_by": { "allOf": [{ "$ref": "#/$defs/measuredByList" }], "minItems": 1 },
               "how": { "type": "string", "minLength": 1, "maxLength": 2000 },

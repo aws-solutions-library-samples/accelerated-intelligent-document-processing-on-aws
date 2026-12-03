@@ -62,7 +62,7 @@ support:
     A sample from the AWS Solutions Library. The customer deploys, owns and operates it.
 docs_url: https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/
 maturity: stable                     # optional: experimental | preview | stable
-data_classes: [pii, financial]       # optional: the kinds of customer data it processes by design
+data_classes: [pii, financial]       # optional: the kinds of customer data it can process
 files:
   capabilities: capabilities.yaml
   extension_points: extension-points.yaml
@@ -76,7 +76,7 @@ files:
 skills: [skills/idp-solution-fit]
 ```
 
-`maturity` is the solution's own maturity as a whole, separate from each item's `status`. `data_classes` lists the kinds of customer data the solution processes by design, so a consumer can match it to a data-handling policy before the solution is deployed: `pii`, `phi`, `financial`, `payment-card`, `government-id`, `credentials`, `public` and `other`. Both are optional.
+`maturity` is the solution's own maturity as a whole, separate from each item's `status`. `data_classes` lists the kinds of customer data the solution can process, so a consumer can match it to a data-handling policy before the solution is deployed. Which of them a deployment handles is decided by the customer's documents, not by the solution. The values are `pii`, `phi`, `financial`, `payment-card`, `government-id`, `credentials`, `public` and `other`. Both are optional.
 
 ## Common item fields
 
@@ -213,6 +213,7 @@ aws_services:                        # optional
     required: feature                # always | feature
     needed_by: [capability:reporting-database]   # capability: or deployment: refs; required for feature
     alternative: Set the stack parameter that turns reporting off.
+    if_blocked: feature              # optional: deploy | processing | feature | none
     evidence: [template.yaml]
 ```
 
@@ -233,7 +234,7 @@ offline_commands:
 
 A live command calls AWS and an offline one makes no AWS call. The lists fail closed: a command matching no entry is live, and one matching both is live. Patterns are regular expressions in the syntax Python `re` and ECMAScript share. `effect` is required on a live command and absent on an offline one.
 
-`aws_services` lists every AWS service a deployment uses, so a consumer can compare it with an account's allowed and blocked services before deploying. `always` means every deployment uses it. `feature` means only some deployments do, and `needed_by` says which capabilities or deployment options need it. `alternative` says what to do if an account blocks the service.
+`aws_services` lists every AWS service a deployment uses, so a consumer can compare it with an account's allowed and blocked services before deploying. `always` means every deployment uses it. `feature` means only some deployments do, and `needed_by` says which capabilities or deployment options need it. `alternative` says what to do if an account blocks the service. `if_blocked` (optional) says what an account that denies the service gets, for a deployment that uses it (for a `feature` service, with the feature on): `deploy` means stack creation fails, `processing` that the stack deploys but cannot process documents, `feature` that only the capabilities in `needed_by` stop working (so `needed_by` is then required), and `none` that nothing a deployment relies on breaks. A readiness check should treat only `deploy` and `processing` as blockers.
 
 ## `delivery.yaml`
 
@@ -293,14 +294,14 @@ metrics:
     title: Field-level extraction accuracy
     description: ...
     evidence: [docs/evaluation.md]
-    metric_type: accuracy            # accuracy | latency | throughput | cost | quality | reliability
+    metric_type: accuracy            # accuracy | latency | throughput | cost | quality | reliability | operational
     unit: "%"
     measured_by: [capability:evaluation]   # capability: or extension: refs
     how: The command or UI path that measures it.
     typical_target: A planning value, labelled as one (optional).
 ```
 
-A metric can be referenced as `metric:<id>`.
+`operational` is a counted share or volume of the workflow's own outcomes, such as the share of documents routed to human review, where `quality` is a judged score. A metric can be referenced as `metric:<id>`.
 
 ## `changes.yaml`
 

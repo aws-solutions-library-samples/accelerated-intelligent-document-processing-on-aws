@@ -73,7 +73,7 @@ The validator needs PyYAML and jsonschema.
 
 | File | What it holds |
 |---|---|
-| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence, the support model, its maturity and the kinds of customer data it processes (`data_classes`) |
+| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence, the support model, its maturity and the kinds of customer data it can process, depending on the customer's documents (`data_classes`) |
 | `capabilities.yaml` | What the accelerator does, with the processing mode (`pipeline` or `bda`) and status (`ga`, `preview`, `experimental`) of each capability |
 | `extension-points.yaml` | Each documented way to change its behaviour, with a gap category, effort, upgrade risk, constraints and modes |
 | `limitations.yaml` | Where it stops, with numbers and their conditions, how much each limit matters, the questions that detect it and what mitigates it |
