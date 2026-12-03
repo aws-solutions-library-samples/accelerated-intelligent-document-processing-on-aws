@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Mapping, Optional, Tuple
 
+from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT
+
 from .bulk_models import BulkOutcome, DocumentOutcome, ReviewCaller
 from .exceptions import (
     ResubmitError,
@@ -39,7 +41,6 @@ Kind = Literal["queue", "legacy", "none"]
 
 #: Metric of every bulk per-document outcome (dimension ``Outcome``).
 OUTCOME_METRIC = "BulkReviewOutcomes"
-_TEST_DOCUMENT_ITEM_TYPE = "test-document"
 
 
 @dataclass
@@ -79,7 +80,7 @@ def in_scope(caller: ReviewCaller, row: Mapping[str, Any]) -> bool:
 
 
 def is_test_studio(row: Mapping[str, Any]) -> bool:
-    return bool(row.get("TestSetId")) or row.get("ItemType") == _TEST_DOCUMENT_ITEM_TYPE
+    return bool(row.get("TestSetId")) or row.get("ItemType") == ITEM_TYPE_TEST_DOCUMENT
 
 
 def _skipped_by_job(row: Mapping[str, Any], job_id: Optional[str]) -> bool:

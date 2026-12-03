@@ -26,6 +26,7 @@ from idp_common.agents.analytics import (  # noqa: E402
     get_analytics_config,
     parse_agent_response,
 )
+from idp_common.agents.common.caller_context import operator_scope  # noqa: E402
 from idp_common.agents.common.config import configure_logging  # noqa: E402
 
 
@@ -142,7 +143,11 @@ def main():
             print("=" * 60)
 
             try:
-                response = agent(args.question)
+                # The tools run with this process's own AWS credentials, so the
+                # turn is recorded as the operator's, as the SDK's chat records it;
+                # with no recorded caller the Athena tool refuses every query.
+                with operator_scope():
+                    response = agent(args.question)
 
                 print("\n" + "=" * 60)
                 print("AGENT RESPONSE:")
