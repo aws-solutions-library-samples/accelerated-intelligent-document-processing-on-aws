@@ -1131,7 +1131,7 @@ CONTINUUM_RISK_CATEGORIES = {
     "PRIVILEGE_ESCALATION": "authorization",
     "BUSINESS_LOGIC_VULNERABILITIES": "business logic",
     "DEFAULT_CREDENTIALS": "authentication",
-    "JSON_WEB_TOKEN_VULNERABILITIES": "authentication",
+    "JSON_WEB_TOKEN_VULNERABILITIES": "authentication",  # nosec B105 - a finding-category label, not a credential; the heuristic fires on "TOKEN" in the key.
     "CROSS_SITE_SCRIPTING": "input validation",
     "SERVER_SIDE_TEMPLATE_INJECTION": "input validation",
     "COMMAND_INJECTION": "input validation",
