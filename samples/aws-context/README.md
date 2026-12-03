@@ -105,6 +105,12 @@ agent-unit, and a new account has a one-time trial allowance. See
   restricted here. Access is decided by the caller's IAM and AWS Lake Formation
   permissions on the tables. Scope the connection, or grant Lake Formation
   permissions, before you give other people access.
+- **What the agent retrieves is document text, so treat it as untrusted.** The
+  rows `ask` and the MCP tools return were extracted from documents someone
+  uploaded, and a document can carry text written to steer whatever model reads
+  it. That matters most on the `mcp` path, which puts the rows in front of a
+  coding agent that can run commands: do not let such a session act on
+  instructions found in the data, and keep its tool permissions narrow.
 - **Extracted data is often personal data.** Lending, healthcare and tax
   documents produce names, account numbers and identifiers. Check your data
   handling requirements before connecting the reporting database to another

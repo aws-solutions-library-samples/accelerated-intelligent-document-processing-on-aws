@@ -591,14 +591,13 @@ class SaveReportingData:
             existing_description = existing_table.get("Table", {}).get(
                 "Description", ""
             )
+            # The legacy text named the classification as it arrived, and the
+            # table name is lowercased, so one table can hold another casing.
             description_changed = (
-                existing_description
-                in (
-                    "",
-                    legacy_section_table_description(section_type),
-                )
-                and description != existing_description
-            )
+                existing_description == ""
+                or existing_description.lower()
+                == legacy_section_table_description(section_type).lower()
+            ) and description != existing_description
             if not description_changed:
                 table_input["Description"] = existing_description
 

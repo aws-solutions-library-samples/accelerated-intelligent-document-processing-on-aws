@@ -260,6 +260,21 @@ class TestSectionTableDescriptions:
         assert glue.updates == 1
         assert "A periodic statement" in glue.table()["Description"]
 
+    def test_legacy_text_under_another_casing_is_still_backfilled(self, glue):
+        # The table name is lowercased, so an earlier document classified as
+        # "bankstatement" wrote its legacy text to the same table.
+        saver = make_saver(glue, [])
+        record = saver._flatten_json_data({"document_id": "d", "section_id": "1"})
+        saver._create_or_update_glue_table(
+            SECTION.lower(), saver._create_dynamic_schema([record])
+        )
+        assert glue.table()["Description"] == legacy_section_table_description(
+            SECTION.lower()
+        )
+
+        save(make_saver(glue, [bank_statement_class()]))
+        assert "A periodic statement" in glue.table()["Description"]
+
     def test_a_different_configuration_version_does_not_rewrite(self, glue):
         save(make_saver(glue, [bank_statement_class("Version one text")]))
 

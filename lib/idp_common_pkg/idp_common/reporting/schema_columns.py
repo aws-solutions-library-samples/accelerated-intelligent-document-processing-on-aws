@@ -84,6 +84,10 @@ STANDARD_SECTION_COLUMN_COMMENTS: Dict[str, str] = {
         "produces several rows (a list result or a multi-instance class)."
     ),
     "document_class.type": "Document class recorded by the extraction step.",
+    "value": (
+        "The extraction result as text, for a section whose result is a single "
+        "value rather than a set of attributes."
+    ),
     "explainability_info": (
         "JSON describing how each extracted value was found, such as its "
         "confidence and location on the page."
