@@ -261,7 +261,7 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
     setRunning(true);
     setError(null);
     try {
-      const result = await runBulkSkip(scope, { reason, note, resubmit });
+      const result = await runBulkSkip(scope, { reason, reviewNote: note, resubmit });
       if (result.runMode === 'ASYNC' && result.jobId) onJobStarted(result.jobId);
       else onFinished(result);
     } catch (e) {
@@ -294,13 +294,16 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
           : intl.formatMessage(messages.headerSelected, { count: objectKeys.length })
       }
       reasons={SKIP_ALL_REASONS}
+      noteLabel="reviewNote"
       confirmLabel={intl.formatMessage(messages.confirm)}
       size="medium"
       loading={running}
       dismissDisabled={running}
       confirmDisabledReason={disabledReason}
       onDismiss={onDismiss}
-      onConfirm={(reason, note) => void confirm(reason, note)}
+      onConfirm={(reason, note) => {
+        if (reason) void confirm(reason, note);
+      }}
       extra={
         <Checkbox
           checked={resubmit}

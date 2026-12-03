@@ -136,6 +136,29 @@
       "choices": []
     },
     {
+      "name": "review_result",
+      "label": "Review result",
+      "type": "string",
+      "needs_path": false,
+      "is_list": false,
+      "path_kind": "",
+      "path_optional": false,
+      "choices": [
+        "accepted",
+        "rerouted"
+      ]
+    },
+    {
+      "name": "review_reason",
+      "label": "Review reason",
+      "type": "string",
+      "needs_path": false,
+      "is_list": false,
+      "path_kind": "",
+      "path_optional": false,
+      "choices": []
+    },
+    {
       "name": "processing_mode",
       "label": "Processing mode",
       "type": "string",

@@ -9,6 +9,7 @@ export const DETAIL_MENUS = ['Reports', 'More Actions'] as const;
 
 /** Each menu item's id in the bar, by its label. */
 export const DETAIL_ITEM_IDS: Record<string, string> = {
+  History: 'history',
   Summary: 'summary',
   'Evaluation Report': 'evaluation',
   'Policy Rule Validation Summary': 'rule-validation',

@@ -17,6 +17,8 @@ either.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -84,6 +86,7 @@ __all__ = [
     "ReprocessOrigin",
     "ReprocessOutcome",
     "ReprocessService",
+    "superseded_history_entry",
     "superseded_review_entry",
 ]
 
@@ -278,6 +281,13 @@ class ReprocessService:
         indexed_keys_loader: returns the stack's indexed attribute keys
             (``idp_common.attribute_lookup``), so a recreated row's lookup items
             are re-synced. ``None``, or a loader returning nothing, re-syncs none.
+        history_store: the document history (``DocumentHistoryStore``), where a
+            queued run is recorded (``reprocessed``, and
+            ``superseded_by_reprocess`` for a superseded review) and where the
+            pre-history field edits of the section results a run deletes are
+            copied first. ``None`` builds it from the environment on first use
+            (``history_store_from_env``), which records nothing when no table
+            is named.
     """
 
     def __init__(
@@ -295,6 +305,7 @@ class ReprocessService:
         metrics: Optional[Metrics] = None,
         retention_days: int = 365,
         indexed_keys_loader: Optional[Callable[[], Sequence[str]]] = None,
+        history_store: Any = None,
     ):
         self._documents = document_service
         self._indexed_keys_loader = indexed_keys_loader
@@ -308,6 +319,8 @@ class ReprocessService:
         self._review_service_factory = review_service_factory
         self._metrics = metrics
         self._retention_days = retention_days
+        self._history_store = history_store
+        self._history_resolved = history_store is not None
 
     # ----- the two operations ------------------------------------------------
 
@@ -1018,7 +1031,68 @@ class ReprocessService:
             prefix="reprocess",
         )
         logger.info("Successfully reprocessed document: %s", object_key)
+        self._record_run(object_key, message_id, plan, pins, origin, entries)
         return message_id
+
+    # ----- document history ---------------------------------------------------
+
+    def _history(self) -> Any:
+        """The document history store, or None (nothing is recorded)."""
+        if not self._history_resolved:
+            from idp_common.document_history import history_store_from_env
+
+            self._history_store = history_store_from_env()
+            self._history_resolved = True
+        return self._history_store
+
+    def _record_run(
+        self,
+        object_key: str,
+        message_id: str,
+        plan: RunPlan,
+        pins: _Pins,
+        origin: ReprocessOrigin,
+        superseded: Sequence[Dict[str, Any]],
+    ) -> None:
+        """Record the queued run in the document history (best-effort, after the
+        send): ``reprocessed`` keyed on the message id, and the review it
+        superseded, keyed on its review-history entry's ``historyId``."""
+        store = self._history()
+        if store is None or not message_id:
+            return
+        from idp_common.document_history import DocumentHistoryEntry
+
+        details: Dict[str, Any] = {
+            "start": plan.start,
+            "skip": list(plan.skip),
+            "kind": plan.kind.value,
+        }
+        if pins.version:
+            details["version"] = pins.version
+        if plan.sections:
+            details["sections"] = list(plan.sections)
+        store.record(
+            DocumentHistoryEntry.new(
+                object_key,
+                "reprocessed",
+                source="doc",
+                source_id=str(message_id),
+                actor=origin.actor or None,
+                cycle_id=plan.cycle_id or None,
+                details=details,
+            )
+        )
+        for entry in superseded:
+            store.record(superseded_history_entry(object_key, entry))
+
+    def _carry_edits(self, object_key: str, uris: Sequence[Optional[str]]) -> None:
+        """Copy the pre-history field edits of section results about to be deleted."""
+        store = self._history()
+        if store is None:
+            return
+        from idp_common.document_history import carry_section_edits
+
+        carry_section_edits(self._s3, store, object_key, uris)
 
     def _require_input_object(self, object_key: str) -> Dict[str, Any]:
         """Check the input object is there, and return what ``head_object`` says."""
@@ -1141,6 +1215,12 @@ class ReprocessService:
         of the document's reviews, so it is carried into the new row rather than
         dropped with the outputs.
         """
+        if existing is not None:
+            # Before the purge deletes the section results that hold them.
+            self._carry_edits(
+                object_key,
+                [s.extraction_result_uri for s in existing.sections or []],
+            )
         self._delete_output_data(object_key)
 
         # Caller-supplied attributes (#1851) are carried unchanged: the snapshot
@@ -1237,6 +1317,7 @@ class ReprocessService:
             sections=answer.sections,
             s3=self._s3,
             output_bucket=self._output_bucket,
+            before_delete=lambda uri: self._carry_edits(document.input_key, [uri]),
         )
         document.status = Status.QUEUED
         document.start_time = None
@@ -1334,7 +1415,47 @@ def superseded_review_entry(
     }
     # Only what is known: a direct invoke names no requester, a legacy review
     # has no queue cycle.
-    return {name: value for name, value in entry.items() if value}
+    entry = {name: value for name, value in entry.items() if value}
+    # The document history entry recording the same event has this id, so a
+    # read of the review history does not show it twice.
+    entry["historyId"] = hashlib.sha256(
+        json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    return entry
+
+
+#: ``superseded_review_entry`` fields kept in the document history entry.
+_SUPERSEDED_DETAILS = {
+    "startStep": "start_step",
+    "runKind": "run_kind",
+    "requestedVia": "requested_via",
+    "supersededStatus": "superseded_status",
+    "supersededReviewBy": "superseded_review_by",
+    "supersededCycleId": "superseded_cycle_id",
+    "supersededQueue": "superseded_queue",
+}
+
+
+def superseded_history_entry(object_key: str, entry: Mapping[str, Any]) -> Any:
+    """The ``superseded_by_reprocess`` document history entry of a review-history
+    entry ``superseded_review_entry`` built, keyed on its ``historyId``."""
+    from idp_common.document_history import DocumentHistoryEntry
+
+    at = datetime.fromisoformat(str(entry["timestamp"]))
+    return DocumentHistoryEntry.new(
+        object_key,
+        SUPERSEDED_BY_REPROCESS,
+        source="doc",
+        source_id=str(entry["historyId"]),
+        actor=entry.get("user") or None,
+        cycle_id=entry.get("supersededCycleId") or None,
+        details={
+            name: entry[key]
+            for key, name in _SUPERSEDED_DETAILS.items()
+            if key in entry
+        },
+        now_ms=int(at.timestamp() * 1000),
+    )
 
 
 def _unresolvable_refusal(object_key: str, mapping_prefix: Optional[str]) -> str:

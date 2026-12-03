@@ -11,7 +11,7 @@
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
 | **Architecture** | Unified (Pipeline + BDA modes), API Gateway REST transport |
 | **Methodology** | STRIDE |
-| **Total Threats** | 123 |
+| **Total Threats** | 124 |
 | **Classification** | Internal |
 
 > **`Last reviewed against version` is a gated field.** It records the release
@@ -30,13 +30,13 @@ This directory contains the comprehensive threat model for the GenAI IDP Acceler
 
 | Metric | Value |
 |--------|-------|
-| Threats identified | **123** |
+| Threats identified | **124** |
 | Critical risk (8–9) | 8 |
 | High risk (6–7) | 33 |
 | Medium risk (3–5) | 63 |
-| Low risk (1–2) | 19 |
+| Low risk (1–2) | 20 |
 | Mitigated | 63 (51%) |
-| Partially mitigated | 55 (45%) |
+| Partially mitigated | 56 (45%) |
 | Open (real gap, needs work) | **1 (1%)** |
 | Accepted risk | 4 (3%) |
 
@@ -164,7 +164,7 @@ the deliverables, the risk matrix, the STRIDE analysis and the glossary.
 ```
 security/threat-modeling/
 ├── README.md                                    ← You are here
-├── threat-id-glossary.md                        ← All 123 threat IDs with cross-references
+├── threat-id-glossary.md                        ← All 124 threat IDs with cross-references
 │
 ├── architecture/                                ← System architecture & data flows
 │   ├── system-overview.md                       ← Unified architecture, components, trust boundaries
@@ -242,7 +242,7 @@ security/threat-modeling/
 ### Cross-Cutting Analysis
 - **[STRIDE Analysis](threat-analysis/stride-analysis.md)** — Full STRIDE across all components
 - **[Risk Matrix](risk-assessment/risk-matrix.md)** — Complete risk register with scoring and recommendations
-- **[Threat ID Glossary](threat-id-glossary.md)** — All 123 threat IDs with quick reference
+- **[Threat ID Glossary](threat-id-glossary.md)** — All 124 threat IDs with quick reference
 
 ### Implementation & Testing
 - **[Implementation Guide](deliverables/implementation-guide.md)** — Security controls, configuration, and checklists
@@ -269,7 +269,7 @@ security/threat-modeling/
 | JOB | Jobs API | 3 | High (6) | [jobs-api.md](feature-threats/jobs-api.md) |
 | PII | PII Anonymization | 5 | High (6) | [pii-anonymization.md](feature-threats/pii-anonymization.md) |
 | SELL | Seller Entitlement Service | 10 | Very High (9) | [seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
-| HITL | Review Queues | 6 | Medium (3) | [review-queues.md](feature-threats/review-queues.md) |
+| HITL | Review Queues | 7 | Medium (3) | [review-queues.md](feature-threats/review-queues.md) |
 | TEN | Tenant Isolation | 5 | High (6) | [tenant-isolation.md](feature-threats/tenant-isolation.md) |
 
 ## Top Priority Threats

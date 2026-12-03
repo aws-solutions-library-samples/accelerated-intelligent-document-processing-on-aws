@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useContext } from 'react';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { getConfigVersion, updateConfiguration as updateConfigurationOp } from '../graphql/generated';
+import { parsePolicyRuleFindings, type PolicyRuleFindings } from '../components/json-schema-builder/utils/specificity';
 import { deepMerge } from '../utils/configUtils';
 import { parseConfigurationData } from '../graphql/awsjson-parsers';
 import { AppContext } from '../contexts/app';
@@ -19,6 +20,8 @@ interface UseConfigurationReturn {
   defaultConfig: Record<string, unknown> | null;
   customConfig: Record<string, unknown> | null;
   mergedConfig: Record<string, unknown> | null;
+  /** Policy rules the server found may hold values from one document; null until loaded. */
+  policyRuleFindings: PolicyRuleFindings | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -244,6 +247,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
   const [defaultConfig, setDefaultConfig] = useState<Record<string, unknown> | null>(null);
   const [customConfig, setCustomConfig] = useState<Record<string, unknown> | null>(null);
   const [mergedConfig, setMergedConfig] = useState<Record<string, unknown> | null>(null);
+  const [policyRuleFindings, setPolicyRuleFindings] = useState<PolicyRuleFindings | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +284,8 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       }
 
       const { Schema, Default, Custom } = response;
+      // Read on every load, a save's silent reload included, so the flags follow the saved rules.
+      setPolicyRuleFindings(parsePolicyRuleFindings((response as { policyRuleFindings?: unknown }).policyRuleFindings));
 
       // Log raw data types
       logger.debug('Raw data types:', {
@@ -577,6 +583,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
     defaultConfig,
     customConfig,
     mergedConfig,
+    policyRuleFindings,
     loading,
     refreshing,
     error,

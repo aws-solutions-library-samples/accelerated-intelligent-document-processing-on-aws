@@ -1790,6 +1790,9 @@ _ANNOTATE = "components/test-studio/AnnotationWorkspace.tsx"
 _ASSIGN = "components/review-queues/AssignModal.tsx"
 _BREAKER = "components/common/CircuitBreakerPanel.tsx"
 _CONFIG = "components/configuration-layout/ConfigurationLayout.tsx"
+#: The dialog that confirms a BDA sync: before activating a BDA profile on the
+#: Configuration Profiles list, and Sync to BDA on a profile's page.
+_BDA_SYNC = "components/configuration-layout/BdaSyncConfirmModal.tsx"
 _DETAIL_ACTIONS = "components/document-actions/use-document-actions.tsx"
 _EDIT_TEXT = "components/document-actions/EditPageTextDialog.tsx"
 #: The edit page's read-only notice, which offers Claim beside the bar's own.
@@ -2105,7 +2108,8 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "ReextractTestSetDocument": (Shipped(_SLOTS, "Re-extract", source="'Re-extract'"),),
     "RejectReviewItem": (Shipped(_FRAME, "Reject"),),
     "ReleaseReview": (Shipped(_REVIEW_MENU, "Release Review", role="menuitem"),),
-    "ReleaseReviewItem": (Shipped(_FRAME, "Skip"),),
+    "ReleaseReviewItem": (Shipped(_FRAME, "Release"),),
+    "ReleaseTestSetDocument": (Shipped(_FRAME, "Release"),),
     "RemoveDocumentsFromTestSet": (
         Shipped(
             "components/test-studio/RemoveDocumentsModal.tsx",
@@ -2114,11 +2118,6 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         ),
         Shipped(
             _ANNOTATE, "Delete", source='header="Delete document"', inside_dialog=True
-        ),
-    ),
-    "RemoveReviewItem": (
-        Shipped(
-            _SUPERVISOR, "Remove", source="defaultMessage: 'Remove'", inside_dialog=True
         ),
     ),
     "ReprocessDocument": (
@@ -2165,6 +2164,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             kind="autosave",
         ),
     ),
+    "SaveDocumentSectionEdits": (Shipped(_FRAME, "Save"),),
     "SaveSectionReviewEdits": (Shipped(_FRAME, "Save"),),
     "SaveTestSetDocumentSection": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
@@ -2196,14 +2196,23 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/configuration-layout/ConfigurationVersionsTable.tsx", "Activate"
         ),
-        Shipped(_CONFIG, "Confirm Activate"),
+        Shipped(
+            _BDA_SYNC, "Confirm Activate", source="defaultMessage: 'Confirm Activate'"
+        ),
     ),
     "SendBackReviewItem": (Shipped(_COMPLETION, "Send back", inside_dialog=True),),
     "SendToReview": (Shipped(_SEND_TO_REVIEW, "Send to review", inside_dialog=True),),
     "SkipAllSectionsReview": (
         Shipped(_DETAIL_ACTIONS, "Skip All Reviews", inside_dialog=True),
     ),
-    "SkipTestSetDocument": (Shipped(_FRAME, "Skip"),),
+    "SkipReviewItem": (
+        Shipped(
+            _SUPERVISOR,
+            "Skip review",
+            source="defaultMessage: 'Skip review'",
+            inside_dialog=True,
+        ),
+    ),
     "StartMultiDocDiscovery": (
         Shipped(
             "components/discovery/MultiDocDiscoveryPanel.tsx",
@@ -2219,7 +2228,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     ),
     "SyncBdaIdp": (
         Shipped(_CONFIG, "Sync from BDA"),
-        Shipped(_CONFIG, "Confirm Sync"),
+        Shipped(_BDA_SYNC, "Confirm Sync", source="defaultMessage: 'Confirm Sync'"),
     ),
     "TakeOverReviewItem": (Shipped(_PRODUCTION_MODEL, "Take over"),),
     "UnassignTestSetDocuments": (

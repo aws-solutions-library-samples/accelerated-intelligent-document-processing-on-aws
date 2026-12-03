@@ -81,6 +81,7 @@ const FR = {
   'documentActions.bar.startReview': 'Commencer la révision',
   'documentActions.bar.edit': 'Modifier',
   'documentActions.bar.editInQueue': 'Modifier ce document dans sa file de révision',
+  'editScreen.shared.history': 'Historique',
   'documentActions.reports.summary': 'Résumé',
   'documentActions.reports.evaluationReport': 'Rapport d’évaluation',
   'documentActions.reports.ruleValidationSummary': 'Synthèse de la validation des règles',
@@ -271,6 +272,7 @@ describe('the document page bar under fr-CA', () => {
     );
     expect(barButtons().map(buttonLabel)).toEqual(['Actualiser', 'Dépanner', 'Commencer la révision', 'Modifier']);
     expect(itemsOf(menuNamed('Rapports')).map((i) => i.text)).toEqual([
+      'Historique',
       'Résumé',
       'Rapport d’évaluation',
       'Synthèse de la validation des règles',
@@ -339,6 +341,7 @@ describe('the document page bar under en', () => {
     );
     expect(barButtons().map(buttonLabel)).toEqual(['Refresh', 'Troubleshoot', 'Start Review', 'Edit']);
     expect(itemsOf(menuNamed('Reports')).map((i) => i.text)).toEqual([
+      'History',
       'Summary',
       'Evaluation Report',
       'Policy Rule Validation Summary',

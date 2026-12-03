@@ -193,6 +193,16 @@ type DocumentUiComputed = {
    * document failed; `ruleId` is empty for the table's default outcome.
    */
   reviewRoutedBy?: { tableId: string; ruleId: string; ruleLabel: string; reason: string; policyFailureCount: number } | null;
+  /**
+   * The latest review result of the document's current processing, from the tracking row
+   * (no note: a listing carries none). `reviewResult` is accepted, rejected, rerouted,
+   * released, skipped, sent_back or moved; `reviewReason` the reason's key and
+   * `reviewReasonLabel` what the reviewer chose; `reviewTarget` a reroute's target.
+   */
+  reviewResult?: string | null;
+  reviewReason?: string | null;
+  reviewReasonLabel?: string | null;
+  reviewTarget?: string | null;
   confidenceAlertCount?: number;
   /** Null when the row carries neither the stored count nor its sections. */
   missingRequiredFieldCount?: number | null;

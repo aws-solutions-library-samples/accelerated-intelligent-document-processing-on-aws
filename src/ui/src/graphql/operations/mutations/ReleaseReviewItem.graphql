@@ -1,5 +1,5 @@
-mutation ReleaseReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $note: String) {
-  releaseReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, note: $note) {
+mutation ReleaseReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String) {
+  releaseReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote) {
     objectKey
     cycleId
     profile
@@ -26,11 +26,10 @@ mutation ReleaseReviewItem($objectKey: String!, $cycleId: String!, $reason: Stri
     draftUpdatedAt
     draftUpdatedBy
     escalated
-    escalationNote
-    disposition
-    disposedBy
-    disposedAt
-    rejectReason
+    reviewResult
+    reviewReason
+    reviewReasonLabel
+    reviewTarget
     version
   }
 }

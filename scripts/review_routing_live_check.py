@@ -200,6 +200,8 @@ STATUS_OBJECT_WAIT_SECONDS = 180
 STATUS_OBJECT_POLL_SECONDS = 5
 ROUTING_P95_TARGET_MS = 1500.0
 NOTE = "review routing live check"
+#: An Admin's Skip review takes one of the Skip All Reviews reasons.
+SKIP_REVIEW_REASON = "Other (see note)"
 
 # ------------------------------------------------- reasons, plans and restarts
 #: How a reason is told from one whose placeholders were not filled in.
@@ -1673,7 +1675,7 @@ class Run:
         self.must(
             role,
             "rejectReviewItem",
-            {**item_args, "reason": reasons[0], "note": NOTE},
+            {**item_args, "reason": reasons[0], "reviewNote": NOTE},
         )
 
     def send_back(
@@ -1683,7 +1685,9 @@ class Run:
 
         The call names no step: where the run starts is the service's decision.
         """
-        answer = self.must(role, "sendBackReviewItem", {**item_args, "note": NOTE})
+        answer = self.must(
+            role, "sendBackReviewItem", {**item_args, "reviewNote": NOTE}
+        )
         if answer.get("status") != "QUEUED":
             raise CheckAborted(
                 f"sendBackReviewItem answered {answer.get('status')} "
@@ -1919,9 +1923,11 @@ def post_upgrade(run: Run) -> None:
         status = run.wait_status_object(doc["key"], "complete")
         run.report.check(
             "held-document-status-object",
-            status.get("schema_version") == "1.1"
-            and status.get("status") == "complete",
-            f"schema_version={status.get('schema_version')} status={status.get('status')}",
+            status.get("schema_version") == "1.2"
+            and status.get("status") == "complete"
+            and status.get("review_result") == "accepted",
+            f"schema_version={status.get('schema_version')} status={status.get('status')} "
+            f"review_result={status.get('review_result')}",
         )
 
     def reject_held() -> None:
@@ -1948,11 +1954,12 @@ def post_upgrade(run: Run) -> None:
             cycle = run.status_object(doc["key"]).get("cycle_id") or doc["cycle_id"]
             run.must(
                 "admin",
-                "removeReviewItem",
+                "skipReviewItem",
                 {
                     "objectKey": doc["key"],
                     "cycleId": cycle,
-                    "note": "review routing live check",
+                    "reason": SKIP_REVIEW_REASON,
+                    "reviewNote": "review routing live check",
                 },
             )
         after = run.wait_next_run(
@@ -2849,11 +2856,16 @@ def reasons_and_restart(run: Run) -> None:
     def process_changes_plan() -> None:
         key = need("two")
         cycle = run.review_item("admin", key)["item"].get("cycleId")
-        # Removed from review, the document completes with what the run produced.
+        # With its review skipped, the document completes with what the run produced.
         run.must(
             "admin",
-            "removeReviewItem",
-            {"objectKey": key, "cycleId": cycle, "note": NOTE},
+            "skipReviewItem",
+            {
+                "objectKey": key,
+                "cycleId": cycle,
+                "reason": SKIP_REVIEW_REASON,
+                "reviewNote": NOTE,
+            },
         )
         run.wait_next_run(
             key, seen[key].execution, frozenset({COMPLETED}), FINALIZE_TIMEOUT_SECONDS

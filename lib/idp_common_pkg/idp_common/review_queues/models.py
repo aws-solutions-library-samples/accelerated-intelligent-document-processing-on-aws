@@ -17,7 +17,7 @@ from typing import Any, Literal, Mapping, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from .keys import queue_partition
-from .statuses import ReviewStatus
+from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
 #: when a completed review is applied (``apply_review``).
@@ -190,6 +190,34 @@ class RoutedBy(_Record):
     policy_failure_count: int = 0
 
 
+class ReviewResultEntry(_Record):
+    """How one review ended: a review result (stored as a PascalCase map).
+
+    Every action that ends a review (and an Admin's Move) records one, in the
+    record's ``recorded_results``. Notes may hold personal data: they reach the
+    status object, the section record and single-document views only, never
+    events, Inbox messages, metrics, logs or S3 metadata.
+    """
+
+    #: A :class:`~.statuses.ReviewResult` value.
+    review_result: str
+    #: The reason's key in the queue's list for that result; ``None`` when the
+    #: list was empty (no reason asked) or the result takes none.
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    #: A reroute's target: another queue or a named external team.
+    review_target: Optional[str] = None
+    review_note: Optional[str] = Field(default=None, max_length=1000)
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    #: The queue the review ended in (for ``moved``, the queue it left).
+    review_queue: Optional[str] = None
+
+    @property
+    def result(self) -> ReviewResult:
+        return ReviewResult(self.review_result)
+
+
 class ReviewItemRecord(_Record):
     """The queue item of a document's current review cycle."""
 
@@ -232,19 +260,22 @@ class ReviewItemRecord(_Record):
     draft_updated_at: Optional[str] = None
     draft_updated_by: Optional[str] = None
     escalated: bool = False
-    escalated_at: Optional[str] = None
-    escalated_by: Optional[str] = None
-    escalation_note: Optional[str] = None
-    escalated_from_queue: Optional[str] = None
     # Disposition
     disposition: Optional[str] = None
     disposed_by: Optional[str] = None
     disposed_at: Optional[str] = None
     checklist: Optional[list[bool]] = None
     checklist_template: Optional[list[str]] = None
+    #: Written before review results; read only by review_results.legacy_result.
     complete_note: Optional[str] = None
+    #: Written before review results; read only by review_results.legacy_result.
     reject_reason: Optional[str] = None
+    #: Written before review results; read only by review_results.legacy_result.
     reject_note: Optional[str] = None
+    #: The review results of the document's current processing, oldest first and
+    #: the latest last, at most ``review_results.MAX_REVIEW_RESULTS``. Carried
+    #: into the next cycle by a reroute, a send-back or a routing hold.
+    recorded_results: list[ReviewResultEntry] = Field(default_factory=list)
     # Finalize
     finalize_token: Optional[str] = None
     finalize_execution_name: Optional[str] = None
@@ -309,6 +340,10 @@ class ReviewItemRecord(_Record):
     history_count: int = 0
     history_truncated: bool = False
     expires_after: Optional[int] = None
+    #: The tracking row's ``ExpiresAfter`` when the item was placed: the TTL of the
+    #: cycle's history entries (``keys.history_ttl``), which must not take a HOLDING
+    #: item's provisional TTL. Activation fills it when it is missing.
+    history_expires_after: Optional[int] = None
 
     @property
     def ref(self) -> QueueRef:
@@ -435,14 +470,27 @@ class StatusRoutedBy(BaseModel):
     policy_failure_count: int = 0
 
 
+class StatusReviewResult(BaseModel):
+    """One review result, as a consumer sees it (``$defs.reviewResult``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    review_result: ReviewResult
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    review_queue: Optional[str] = None
+
+
 class StatusObject(BaseModel):
     """``<docKey>/review/status.json`` (schema ``status_object.schema.json``)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    #: ``1.1`` for a document with no review result in its current processing,
-    #: exactly as before; ``1.2`` adds ``results``.
-    schema_version: Literal["1.1", "1.2"] = "1.1"
+    schema_version: Literal["1.2"] = "1.2"
     document_key: str
     status: ReviewStatus
     sequence: int
@@ -456,20 +504,33 @@ class StatusObject(BaseModel):
     reason_count: int = 0
     sections_in_review: list[str] = Field(default_factory=list)
     escalated: bool = False
+    #: ``None`` for ``in_review`` and ``not_reviewed``.
     disposition: Optional[Literal["complete", "rejected"]] = None
     reviewer: Optional[str] = None
+    #: Set only when the latest result is ``rejected``.
     reject_reason: Optional[str] = None
     reject_note: Optional[str] = None
     routed_by: Optional[StatusRoutedBy] = None
+    # The latest review result, flat; ``None`` before any review ended.
+    review_result: Optional[ReviewResult] = None
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    review_queue: Optional[str] = None
+    #: The earlier review results, oldest first (the latest is the flat fields).
+    review_results: list[StatusReviewResult] = Field(default_factory=list)
     timestamps: StatusTimestamps
-    #: 1.2: the review results of the document's current processing, oldest
-    #: first, in the shape ``results.build_result`` gives them. Left out of a 1.1
-    #: object entirely (``StatusObject.dump``).
+    #: The questionnaire results of the document's current processing, oldest
+    #: first, in the shape ``results.build_result`` gives them. Left out entirely
+    #: when there are none (``StatusObject.dump``).
     results: Optional[list[dict[str, Any]]] = None
 
     def model_dump(self, **kwargs: Any) -> dict[str, Any]:
-        """As pydantic dumps it, except that a 1.1 object has no ``results`` key
-        at all, whoever dumps it: 1.1 is written exactly as it was before 1.2."""
+        """As pydantic dumps it, except that an object with no questionnaire
+        results has no ``results`` key at all, whoever dumps it."""
         data = super().model_dump(**kwargs)
         if self.results is None:
             data.pop("results", None)
