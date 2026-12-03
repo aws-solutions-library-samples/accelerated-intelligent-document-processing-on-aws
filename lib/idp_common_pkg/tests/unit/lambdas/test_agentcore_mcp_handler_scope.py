@@ -968,3 +968,48 @@ def test_lookup_documents_is_admitted_for_the_document_list_groups_only():
     assert set(policy.roles) == {"Admin", "Author", "Viewer"}
     assert policy.write is False
     assert ma.DOCUMENT_DERIVED_FIELDS["lookup_documents"] == ("documents",)
+
+
+def test_search_runs_the_analytics_agent_as_the_verified_caller(monkeypatch):
+    """The search tool records the interceptor's caller for the agent run, so the
+    Athena tool limits its queries to that caller (caller_context).
+
+    The handler refuses ``search`` to a scoped caller before the tool runs
+    (``unscoped_only``; ``test_mcp_access``), so in production the limit that
+    applies here is the Test Studio one. The scoped call below checks that a
+    resolved scope reaches the agent unchanged if that policy is relaxed.
+    """
+    from idp_common.agents.analytics import agent as analytics_agent
+    from idp_common.agents.analytics import config as analytics_config
+    from idp_common.agents.common import caller_context
+
+    seen = {}
+
+    def fake_agent(_query):
+        seen["limits"] = caller_context.reporting_limits()
+        seen["claims"] = dict(caller_context.current_claims())
+        return "answer"
+
+    monkeypatch.setattr(
+        analytics_agent, "create_analytics_agent", lambda **_k: fake_agent
+    )
+    monkeypatch.setattr(analytics_config, "get_analytics_config", lambda: {})
+    monkeypatch.setattr(
+        tool_module("search").boto3, "Session", lambda *a, **k: MagicMock()
+    )
+    search = tool_module("search").SearchTool()
+
+    result = search.execute(query="how many documents?", caller=caller(("Viewer",)))
+
+    assert result["success"] is True
+    assert seen["limits"].hide_test_runs is True
+    assert seen["limits"].config_scope is None
+    assert seen["claims"]["cognito:groups"] == ["Viewer"]
+
+    search.execute(query="q", caller=caller(("Author",), scope=["lending"]))
+    assert seen["limits"].config_scope == ["lending"]
+    assert seen["limits"].hide_test_runs is False
+
+    # Nothing outlives the call.
+    with pytest.raises(PermissionError):
+        caller_context.current_claims()

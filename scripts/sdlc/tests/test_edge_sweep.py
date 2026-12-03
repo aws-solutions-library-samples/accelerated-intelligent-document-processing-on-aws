@@ -1086,6 +1086,28 @@ def test_the_jobs_command_line_reads_as_meant(ci_config: dict[str, Any]) -> None
     assert args.artifact_dir == Path(edge_sweep.DEFAULT_ARTIFACT_DIR)
 
 
+def _job_args(ci_config: dict[str, Any]) -> Any:
+    job = ci_config["edge_sweep"]
+    script = " ".join(job["script"])
+    for name, value in job["variables"].items():
+        script = script.replace(f'"${name}"', shlex.quote(str(value)))
+    return edge_sweep.parse_args(shlex.split(script)[3:])
+
+
+@pytest.mark.unit
+def test_the_nightly_cap_admits_every_edge_the_map_holds(
+    ci_config: dict[str, Any],
+) -> None:
+    """A cap below the map's size lets a busy night leave touched edges unreviewed,
+    and they stay unreviewed while the base waits for them."""
+    edges = edge_sweep.edges_of(
+        yaml.safe_load((REPO_ROOT / edge_sweep.MAP_PATH).read_text(encoding="utf-8"))
+    )
+    args = _job_args(ci_config)
+    assert args.max_edges >= len(edges), (args.max_edges, len(edges))
+    assert args.max_edges <= args.full_max_edges and args.max_usd <= args.full_max_usd
+
+
 @pytest.mark.unit
 def test_the_sweeps_deadline_fires_before_the_jobs_timeout(
     ci_config: dict[str, Any],
