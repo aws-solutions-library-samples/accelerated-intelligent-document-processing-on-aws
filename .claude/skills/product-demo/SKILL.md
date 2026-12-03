@@ -278,6 +278,16 @@ word "click". No findings and no hedging — a demo shows what the product does;
 something needs a caveat, it goes in `not_shown` and the docs entry, not the voice
 track.
 
+Write the narration the way a person would say it aloud. **One idea per sentence:**
+never join two unrelated statements with "and", as in "It's a prototype, and the
+customer is made up." People don't talk like that, so it reads as machine-written.
+If both facts matter, give each its own sentence, or join them with a word that
+states how they relate ("because", "so", "but"). If one of them doesn't help the
+viewer, cut it. "And" is fine when the two halves belong together: two steps in
+sequence, or two parts of the same thing. Read each `say` line aloud before
+recording, and rewrite any line where the "and" could be swapped for a full stop
+without changing the meaning.
+
 ---
 
 ## After stop
