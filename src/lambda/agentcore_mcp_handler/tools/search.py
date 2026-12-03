@@ -43,6 +43,7 @@ class SearchTool(IDPTool):
         try:
             from idp_common.agents.analytics.agent import create_analytics_agent
             from idp_common.agents.analytics.config import get_analytics_config
+            from idp_common.agents.common.caller_context import caller_scope
         except ImportError as e:
             # A missing dependency (e.g. strands not present in the attached
             # Lambda layer) is a deployment/packaging defect: name the module
@@ -66,7 +67,15 @@ class SearchTool(IDPTool):
 
             start_time = time.time()
             logger.info(f"Query: [{query}]")
-            result = agent(query)
+            # The agent's Athena tool limits every query to what this caller may
+            # read. The interceptor verified and signed the caller's groups and
+            # resolved scope, so the scope is recorded as resolved rather than
+            # looked up again from claims this request does not carry.
+            with caller_scope(
+                {"cognito:groups": list(caller.roles), "sub": caller.id},
+                config_scope=caller.scope,
+            ):
+                result = agent(query)
             elapsed = time.time() - start_time
             
             log_analytics_events()
