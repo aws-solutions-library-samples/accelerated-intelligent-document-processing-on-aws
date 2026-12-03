@@ -922,6 +922,38 @@ def test_a_failed_review_fails_the_run_and_the_next_edge_still_runs(
 
 
 @pytest.mark.unit
+def test_a_session_that_cannot_be_renewed_stops_the_reviews_that_remain(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review role's session lasts an hour; each review asks for it to be
+    renewed first, and a refusal names the edges it left rather than failing each
+    one with an opaque API error."""
+    _change_alpha_and_beta(repo)
+    claude = _Claude(monkeypatch, {"result": REVIEW_TEXT, "total_cost_usd": 0.3})
+    asked: list[float] = []
+
+    def renew(needed: float) -> bool:
+        asked.append(needed)
+        if len(asked) > 1:
+            raise review.Failure("STS AssumeRole failed (403): ExpiredToken")
+        return False
+
+    monkeypatch.setattr(review, "renew_review_role", renew)
+    out = tmp_path / "out"
+
+    assert _run(repo, out) == 1
+
+    assert len(claude.calls) == 1
+    assert asked == [edge_sweep.parse_args([]).timeout] * 2
+    summary = json.loads((out / "summary.json").read_text())
+    assert [(row["edge"], row["status"]) for row in summary] == [
+        ("alpha-calls-beta", "reviewed"),
+        ("host-grants-beta", "failed"),
+    ]
+    assert "could not be renewed" in summary[1]["detail"]
+
+
+@pytest.mark.unit
 def test_a_timed_out_review_stops_the_run_because_its_spend_is_unknown(
     repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

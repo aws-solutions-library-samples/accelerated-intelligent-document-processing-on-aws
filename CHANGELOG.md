@@ -173,6 +173,8 @@ SPDX-License-Identifier: MIT-0
 
 - **A classification or summarization step that fails transiently more than once reports every failed attempt's model usage, and so does a run whose retry succeeds.** Each retry starts by writing the document it was given, which replaced the usage recorded on the tracking record, so only the most recent failed attempt's calls were reported for an execution that ended unsuccessfully, and none were reported when a retry succeeded under summarization, split-then-classify or packet granularity. A failed attempt's usage is now kept on the tracking record apart from that write, under its execution and attempt, and the workflow tracker adds it to the execution's usage whether the execution fails or succeeds, counting each attempt once. Page-level classification is unchanged, because its page cache already carries earlier attempts' pages and their usage to the next attempt. While a retry is in progress, a document's **Estimated Cost** no longer includes the failed attempt's usage; it is added when the execution ends. See [Cost calculator](docs/cost-calculator.md) ([#2155](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2155)).
 
+- **The nightly edge sweep no longer stops reviewing about an hour into a run.** Its Bedrock review role is assumed from the CI job's own session, which limits it to an hour, so later reviews failed with an API error. The sweep and the MR review now renew that session before a review that would outlive it. A renewal that is refused stops the run with that reason and fails the job; renewal works only while the CI job's own session lasts.
+
 ## [0.6.16]
 
 ### Added

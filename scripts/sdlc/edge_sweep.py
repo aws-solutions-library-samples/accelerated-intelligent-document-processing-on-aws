@@ -844,6 +844,13 @@ def review_edges(
         if reason:
             outcomes.append(Outcome(name, "not run", reason))
             continue
+        try:
+            review.renew_review_role(bounds.review_seconds)
+        except review.Failure as error:
+            stopped = f"the review role's session could not be renewed: {error}"
+            print(f"STOPPED: {stopped}")
+            outcomes.append(Outcome(name, "failed", stopped))
+            continue
         print(f"\n=== {name}", flush=True)
         relative = f"{INPUTS_DIR}/{name}"
         touch = plan.touches.get(name)
