@@ -38,6 +38,7 @@
         "idp_common/agents/analytics/agent.py": 90.0,
         "idp_common/agents/analytics/analytics_logger.py": 27.03,
         "idp_common/agents/analytics/config.py": 79.31,
+        "idp_common/agents/analytics/query_scope.py": 98.64,
         "idp_common/agents/analytics/query_validation.py": 100.0,
         "idp_common/agents/analytics/sandbox_code_checks.py": 100.0,
         "idp_common/agents/analytics/schema_provider.py": 59.39,

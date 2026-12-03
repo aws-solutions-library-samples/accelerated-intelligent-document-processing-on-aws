@@ -104,9 +104,12 @@ class ToolPolicy:
 #: answer through MCP as through the web UI:
 #:
 #: * ``search`` runs the analytics agent, as Agent Chat does
-#:   (``sendAgentChatMessage``: Admin, Author, Viewer). Its tables span every
-#:   document and cannot be filtered per row, so it is also unscoped-only — which
-#:   under strict tenant isolation makes it Admin-only, as Agent Chat is.
+#:   (``sendAgentChatMessage``: Admin, Author, Viewer). The agent's Athena tool
+#:   limits each query to the caller's rows (``agents.analytics.query_scope``), and
+#:   the tool records this caller for it, which is what leaves Test Studio run
+#:   documents out for a Viewer. It stays unscoped-only, so a caller with a
+#:   configuration scope is refused here before the agent runs, and under strict
+#:   tenant isolation it is Admin-only, as Agent Chat is.
 #: * ``status`` and ``get_results`` read documents, as ``getDocument`` does, and
 #:   filter what they return by the caller's scope.
 #: * ``process`` uploads a document (``uploadDocument``: Admin, Author).
