@@ -43,6 +43,8 @@ import {
   saveConfigVersion,
   type ConfigVersion,
 } from './hostGraphql';
+import { companionConfig } from './hostConfig';
+
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
 const MODE_OPTIONS = [
@@ -134,10 +136,7 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
       // Fetch the base config once; both derived versions start from it.
       const baseConfig = await getConfig(base.value);
 
-      // Companion: base minus any preprocessing block/hook (redacted copy is
-      // processed normally under this version).
-      const companion = { ...baseConfig };
-      delete (companion as Record<string, unknown>).preprocessing;
+      const companion = companionConfig(baseConfig);
       const companionWarnings = await saveConfigVersion(
         companionName,
         companion,

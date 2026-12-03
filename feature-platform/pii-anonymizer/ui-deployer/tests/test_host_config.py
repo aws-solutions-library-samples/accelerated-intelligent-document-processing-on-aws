@@ -113,6 +113,28 @@ def test_the_default_profile_is_read_from_the_defaults() -> None:
 
 
 @pytest.mark.unit
+def test_the_companion_switches_preprocessing_off_explicitly() -> None:
+    """The host saves a new profile over `default`, so an absent section would
+    keep `default`'s preprocessing; the companion must say it is off."""
+    hook = {"enabled": True, "arn": "arn:x", "args": [{"key": "mode", "value": "m"}]}
+    (companion,) = _run(
+        [("companionConfig", [{"classes": [1], "preprocessing": hook}])]
+    )
+    assert companion == {
+        "value": {
+            "classes": [1],
+            "preprocessing": {
+                "enabled": False,
+                "arn": None,
+                "featureId": "",
+                "onError": "continue",
+                "args": [],
+            },
+        }
+    }
+
+
+@pytest.mark.unit
 def test_save_warnings_keep_only_text() -> None:
     (listed, missing) = _run(
         [
