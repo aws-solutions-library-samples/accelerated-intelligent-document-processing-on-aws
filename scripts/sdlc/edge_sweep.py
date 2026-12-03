@@ -849,7 +849,7 @@ def review_edges(
         except review.Failure as error:
             stopped = f"the review role's session could not be renewed: {error}"
             print(f"STOPPED: {stopped}")
-            outcomes.append(Outcome(name, "not run", stopped))
+            outcomes.append(Outcome(name, "failed", stopped))
             continue
         print(f"\n=== {name}", flush=True)
         relative = f"{INPUTS_DIR}/{name}"

@@ -1349,7 +1349,10 @@ review runs. The first role's credential values stay registered with the posting
 check. A session assumed from another role's session lasts an hour at most, so
 before each review the script renews it, from the job's own credentials, when it
 would end within that review's timeout plus a margin. A renewal STS refuses stops
-the reviews that remain, each listed with the reason. The UX test jobs keep the
+the reviews that remain, each listed with the reason, and the job exits 1. A
+renewal is signed with the job's own session, so it can only succeed while that
+session is valid: a run that outlasts the session the runner gives the job still
+stops there. The UX test jobs keep the
 integration-test role and its own Bedrock grant. GitHub's OIDC session already is
 the review role and takes no assume step.
 

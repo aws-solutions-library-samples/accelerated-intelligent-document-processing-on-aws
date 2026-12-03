@@ -3993,7 +3993,7 @@ def test_a_failed_renewal_stops_the_reviews_that_remain(
     assert renewals == [args.timeout, args.timeout]
     assert [(o.iid, o.status) for o in outcomes] == [
         (1, "reviewed"),
-        (2, "skipped"),
+        (2, "failed"),
         (3, "skipped"),
     ]
     assert all("could not be renewed" in o.detail for o in outcomes[1:])

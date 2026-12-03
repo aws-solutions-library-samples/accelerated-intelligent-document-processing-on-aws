@@ -941,14 +941,14 @@ def test_a_session_that_cannot_be_renewed_stops_the_reviews_that_remain(
     monkeypatch.setattr(review, "renew_review_role", renew)
     out = tmp_path / "out"
 
-    _run(repo, out)
+    assert _run(repo, out) == 1
 
     assert len(claude.calls) == 1
     assert asked == [edge_sweep.parse_args([]).timeout] * 2
     summary = json.loads((out / "summary.json").read_text())
     assert [(row["edge"], row["status"]) for row in summary] == [
         ("alpha-calls-beta", "reviewed"),
-        ("host-grants-beta", "not run"),
+        ("host-grants-beta", "failed"),
     ]
     assert "could not be renewed" in summary[1]["detail"]
 

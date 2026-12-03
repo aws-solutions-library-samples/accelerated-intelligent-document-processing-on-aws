@@ -2621,7 +2621,8 @@ def _review_all(
             reason = f"the review role's session could not be renewed: {error}"
             print(f"STOPPED: {reason}")
             unreached = targets[targets.index(merge_request) :]
-            outcomes.extend(Outcome(m.iid, "skipped", reason) for m in unreached)
+            outcomes.append(Outcome(merge_request.iid, "failed", reason))
+            outcomes.extend(Outcome(m.iid, "skipped", reason) for m in unreached[1:])
             break
         try:
             outcome = review_one(forge, merge_request, args, args.artifact_dir)
