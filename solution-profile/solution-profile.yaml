@@ -47,7 +47,19 @@ signals:
     - Bedrock Data Automation
     - re-key
     - confidence score
+    - data extraction
+    - invoice processing
+    - claims processing
+    - manual data entry
+    - scanned documents
   phrases:
+    - extract data from documents
+    - extract data from invoices
+    - extract data from forms
+    - pull data out of documents
+    - pull data out of claim forms
+    - read the PDFs and type the data in
+    - manual data entry from documents
     - we key in data from PDFs by hand
     - documents arrive by email and someone reads them
     - we need to pull fields and tables out of scanned forms
