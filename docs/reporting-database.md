@@ -144,15 +144,18 @@ In `rule_validation_summary`, `pass_count`, `fail_count` and `information_not_fo
 ## Document Reviews Table
 
 The `document_reviews` table records the reviews of documents held in a review
-queue (see [Review Queues](./review-queues.md)). A row is written when a document is
-placed in a queue, with `review_status` `in_review`, and another when its review ends,
-with `complete` or `rejected`. The two rows of a review share `document_id` and
-`cycle_id`; take the latest by `timestamp` for a review's current state.
+queue (see [Review Queues](./review-queues.md)). The row is written when a document is
+placed in a queue, with `review_status` `in_review`, and written again when its review
+ends, with `complete` or `rejected`. Both writes go to the same object, keyed by the
+document and the date partition, so the second replaces the first and a review has one
+row holding its current state. A document processed again later can land in another
+date partition and so have more than one row; take the latest by `timestamp` for its
+current state.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
-| cycle_id | string | The review cycle the row describes. The table keeps one row per document, for its most recent review cycle |
+| cycle_id | string | The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle |
 | review_status | string | `in_review`, `complete` or `rejected` |
 | disposition | string | How the review ended: `complete`, `rejected`, `removed` or `skipped`. Null while the document is in review |
 | profile | string | The configuration profile the document was processed with |

@@ -5829,7 +5829,7 @@ Resources:
               Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: cycle_id
               Type: string
-              Comment: "The review cycle the row describes. The table keeps one row per document, for its most recent review cycle."
+              Comment: "The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle."
             - Name: review_status
               Type: string
               Comment: "in_review, complete or rejected."
