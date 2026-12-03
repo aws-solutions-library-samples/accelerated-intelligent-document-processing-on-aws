@@ -150,10 +150,15 @@ def summarize_failed_attempts(
 
 
 # TypeDateIndex hash-key values. A document submitted by a non-production caller
-# (currently only Test Studio) gets its own ItemType so it never appears in the
-# production Document List, while staying efficiently queryable on its own.
+# (Test Studio, or the deployment itself) gets its own ItemType so it never appears
+# in the production Document List, while staying efficiently queryable on its own.
+# So does a document whose row records a test set: ``testrun_documents`` treats
+# ``TestSetId`` as a test-run marker, and the readers that leave test-run documents
+# out by partition (the Analytics agent's run list) must see every such row.
+# ``testrun`` is the ItemType of the ``testrun#<id>`` record the test runner writes.
 ITEM_TYPE_DOCUMENT = "document"
 ITEM_TYPE_TEST_DOCUMENT = "test-document"
+ITEM_TYPE_TEST_RUN = "testrun"
 
 #: ``WorkflowStatus`` for each document status that ENDS a document's life.
 #: The document service derives ``WorkflowStatus`` from ``ObjectStatus``, and the
@@ -750,7 +755,7 @@ class DocumentDynamoDBService:
             # so where most documents are test artifacts a page of 50 can return 1
             # with no indication the rest were dropped.
             "ItemType": ITEM_TYPE_TEST_DOCUMENT
-            if document.submission_source
+            if document.submission_source or document.test_set_id
             else ITEM_TYPE_DOCUMENT,
         }
 

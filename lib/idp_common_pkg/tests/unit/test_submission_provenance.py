@@ -163,6 +163,15 @@ class TestTrackingRecordItemType:
         assert item["SubmissionSource"] == "test-studio"
         assert item["TestSetId"] == "my-set"
 
+    def test_a_row_with_only_a_test_set_gets_the_test_item_type(self):
+        """``TestSetId`` alone marks a test-run document (``testrun_documents``),
+        so the row belongs in the partition the readers that leave such documents
+        out by ItemType read, whatever its key and with no ``SubmissionSource``."""
+        item = self._item_for(test_set_id="my-set")
+        assert item["ItemType"] == "test-document"
+        assert item["TestSetId"] == "my-set"
+        assert "SubmissionSource" not in item
+
     def test_ordinary_upload_keeps_the_document_item_type(self):
         item = self._item_for()
         assert item["ItemType"] == "document"
@@ -383,3 +392,4 @@ def test_resolver_and_library_agree_on_item_type_values():
     assert module.ITEM_TYPE_TEST_DOCUMENT == ddb_service.ITEM_TYPE_TEST_DOCUMENT
     backfill = _load_backfill_worker()
     assert backfill.PK_PREFIX_TO_ITEM_TYPE["doc#"] == ddb_service.ITEM_TYPE_DOCUMENT
+    assert backfill.PK_PREFIX_TO_ITEM_TYPE["testrun#"] == ddb_service.ITEM_TYPE_TEST_RUN

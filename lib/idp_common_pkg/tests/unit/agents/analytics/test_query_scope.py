@@ -592,6 +592,52 @@ class TestCallerLimits:
         )
 
 
+class TestTheRunListCoversTheSharedRule:
+    """Every row the shared test-run rule hides is in a list the filter reads.
+
+    ``testrun_documents.has_test_run_marker`` hides a document by its row's own
+    markers wherever its key is; the filter reads those documents only from the
+    ``test-document`` partition of ``TypeDateIndex``. So the tracking-table writer
+    must put every marked row there, or a marked document outside a run's folder
+    would be left out of a listing and still be counted in a Viewer's query.
+    """
+
+    @pytest.mark.parametrize(
+        "markers",
+        [
+            {"test_set_id": "set-1"},
+            {"submission_source": "test-studio"},
+            {"submission_source": "test-studio", "test_set_id": "set-1"},
+            {},
+        ],
+    )
+    def test_a_marked_row_is_written_to_the_partition_the_filter_reads(self, markers):
+        from idp_common import testrun_documents
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.models import Document, Status
+
+        document = Document(
+            id="labels/a.pdf",
+            input_key="labels/a.pdf",
+            status=Status.QUEUED,
+            initial_event_time="2026-12-01T00:00:00Z",
+            **markers,
+        )
+        service = DocumentDynamoDBService.__new__(DocumentDynamoDBService)
+        item = service._document_to_create_item(document)
+
+        listed = item["ItemType"] == caller_context.TEST_DOCUMENT_ITEM_TYPE
+        assert listed is testrun_documents.has_test_run_marker(item)
+
+    def test_the_item_types_are_the_writers(self):
+        from idp_common.dynamodb import service
+
+        assert caller_context.TEST_RUN_ITEM_TYPE == service.ITEM_TYPE_TEST_RUN
+        assert caller_context.TEST_DOCUMENT_ITEM_TYPE == (
+            service.ITEM_TYPE_TEST_DOCUMENT
+        )
+
+
 def _backfill(monkeypatch, *statuses):
     """The backfill state machine's newest execution, as ListExecutions returns it."""
     monkeypatch.setenv(caller_context.INDEX_BACKFILL_STATE_MACHINE_ENV, "arn:sm")
@@ -684,14 +730,23 @@ class TestTheRunListIsReadOnlyWhenComplete:
 
 #: Exactly the code that records the operator as a turn's caller (the test asserts
 #: equality, so this is the expected set, not a carve-out): the two chat
-#: front ends that run in the operator's own process with the operator's own AWS
-#: credentials. Each reason is that file's own.
+#: front ends and the manual agent scripts, all of which run in the operator's own
+#: process with the operator's own AWS credentials. Each reason is that file's own.
 OPERATOR_SCOPE_CALLERS = {
     # IDPClient.chat.send_message: the SDK's chat, run with the caller's boto3
     # credentials.
     "lib/idp_sdk/idp_sdk/_core/chat_processor.py",
     # idp-cli chat: streams the same orchestrator itself, in the operator's shell.
     "lib/idp_cli_pkg/idp_cli/chat.py",
+    # A developer's script that builds the Analytics agent and asks it one question
+    # from the command line, with the developer's own credentials.
+    "lib/idp_common_pkg/manual_tests/agents/test_analytics.py",
+    # A developer's script that sends questions to the orchestrator and its
+    # sub-agents from the command line, with the developer's own credentials.
+    "lib/idp_common_pkg/manual_tests/agents/test_orchestrator_with_subagents.py",
+    # A developer's script that streams one orchestrator turn and prints its events,
+    # with the developer's own credentials.
+    "lib/idp_common_pkg/manual_tests/agents/test_streaming_events.py",
 }
 
 
