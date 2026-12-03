@@ -203,8 +203,8 @@ export interface FeatureContext {
    */
   entitlementVerified: boolean;
   /**
-   * The web UI's language: one of the enabled locales (`en`; `fr-CA` once its catalog
-   * ships; `en-XA` on pseudo-locale builds), exactly as `LocaleProvider` resolved it,
+   * The web UI's language: one of the enabled locales (`en`, `fr-CA`, `ko`; `en-XA` on
+   * pseudo-locale builds), exactly as `LocaleProvider` resolved it,
    * never a raw stored or browser value. A language switch re-renders the feature's
    * component with the new value; it does not remount it. Extensions declare it
    * optional (`locale?: string`): hosts older than this field do not pass it.

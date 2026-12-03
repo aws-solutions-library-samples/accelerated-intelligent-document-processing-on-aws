@@ -861,6 +861,7 @@ LOCALES_TS = SCRIPTS.parent / "src" / "ui" / "src" / "i18n" / "locales.ts"
 #: has arrived: French from a draft catalog, and the pseudo-locale's accents.
 LOCALIZED_STACK_LABELS = {
     "fr-CA": "Nom de la pile : idp-ux-nightly",
+    "ko": "스택 이름: idp-ux-nightly",
     "en-XA": "[Ŝŧȧȧƈķ Ƞȧȧḿḗḗ: idp-ux-nightly]",
 }
 _SET_ITEM_RE = re.compile(r"localStorage\.setItem\((\"[^\"]*\"), (\"[^\"]*\")\)")
@@ -987,7 +988,7 @@ def test_a_locale_outside_the_allow_list_is_refused_before_the_session_is_used(
     locale: str,
 ) -> None:
     page = LocalePage()
-    with pytest.raises(signin.SignInError, match="must be one of fr-CA, en-XA"):
+    with pytest.raises(signin.SignInError, match="must be one of fr-CA, ko, en-XA"):
         _set_locale(page, locale)
     assert page.calls == []
 

@@ -72,18 +72,18 @@ solution profile manifest, and lists every path it changed. Do not edit any of t
 hand. Once `VERSION` is final, `make solution-profile-check`, and so `make lint`, stays
 red until Step 5 is done. That is expected.
 
-## Step 3 — Catch up the French (Canada) translations, and take the figures
+## Step 3 — Catch up the translations, and take the figures
 
-Follow the French section of [prepare-changelog](../prepare-changelog/SKILL.md#the-web-uis-french-canada-before-the-cut):
+Follow the translations section of [prepare-changelog](../prepare-changelog/SKILL.md#the-web-uis-translations-before-the-cut):
 
 ```bash
-make ui-i18n-coverage                               # fr-CA missing and stale must be 0
+make ui-i18n-coverage                               # fr-CA and ko missing and stale must be 0
 python3 scripts/check_ui_string_debt.py --summary   # hardcoded strings left
 ```
 
 If `check_ui_string_debt.py` reports a skip because `src/ui/node_modules` is out of
-date, run `npm ci` in `src/ui` and repeat it. A skip is not a figure. If `fr-CA` has
-missing or stale entries, the catch-up needs Bedrock credentials and a person to read
+date, run `npm ci` in `src/ui` and repeat it. A skip is not a figure. If `fr-CA` or `ko`
+has missing or stale entries, the catch-up needs Bedrock credentials and a person to read
 the review. Report that to the user and wait; do not cut the CHANGELOG without it.
 
 ## Step 4 — Prune and cut the CHANGELOG
@@ -167,7 +167,7 @@ The commit message is published text: write it at summary level.
 ## Step 9 — Report, and hand over what is next
 
 Report the version and the rule that chose it, the CHANGELOG drops and merges, the
-French figures, the solution profile changes, each gate's result, and the commit SHA and
+translation figures, the solution profile changes, each gate's result, and the commit SHA and
 where it was pushed. Then list what this skill does not do, which the maintainer runs
 from [docs/release-runbook.md](../../../docs/release-runbook.md), and which the
 [release](../release/SKILL.md) skill runs with `make release`:

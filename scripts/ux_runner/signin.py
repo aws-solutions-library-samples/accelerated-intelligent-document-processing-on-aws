@@ -79,10 +79,10 @@ WELCOME_DISMISSED_KEY = "idp-welcome-dismissed"
 #: The ``localStorage`` key the UI keeps the user's locale under
 #: (``LOCALE_STORAGE_KEY`` in ``src/ui/src/i18n/locales.ts``).
 LOCALE_STORAGE_KEY = "idp-locale"
-#: The locales :func:`set_locale` switches to: the one being translated, and the
+#: The locales :func:`set_locale` switches to: the translated ones, and the
 #: pseudo-locale that shows text bypassing the catalog. The UI offers a locale
 #: only when its build holds that catalog.
-REVIEW_LOCALES: tuple[str, ...] = ("fr-CA", "en-XA")
+REVIEW_LOCALES: tuple[str, ...] = ("fr-CA", "ko", "en-XA")
 #: The sidebar's Deployment Info items :func:`page_facts` reads, by fact: the
 #: ``href`` of each one's link and the label its text starts with.
 #: ``src/ui/src/components/genaiidp-layout/navigation.tsx`` renders each as a link

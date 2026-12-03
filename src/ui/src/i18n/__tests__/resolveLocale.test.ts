@@ -12,7 +12,8 @@ import { readResolvedLocale, resolveLocale, type ResolveLocaleInput } from '../r
 
 const EN_ONLY: readonly Locale[] = ['en'];
 const EN_FR: readonly Locale[] = ['en', 'fr-CA'];
-const WITH_PSEUDO: readonly Locale[] = ['en', 'fr-CA', 'en-XA'];
+const EN_FR_KO: readonly Locale[] = ['en', 'fr-CA', 'ko'];
+const WITH_PSEUDO: readonly Locale[] = ['en', 'fr-CA', 'ko', 'en-XA'];
 
 const resolve = (input: Partial<ResolveLocaleInput>): Locale =>
   resolveLocale({ stored: null, browserLanguages: [], enabled: EN_FR, fallback: DEFAULT_LOCALE, ...input });
@@ -48,9 +49,11 @@ describe('resolveLocale: stored choice', () => {
     expect(resolve({ stored })).toBe('en');
   });
 
-  it('requires an exact match for stored values: fr-FR is not fr-CA', () => {
+  it('requires an exact match for stored values: fr-FR is not fr-CA, ko-KR is not ko', () => {
     expect(resolve({ stored: 'fr-FR' })).toBe('en');
     expect(resolve({ stored: 'fr-FR', browserLanguages: ['en-US'] })).toBe('en');
+    expect(resolve({ stored: 'ko-KR', enabled: EN_FR_KO })).toBe('en');
+    expect(resolve({ stored: 'ko', enabled: EN_FR_KO })).toBe('ko');
   });
 
   it('treats the empty string as no choice', () => {
@@ -70,6 +73,14 @@ describe('resolveLocale: browser languages', () => {
   it('matches by language subtag: en-GB and bare fr', () => {
     expect(resolve({ browserLanguages: ['en-GB'] })).toBe('en');
     expect(resolve({ browserLanguages: ['fr'] })).toBe('fr-CA');
+  });
+
+  it('resolves a Korean browser (ko-KR, the tag browsers send) to the bare ko catalog', () => {
+    expect(resolve({ browserLanguages: ['ko-KR', 'en-US'], enabled: EN_FR_KO })).toBe('ko');
+    expect(resolve({ browserLanguages: ['ko'], enabled: EN_FR_KO })).toBe('ko');
+    expect(resolve({ browserLanguages: ['ja', 'ko-KR'], enabled: EN_FR_KO })).toBe('ko');
+    // Without the catalog, a Korean browser gets English as before.
+    expect(resolve({ browserLanguages: ['ko-KR'], enabled: EN_FR })).toBe('en');
   });
 
   it('matches exactly without regard to case', () => {
@@ -139,11 +150,14 @@ describe('readResolvedLocale (storage and navigator)', () => {
     expect(readResolvedLocale(EN_FR)).toBe('fr-CA');
   });
 
-  it('defaults to the production allow-list, where en and fr-CA are enabled', () => {
-    expect(ENABLED_LOCALES).toEqual(['en', 'fr-CA']);
+  it('defaults to the production allow-list, where en, fr-CA and ko are enabled', () => {
+    expect(ENABLED_LOCALES).toEqual(['en', 'fr-CA', 'ko']);
     window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en-XA');
     setBrowserLanguages(['fr-CA']);
     expect(readResolvedLocale()).toBe('fr-CA');
+    window.localStorage.clear();
+    setBrowserLanguages(['ko-KR']);
+    expect(readResolvedLocale()).toBe('ko');
   });
 
   it('never reads the URL', () => {

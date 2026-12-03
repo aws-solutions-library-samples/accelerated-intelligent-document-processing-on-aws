@@ -47,10 +47,11 @@ that sends REST requests.
   an explicit dotted `id`, the English as `defaultMessage` and a `description`,
   re-extracted with `make ui-i18n-extract`.
 - **i18n: translate in the same change.** A change that adds or edits English UI
-  text writes its French in the same change (`make ui-i18n-todo`, then
-  `make ui-i18n-ingest`), or runs `make ui-i18n-drop-stale` when it cannot.
+  text writes its French (Canada) and its Korean in the same change
+  (`make ui-i18n-todo LOCALE=<locale>`, then `make ui-i18n-ingest`, once per
+  locale), or runs `make ui-i18n-drop-stale` for the locale it cannot write.
 - **i18n: a new product term gets its glossary row** in
-  `src/ui/src/i18n/glossary.fr-CA.csv` in the same change.
+  `src/ui/src/i18n/glossary.fr-CA.csv` and `glossary.ko.csv` in the same change.
 
 ## Must not
 - Use another component library (MUI, Ant Design, Bootstrap) or hand-build a
@@ -66,8 +67,9 @@ that sends REST requests.
   [api-authorization.md](api-authorization.md)).
 - Hardcode user-facing text, or widen the exclude lists of
   `src/ui/eslint.i18n.config.js` to get past the string-debt ratchet.
-- Edit `src/ui/src/i18n/fr-CA.json` by hand, its `sourceHash` included, or use
-  `make ui-i18n-translate` (Amazon Translate) in the per-change flow.
+- Edit `src/ui/src/i18n/fr-CA.json` or `ko.json` by hand, their `sourceHash`
+  included, or use `make ui-i18n-translate` (Amazon Translate) in the per-change
+  flow.
 
 ## Verify with
 - `make ui-lint`. Use `FORCE=1` if the checksum cache reports `SKIPPED`.
@@ -82,9 +84,9 @@ that sends REST requests.
 - [.claude/skills/pr-review/SKILL.md](../skills/pr-review/SKILL.md): the UX review criteria
 - [.claude/skills/ux-test/SKILL.md](../skills/ux-test/SKILL.md): browser-driven UX testing
   against a live stack
-- [.claude/skills/ui-i18n/SKILL.md](../skills/ui-i18n/SKILL.md): writing the French in the
-  change that edits the English, where the fr-CA rules live, and the review
-  criteria
+- [.claude/skills/ui-i18n/SKILL.md](../skills/ui-i18n/SKILL.md): writing the French and the
+  Korean in the change that edits the English, where each locale's rules live, and
+  the review criteria
 - [src/ui/src/i18n/README.md](../../src/ui/src/i18n/README.md): how a message is
   declared, the catalogs and the i18n gates
 - [docs/web-ui.md](../../docs/web-ui.md): UI features as users see them

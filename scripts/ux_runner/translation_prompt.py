@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT-0
 """The screen review's prompt, and the findings the harness reads back from it.
 
-A screen review looks at the signed-in web UI in one locale, ``fr-CA`` or the
-pseudo-locale ``en-XA``, and reports what only a rendered screen shows: English
-left on a French screen, text that bypasses the catalog, text cut off by its
+A screen review looks at the signed-in web UI in one locale, ``fr-CA``, ``ko`` or
+the pseudo-locale ``en-XA``, and reports what only a rendered screen shows: English
+left on a translated screen, text that bypasses the catalog, text cut off by its
 layout, a term wrong for its place, a placeholder shown raw. Whether each message
 means what its English means is the catalog review's question, not this one's.
 The model holds ``tool_profiles.SCREEN_REVIEW`` and nothing else, so it can only
@@ -14,7 +14,7 @@ The prompt is built from data alone
 -----------------------------------
 :func:`build_prompt` is a pure function of the locale, the UI's base URL, the
 screens (:data:`SCREENS`, the routes of ``src/ui/src/routes/constants.ts``), the
-flows of ``scripts/ux_flows.yaml`` and, for ``fr-CA`` only, the glossary
+flows of ``scripts/ux_flows.yaml`` and, for a translated locale only, its glossary
 (:func:`read_glossary`, the translators' CSV read as data). Equal inputs give the
 same text. No persona, credential, account id or stack name is an input.
 
@@ -58,10 +58,17 @@ COMMON_KINDS: tuple[str, ...] = (
     "not_reached",
     "signed_out",
 )
-#: Kinds of finding only one locale may report.
+#: Kinds of finding only one locale may report. A translated locale reports the same
+#: four kinds; the pseudo-locale reports what bypasses the catalog.
 LOCALE_KINDS: dict[str, tuple[str, ...]] = {
     "fr-CA": ("english_left", "mixed_language", "wrong_term", "typography"),
+    "ko": ("english_left", "mixed_language", "wrong_term", "typography"),
     "en-XA": ("not_externalized",),
+}
+#: The translated locales: each has a glossary and a reviewer persona.
+TRANSLATED: dict[str, tuple[str, str]] = {
+    "fr-CA": ("French (Canada)", "Quebec French reviewer"),
+    "ko": ("Korean", "Korean localization reviewer"),
 }
 SEVERITIES: tuple[str, ...] = ("high", "medium", "low")
 #: The screen id of a finding on a screen :data:`SCREENS` does not list, such as a
@@ -82,7 +89,7 @@ MAX_SCREENSHOTS = 40
 
 _SCREEN_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 #: The one shape of a screenshot's name, which the harness copies and a report cites.
-SCREENSHOT_RE = re.compile(r"(fr-CA|en-XA)-[a-z0-9-]{1,48}\.png")
+SCREENSHOT_RE = re.compile(r"(fr-CA|ko|en-XA)-[a-z0-9-]{1,48}\.png")
 _HASH_PATH_RE = re.compile(r"#/[A-Za-z0-9/_.~%=&?+-]{0,198}")
 _FENCE_OPEN_RE = re.compile(r"^[ \t]*```[ \t]*json[ \t]*\r?$", re.M | re.I)
 _FENCE_CLOSE_RE = re.compile(r"^[ \t]*```[ \t]*\r?$", re.M)
@@ -361,6 +368,38 @@ inside.
 the glossary says.
 - Numbers and dates in French form."""
 
+_KO_RULES = """\
+## What to report on a Korean screen
+
+- english_left: English where the user should read Korean, the built-in controls \
+of the Cloudscape and Amplify libraries included (pagination, table and \
+date-picker labels). Not a finding: product names (Amazon Bedrock, AWS), acronyms \
+(OCR, MCP, API), the words Job, Jobs, Task and Tasks, which stay English on \
+purpose, and a control's English name quoted in help text in bold.
+- mixed_language: one sentence or one control mixing Korean and English where the \
+English is not one of the names above.
+- wrong_term: a term wrong for its place, or a term that contradicts the glossary \
+below.
+- clipped: text cut off, truncated with no way to read it, overlapping or \
+overflowing its control, or a Korean word broken across two lines inside a button \
+or badge. Korean is about as wide as English, but a two-letter English label \
+("No", "By") can become a three-syllable word.
+- raw_placeholder: braces, ICU syntax or a variable name shown to the user, such \
+as {count} or {name, plural, ...}, or a paired particle such as 을(를) where the \
+value before it is fixed text and not a placeholder.
+- concatenated: a sentence assembled from pieces that do not agree in Korean, or a \
+particle that does not fit the word before it.
+- typography: the house style below broken on the screen.
+
+House style:
+- Polite formal sentences ending in -합니다 or -하세요; labels are noun phrases with \
+no period.
+- ASCII punctuation attached to the word before it: 종료 시간(UTC), not 종료 시간 (UTC).
+- A counter word after its noun and attached to the number: 문서 3개, not 3개 문서.
+- AWS and other product names unchanged; descriptive feature names translated as \
+the glossary says.
+- Numbers, dates and times in Korean form (2026. 10. 30., 오후 5:40)."""
+
 _XA_RULES = """\
 ## What to report on a pseudo-locale screen
 
@@ -448,8 +487,8 @@ def build_prompt(
     """The whole prompt of one locale's session, a pure function of its inputs.
 
     ``base_url`` is the signed-in UI's origin and path, which every screen's URL
-    starts with. The glossary goes in for ``fr-CA`` only: the pseudo-locale has no
-    terms.
+    starts with. The glossary goes in for a translated locale (``fr-CA``, ``ko``)
+    only: the pseudo-locale has no terms.
     """
     _require_locale(locale)
     if not base_url.startswith(("http://", "https://")) or any(
@@ -457,19 +496,17 @@ def build_prompt(
     ):
         raise PromptError("the UI's base URL is an http(s) origin and path only")
     base = base_url if base_url.endswith("/") else base_url + "/"
-    french = locale == "fr-CA"
+    translated = TRANSLATED.get(locale)
+    name, reviewer = translated or ("pseudo-locale", "localization tester")
+    rules = {"fr-CA": _FR_RULES, "ko": _KO_RULES}.get(locale, _XA_RULES)
     parts = [
-        _ROLE.format(
-            name="French (Canada)" if french else "pseudo-locale",
-            locale=locale,
-            reviewer="Quebec French reviewer" if french else "localization tester",
-        ),
+        _ROLE.format(name=name, locale=locale, reviewer=reviewer),
         _HOW.format(locale=locale, base=base, max_shots=MAX_SCREENSHOTS),
         _screen_rows(base, screens),
         _flow_lines(flow_list),
-        _FR_RULES if french else _XA_RULES,
+        rules,
     ]
-    if french:
+    if translated:
         parts.append(_glossary_lines(glossary, locale))
     kinds = kinds_for(locale)
     parts += [
