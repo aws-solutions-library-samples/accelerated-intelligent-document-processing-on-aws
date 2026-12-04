@@ -463,6 +463,24 @@ function name in `_component_for_function()`, and anything unmatched
 lands under `other-control`. The declared tag outranks the name match
 because the name is the feature's to choose — see §10.3.
 
+⚠️ **That resolution gives the Lambda's *own* component, and for Athena
+and Bedrock the own component is only the fallback.** Those two read the
+`Component` dimension baked into the metric at emit time, using the own
+component only for a signature that carries none. So a tagged extension
+Lambda that emits its own label has its **compute** attributed by the tag
+and its **Athena and Bedrock** attributed by the emitted label, and the
+two can differ. Live example: the Monitor extension's dashboard resolver
+is tagged `idp:feature-id=idp-monitor`, so its compute lands on
+`feature:idp-monitor`, while it emits `Component=monitor-agent` and its
+Athena spend reports there.
+
+This is deliberate — the emitted label records *which part* of the
+feature spent the money, which a resource tag cannot — but it means
+`WHERE component LIKE 'feature:%'` does **not** capture an extension's
+full spend. Group an extension's emitted labels together with its
+`feature:` label when totalling it, which is what the Monitor's own cost
+grouping does.
+
 ⚠️ The `feature:` prefix is load-bearing. A feature id may be any
 string, including a label in the table above, so an unprefixed value
 would merge a feature into that component's row.

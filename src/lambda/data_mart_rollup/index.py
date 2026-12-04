@@ -4104,9 +4104,15 @@ def _resolve_bedrock_keys(
     data: Dict[Tuple[Optional[str], str], Dict[str, float]],
     own_component: str,
     function_name: str,
-) -> Dict[Tuple[str, Optional[str]], Dict[str, float]]:
+) -> Dict[Tuple[str, str], Dict[str, float]]:
     """Resolve ``None`` component keys, drop malformed models, drop entries
     with no tokens this hour.
+
+    Both halves of the returned key are non-optional, and that is a
+    guarantee rather than an accident: the component is resolved to the
+    Lambda's own label when absent, and a falsy model is dropped outright
+    below. An ``Optional[str]`` model here would invite a caller to pass
+    ``None`` deliberately, which this function has no row for.
 
     Round-15 review fix, preserved: drop empty-string / falsy model keys
     entirely. A malformed CW dimension can emit ``Model=""``, which sorts
@@ -4121,7 +4127,7 @@ def _resolve_bedrock_keys(
     The zero-token drop is there for the same ``ListMetrics`` retention
     reason as ``_resolve_component_keys`` — see the warning there.
     """
-    resolved: Dict[Tuple[str, Optional[str]], Dict[str, float]] = {}
+    resolved: Dict[Tuple[str, str], Dict[str, float]] = {}
     dropped_models = 0
     for (component, model), tokens in data.items():
         if not model:
@@ -4684,6 +4690,24 @@ def _component_for_lambda(
        ``feature:*`` without knowing the feature set in advance.
     2. ``_COMPONENT_RULES`` against the function name — the host's own areas.
     3. ``other-control``.
+
+    ⚠️ **This order decides the Lambda's OWN component, and for Athena and
+    Bedrock the own component is the FALLBACK, not the winner.**
+    ``_resolve_component_keys`` and ``_resolve_bedrock_keys`` take the
+    ``Component`` dimension baked into the metric at emit time and use the
+    own component only when a signature carries none. So for a tagged
+    extension Lambda whose code emits its own label, the tag decides where
+    the COMPUTE lands while the emitted label decides where the Athena and
+    Bedrock spend lands — and those can differ. The live case is the Monitor
+    extension's dashboard resolver: tagged ``idp:feature-id=idp-monitor``, so
+    its compute is ``feature:idp-monitor``, while it emits
+    ``Component=monitor-agent`` and its Athena spend reports under that.
+
+    This is deliberate — the emitted label says which part of the feature
+    spent the money, which the tag cannot — but it means a dashboard built on
+    ``WHERE component LIKE 'feature:%'`` alone does not capture an
+    extension's full spend. Group the extension's emitted labels with its
+    ``feature:`` label, as the Monitor's own cost grouping does.
 
     ⚠️ Why the tag outranks the rules. The rules match the function NAME, which
     a feature chooses: the IDP Monitor names its resolver

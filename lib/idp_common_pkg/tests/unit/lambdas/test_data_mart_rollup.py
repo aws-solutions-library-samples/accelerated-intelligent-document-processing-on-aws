@@ -2889,6 +2889,139 @@ class TestDataPlaneLambdaRollup:
             "est_lambda_cost",
         }
 
+    # ------------------------------------------------------------------
+    # Writer schema <-> Glue table parity.
+    # ------------------------------------------------------------------
+
+    #: Glue column type -> the pyarrow type the writer must declare for it.
+    _GLUE_TO_ARROW = {
+        "string": "string",
+        "bigint": "int64",
+        "double": "double",
+        "timestamp": "timestamp[ms, tz=UTC]",
+    }
+
+    #: ``_write_parquet`` schema name -> the Glue table logical id it feeds.
+    _SCHEMA_TO_GLUE_TABLE = {
+        "control_plane": "ControlPlaneHourlyTable",
+        "data_plane_lambda": "DataPlaneLambdaHourlyTable",
+    }
+
+    @pytest.mark.parametrize(
+        "schema_name,logical_id", sorted(_SCHEMA_TO_GLUE_TABLE.items())
+    )
+    def test_writer_schema_matches_the_glue_table(
+        self, rollup, schema_name, logical_id
+    ):
+        """The Parquet writer's schema and the Glue table's Columns are two
+        hand-maintained lists of the same thing, in two files, and nothing
+        tied them together.
+
+        Either direction of drift is silent. A column in Glue that the
+        writer never writes reads NULL forever; a column the writer emits
+        that Glue does not declare is invisible to every query. Neither
+        raises, so the table just quietly answers wrong — and because
+        rollup partitions are immutable, every hour written before anyone
+        notices keeps the wrong shape.
+
+        Name ORDER is asserted, not just membership: Athena resolves these
+        Parquet columns by name, but a positional reader exists in
+        principle and appending is free, so keeping the two orders equal
+        costs nothing and removes the question.
+
+        Parametrised over every schema ``_write_parquet`` knows, so a new
+        rollup table is covered without editing this test — adding a
+        schema branch without a mapping entry fails the closure test below.
+        """
+        import io as _io
+        import re as _re
+        from pathlib import Path as _Path
+
+        import pyarrow.parquet as _pq
+        import yaml as _yaml
+
+        class _CfnLoader(_yaml.SafeLoader):
+            """CFN short-form tags are not valid YAML tags; keep the value."""
+
+        def _passthrough(loader, _suffix, node):
+            if isinstance(node, _yaml.ScalarNode):
+                return loader.construct_scalar(node)
+            if isinstance(node, _yaml.SequenceNode):
+                return loader.construct_sequence(node, deep=True)
+            return loader.construct_mapping(node, deep=True)
+
+        _CfnLoader.add_multi_constructor("!", _passthrough)
+
+        # Derive the root from the module UNDER TEST (src/lambda/<fn>/index.py)
+        # rather than from this file, so the two cannot disagree about which
+        # checkout is being measured.
+        repo_root = _Path(rollup.__file__).resolve().parents[3]
+        template = _yaml.load(
+            (repo_root / "template.yaml").read_text(encoding="utf-8"),
+            Loader=_CfnLoader,
+        )
+        resource = template["Resources"][logical_id]
+        glue_columns = resource["Properties"]["TableInput"]["StorageDescriptor"][
+            "Columns"
+        ]
+        glue_names = [c["Name"] for c in glue_columns]
+        glue_types = [c["Type"] for c in glue_columns]
+
+        # Drive the real writer so the schema under test is the one that
+        # ships, not a copy of it restated here.
+        row = {}
+        for name, gtype in zip(glue_names, glue_types):
+            if gtype == "timestamp":
+                row[name] = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+            elif gtype == "string":
+                row[name] = "x"
+            elif gtype == "bigint":
+                row[name] = 1
+            else:
+                row[name] = 1.0
+        s3 = MagicMock()
+        with (
+            patch.object(rollup, "_s3_object_exists", return_value=False),
+            patch.object(rollup, "s3_client", s3),
+        ):
+            rollup._write_parquet([row], "k", schema_name=schema_name)
+        body = s3.put_object.call_args.kwargs["Body"]
+        arrow_schema = _pq.ParquetFile(_io.BytesIO(body)).schema_arrow
+
+        assert list(arrow_schema.names) == glue_names, (
+            f"{logical_id} and the '{schema_name}' writer schema disagree. "
+            f"Glue: {glue_names}. Writer: {list(arrow_schema.names)}."
+        )
+        for name, gtype in zip(glue_names, glue_types):
+            expected = self._GLUE_TO_ARROW[gtype]
+            actual = str(arrow_schema.field(name).type)
+            # pyarrow renders the tz-aware timestamp with a space; normalise.
+            assert _re.sub(r"\s+", "", actual) == _re.sub(r"\s+", "", expected), (
+                f"{logical_id}.{name} is Glue '{gtype}' but the writer "
+                f"declares '{actual}'."
+            )
+
+    def test_every_writer_schema_has_a_glue_table_mapping(self, rollup):
+        """Closure over the parity test above: a new ``schema_name`` branch
+        in ``_write_parquet`` with no entry in ``_SCHEMA_TO_GLUE_TABLE``
+        would be silently unchecked, which is the state that made the
+        parity gap possible in the first place.
+
+        Read from the module SOURCE rather than by calling the writer,
+        because the branches are inline ``if``/``elif`` on a string and
+        there is no registry to enumerate.
+        """
+        import re as _re
+        from pathlib import Path as _Path
+
+        source = _Path(rollup.__file__).read_text(encoding="utf-8")
+        branches = set(_re.findall(r'schema_name == "([a-z_]+)"', source))
+        assert branches, "Found no schema_name branches - did the writer change shape?"
+        assert branches == set(self._SCHEMA_TO_GLUE_TABLE), (
+            f"_write_parquet knows {sorted(branches)} but the parity test "
+            f"maps {sorted(self._SCHEMA_TO_GLUE_TABLE)}."
+        )
+
     def test_write_parquet_control_plane_schema_carries_athena_queries(self, rollup):
         """``athena_queries`` must reach the Parquet file. ``est_athena_cost``
         is driven by it whenever the 10 MB-per-query floor binds, so without
