@@ -1344,6 +1344,10 @@ load_probe:
 #   govcloud_test     (after deploy)   structural checks + one sample document
 #   govcloud_teardown (after test)     delete the stack named in the state file
 #
+# govcloud_notification uses the standard runner and the same SLACK_WEBHOOK_URL
+# workflow as commercial integration_tests. It posts one summary after cleanup
+# and links to the pipeline for the GovCloud job details.
+#
 # The stack name travels in transform-deploy-state.json, an artifact the deploy
 # job writes BEFORE creating anything, so the teardown job can reap a half-made
 # stack. Teardown refuses a state file naming any stack that is not this test's
@@ -1397,20 +1401,27 @@ load_probe:
     # Project variables can override the YAML defaults. Pin both region
     # variables in the job shell so the AWS CLI and boto3 use GovCloud.
     - export AWS_DEFAULT_REGION=us-gov-west-1 AWS_REGION=us-gov-west-1
-    # Refuse to run anywhere but GovCloud. Without the gov: tag this job would
-    # run on the commercial runners, on whatever credentials those vend.
+    # Verify the exact configured role before creating or deleting resources.
     - apt-get update -y
     - apt-get install -y curl unzip
     - curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
     - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
     - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
-    - echo "Caller $CALLER_ARN"
     - |
+      case "$GOVCLOUD_CI_ROLE_ARN" in
+        arn:aws-us-gov:iam::*:role/*) ;;
+        *) echo "GOVCLOUD_CI_ROLE_ARN must be a GovCloud IAM role ARN"; exit 1 ;;
+      esac
+      expected_account="${GOVCLOUD_CI_ROLE_ARN#arn:aws-us-gov:iam::}"
+      expected_account="${expected_account%%:*}"
+      expected_role="${GOVCLOUD_CI_ROLE_ARN##*/}"
       case "$CALLER_ARN" in
-        arn:aws-us-gov:*) ;;
-        *) echo "❌ Not a GovCloud identity; refusing to run"; exit 1 ;;
+        "arn:aws-us-gov:sts::${expected_account}:assumed-role/${expected_role}/"*) ;;
+        *) echo "GovCloud runner credentials do not match GOVCLOUD_CI_ROLE_ARN"; exit 1 ;;
       esac
     - *python_setup
+  after_script:
+    - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
 
 govcloud_deploy:
   <<: *govcloud_job
@@ -1446,6 +1457,7 @@ govcloud_deploy:
     paths:
       - transform-deploy-state.json
       - govcloud-deploy-result.json
+      - govcloud_deploy.status
     expire_in: 1 week
 
 govcloud_test:
@@ -1454,7 +1466,7 @@ govcloud_test:
   needs: [govcloud_deploy]
   # An unsuccessful validation is still visible and must reach teardown.
   allow_failure: true
-  rules:
+  rules: &govcloud_followup_rules
     - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
       when: never
     - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
@@ -1468,6 +1480,7 @@ govcloud_test:
     when: always
     paths:
       - govcloud-test-result.json
+      - govcloud_test.status
     expire_in: 1 week
 
 govcloud_teardown:
@@ -1477,12 +1490,7 @@ govcloud_teardown:
   # Both upstream jobs allow failure so cleanup still runs after a failed test.
   # The state file comes from the deploy job's artifacts.
   needs: [govcloud_deploy, govcloud_test]
-  rules:
-    - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
-      when: never
-    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
-    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
-    - when: never
+  rules: *govcloud_followup_rules
   script:
     # No state file means the deploy job never started: nothing to delete.
     - python3 scripts/sdlc/transform_deploy_test.py govcloud
@@ -1492,7 +1500,64 @@ govcloud_teardown:
     when: always
     paths:
       - govcloud-teardown-result.json
+      - govcloud_teardown.status
     expire_in: 1 week
+
+govcloud_notification:
+  stage: notify
+  needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
+  allow_failure: true
+  when: always
+  rules: *govcloud_followup_rules
+  variables:
+    GIT_STRATEGY: empty
+  script:
+    - |
+      if [ -z "$SLACK_WEBHOOK_URL" ]; then
+        echo "SLACK_WEBHOOK_URL not set; skipping notification"
+        exit 0
+      fi
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      from urllib.error import URLError
+      from urllib.request import Request, urlopen
+
+      phases = ("deploy", "test", "teardown")
+      statuses = {}
+      for phase in phases:
+          marker = Path(f"govcloud_{phase}.status")
+          if marker.is_file():
+              status = marker.read_text().strip()
+              statuses[phase] = status if status in {"success", "failed", "canceled"} else "unavailable"
+      if not statuses:
+          print("No GovCloud job status artifacts; skipping notification")
+          raise SystemExit(0)
+
+      if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
+          statuses["teardown"] = "skipped"
+      passed = all(statuses.get(phase) == "success" for phase in phases)
+      outcome = "PASS" if passed else "FAIL"
+      payload = {
+          "status": f"GovCloud integration tests ({outcome})",
+          "commit": os.environ["CI_COMMIT_SHA"][:8],
+          "job_url": os.environ["CI_PIPELINE_URL"],
+          "summary": "\n".join(
+              f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
+          ),
+      }
+      try:
+          request = Request(
+              os.environ["SLACK_WEBHOOK_URL"],
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          with urlopen(request, timeout=15):
+              print("GovCloud integration test result posted to Slack")
+      except (URLError, TimeoutError, ValueError):
+          raise SystemExit("GovCloud Slack notification failed")
+      PY
 
 srt_security_review:
   stage: fast_checks
