@@ -1,0 +1,185 @@
+{
+  "ablation": "EX-14",
+  "verdict": "Keep the schema in the prompt. Structured output matched its accuracy on every model, but on invoices with long tables it lost line items unless the list's description asked for every row: with Claude Sonnet 5.5, list recall was 0.21 with the prompt, 0.13 with structured output and 0.22 when asked. Avoid the forced tool: it returned the string `\"null\"` for missing numbers, and it doesn't work with Claude Sonnet 5.5 or Opus 5.5. Structured output isn't in a release yet ([#1785](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1785)).",
+  "runs": {
+    "realkie_all": {
+      "Schema in prompt \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-163944",
+        "RealKIE-FCC-Verified-20261204-164007",
+        "RealKIE-FCC-Verified-20261204-164044"
+      ],
+      "Structured output \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-163956",
+        "RealKIE-FCC-Verified-20261204-164022",
+        "RealKIE-FCC-Verified-20261204-164033"
+      ],
+      "Forced tool \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-164613",
+        "RealKIE-FCC-Verified-20261204-164739",
+        "RealKIE-FCC-Verified-20261204-164640"
+      ],
+      "Schema in prompt \u00b7 Claude Sonnet 5": [
+        "RealKIE-FCC-Verified-20261204-164908",
+        "RealKIE-FCC-Verified-20261204-164800",
+        "RealKIE-FCC-Verified-20261204-164947"
+      ],
+      "Structured output \u00b7 Claude Sonnet 5": [
+        "RealKIE-FCC-Verified-20261204-165113",
+        "RealKIE-FCC-Verified-20261204-165232",
+        "RealKIE-FCC-Verified-20261204-165316"
+      ],
+      "Forced tool \u00b7 Claude Sonnet 5": [
+        "RealKIE-FCC-Verified-20261204-165546",
+        "RealKIE-FCC-Verified-20261204-165753",
+        "RealKIE-FCC-Verified-20261204-165804"
+      ],
+      "Schema in prompt \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261204-165942",
+        "RealKIE-FCC-Verified-20261204-170002",
+        "RealKIE-FCC-Verified-20261204-170207"
+      ],
+      "Structured output \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261204-170218",
+        "RealKIE-FCC-Verified-20261204-170419",
+        "RealKIE-FCC-Verified-20261204-170619"
+      ],
+      "Schema in prompt \u00b7 Claude Opus 5.5": [
+        "RealKIE-FCC-Verified-20261204-170659",
+        "RealKIE-FCC-Verified-20261204-170720",
+        "RealKIE-FCC-Verified-20261204-170854"
+      ],
+      "Structured output \u00b7 Claude Opus 5.5": [
+        "RealKIE-FCC-Verified-20261204-170950",
+        "RealKIE-FCC-Verified-20261204-171035",
+        "RealKIE-FCC-Verified-20261204-171100"
+      ],
+      "Schema in prompt, Textract Tables \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-171439",
+        "RealKIE-FCC-Verified-20261204-171711",
+        "RealKIE-FCC-Verified-20261204-171511"
+      ],
+      "Structured output, Textract Tables \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-171839",
+        "RealKIE-FCC-Verified-20261204-171850",
+        "RealKIE-FCC-Verified-20261204-171901"
+      ],
+      "Structured output, list every row \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261204-182912",
+        "RealKIE-FCC-Verified-20261204-182938",
+        "RealKIE-FCC-Verified-20261204-183000"
+      ],
+      "Structured output, list every row \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261204-182924",
+        "RealKIE-FCC-Verified-20261204-182900",
+        "RealKIE-FCC-Verified-20261204-182949"
+      ]
+    },
+    "omniai_all": {
+      "Schema in prompt \u00b7 Claude Haiku 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-172938",
+        "OmniAI-OCR-Benchmark-20261204-173001",
+        "OmniAI-OCR-Benchmark-20261204-173028"
+      ],
+      "Structured output \u00b7 Claude Haiku 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-172950",
+        "OmniAI-OCR-Benchmark-20261204-173039",
+        "OmniAI-OCR-Benchmark-20261204-173016"
+      ],
+      "Forced tool \u00b7 Claude Haiku 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-174457",
+        "OmniAI-OCR-Benchmark-20261204-174343",
+        "OmniAI-OCR-Benchmark-20261204-174212"
+      ],
+      "Schema in prompt \u00b7 Claude Sonnet 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-174509",
+        "OmniAI-OCR-Benchmark-20261204-175035",
+        "OmniAI-OCR-Benchmark-20261204-175206"
+      ],
+      "Structured output \u00b7 Claude Sonnet 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-175306",
+        "OmniAI-OCR-Benchmark-20261204-175614",
+        "OmniAI-OCR-Benchmark-20261204-175750"
+      ],
+      "Schema in prompt, Textract Tables \u00b7 Claude Haiku 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-175917",
+        "OmniAI-OCR-Benchmark-20261204-180052",
+        "OmniAI-OCR-Benchmark-20261204-181027"
+      ],
+      "Structured output, Textract Tables \u00b7 Claude Haiku 5.5": [
+        "OmniAI-OCR-Benchmark-20261204-181201",
+        "OmniAI-OCR-Benchmark-20261204-181039",
+        "OmniAI-OCR-Benchmark-20261204-181213"
+      ]
+    }
+  },
+  "max_failed": {},
+  "stack": "sr-testing",
+  "region": "us-east-1",
+  "release": "0.6.17.dev1",
+  "measured": "December 2026",
+  "cache_isolated": [
+    "OmniAI-OCR-Benchmark-20261204-172938",
+    "OmniAI-OCR-Benchmark-20261204-172950",
+    "OmniAI-OCR-Benchmark-20261204-173001",
+    "OmniAI-OCR-Benchmark-20261204-173016",
+    "OmniAI-OCR-Benchmark-20261204-173028",
+    "OmniAI-OCR-Benchmark-20261204-173039",
+    "OmniAI-OCR-Benchmark-20261204-174212",
+    "OmniAI-OCR-Benchmark-20261204-174343",
+    "OmniAI-OCR-Benchmark-20261204-174457",
+    "OmniAI-OCR-Benchmark-20261204-174509",
+    "OmniAI-OCR-Benchmark-20261204-175035",
+    "OmniAI-OCR-Benchmark-20261204-175206",
+    "OmniAI-OCR-Benchmark-20261204-175306",
+    "OmniAI-OCR-Benchmark-20261204-175614",
+    "OmniAI-OCR-Benchmark-20261204-175750",
+    "OmniAI-OCR-Benchmark-20261204-175917",
+    "OmniAI-OCR-Benchmark-20261204-180052",
+    "OmniAI-OCR-Benchmark-20261204-181027",
+    "OmniAI-OCR-Benchmark-20261204-181039",
+    "OmniAI-OCR-Benchmark-20261204-181201",
+    "OmniAI-OCR-Benchmark-20261204-181213",
+    "RealKIE-FCC-Verified-20261204-163944",
+    "RealKIE-FCC-Verified-20261204-163956",
+    "RealKIE-FCC-Verified-20261204-164007",
+    "RealKIE-FCC-Verified-20261204-164022",
+    "RealKIE-FCC-Verified-20261204-164033",
+    "RealKIE-FCC-Verified-20261204-164044",
+    "RealKIE-FCC-Verified-20261204-164613",
+    "RealKIE-FCC-Verified-20261204-164640",
+    "RealKIE-FCC-Verified-20261204-164739",
+    "RealKIE-FCC-Verified-20261204-164800",
+    "RealKIE-FCC-Verified-20261204-164908",
+    "RealKIE-FCC-Verified-20261204-164947",
+    "RealKIE-FCC-Verified-20261204-165113",
+    "RealKIE-FCC-Verified-20261204-165232",
+    "RealKIE-FCC-Verified-20261204-165316",
+    "RealKIE-FCC-Verified-20261204-165546",
+    "RealKIE-FCC-Verified-20261204-165753",
+    "RealKIE-FCC-Verified-20261204-165804",
+    "RealKIE-FCC-Verified-20261204-165942",
+    "RealKIE-FCC-Verified-20261204-170002",
+    "RealKIE-FCC-Verified-20261204-170207",
+    "RealKIE-FCC-Verified-20261204-170218",
+    "RealKIE-FCC-Verified-20261204-170419",
+    "RealKIE-FCC-Verified-20261204-170619",
+    "RealKIE-FCC-Verified-20261204-170659",
+    "RealKIE-FCC-Verified-20261204-170720",
+    "RealKIE-FCC-Verified-20261204-170854",
+    "RealKIE-FCC-Verified-20261204-170950",
+    "RealKIE-FCC-Verified-20261204-171035",
+    "RealKIE-FCC-Verified-20261204-171100",
+    "RealKIE-FCC-Verified-20261204-171439",
+    "RealKIE-FCC-Verified-20261204-171511",
+    "RealKIE-FCC-Verified-20261204-171711",
+    "RealKIE-FCC-Verified-20261204-171839",
+    "RealKIE-FCC-Verified-20261204-171850",
+    "RealKIE-FCC-Verified-20261204-171901",
+    "RealKIE-FCC-Verified-20261204-182900",
+    "RealKIE-FCC-Verified-20261204-182912",
+    "RealKIE-FCC-Verified-20261204-182924",
+    "RealKIE-FCC-Verified-20261204-182938",
+    "RealKIE-FCC-Verified-20261204-182949",
+    "RealKIE-FCC-Verified-20261204-183000"
+  ]
+}
