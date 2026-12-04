@@ -400,7 +400,7 @@ Every hour, for the sealed hour N-1:
 
 | Category | What runs here | Typical trigger |
 |---|---|---|
-| `monitor-dashboard` | Dashboard resolver + Athena reads it issues | Page open in IDP Monitor UI |
+| `monitor-dashboard` | Dashboard resolver (compute only — see below) | Page open in IDP Monitor UI |
 | `monitor-agent` | Scheduled AI-summary agent | EventBridge hourly cron |
 | `analytics-agent` | Natural-language → SQL agent, agent-chat processor | User question / chat |
 | `chat-orchestrator` | Chat companion's top-level orchestrator agent (routes user prompts to specialised sub-agents) | User chat |
@@ -469,10 +469,20 @@ and Bedrock the own component is only the fallback.** Those two read the
 component only for a signature that carries none. So a tagged extension
 Lambda that emits its own label has its **compute** attributed by the tag
 and its **Athena and Bedrock** attributed by the emitted label, and the
-two can differ. Live example: the Monitor extension's dashboard resolver
-is tagged `idp:feature-id=idp-monitor`, so its compute lands on
-`feature:idp-monitor`, while it emits `Component=monitor-agent` and its
-Athena spend reports there.
+two can differ. Live example: the Monitor extension's dashboard
+resolver is tagged `idp:feature-id=idp-monitor`, so its compute lands on
+`feature:idp-monitor`, while the AI-summary path running inside that same
+function emits `Component=monitor-agent` and its **Bedrock** spend reports
+there.
+
+⚠️ **Only two components ever carry Athena spend**, because
+`AthenaBytesScanned` is emitted from exactly two places: the analytics
+agent's query tool (`analytics-agent`) and the rollup's own INSERTs
+(`rollup-lambda`). Every other component's `athena_bytes_sum`,
+`athena_queries` and `est_athena_cost` are zero by construction, including
+`monitor-dashboard` — the resolver's reads go through the feature's own API
+and emit no metric. Do not read a zero there as "this component ran no
+queries"; read it as "this component does not report them".
 
 This is deliberate — the emitted label records *which part* of the
 feature spent the money, which a resource tag cannot — but it means

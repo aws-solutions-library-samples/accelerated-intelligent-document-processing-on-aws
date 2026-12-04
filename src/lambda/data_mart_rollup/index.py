@@ -4700,8 +4700,10 @@ def _component_for_lambda(
     the COMPUTE lands while the emitted label decides where the Athena and
     Bedrock spend lands — and those can differ. The live case is the Monitor
     extension's dashboard resolver: tagged ``idp:feature-id=idp-monitor``, so
-    its compute is ``feature:idp-monitor``, while it emits
-    ``Component=monitor-agent`` and its Athena spend reports under that.
+    its compute is ``feature:idp-monitor``, while the AI-summary path in that
+    same function emits ``Component=monitor-agent`` and its Bedrock spend
+    reports under that. It emits no Athena metric — ``monitor-dashboard`` is
+    a name-rule label for the HOST's resolver and carries compute only.
 
     This is deliberate — the emitted label says which part of the feature
     spent the money, which the tag cannot — but it means a dashboard built on

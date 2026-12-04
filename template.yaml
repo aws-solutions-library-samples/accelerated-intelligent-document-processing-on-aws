@@ -6532,10 +6532,10 @@ Resources:
               Comment: "Bedrock model the tokens were used with. NULL for rows without Bedrock usage."
             - Name: invocations
               Type: bigint
-              Comment: "Invocations of the function in the hour. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
+              Comment: "Invocations of the function in the hour. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: duration_ms_sum
               Type: bigint
-              Comment: "Total invocation duration in milliseconds. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
+              Comment: "Total invocation duration in milliseconds. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: athena_bytes_sum
               Type: bigint
               Comment: "Bytes scanned by Athena queries the function ran. Stamped once per function, hour AND COMPONENT - not per function-hour - and 0 on that component's other bedrock_model rows: sum across rows, do not filter by model."
@@ -6547,7 +6547,7 @@ Resources:
               Comment: "Bedrock output tokens used."
             - Name: est_lambda_cost
               Type: double
-              Comment: "Estimated Lambda compute cost in USD. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
+              Comment: "Estimated Lambda compute cost in USD. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: est_athena_cost
               Type: double
               Comment: "Estimated Athena scan cost in USD, priced on the greater of bytes scanned and 10 MB per query. Stamped once per function, hour AND COMPONENT, 0 on that component's other bedrock_model rows: sum, do not filter by model."
