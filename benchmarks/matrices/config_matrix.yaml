@@ -72,6 +72,14 @@ axes:
   forcing:
     'off': {extraction.forced_tool.enabled: false}
     'on':  {extraction.forced_tool.enabled: true}
+  # extraction.structured_output.enabled (#1785). Bedrock structured outputs:
+  # constrained decoding guarantees schema-valid JSON, Claude models only. Read
+  # structured_output_applied_rate (and structured_output_skips for a class whose
+  # schema exceeds the limits) before comparing arms: an arm in which the format
+  # never applied measured nothing. Same unchanged-prompt rule as forcing.
+  structured_outputs:
+    'off': {extraction.structured_output.enabled: false}
+    'on':  {extraction.structured_output.enabled: true}
   # extraction.agentic.restate_schema_in_system_prompt (#710). Advanced extraction
   # sends the class schema THREE times per request; copies 2 and 3 are the same
   # JSON string, so copy 2 (the system-prompt restatement) is pure duplication —

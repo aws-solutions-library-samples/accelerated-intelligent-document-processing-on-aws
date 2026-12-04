@@ -1463,6 +1463,35 @@ const modelCanBeForced = (modelId: unknown): boolean => {
   return true;
 };
 
+// Whether Bedrock structured outputs reaches this model. Mirrors
+// STRUCTURED_OUTPUT_BASE_NAMES in idp_common/bedrock/client.py (the Claude models
+// whose Bedrock model card lists the capability); a test there reads this list
+// back and fails if the two differ. Matched as a prefix of the base name, like the
+// backend, so dated foundation ids resolve.
+export const STRUCTURED_OUTPUT_MODEL_STEMS = [
+  'claude-haiku-4-5',
+  'claude-haiku-5-5',
+  'claude-sonnet-4-5',
+  'claude-sonnet-4-6',
+  'claude-sonnet-5',
+  'claude-sonnet-5-5',
+  'claude-opus-4-5',
+  'claude-opus-4-6',
+  'claude-opus-4-7',
+  'claude-opus-4-8',
+  'claude-opus-5',
+  'claude-opus-5-5',
+];
+
+export const modelTakesStructuredOutput = (modelId: unknown): boolean => {
+  if (typeof modelId !== 'string' || !modelId) return false;
+  const id = modelId.toLowerCase();
+  const at = id.indexOf('anthropic.');
+  if (at < 0) return false;
+  const base = id.slice(at + 'anthropic.'.length);
+  return STRUCTURED_OUTPUT_MODEL_STEMS.some((stem) => base.startsWith(stem));
+};
+
 export const schemaDivergenceFor = (
   formValues: Record<string, unknown> | null | undefined,
   selectedClass: Record<string, unknown> | null | undefined,
@@ -1471,19 +1500,21 @@ export const schemaDivergenceFor = (
   const extraction = (formValues?.extraction as Record<string, unknown>) || {};
   const detection = (extraction.multi_instance_detection as Record<string, unknown>) || {};
   const forcedTool = (extraction.forced_tool as Record<string, unknown>) || {};
+  const structuredOutput = (extraction.structured_output as Record<string, unknown>) || {};
   const agentic = (extraction.agentic as Record<string, unknown>) || {};
   const mode = extractionModeOf(formValues);
   const isExtraction = selectedStep === 'extraction';
+  const classModel = extractionModelFor(formValues, selectedClass).model;
+  // Where structured outputs applies it replaces the forced tool, so no toolConfig
+  // is sent and there is no Tool Schema tab to show.
+  const structuredInstead = boolish(structuredOutput.enabled, false) && modelTakesStructuredOutput(classModel);
   return {
     wrapped: Boolean(selectedClass?.[X_AWS_IDP_MULTI_INSTANCE]),
     probe: boolish(detection.enabled, false) && isExtraction,
     // The forced-tool gate is fed the model this class actually calls, so a class
     // whose own model rejects forcing gets no Tool Schema tab (and the reverse).
     forcedTool:
-      boolish(forcedTool.enabled, false) &&
-      mode === 'simple' &&
-      isExtraction &&
-      modelCanBeForced(extractionModelFor(formValues, selectedClass).model),
+      boolish(forcedTool.enabled, false) && !structuredInstead && mode === 'simple' && isExtraction && modelCanBeForced(classModel),
     restatesSchema: boolish(agentic.restate_schema_in_system_prompt, true) && mode === 'advanced' && isExtraction,
   };
 };

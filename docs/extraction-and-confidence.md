@@ -1031,14 +1031,7 @@ may instead emit a worse value that fits the schema, so this is not a free
 accuracy win and it is not yet proven on real corpora. Measure completeness and
 field accuracy on your own documents before enabling it.
 
-**Why not Bedrock structured outputs.** Bedrock also offers structured outputs
-for Claude models, which guarantees the reply's shape rather than making it likely.
-The accelerator does not use it yet. No case has been found where forced tool use
-returns off-schema output that structured outputs would have prevented, and
-supporting it adds schema rewriting, a per-model gate and a configuration
-migration. The proposal and its measurements are in
-[PR #1935](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/1935); it will be
-revisited if a head-to-head comparison shows a measurable benefit.
+**Bedrock structured outputs** is a separate opt-in, `extraction.structured_output`, which guarantees the reply's shape on Claude models and also works on Claude Sonnet 5.5 and Opus 5.5. See [Schema Enforcement](schema-enforcement.md).
 
 **When it is skipped automatically.** Two different things can make forcing
 unavailable, and both fall back to the prompt with the reason recorded — so a

@@ -267,6 +267,28 @@ describe('schemaDivergenceFor', () => {
     ).toBe(false);
   });
 
+  describe('forcedTool with structured outputs on', () => {
+    // Where structured outputs applies it replaces the forced tool, so no toolConfig
+    // is sent; elsewhere the forced tool behaves exactly as it would alone.
+    const both = (model: string) => ({
+      extraction: { mode: 'simple', model, forced_tool: { enabled: true }, structured_output: { enabled: true } },
+    });
+
+    it('shows no tool for a Claude model that takes structured outputs', () => {
+      expect(schemaDivergenceFor(both('us.anthropic.claude-sonnet-5'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(both('us.anthropic.claude-haiku-4-5-20251001-v1:0'), {}, 'extraction').forcedTool).toBe(false);
+    });
+
+    it('shows the tool for a model that can be forced but takes no structured outputs', () => {
+      expect(schemaDivergenceFor(both('us.amazon.nova-pro-v1:0'), {}, 'extraction').forcedTool).toBe(true);
+    });
+
+    it('shows no tool when only structured outputs is on', () => {
+      const only = { extraction: { mode: 'simple', model: 'us.amazon.nova-pro-v1:0', structured_output: { enabled: true } } };
+      expect(schemaDivergenceFor(only, {}, 'extraction').forcedTool).toBe(false);
+    });
+  });
+
   describe('forcedTool', () => {
     const forcing = (extra: Record<string, unknown> = {}) => ({ extraction: { forced_tool: { enabled: true }, ...extra } });
 

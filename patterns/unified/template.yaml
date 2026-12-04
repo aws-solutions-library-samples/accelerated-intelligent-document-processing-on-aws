@@ -2413,6 +2413,18 @@ Resources:
                     default: true
                     order: 1
                     dependsOn: { field: "enabled", value: true }
+              structured_output:
+                type: object
+                sectionLabel: Structured Outputs (experimental)
+                description: "Send the document schema to a Claude model as a Bedrock structured-outputs JSON Schema, so the reply is guaranteed to be valid JSON that matches it. EXPERIMENTAL and off by default: on long invoices it lost line items unless the list's description asked for every row. Where it applies it replaces Schema Enforcement for that request; other models, a custom Lambda hook, or a schema beyond its limits run as if it were off. Simple extraction only. [Learn more](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/schema-enforcement/)"
+                order: 4.06
+                dependsOn: { field: "extraction.mode", value: "simple" }
+                properties:
+                  enabled:
+                    type: boolean
+                    description: "Constrain the reply to your document schema with Bedrock structured outputs. Claude models only. Off by default — measure on your own documents before enabling it."
+                    default: false
+                    order: 0
               multi_instance_detection:
                 type: object
                 sectionLabel: Multi-instance Section Detection
