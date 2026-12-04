@@ -337,7 +337,11 @@ reads `NULL` (Athena resolves Parquet columns by name, and the older
 files have no such column). A query spanning the deploy silently mixes
 the two bases, and because the older half is the cheaper-looking one, a
 cost-over-time chart shows what looks like a runaway query appearing on
-deploy day. Filter with `WHERE athena_queries IS NOT NULL`, or chart the
+deploy day. The same boundary is also the Bedrock-attribution cut-over:
+in older rows a shared Lambda's whole Bedrock spend sits under the host's
+own component, so a `GROUP BY component` over token or Bedrock-cost
+columns mixes two attribution schemes across it as well. Filter with
+`WHERE athena_queries IS NOT NULL` for either kind of query, or chart the
 two periods as separate series:
 
 ```sql
@@ -401,7 +405,7 @@ Every hour, for the sealed hour N-1:
 | Category | What runs here | Typical trigger |
 |---|---|---|
 | `monitor-dashboard` | Dashboard resolver (compute only — see below) | Page open in IDP Monitor UI |
-| `monitor-agent` | Scheduled AI-summary agent | EventBridge hourly cron |
+| `monitor-agent` | Monitor's AI agents: the scheduled agents, and the AI Summary path inside the dashboard resolver, which emits this label for its Bedrock spend (see §10.5) | EventBridge cron, or opening a dashboard with an AI Summary |
 | `analytics-agent` | Natural-language → SQL agent, agent-chat processor | User question / chat |
 | `chat-orchestrator` | Chat companion's top-level orchestrator agent (routes user prompts to specialised sub-agents) | User chat |
 | `error-analyzer` | Chat companion's error-analysis agent | User question about a failed doc |

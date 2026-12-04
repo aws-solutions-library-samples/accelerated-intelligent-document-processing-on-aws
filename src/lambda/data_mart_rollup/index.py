@@ -4161,8 +4161,8 @@ def _build_control_plane_rows(
     Emits one row per ``(component, bedrock_model)`` seen this hour.
     ``own_component`` is the Lambda's own label from
     ``_component_for_lambda``; it is used for anything a metric did not
-    attribute itself, and it always gets a row so the function's compute
-    has somewhere to land.
+    attribute itself, and it gets a row whenever the function reported
+    compute in the hour, so that compute has somewhere to land.
 
     **Which columns are per-what, and why it matters.** Three different
     scopes share one row shape, and getting this wrong double-counts:
@@ -4299,7 +4299,7 @@ def _build_control_plane_rows(
         if component not in components_with_models:
             keys.add((component, None))
     # ...but only when there is compute to put on it. Adding it
-    # unconditionally produced an all-zero row whenever the native metrics
+    # unconditionally would produce an all-zero row whenever the native metrics
     # were absent for the hour and the only usage sat under a co-hosted
     # component — zero-cost noise the dashboard then has to filter.
     # Read the NORMALISED locals, not ``metrics`` again: ``invocations`` is
