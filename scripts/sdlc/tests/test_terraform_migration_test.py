@@ -3102,7 +3102,7 @@ def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
     deleted, errors = tmt.Sweeper(run, {}).sweep()
     assert fake.deleted == ["gitf2-input-x"]
     assert deleted == ["bucket gitf2-input-x"]
-    assert len(errors) == 1 and errors[0].startswith("log groups: cannot list:")
+    assert len(errors) == 1 and errors[0].startswith("cannot list log groups:")
 
 
 def test_an_unlistable_kind_is_a_leftover_not_a_crash(tmp_path, monkeypatch):
@@ -3135,3 +3135,45 @@ def test_only_recorded_log_groups_outside_the_prefixes_are_described(
     found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
     assert fake.described == ["/upstream/odd-name"]
     assert found == ["/upstream/odd-name"]
+
+
+class _ScanningLogs(_CountingLogs):
+    """The prefix scan returns every name the run's prefixes cover."""
+
+    def __init__(self, existing):
+        super().__init__()
+        self.existing = existing
+
+    def get_paginator(self, name):
+        if name != "describe_log_groups":
+            return super().get_paginator(name)
+        existing = self.existing
+
+        class _ByPrefix:
+            def paginate(self, logGroupNamePrefix):
+                return [
+                    {
+                        "logGroups": [
+                            {"logGroupName": n}
+                            for n in existing
+                            if n.startswith(logGroupNamePrefix)
+                        ]
+                    }
+                ]
+
+        return _ByPrefix()
+
+
+def test_a_recorded_log_group_under_a_prefix_is_still_found_without_a_describe(
+    tmp_path, monkeypatch
+):
+    """The skip is safe only because the prefix scan finds the same name: a
+    recorded group under a prefix must still be returned, from the scan."""
+    run = tmt.Run(_settings(tmp_path))
+    old = run.s.old_name
+    recorded = [f"/aws/lambda/{old}-a"]
+    fake = _ScanningLogs(existing=recorded)
+    monkeypatch.setattr(run, "boto", fake)
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == []
+    assert found == recorded

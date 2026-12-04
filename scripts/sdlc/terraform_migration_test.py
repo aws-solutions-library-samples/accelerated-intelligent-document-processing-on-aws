@@ -1664,8 +1664,8 @@ class Run:
             clashes = self.existing_matches()
             if clashes:
                 raise PhaseFailed(
-                    "resources already carrying this run's names exist, so the sweep could "
-                    "reach something this run did not create: "
+                    "resources already carrying this run's names exist or could not be "
+                    "listed, so the sweep could reach something this run did not create: "
                     + ", ".join(clashes[:10])
                 )
         if "apiGatewayRoleAtStart" not in self.ctx:
@@ -3723,7 +3723,7 @@ class Sweeper:
             try:
                 return list_kind()
             except Exception as e:  # noqa: BLE001 - collected and reported
-                errors.append(f"{kind}: cannot list: {e}")
+                errors.append(f"cannot list {kind}: {e}")
                 return []
 
         s3 = self.owner.boto("s3")
