@@ -1160,9 +1160,10 @@ def summarise(result: Dict[str, Any]) -> str:
         lines += ["", "Findings:"] + [f"  - {f}" for f in findings]
     leftovers = result.get("leftovers")
     if leftovers is not None:
-        lines += ["", f"Leftovers after teardown: {len(leftovers)}"] + [
-            f"  - {x}" for x in leftovers
-        ]
+        lines += [
+            "",
+            f"Leftovers after teardown (standing or unlistable): {len(leftovers)}",
+        ] + [f"  - {x}" for x in leftovers]
     lines += ["", "Phases:"]
     for p in result.get("phases", []):
         seconds = p.get("seconds")
@@ -3158,7 +3159,8 @@ class Run:
         # A KMS key cannot be deleted at once; pending deletion is the end state.
         if left:
             raise PhaseFailed(
-                f"{len(left)} resources still stand: " + ", ".join(left[:15])
+                f"{len(left)} resources still stand or could not be listed: "
+                + ", ".join(left[:15])
             )
         return "nothing left"
 
@@ -3502,6 +3504,17 @@ THROTTLE_CODES = frozenset(
 )
 
 
+def is_not_found(error: BaseException) -> bool:
+    """True only for the answer "that resource does not exist". A per-item probe
+    that treats any other error as absence reports a throttled or denied call
+    as a clean account, so everything else must propagate."""
+    err = (getattr(error, "response", None) or {}).get("Error", {})
+    code = err.get("Code")
+    if code in ("NotFoundException", "ResourceNotFoundException"):
+        return True
+    return code == "ValidationError" and "does not exist" in (err.get("Message") or "")
+
+
 def is_throttle(error: BaseException) -> bool:
     code = (getattr(error, "response", None) or {}).get("Error", {}).get("Code")
     return code in THROTTLE_CODES
@@ -3593,7 +3606,8 @@ class Sweeper:
                     if self.owned(g["logGroupName"], "log_groups")
                 )
         # A recorded name under one of the prefixes was found by the scans above if
-        # it exists, so only the others need a call each. Describing every recorded
+        # it exists and owned() accepts it (it refuses only the CI's <new>-iam
+        # pre-stack, which never enters a Terraform state), so only the others need a call each. Describing every recorded
         # name sent one unpaced call per log group in both states, hundreds in a
         # run, and was throttled.
         all_prefixes = tuple(prefixes)
@@ -3632,8 +3646,10 @@ class Sweeper:
         for key in self.recorded.get("kms_keys", []):
             try:
                 state = kms.describe_key(KeyId=key)["KeyMetadata"]["KeyState"]
-            except Exception:  # noqa: BLE001 - NotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
             if state not in KMS_KEY_DELETION_STATES:
                 out.append(key)
         return out
@@ -3645,8 +3661,10 @@ class Sweeper:
             try:
                 bda.get_data_automation_project(projectArn=arn)
                 out.append(arn)
-            except Exception:  # noqa: BLE001 - ResourceNotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
         return out
 
     def _stacks(self) -> List[str]:
@@ -3655,8 +3673,10 @@ class Sweeper:
         for name in (self.new,):
             try:
                 stack = cf.describe_stacks(StackName=name)["Stacks"][0]
-            except Exception:  # noqa: BLE001
-                continue
+            except Exception as e:  # noqa: BLE001 - only "does not exist" means absent
+                if is_not_found(e):
+                    continue
+                raise
             if stack["StackStatus"] != "DELETE_COMPLETE":
                 out.append(name)
         return out
