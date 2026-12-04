@@ -5722,44 +5722,64 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: input_key
               Type: string
+              Comment: "Object key of the input document in the input bucket."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: accuracy
               Type: double
+              Comment: "Accuracy of the document's extracted attributes against the ground truth (0-1)."
             - Name: precision
               Type: double
+              Comment: "Precision of the document's extracted attributes against the ground truth (0-1)."
             - Name: recall
               Type: double
+              Comment: "Recall of the document's extracted attributes against the ground truth (0-1)."
             - Name: f1_score
               Type: double
+              Comment: "F1 score of the document's extracted attributes against the ground truth (0-1)."
             - Name: false_alarm_rate
               Type: double
+              Comment: "Share of attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
+              Comment: "Of the attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
+              Comment: "Weighted mean of the scored sections' attribute scores (0-1). NULL when no section was scored."
             - Name: execution_time
               Type: double
+              Comment: "Time the evaluation took, in seconds."
             - Name: page_level_accuracy
               Type: double
+              Comment: "Share of pages classified as their ground-truth class (0-1). NULL when classification was not evaluated."
             - Name: split_accuracy_without_order
               Type: double
+              Comment: "Share of ground-truth sections matched on both page set and class, ignoring page order (0-1). NULL when classification was not evaluated."
             - Name: split_accuracy_with_order
               Type: double
+              Comment: "Share of ground-truth sections matched on page set, class and page order (0-1). NULL when classification was not evaluated."
             - Name: total_pages
               Type: int
+              Comment: "Pages compared for the classification and split metrics. NULL when classification was not evaluated."
             - Name: total_splits
               Type: int
+              Comment: "Sections compared for the split metrics. NULL when classification was not evaluated."
             - Name: correctly_classified_pages
               Type: int
+              Comment: "Pages classified as their ground-truth class. NULL when classification was not evaluated."
             - Name: correctly_split_without_order
               Type: int
+              Comment: "Ground-truth sections matched on page set and class, ignoring page order. NULL when classification was not evaluated."
             - Name: correctly_split_with_order
               Type: int
+              Comment: "Ground-truth sections matched on page set, class and page order. NULL when classification was not evaluated."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5806,39 +5826,56 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: cycle_id
               Type: string
+              Comment: "The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle."
             - Name: review_status
               Type: string
+              Comment: "in_review, complete or rejected."
             - Name: disposition
               Type: string
+              Comment: "How the review ended: complete, rejected, removed or skipped. NULL while the document is in review."
             - Name: profile
               Type: string
+              Comment: "Configuration profile the document was processed with."
             - Name: queue
               Type: string
+              Comment: "Identifier of the review queue the document was in."
             - Name: reviewer
               Type: string
+              Comment: "Who ended the review. NULL while the document is in review."
             - Name: reviewed_at
               Type: timestamp
+              Comment: "When the review ended. NULL while the document is in review."
             - Name: enqueued_at
               Type: timestamp
+              Comment: "When the document was placed in the review queue."
             - Name: reason_count
               Type: int
+              Comment: "How many review reasons the document had (confidence alerts, missing required fields, failed extractions)."
             - Name: top_reason_kind
               Type: string
+              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule. NULL when the document had no review reason and no routing rule placed it."
             - Name: reject_reason
               Type: string
+              Comment: "Reason chosen for a rejected document."
             - Name: escalated
               Type: boolean
+              Comment: "Whether the review item was escalated."
             - Name: machine_run_id
               Type: string
+              Comment: "The processing run that produced the output under review."
             - Name: final_run_id
               Type: string
+              Comment: "The run that followed the review, when known."
             - Name: timestamp
               Type: timestamp
+              Comment: "When the row was written."
             # The routing rule's reason as written, placeholders unfilled.
             - Name: routing_reason
               Type: string
+              Comment: "Reason text of the routing rule that placed the document, with placeholders unfilled. NULL when no routing rule placed it."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5883,28 +5920,40 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: section_id
               Type: string
+              Comment: "Identifier of the section within the document."
             - Name: section_type
               Type: string
+              Comment: "Document class of the section."
             - Name: accuracy
               Type: double
+              Comment: "Accuracy of the section's extracted attributes against the ground truth (0-1)."
             - Name: precision
               Type: double
+              Comment: "Precision of the section's extracted attributes against the ground truth (0-1)."
             - Name: recall
               Type: double
+              Comment: "Recall of the section's extracted attributes against the ground truth (0-1)."
             - Name: f1_score
               Type: double
+              Comment: "F1 score of the section's extracted attributes against the ground truth (0-1)."
             - Name: false_alarm_rate
               Type: double
+              Comment: "Share of the section's attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
+              Comment: "Of the section's attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
+              Comment: "Weighted mean of the section's attribute scores (0-1). NULL when the section was not scored."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5949,34 +5998,49 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: section_id
               Type: string
+              Comment: "Identifier of the section within the document."
             - Name: section_type
               Type: string
+              Comment: "Document class of the section."
             - Name: attribute_name
               Type: string
+              Comment: "Name of the evaluated attribute, as in the class schema."
             - Name: expected
               Type: string
+              Comment: "Ground-truth value of the attribute."
             - Name: actual
               Type: string
+              Comment: "Value IDP extracted for the attribute."
             - Name: matched
               Type: boolean
+              Comment: "Whether the extracted value matched the ground truth under the evaluation method."
             - Name: score
               Type: double
+              Comment: "Match score for the attribute (0-1)."
             - Name: reason
               Type: string
+              Comment: "Explanation of the match result."
             - Name: evaluation_method
               Type: string
+              Comment: "How the values were compared, as displayed: for example Exact, NumericExact, or Fuzzy (threshold: 0.80)."
             - Name: confidence
               Type: string
+              Comment: "Confidence the assessment step gave the extracted value, as a string. NULL when not assessed."
             - Name: confidence_threshold
               Type: string
+              Comment: "Confidence threshold configured for the attribute, as a string."
             - Name: weight
               Type: double
+              Comment: "Weight of the attribute in the section's weighted overall score."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6042,26 +6106,37 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: context
               Type: string
+              Comment: "Processing step that used the service: OCR, Classification, Extraction, Assessment, Summarization and so on."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used, such as textract/analyze_document or bedrock/<model id>."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages, inputTokens or outputTokens."
             - Name: value
               Type: double
+              Comment: "Quantity of the unit used."
             - Name: number_of_pages
               Type: int
+              Comment: "Pages in the document. Repeated on every row of the document."
             - Name: unit_cost
               Type: double
+              Comment: "Price per unit in USD from the pricing configuration. NULL, not 0, when the pricing configuration has no price for the service and unit."
             - Name: estimated_cost
               Type: double
+              Comment: "Estimated cost in USD: value times unit_cost. NULL, not 0, when the unit has no price: SUM() skips it, so compare COUNT(estimated_cost) with COUNT(*)."
             - Name: timestamp
               Type: timestamp
+              Comment: "When the workflow ended and the row was written (UTC). Matches the date and hour partition."
             - Name: initial_event_time
               Type: timestamp
+              Comment: "When the document was first queued (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification derived by save_reporting_data
             # from the document's sections (0/1/N rule, excluded sections
             # filtered). Rows written before this column was added return
@@ -6070,6 +6145,7 @@ Resources:
             # docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
+              Comment: "Document class from its sections: the class, mixed for several, unknown for none. NULL on rows written before the column existed."
             # The workflow execution the row's usage was incurred in, and how it
             # ended (SUCCEEDED, FAILED, TIMED_OUT, ABORTED). An execution that did
             # not succeed reports its partial usage too, so totals are actual
@@ -6077,8 +6153,10 @@ Resources:
             # NULL on rows written before these columns existed.
             - Name: execution_arn
               Type: string
+              Comment: "Step Functions execution the usage was incurred in. NULL on rows written before the column existed."
             - Name: execution_status
               Type: string
+              Comment: "How that execution ended: SUCCEEDED, FAILED, TIMED_OUT or ABORTED. NULL on older rows."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6131,8 +6209,10 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension. Populated by the
             # rollup Lambda from raw metering.document_class (post-widening
             # writers) with a document_sections_* JOIN fallback for
@@ -6141,14 +6221,19 @@ Resources:
             # rows would now over-count. See docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages or inputTokens."
             - Name: sum_value
               Type: double
+              Comment: "Total quantity of the unit used in the hour."
             - Name: sum_cost
               Type: double
+              Comment: "Total estimated cost in USD in the hour."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6197,20 +6282,27 @@ Resources:
           Columns:
             - Name: day
               Type: date
+              Comment: "Day the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages or inputTokens."
             - Name: sum_value
               Type: double
+              Comment: "Total quantity of the unit used in the day."
             - Name: sum_cost
               Type: double
+              Comment: "Total estimated cost in USD in the day."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6271,16 +6363,21 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour the documents completed in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
+              Comment: "Distinct documents in this row's hour, profile and class. A document in several rows is counted in each, so a sum over rows is an upper bound on distinct documents."
             - Name: sum_pages
               Type: bigint
+              Comment: "Total pages of those documents, counting each document once."
             - Name: n_runs
               # Readable from the catalog itself (SHOW CREATE TABLE, GetTable,
               # the console) so the boundary travels with the column rather
@@ -6345,16 +6442,21 @@ Resources:
           Columns:
             - Name: day
               Type: date
+              Comment: "Day the documents completed in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
+              Comment: "Sum of the hourly n_docs: a document counts once per hour it appeared in, so this is not a distinct count for the day."
             - Name: sum_pages
               Type: bigint
+              Comment: "Total pages, summed from the hourly rows."
             - Name: n_runs
               # Readable from the catalog itself (SHOW CREATE TABLE, GetTable,
               # the console) so the boundary travels with the column rather
@@ -6418,28 +6520,40 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour (UTC)."
             - Name: function_name
               Type: string
+              Comment: "Lambda function name."
             - Name: component
               Type: string
+              Comment: "IDP component the function belongs to, such as monitor-dashboard, analytics-agent or rollup-lambda."
             - Name: bedrock_model
               Type: string
+              Comment: "Bedrock model the tokens were used with. NULL for rows without Bedrock usage."
             - Name: invocations
               Type: bigint
+              Comment: "Invocations of the function in the hour. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: duration_ms_sum
               Type: bigint
+              Comment: "Total invocation duration in milliseconds. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: athena_bytes_sum
               Type: bigint
+              Comment: "Bytes scanned by Athena queries the function ran. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: bedrock_tokens_in
               Type: bigint
+              Comment: "Bedrock input tokens used."
             - Name: bedrock_tokens_out
               Type: bigint
+              Comment: "Bedrock output tokens used."
             - Name: est_lambda_cost
               Type: double
+              Comment: "Estimated Lambda compute cost in USD. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: est_athena_cost
               Type: double
+              Comment: "Estimated Athena scan cost in USD. Stamped on one row per function and hour and 0 on its other bedrock_model rows: sum across rows, do not filter by model."
             - Name: est_bedrock_cost
               Type: double
+              Comment: "Estimated Bedrock cost in USD."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6501,16 +6615,22 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour (UTC)."
             - Name: function_name
               Type: string
+              Comment: "Lambda function name."
             - Name: component
               Type: string
+              Comment: "IDP pipeline component the function belongs to."
             - Name: invocations
               Type: bigint
+              Comment: "Invocations of the function in the hour."
             - Name: duration_ms_sum
               Type: bigint
+              Comment: "Total invocation duration in milliseconds."
             - Name: est_lambda_cost
               Type: double
+              Comment: "Estimated Lambda compute cost in USD. Bedrock and Textract costs are in metering, not here."
           Compressed: true
         PartitionKeys:
           - Name: date

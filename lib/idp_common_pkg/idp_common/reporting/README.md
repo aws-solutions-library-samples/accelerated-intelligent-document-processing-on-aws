@@ -33,6 +33,37 @@ Two things to know:
   existing reporting shape. An empty `instances` list falls back to the single-row
   path.
 
+### Glue descriptions from the class schema (`schema_columns.py`)
+
+`schema_columns.iter_schema_columns` walks a class's JSON Schema and yields the
+`document_sections_<class>` columns it produces, each with its description: one
+column per leaf attribute (`inference_result.<group>.<attribute>`, lowercased,
+with `#/$defs/` references resolved and a property's own keys overriding the
+definition's), and one column per list. The analytics agent's schema prompt and
+the reporting writer both read this walk, so the two cannot disagree about which
+columns a class has.
+
+`_create_or_update_glue_table` writes the descriptions to Glue: the class
+description as the table `Description` and each attribute's description as the
+column `Comment`, plus fixed descriptions for the writer's own columns
+(`STANDARD_SECTION_COLUMN_COMMENTS`). Values are collapsed to one line and cut
+to Glue's limits (255 characters for a comment, 2,048 for a description).
+
+⚠️ They are **filled, never rewritten.** `_merge_glue_columns(..., comments)` sets
+a `Comment` only on a column that has none, and the table description is replaced
+only when it is empty or the legacy generic text. Each document is reported under
+its own configuration version, so rewriting on difference would alternate between
+two versions' descriptions and archive a table version on each switch; it would
+also overwrite a comment curated in the catalog. A table that predates this is
+backfilled by the next document of its class, in one `UpdateTable`.
+
+⚠️ That depends on the scheduled `DocumentSectionsCrawler` in `template.yaml`,
+which crawls the same tables: it is configured to merge new columns
+(`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
+existing columns and their comments alone. A crawler that replaced the column list
+would wipe the comments and the writer would refill them on every crawl.
+`scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
+
 ### SaveReportingData Class
 
 The `SaveReportingData` class is the main component of the reporting module. It provides methods to save different types of document data to a reporting bucket in Parquet format, including automated cost calculation capabilities.
