@@ -277,23 +277,41 @@ number of (service, unit) rows a doc touched.
   (hour, `function_name`) and are carried on ONE of that function's rows,
   zero on the rest; `athena_bytes_sum`, `athena_queries` and
   `est_athena_cost` are per (hour, `function_name`, `component`), carried on
-  one row per component. `SUM()` with `GROUP BY` is therefore always
-  correct, but reading a single row's `invocations` is not — a zero there
-  means "counted on a sibling row", not "idle".
+  one row per component. No column double-counts, so `SUM()` never
+  OVER-reports, and reading a single row's `invocations` is wrong — a zero
+  there means "counted on a sibling row", not "idle".
+- ⚠️ **`GROUP BY component` UNDER-reports compute.** `Duration` and
+  `Invocations` have no `Component` dimension, so all of a function's
+  compute is attributed to that function's OWN component. When one Lambda
+  hosts several components, `SELECT component, SUM(est_lambda_cost) ...
+  GROUP BY component` reports the full amount for the host's own component
+  and **zero** for every co-hosted one. This is a measurement limit, not a
+  data error: do not answer "which component costs most to run?" from that
+  grouping. Group `est_lambda_cost` and `invocations` by `function_name`
+  instead; `component` is only a safe grouping key for the Athena and
+  Bedrock columns.
 - **`est_athena_cost` includes Athena's 10 MB-per-query minimum**, so it is
   `max(athena_bytes_sum, 10 MiB * athena_queries)` priced at $5/TB. When our
   scans are below the floor — which is usual — the cost is driven by
   `athena_queries`, not by bytes. Do not re-derive cost from
-  `athena_bytes_sum` alone: that understates, by three orders of magnitude
-  on small frequent queries. `athena_bytes_sum` remains the bytes actually
+  `athena_bytes_sum` alone: that understates by over 500x on the small,
+  frequent queries this solution actually issues. `athena_bytes_sum` remains the bytes actually
   scanned.
+- ⚠️ **Rows with `athena_queries IS NULL` predate the floor fix** and price
+  Athena on bytes scanned alone. Rollup partitions are immutable, so those
+  hours keep the older, much lower `est_athena_cost` and cannot be
+  recomputed from the row. A window spanning the fix therefore mixes two
+  pricing bases, with the cheaper-looking half being the OLDER one — which
+  makes a cost trend look like a sudden regression. Add
+  `WHERE athena_queries IS NOT NULL` when comparing Athena cost over time,
+  or present the two periods as separate series and say so.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
-  One Lambda can host several components (the AI summary and the companion
-  chat share a function), so `component` is finer than `function_name` for
-  Athena and Bedrock spend — and for Lambda compute it is not, which is what
-  the scope note above is about.
+  One Lambda can host several components (the agent-chat processor runs the
+  chat orchestrator and its sub-agents in one process), so `component` is
+  finer than `function_name` for Athena and Bedrock spend — and for Lambda
+  compute it is not, which is what the scope note above is about.
   An installed Feature Platform extension appears as `feature:` followed by its
   extension id. The set is open-ended — one value per installed extension — so
   for "what is each extension costing?" filter on the prefix

@@ -304,11 +304,18 @@ that grain:
 | `athena_bytes_sum`, `athena_queries`, `est_athena_cost` | per (function, component) | one row per component |
 | `bedrock_tokens_in/out`, `est_bedrock_cost` | per (function, component, model) | every row |
 
-`SUM()` with any `GROUP BY` is therefore correct. Reading a *single*
-row's `invocations` is not: a zero means "counted on a sibling row", not
-"idle". Compute cannot be split finer because `Duration` and
-`Invocations` are AWS/Lambda metrics with no custom dimensions — see
-§10.5.
+No column double-counts, so `SUM()` never over-reports. Reading a
+*single* row's `invocations` is still wrong: a zero means "counted on a
+sibling row", not "idle".
+
+⚠️ **One grouping under-reports, and it is the obvious one to reach for.**
+Because `Duration` and `Invocations` are AWS/Lambda metrics with no
+custom dimensions (§10.5), a function's whole compute cost sits on its
+own component's row. So `GROUP BY component` over `est_lambda_cost` or
+`invocations` gives the host component the full amount and every
+co-hosted component **zero** — not a small error but the entire figure,
+misplaced. Group those two by `function_name`; `component` is a safe
+grouping key only for the Athena and Bedrock columns.
 
 ⚠️ **`est_athena_cost` is not `athena_bytes_sum` × $5/TB.** Athena bills a
 **10 MB minimum per query**, so the cost is
@@ -316,18 +323,43 @@ row's `invocations` is not: a zero means "counted on a sibling row", not
 Pricing on bytes alone understates by the ratio of the floor to the real
 scan, and that ratio is largest exactly where this solution operates:
 many small queries. Measured on a live stack over 24 h — 264 queries
-scanning 4.79 MB — bytes-only pricing gave $0.0000239 against a true
-$0.0138, **580× under**, and 1148× for the analytics agent alone. That is
-why `athena_queries` is in the table: without the divisor the figure
-cannot be checked from the row, and a near-zero Athena cost on the
+scanning 4.79 MiB — bytes-only pricing gave $0.0000251 against a true
+$0.0138, **551× under**, and over 1000× for the analytics agent alone.
+That is why `athena_queries` is in the table: without the divisor the
+figure cannot be checked from the row, and a near-zero Athena cost on the
 dashboard is indistinguishable from a bug. `athena_bytes_sum` stays the
 bytes actually scanned, because it is a usage fact.
 
-One deliberate imprecision in that direction: a query scanning 0 bytes
-(DDL, a fully-pruned partition) is priced at one floor here, where AWS
-charges nothing. At this solution's query rate that is cents, and it errs
+⚠️ **Hours written before this shipped are priced on bytes alone.**
+Rollup partitions are immutable and nothing backfills them, so those rows
+keep the older, far lower `est_athena_cost`, and their `athena_queries`
+reads `NULL` (Athena resolves Parquet columns by name, and the older
+files have no such column). A query spanning the deploy silently mixes
+the two bases, and because the older half is the cheaper-looking one, a
+cost-over-time chart shows what looks like a runaway query appearing on
+deploy day. Filter with `WHERE athena_queries IS NOT NULL`, or chart the
+two periods as separate series:
+
+```sql
+-- Athena cost per day, floor-priced rows only.
+SELECT "date", SUM("est_athena_cost") AS athena_cost
+FROM control_plane_hourly
+WHERE "athena_queries" IS NOT NULL
+GROUP BY "date"
+ORDER BY "date"
+```
+
+Three deliberate imprecisions in that direction, all pricing at one
+floor where AWS charges nothing: a query scanning 0 bytes (DDL), a
+fully-pruned partition, and — the largest — a **failed or cancelled**
+execution, because the emitter publishes the metric before it inspects
+the terminal state, so a failed query still counts toward the query
+count. Under bytes-only pricing a failure cost nothing, since it scans
+almost nothing; against the floor it adds a full 10 MiB. At this
+solution's query rate all three together are cents a day, and they err
 high — the right direction for a number whose credibility problem was
-understatement.
+understatement. A stack retrying a malformed agent-generated query is
+where this is worth remembering.
 
 Cardinality: ~20 control-plane Lambdas × few components × few models
 = ~50-100 rows/hour, ~40K rows/month. No `control_plane_daily` — the

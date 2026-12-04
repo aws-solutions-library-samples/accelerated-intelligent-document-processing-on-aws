@@ -1401,7 +1401,8 @@ class TestControlPlaneRowBuilding:
     ):
         """Round-15 review fix #5: a malformed CW dimension can emit
         ``Model=""``. That used to sort FIRST under
-        ``sorted(bedrock_by_model.keys())`` and steal invocations /
+        ``sorted(bedrock_by_component_model.keys())`` (now keyed
+        ``(component, model)``) and steal invocations /
         duration / athena_bytes / est_lambda_cost / est_athena_cost from
         the real model rows, so a downstream
         ``WHERE bedrock_model='us.anthropic.claude-opus-4-1'`` query
@@ -1591,9 +1592,10 @@ class TestControlPlaneRowBuilding:
         tiny queries.
 
         The numbers are the ones measured on a live stack over 24h — 264
-        queries scanning 4.79 MB in total. Bytes-only pricing returned
-        $0.0000239, which reads as free on the dashboard and was correctly
-        disbelieved in review. The floor puts it at $0.0138, 580x higher.
+        queries scanning 4.79 MiB in total. Bytes-only pricing returned
+        $0.0000251, which reads as free on the dashboard and is
+        indistinguishable from a broken metric. The floor puts it at
+        $0.0138, 551x higher.
         """
         rows = self._athena_rows(rollup, bytes_=4.79 * 1024**2, queries=264)
         assert len(rows) == 1
@@ -1903,6 +1905,97 @@ class TestControlPlaneRowBuilding:
         assert rows[0]["est_athena_cost"] > 0
         assert rows[0]["invocations"] == 0
 
+    def test_no_all_zero_row_for_a_host_that_did_nothing_itself(self, rollup):
+        """Same native-metric gap as above, but the hour's only usage sits
+        under a CO-HOSTED component. The own-component row then has
+        nothing to carry — no compute, because there was none, and no
+        Athena, because that belongs to the other component — so forcing
+        one into existence emits an all-zero row the dashboard has to
+        filter out again.
+
+        The distinction from the test above is which component the usage
+        landed on, not whether there was any: keep both.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 0.0,
+                    "invocations": 0.0,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert [r["component"] for r in rows] == ["chat-orchestrator"]
+        # The usage itself is still reported — this must not become a
+        # reason to drop the hour.
+        assert rows[0]["est_athena_cost"] > 0
+
+    def test_the_compute_guard_agrees_with_the_cost_it_gates(self, rollup):
+        """The "is there compute?" test must read the same normalised values
+        the cost is computed from, not ``metrics`` a second time.
+        ``invocations`` is int-cast, so a sub-1 value is truthy in the dict
+        and zero in the cost — reading the dict would add an own-component
+        row whose every column is zero, which is what the guard exists to
+        prevent.
+
+        The 0.4 is synthetic: a CloudWatch ``Invocations`` Sum is a whole
+        count, so this input is not reachable from the real emitter. It is
+        here because the two spellings of the predicate are otherwise
+        indistinguishable, and the dict one reads as the more natural
+        simplification.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 0.0,
+                    "invocations": 0.4,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert [r["component"] for r in rows] == ["chat-orchestrator"]
+
+    def test_compute_still_lands_when_the_host_has_no_other_usage(self, rollup):
+        """The guard above must not cost the opposite case: a function that
+        ran but whose own component emitted no Athena or Bedrock still
+        needs a row, or its compute vanishes from the hour.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 5_000.0,
+                    "invocations": 3.0,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        by_component = {r["component"]: r for r in rows}
+        assert set(by_component) == {"analytics-agent", "chat-orchestrator"}
+        assert by_component["analytics-agent"]["invocations"] == 3
+        assert by_component["analytics-agent"]["est_lambda_cost"] > 0
+        assert sum(r["invocations"] for r in rows) == 3
+
     def test_bedrock_read_keys_results_by_the_emitted_component(self, rollup):
         """The ``Component`` dim has to be read off the signature, not just
         requested. Every other test in this class feeds
@@ -1939,8 +2032,8 @@ class TestControlPlaneRowBuilding:
             )
         assert ("analytics-agent", "us.anthropic.claude-sonnet-5") in result, (
             f"Component dim did not reach the result key: {list(result)}. "
-            f"Keyed on the model alone, the AI summary and the companion "
-            f"chat collapse into one label again."
+            f"Keyed on the model alone, the orchestrator and its "
+            f"sub-agents collapse into one label again."
         )
 
     def test_flatten_cw_response_missing_values(self, rollup):
@@ -1951,13 +2044,13 @@ class TestControlPlaneRowBuilding:
             "MetricDataResults": [
                 {"Id": "duration", "Values": [1234.5]},
                 {"Id": "invocations", "Values": []},
-                {"Id": "athena_bytes", "Values": []},
+                {"Id": "ab0", "Values": []},
             ]
         }
         result = rollup._flatten_cw_response(response)
         assert result["duration"] == 1234.5
         assert result["invocations"] == 0.0
-        assert result["athena_bytes"] == 0.0
+        assert result["ab0"] == 0.0
 
     def test_flatten_cw_response_filters_nan(self, rollup):
         """A NaN value slipping through would poison a downstream int()

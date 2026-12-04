@@ -163,14 +163,19 @@ _BYTES_PER_TB = 10**12  # decimal TB — matches AWS billing.
 # scanned understates by the ratio of the floor to the real scan, so the
 # error is largest exactly where our queries are smallest and most
 # numerous — which is this solution's whole profile. Measured on a live
-# stack: 264 queries scanning 4.79 MB in 24h priced at $0.0000239 against
-# a true floor of $0.0138, i.e. 580x under, and 1148x for the analytics
-# agent alone. A reviewer disbelieving a near-zero Athena figure on the
-# dashboard was right to.
+# stack: 264 queries scanning 4.79 MiB in 24h priced at $0.0000251
+# against a true floor of $0.0138 — 551x under, and over 1000x for the
+# analytics agent alone. A near-zero Athena cost on the dashboard is
+# therefore indistinguishable from a bug, which is why the divisor is
+# kept on the row.
 #
 # 10 MB here is MEBIbytes (10 * 1024**2), which is how the Athena pricing
-# page states the minimum, and is the conservative reading — it prices
-# slightly higher than 10 decimal MB would.
+# page states the minimum, and is the conservative reading. This
+# deliberately mixes conventions with the decimal ``_BYTES_PER_TB``
+# above: a binary floor priced over a decimal TB comes out ~4.9% higher
+# than a decimal floor would. Both readings are intentional — do not
+# "unify" them. The overshoot is well inside the best-effort tolerance
+# these constants are declared under, and it errs high.
 _ATHENA_MIN_BYTES_PER_QUERY = 10 * 1024**2
 # Lambda Duration is billed in GB-seconds; the rate depends on the function's
 # architecture. Missing invocation request pricing before → ~20% under-count
@@ -4240,10 +4245,18 @@ def _build_control_plane_rows(
         # floor binds; divide by ``athena_queries`` instead, which is why
         # that column exists.
         #
-        # A query scanning 0 bytes (DDL, fully-pruned partition) still prices
-        # at one floor here while AWS would charge nothing. That is cents at
-        # this solution's query rate and errs high, which is the right
-        # direction for a number a reviewer is checking for understatement.
+        # Three cases price at one floor here while AWS would charge
+        # nothing: a query scanning 0 bytes (DDL), a fully-pruned
+        # partition, and — the largest of them — a FAILED or CANCELLED
+        # execution. The emitter in ``athena_tool`` publishes the metric
+        # before it inspects the terminal state, so a failed query still
+        # contributes to the SampleCount this reads as the query count.
+        # Under bytes-only pricing that cost nothing, since a failed query
+        # scans ~0 bytes; with the floor it adds 10 MiB of billable bytes
+        # each, which is worth knowing on a stack that is retrying a
+        # malformed agent-generated query. All three err high at cents a
+        # day, the right direction for a figure whose credibility problem
+        # was understatement.
         billable_bytes = max(
             float(athena_bytes), float(athena_queries) * _ATHENA_MIN_BYTES_PER_QUERY
         )
@@ -4279,7 +4292,15 @@ def _build_control_plane_rows(
     for component in athena_by_component:
         if component not in components_with_models:
             keys.add((component, None))
-    if own_component not in {c for c, _ in keys}:
+    # ...but only when there is compute to put on it. Adding it
+    # unconditionally produced an all-zero row whenever the native metrics
+    # were absent for the hour and the only usage sat under a co-hosted
+    # component — zero-cost noise the dashboard then has to filter.
+    # Read the NORMALISED locals, not ``metrics`` again: ``invocations`` is
+    # int-cast, so a raw 0.4 is truthy in the dict and zero in the cost, and
+    # testing the dict would recreate the all-zero row this guard removes.
+    has_compute = bool(duration_ms or invocations)
+    if has_compute and own_component not in {c for c, _ in keys}:
         keys.add((own_component, None))
 
     # Deterministic order so a re-run of the same hour puts the stamped
@@ -4290,11 +4311,17 @@ def _build_control_plane_rows(
     # numbers across rebuilds.
     ordered = sorted(keys, key=lambda k: (k[0], k[1] or ""))
     # The one row that carries the function's compute: own_component's first
-    # row in that order. own_component is guaranteed to be in `keys` above,
-    # so this always finds one — if it ever did not, the function's compute
-    # would silently vanish from the hour rather than being misfiled, which
-    # is why this is a lookup and not a running flag.
-    lambda_key = next(k for k in ordered if k[0] == own_component)
+    # row in that order. A lookup rather than a running flag so that if it
+    # ever found nothing, the compute would be absent from the hour rather
+    # than misfiled onto another component.
+    #
+    # ``None`` is reachable and benign: own_component is only forced into
+    # `keys` when there IS compute, so a no-compute hour legitimately has
+    # no own-component row to stamp. Defaulting rather than letting
+    # StopIteration escape is deliberate — the alternative kills the whole
+    # function's rollup for an hour whose only fault is that the native
+    # metrics were quiet.
+    lambda_key = next((k for k in ordered if k[0] == own_component), None)
     athena_stamped: set = set()
     rows: List[Dict[str, Any]] = []
     for component, model in ordered:
