@@ -6,12 +6,14 @@ Lambda function for AgentCore Gateway MCP tools.
 Provides IDP operations through AgentCore Gateway's built-in MCP server.
 """
 
+import inspect
 import json
 import logging
 import os
 from typing import TYPE_CHECKING, Any, Dict
 
 from tools import get_tool
+from tools.base import REQUEST_CONTEXT
 
 # Configure logging. Importing idp_common.agents.common.config transitively
 # imports strands (via the agents.common package __init__), so a missing/broken
@@ -62,6 +64,17 @@ except ImportError:  # pragma: no cover - only reachable with no agents layer
     _ACCESS_UNAVAILABLE = True
     mcp_access = None  # type: ignore[assignment]
 
+if TYPE_CHECKING:
+    from idp_common.api_adapter import caller_error_text
+else:
+    try:
+        from idp_common.api_adapter import caller_error_text
+    except ImportError:  # pragma: no cover - only reachable with no agents layer
+        # Never reached with a reply: with no idp_common every tool is refused
+        # before it runs (_ACCESS_UNAVAILABLE).
+        def caller_error_text(exc, **_kwargs):  # type: ignore[misc]
+            return "An unexpected server error occurred."
+
 # The caller-signing key, read once per container.
 _signing_key: Dict[str, bytes] = {}
 
@@ -88,6 +101,17 @@ def _refused(tool_name: str, message: str) -> Dict[str, Any]:
 # Get logger for this module
 logger = logging.getLogger(__name__)
 
+# Tool arguments redacted whole in the event log lines, on top of the sanitizer's
+# own denylist. `attributes` is the `process` tool's caller-supplied document
+# attributes, whose values are never logged (an account or claim number can be
+# personal data). `value` is the `lookup_documents` tool's attribute value, for
+# the same reason. Both are key substrings, so `attributes` also covers a result's
+# `attributes` objects. `answers` and `labels` are what a reviewer submitted, in
+# the `review_results` tool's results (a choice's label says which was chosen);
+# answers are never logged (#1980). `submitted_by` names the reviewer, which the
+# review queue code keeps out of its logs too.
+_LOG_DENY_KEYS = ("attributes", "value", "answers", "labels", "submitted_by")
+
 # Version marker for deployment verification
 CODE_VERSION = "2024-01-SDK-INTEGRATION-v2"
 CODE_UPDATED = "2025-01-09T19:30:00Z"
@@ -101,7 +125,10 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     logger.info(f"=== Lambda Handler Started ===")
     logger.info(f"Code Version: {CODE_VERSION}")
     logger.info(f"Code Updated: {CODE_UPDATED}")
-    logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+    logger.info(
+        f"Received event: "
+        f"{json.dumps(sanitize_event_for_logging(event, extra_deny_keys=_LOG_DENY_KEYS))}"
+    )
 
     # Log context details for debugging
     logger.info(f"Context type: {type(context)}")
@@ -177,26 +204,56 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # below), so it is caller-supplied data and is redacted before logging.
         logger.info(
             f"Executing tool: {tool_name} with event: "
-            f"{json.dumps(sanitize_event_for_logging(event))}"
+            f"{json.dumps(sanitize_event_for_logging(event, extra_deny_keys=_LOG_DENY_KEYS))}"
         )
+        try:
+            inspect.signature(tool.execute).bind(caller=caller, **event)
+        except TypeError as e:
+            # The arguments do not fit the tool: a missing or unexpected parameter.
+            # The message names only the tool's own parameters, so it is returned.
+            logger.warning(f"Rejecting MCP tool {tool_name!r} arguments: {e}")
+            return {
+                'statusCode': 400,
+                'body': json.dumps({'error': str(e), 'tool_name': tool_name}),
+            }
         logger.info(f"Tool execution starting...")
-        result = mcp_access.with_provenance(
-            tool_name, tool.execute(caller=caller, **event)
-        )
+        request_context = REQUEST_CONTEXT.set(context)
+        try:
+            result = mcp_access.with_provenance(
+                tool_name, tool.execute(caller=caller, **event)
+            )
+        finally:
+            REQUEST_CONTEXT.reset(request_context)
         logger.info(f"Tool execution completed successfully")
-        logger.info(f"Result: {json.dumps(result)[:500]}...")  # Log first 500 chars
+        # Redacted like the event: a result can carry document attributes, whose
+        # values are never logged (#1851).
+        logger.info(
+            f"Result: "
+            f"{json.dumps(sanitize_event_for_logging(result, extra_deny_keys=_LOG_DENY_KEYS))[:500]}..."
+        )
         
         return {
             'statusCode': 200,
             'body': json.dumps(result)
         }
     
-    except Exception as e:
+    except ImportError as e:
+        # A tool whose module cannot be imported is a packaging defect, and the
+        # module name is what makes it diagnosable from the reply (see get_tool).
         logger.error(f"Tool execution failed: {e}", exc_info=True)
         return {
             'statusCode': 500,
+            'body': json.dumps({'error': str(e), 'tool_name': tool_name}),
+        }
+    except Exception as e:
+        # An unknown tool name (ValueError) keeps its message; anything else is
+        # logged in full and answered with a request id.
+        return {
+            'statusCode': 500,
             'body': json.dumps({
-                'error': str(e),
+                'error': caller_error_text(
+                    e, operation=f"MCP tool {tool_name!r}", context=context
+                ),
                 'tool_name': tool_name
             })
         }

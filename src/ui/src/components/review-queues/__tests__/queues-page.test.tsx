@@ -22,7 +22,7 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const listReviewQueues = vi.fn();
@@ -62,8 +62,10 @@ const def = (id: string, over: Record<string, unknown> = {}) => ({
   description: '',
   priority: 0,
   checklist: [],
-  rejectReasons: [],
-  skipReasons: [],
+  rejectReasons: ['Wrong document type'],
+  releaseReasons: ['Out of time'],
+  acceptedReasons: [],
+  reroutedReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: [],
   isDefaultQueue: id === 'default',
@@ -131,13 +133,6 @@ const deleteModal = () => {
 /** Whether a menu item is disabled: Cloudscape marks the item's interactive element. */
 const itemDisabled = (item: { getElement: () => HTMLElement }) =>
   item.getElement().getAttribute('aria-disabled') === 'true' || !!item.getElement().querySelector('[aria-disabled="true"]');
-const typeInto = (modal: ReturnType<typeof deleteModal>, label: string, value: string) => {
-  const formField = modal
-    .findContent()
-    .findAllFormFields()
-    .find((f) => f.findLabel()?.getElement().textContent === label)!;
-  fireEvent.change(formField.findControl()!.findTextarea()!.findNativeTextarea().getElement(), { target: { value } });
-};
 const openMenu = (queue: string) => {
   const dropdown = createWrapper(document.body)
     .findAllButtonDropdowns()
@@ -443,7 +438,6 @@ describe('Create queue', () => {
     const settings = createWrapper(document.body)
       .findAllModals()
       .find((w) => w.isVisible() && (w.findHeader().getElement().textContent ?? '').startsWith('Queue Settings'))!;
-    typeInto(settings, 'Skip reasons', 'Out of time');
     fireEvent.click(settings.findFooter()!.findAllButtons().at(-1)!.getElement());
 
     await waitFor(() => expect(setSuccessMessage).toHaveBeenCalledWith('Saved the queue Claims.'));

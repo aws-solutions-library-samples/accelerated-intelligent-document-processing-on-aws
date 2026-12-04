@@ -500,10 +500,10 @@ the same content security policy (`SecurityHeadersPolicy` in `template.yaml`, th
 is `'self'` with CloudFront and `'none'` with API Gateway to match each mode's
 `X-Frame-Options`. The policy is `default-src 'self'` with explicit sources for
 images, frames, styles, fonts, media, workers and connections (AWS service and
-Cognito hostnames only for `connect-src`); `script-src` and `style-src` keep
-`'unsafe-inline'`, and `script-src` keeps `'unsafe-eval'` and the jsDelivr npm
-path, so the policy narrows where content loads from and sends data to rather than
-blocking injected inline script (UI.T01, UI.T07). The two SPA GET routes are
+Cognito hostnames only for `connect-src`); `script-src` is `'self'` and the
+jsDelivr npm path, with neither `'unsafe-inline'` nor `'unsafe-eval'`, so inline
+script and string evaluation do not run, while `style-src` keeps `'unsafe-inline'`
+(UI.T01, UI.T07). The two SPA GET routes are
 `AuthorizationType: NONE` (the SPA shell and hashed assets are not secrets; auth
 happens inside the app against `/op`), but the PRIVATE endpoint policy and the
 optional WAF WebACL still gate them.
@@ -803,8 +803,7 @@ sequenceDiagram
 added since v2.0: the feature's JavaScript executes **in the host SPA's origin**,
 inside the authenticated user's session, with a host-provided API client. It is
 **not** sandboxed (no iframe, no CSP isolation — the content security policy of
-both hosting modes admits same-origin script and permits
-`unsafe-inline`/`unsafe-eval`). Installing a feature grants it the effective
+both hosting modes admits same-origin script, and the bundle is same-origin). Installing a feature grants it the effective
 privilege of every user who loads the UI. Install is Admin-gated and the
 ui-deployer's S3 write is prefix-scoped, but there is **no integrity check**
 (no SRI hash, no signature) on the bundle at load time: `FeatureLoader` appends
@@ -995,4 +994,4 @@ sequenceDiagram
 | **Configuration revision bodies** | TB3 | TB1 | High (prompts, few-shot examples, every profile's history) | `config_revisions/<profile>/<nnnnnn>.json.gz` in the Configuration bucket. Read only through `getConfigProfileRevision` or `getFileContents`/`getFilePresignedUrl`, both of which match the profile against the caller's `allowedConfigVersions` and fail closed; the bucket is not on the browser's Identity Pool role, so there is no direct-S3 path |
 | **Tenant grant (IdP claim or API push)** | External IdP / entitlement system | TB3 (UsersTable) | High (decides a user's tenant) | Linked provider and fresh sign-in only; exactly one tenant or none; failure fails the sign-in or the call; Admin edits refused (TEN.T03, TEN.T04) |
 | **Tenant upload via access point** (`Strict`) | TB1 / tenant system | TB3 (Input bucket) | High (customer docs) | Per-tenant access point policy with explicit principal and prefix denies; bucket delegation admits any access point the account owns (TEN.T02); ingest tenant check (TEN.T01) |
-| **Test-set ground truth writes** | TB1 | TB3 | Medium (evaluation baselines) | Admin/Author group; `_editHistory` provenance (RPT.T07) |
+| **Test-set ground truth writes** | TB1 | TB3 | Medium (evaluation baselines) | Admin, Author or assigned Annotator on authored ground truth, Admin or assigned Annotator on a document with a review copy; server-built `_editHistory` provenance (RPT.T07) |

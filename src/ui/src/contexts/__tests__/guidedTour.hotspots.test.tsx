@@ -16,7 +16,7 @@ import React from 'react';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { IntlProvider, createIntl } from 'react-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnnotationContextProps } from '@cloudscape-design/components/annotation-context';

@@ -33,7 +33,7 @@ def _queue(queue_id="claims", **fields) -> ReviewQueueDefinition:
         "priority": 50,
         "checklist": [],
         "reject_reasons": [],
-        "skip_reasons": [],
+        "release_reasons": [],
         "time_limit_minutes": 120,
         "eligible_annotators": ["a@example.com"],
         "is_default_queue": queue_id == "default",
@@ -60,6 +60,28 @@ def run():
 
 def _stdout(result) -> str:
     return result.stdout
+
+
+#: Each command, and what it needs besides a stack.
+EXTRA_ARGUMENTS = {
+    "list": [],
+    "create": ["--id", "claims"],
+    "update": ["--id", "claims"],
+    "delete": ["--id", "claims", "--yes"],
+    "result": ["--object-key", "inbox/a.pdf", "--cycle-id", "c-1"],
+    "results": ["--object-key", "inbox/a.pdf"],
+    "questionnaire": ["--queue", "claims", "--version", "2"],
+}
+
+QUESTIONS = [{"key": "ok", "label": "Is it right?", "type": "yes_no"}]
+
+RESULT = {
+    "queue": "claims",
+    "cycle_id": "c-1",
+    "outcome": "complete",
+    "answers": {"ok": True},
+    "labels": {"ok": "Is it right?"},
+}
 
 
 class TestList:
@@ -109,19 +131,17 @@ class TestList:
         queues.list.assert_called_once_with(limit=2, next_token="t1")
         assert "No review queues on this page" in result.stderr
 
-    @pytest.mark.parametrize("command", ["list", "create", "update", "delete"])
+    @pytest.mark.parametrize("command", sorted(EXTRA_ARGUMENTS))
     def test_the_region_reaches_the_client(self, run, command):
         queues = MagicMock()
         queues.list.return_value = ReviewQueuePage(queues=[], count=0)
         queues.create.return_value = _queue()
         queues.update.return_value = _queue()
         queues.delete.return_value = 0
-        extra = {
-            "list": [],
-            "create": ["--id", "claims"],
-            "update": ["--id", "claims"],
-            "delete": ["--id", "claims", "--yes"],
-        }[command]
+        queues.get_result.return_value = None
+        queues.list_document_results.return_value = []
+        queues.get_questionnaire.return_value = {}
+        extra = EXTRA_ARGUMENTS[command]
 
         result, _, client_class = run(
             command, *STACK, "--region", "eu-central-1", *extra, queues=queues
@@ -132,7 +152,7 @@ class TestList:
             stack_name="my-stack", region="eu-central-1"
         )
 
-    @pytest.mark.parametrize("command", ["list", "create", "update", "delete"])
+    @pytest.mark.parametrize("command", sorted(EXTRA_ARGUMENTS))
     def test_every_command_needs_a_stack(self, run, command):
         result, queues, client_class = run(command)
 
@@ -165,8 +185,15 @@ class TestCreate:
             "Checked totals",
             "--reject-reason",
             "Illegible",
-            "--skip-reason",
+            "--release-reason",
             "Not mine",
+            "--accepted-reason",
+            "verified",
+            "Verified with the customer",
+            "--rerouted-reason",
+            "fraud_team",
+            "Reroute to Fraud team",
+            "Fraud team",
             "--disabled",
             queues=queues,
         )
@@ -181,12 +208,83 @@ class TestCreate:
                 "eligible_annotators": ["a@example.com", "b@example.com"],
                 "checklist": ["Checked totals"],
                 "reject_reasons": ["Illegible"],
-                "skip_reasons": ["Not mine"],
+                "release_reasons": ["Not mine"],
+                "accepted_reasons": [
+                    {"key": "verified", "label": "Verified with the customer"}
+                ],
+                "rerouted_reasons": [
+                    {
+                        "key": "fraud_team",
+                        "label": "Reroute to Fraud team",
+                        "target": "Fraud team",
+                    }
+                ],
                 "enabled": False,
             }
         )
         assert "Created the review queue" in result.stderr
         assert _stdout(result) == ""
+
+    def test_the_skip_reason_option_is_gone(self, run):
+        result, queues, _ = run(
+            "create", *STACK, "--id", "claims", "--skip-reason", "x"
+        )
+        assert result.exit_code != 0
+        queues.create.assert_not_called()
+
+    def test_a_reason_list_can_be_cleared(self, run):
+        queues = MagicMock()
+        queues.update.return_value = _queue()
+
+        result, _, _ = run(
+            "update",
+            *STACK,
+            "--id",
+            "claims",
+            "--no-accepted-reasons",
+            "--no-rerouted-reasons",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        sent = queues.update.call_args.args[0]
+        assert sent == {"id": "claims", "accepted_reasons": [], "rerouted_reasons": []}
+
+    def test_a_list_given_and_cleared_is_refused(self, run):
+        result, queues, _ = run(
+            "create",
+            *STACK,
+            "--id",
+            "claims",
+            "--accepted-reason",
+            "ok",
+            "OK",
+            "--no-accepted-reasons",
+        )
+        assert result.exit_code != 0
+        queues.create.assert_not_called()
+
+    def test_a_created_queue_prints_its_four_reason_lists(self, run):
+        from idp_sdk import ReviewReasonEntry
+
+        queues = MagicMock()
+        queues.create.return_value = _queue(
+            reject_reasons=["Illegible"],
+            release_reasons=["Out of time"],
+            rerouted_reasons=[
+                ReviewReasonEntry(
+                    key="fraud_team", label="Reroute to Fraud team", target="Fraud team"
+                )
+            ],
+        )
+
+        result, _, _ = run("create", *STACK, "--id", "claims", queues=queues)
+
+        assert result.exit_code == 0, result.output
+        assert "Accepted reasons: none" in result.stderr
+        assert "fraud_team (Reroute to Fraud team → Fraud team)" in result.stderr
+        assert "Reject reasons: Illegible" in result.stderr
+        assert "Release reasons: Out of time" in result.stderr
 
     def test_only_what_was_given_is_sent(self, run):
         queues = MagicMock()
@@ -390,10 +488,217 @@ class TestDelete:
         assert "PROTECTED_QUEUE" in result.stderr
 
 
-def test_the_group_is_registered_with_its_four_commands():
+def test_the_group_is_registered_with_its_commands():
+    """Nothing here answers, completes or rejects: people do that in the web UI or
+    through the REST API."""
     group = cli.commands["review-queues"]
 
-    assert sorted(group.commands) == ["create", "delete", "list", "update"]
+    assert sorted(group.commands) == [
+        "create",
+        "delete",
+        "list",
+        "questionnaire",
+        "result",
+        "results",
+        "update",
+    ]
     for name, command in group.commands.items():
         options = {param.name for param in command.params}
         assert {"stack_name", "region"} <= options, name
+
+
+class TestQuestionnaireOptions:
+    @pytest.mark.parametrize("suffix", [".yaml", ".json"])
+    def test_a_questionnaire_file_is_passed_on_as_the_questionnaire(
+        self, run, tmp_path, suffix
+    ):
+        path = tmp_path / f"questions{suffix}"
+        path.write_text(json.dumps({"questions": QUESTIONS}))
+        queues = MagicMock()
+        queues.create.return_value = _queue()
+
+        result, _, _ = run(
+            "create",
+            *STACK,
+            "--id",
+            "claims",
+            "--questionnaire-file",
+            str(path),
+            "--extracted-data",
+            "view_only",
+            "--document-pages",
+            "not_shown",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        queues.create.assert_called_once_with(
+            {
+                "id": "claims",
+                "questionnaire": {"questions": QUESTIONS},
+                "extracted_data": "view_only",
+                "document_pages": "not_shown",
+            }
+        )
+
+    def test_the_options_override_a_definition_file_on_update(self, run, tmp_path):
+        definition = tmp_path / "queue.yaml"
+        definition.write_text(
+            "id: claims\nextractedData: edit\nquestionnaire:\n  questions: []\n"
+        )
+        questions = tmp_path / "questions.yaml"
+        questions.write_text(
+            "questions:\n  - key: ok\n    label: Is it right?\n    type: yes_no\n"
+        )
+        queues = MagicMock()
+        queues.update.return_value = _queue()
+
+        result, _, _ = run(
+            "update",
+            *STACK,
+            "--file",
+            str(definition),
+            "--questionnaire-file",
+            str(questions),
+            "--extracted-data",
+            "hidden",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        queues.update.assert_called_once_with(
+            {
+                "id": "claims",
+                "questionnaire": {"questions": QUESTIONS},
+                "extracted_data": "hidden",
+            },
+            expected_version=None,
+        )
+
+    @pytest.mark.parametrize(
+        "content", ["- a list", "questions: not-a-list", "title: no questions"]
+    )
+    def test_a_file_that_holds_no_questionnaire_is_refused(
+        self, run, tmp_path, content
+    ):
+        path = tmp_path / "q.yaml"
+        path.write_text(content)
+
+        result, queues, _ = run(
+            "create", *STACK, "--id", "c", "--questionnaire-file", str(path)
+        )
+
+        assert result.exit_code == 1
+        assert "does not hold a questionnaire" in result.stderr
+        assert queues.create.called is False
+
+    @pytest.mark.parametrize(
+        ("option", "value"),
+        [("--extracted-data", "editable"), ("--document-pages", "maybe")],
+    )
+    def test_a_value_the_api_does_not_have_is_a_usage_error(self, run, option, value):
+        result, queues, _ = run("create", *STACK, "--id", "c", option, value)
+
+        assert result.exit_code == 2
+        assert queues.create.called is False
+
+
+class TestResults:
+    def test_result_prints_the_result_as_json_on_stdout(self, run):
+        queues = MagicMock()
+        queues.get_result.return_value = RESULT
+
+        result, _, _ = run(
+            "result",
+            *STACK,
+            "--object-key",
+            "inbox/a.pdf",
+            "--cycle-id",
+            "c-1",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        queues.get_result.assert_called_once_with("inbox/a.pdf", "c-1")
+        assert json.loads(_stdout(result)) == RESULT
+
+    def test_a_review_with_no_result_prints_null_and_says_so_on_stderr(self, run):
+        queues = MagicMock()
+        queues.get_result.return_value = None
+
+        result, _, _ = run("result", *STACK, *EXTRA_ARGUMENTS["result"], queues=queues)
+
+        assert result.exit_code == 0
+        assert json.loads(_stdout(result)) is None
+        assert "saved no result" in result.stderr
+
+    def test_results_prints_the_list_as_json_on_stdout(self, run):
+        queues = MagicMock()
+        queues.list_document_results.return_value = [RESULT, RESULT]
+
+        result, _, _ = run(
+            "results", *STACK, "--object-key", "inbox/a.pdf", queues=queues
+        )
+
+        assert result.exit_code == 0, result.output
+        queues.list_document_results.assert_called_once_with("inbox/a.pdf")
+        assert json.loads(_stdout(result)) == [RESULT, RESULT]
+        assert "2 review result(s)" in result.stderr
+
+    def test_an_answer_that_looks_like_markup_is_printed_as_it_is(self, run):
+        """Answers are what a person typed; stdout carries them verbatim, with no
+        rich markup read into them."""
+        typed = {**RESULT, "answers": {"note": "[red]x[/red] <b>y</b>"}}
+        queues = MagicMock()
+        queues.list_document_results.return_value = [typed]
+
+        result, _, _ = run(
+            "results", *STACK, *EXTRA_ARGUMENTS["results"], queues=queues
+        )
+
+        assert json.loads(_stdout(result)) == [typed]
+
+    def test_questionnaire_prints_the_version_as_json_on_stdout(self, run):
+        version = {"id": "claims", "version": 2, "questions": QUESTIONS}
+        queues = MagicMock()
+        queues.get_questionnaire.return_value = version
+
+        result, _, _ = run(
+            "questionnaire",
+            *STACK,
+            "--queue",
+            "claims",
+            "--version",
+            "2",
+            queues=queues,
+        )
+
+        assert result.exit_code == 0, result.output
+        queues.get_questionnaire.assert_called_once_with("claims", 2)
+        assert json.loads(_stdout(result)) == version
+
+    def test_version_zero_is_a_usage_error(self, run):
+        result, queues, _ = run(
+            "questionnaire", *STACK, "--queue", "claims", "--version", "0"
+        )
+
+        assert result.exit_code == 2
+        assert queues.get_questionnaire.called is False
+
+    @pytest.mark.parametrize(
+        ("command", "method"),
+        [
+            ("result", "get_result"),
+            ("results", "list_document_results"),
+            ("questionnaire", "get_questionnaire"),
+        ],
+    )
+    def test_a_refusal_exits_one_with_the_servers_message(self, run, command, method):
+        queues = MagicMock()
+        getattr(queues, method).side_effect = IDPValidationError("BAD_ARGUMENT: no")
+
+        result, _, _ = run(command, *STACK, *EXTRA_ARGUMENTS[command], queues=queues)
+
+        assert result.exit_code == 1
+        assert "BAD_ARGUMENT: no" in result.stderr
+        assert _stdout(result) == ""

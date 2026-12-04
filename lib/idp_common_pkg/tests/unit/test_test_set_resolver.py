@@ -15,6 +15,7 @@ from moto import mock_aws
 
 from idp_common.dynamodb.client import DynamoDBClient as RealDynamoDBClient
 from idp_common.dynamodb.client import DynamoDBError, _condition_failure_item
+from idp_common.evaluation.confidence_curve import MAX_BURNDOWN_POINTS
 from idp_common.forced_sections import decode_forced_sections
 from idp_common.review_queues.testset_docs import (
     SUMMARY_BUILDING,
@@ -3268,7 +3269,10 @@ class TestTestSetResolver:
         """
         table, s3 = labeling_env
         _seed_test_set(table, "ts1", fileCount=2008)
-        # Only three documents actually exist in S3 to sample from.
+        # Only three documents are sampled (the cap), and a fourth exists beyond it,
+        # so the listing does not reach the end of the set.
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 3)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/z.pdf", Body=b"x")
         for name in ("a.pdf", "b.pdf", "c.pdf"):
             s3.put_object(Bucket="test-set-bucket", Key=f"ts1/input/{name}", Body=b"x")
             s3.put_object(
@@ -3289,7 +3293,83 @@ class TestTestSetResolver:
         # Review depth and audit pool are bounded by the real size, not the sample.
         assert result["docsToReview"] <= 2008
         assert result["docsToReviewHigh"] <= 2008
-        assert len(result["burndown"]) == 2009  # 0..N inclusive
+        # The chart is capped, and still runs from no review to the whole set.
+        depths = [p["docsReviewed"] for p in result["burndown"]]
+        assert len(depths) == MAX_BURNDOWN_POINTS
+        assert (depths[0], depths[-1]) == (0, 2008)
+        assert result["docsToReview"] in depths
+
+    def _seed_drafts(self, s3, confidences):
+        for i, confidence in enumerate(confidences):
+            name = f"d{i:04d}.pdf"
+            s3.put_object(Bucket="test-set-bucket", Key=f"ts1/input/{name}", Body=b"x")
+            s3.put_object(
+                Bucket="test-set-bucket",
+                Key=f"ts1/baseline/{name}/sections/1/result.json",
+                Body=json.dumps(
+                    {
+                        "labelSource": "draft-machine",
+                        "explainability_info": [{"f": {"confidence": confidence}}],
+                    }
+                ).encode(),
+            )
+
+    @pytest.mark.parametrize(
+        "file_count, points",
+        [
+            # Below the cap: one point per review depth, 0..N.
+            (120, 121),
+            # At the cap: 499 documents have exactly 500 review depths.
+            (MAX_BURNDOWN_POINTS - 1, MAX_BURNDOWN_POINTS),
+            # Far above it: the same 500 points for a set of ten million.
+            (10_000_000, MAX_BURNDOWN_POINTS),
+        ],
+    )
+    def test_estimate_burndown_is_bounded_by_the_point_cap(
+        self, labeling_env, monkeypatch, file_count, points
+    ):
+        """The chart's size does not grow with the set, its endpoints are the whole
+        set unreviewed and fully reviewed, and the totals are the set's own."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=file_count)
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 4)
+        # Four sampled drafts and one past the cap, so the sample is extrapolated.
+        self._seed_drafts(s3, [0.2, 0.5, 0.8, 0.95, 0.99])
+        passed_lengths = []
+        real_estimate = test_set_index.estimate_for_target
+
+        def recording_estimate(*args, **kwargs):
+            passed_lengths.append(len(kwargs.get("doc_confidences") or []))
+            return real_estimate(*args, **kwargs)
+
+        monkeypatch.setattr(test_set_index, "estimate_for_target", recording_estimate)
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        # The sample goes to the estimator with its multiplicities, not repeated
+        # into a list as long as the set.
+        assert passed_lengths == [4]
+        assert result["totalDocs"] == file_count
+        assert result["sampledDocs"] == 4
+        burndown = result["burndown"]
+        assert len(burndown) == points
+        depths = [p["docsReviewed"] for p in burndown]
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, file_count)
+        assert result["docsToReview"] in depths
+        assert burndown[0]["residualErrorPct"] == pytest.approx(
+            result["baselineError"] * 100.0, abs=1e-4
+        )
+        assert burndown[-1]["residualErrorPct"] == 0.0
+        # The best-confidence sampled document is the last one reviewed.
+        assert burndown[-1]["cutoff"] == 0.95
+        target_point = next(
+            p for p in burndown if p["docsReviewed"] == result["docsToReview"]
+        )
+        assert target_point["residualErrorPct"] == pytest.approx(
+            result["residualError"] * 100.0, abs=1e-4
+        )
+        assert result["docsToReview"] <= result["docsToReviewHigh"] <= file_count
 
     def test_estimate_stops_sampling_before_the_lambda_times_out(
         self, labeling_env, monkeypatch
@@ -4491,11 +4571,15 @@ class TestTestSetResolver:
         after = self._read_sections(s3)
         assert after["1"]["split_document"]["page_indices"] == [0, 1, 2]
         assert after["2"]["split_document"]["page_indices"] == [3]
-        # Untouched: the values, their provenance, and the edit trail.
+        # Untouched: the values, their provenance, and the edit trail, which gains
+        # one entry recording the regroup.
         assert after["1"]["inference_result"] == {"field": "value-from-1"}
         assert after["2"]["inference_result"] == {"field": "value-from-2"}
         assert after["1"]["labelSource"] == "reviewed-human"
-        assert after["1"]["_editHistory"] == [{"editedBy": "someone"}]
+        assert after["1"]["_editHistory"][:1] == [{"editedBy": "someone"}]
+        assert [e["source"] for e in after["1"]["_editHistory"][1:]] == [
+            "test-set-regroup"
+        ]
 
     # ------------------------------------------- annotation drafts and versioning
 
@@ -6408,7 +6492,7 @@ class TestTestSetResolver:
         assert result["wholeSetInspected"] is False
 
     def test_estimate_applies_the_samples_reviewable_fraction_to_the_set(
-        self, labeling_env
+        self, labeling_env, monkeypatch
     ):
         """Half the sample is ground truth, so half the set is reviewable work."""
         table, s3 = labeling_env
@@ -6416,6 +6500,9 @@ class TestTestSetResolver:
         self._seed_labelled(
             s3, ground_truth=["gt0.pdf", "gt1.pdf"], drafts=["d0.pdf", "d1.pdf"]
         )
+        # A document past the sampling cap, so the sample is not the whole set.
+        monkeypatch.setattr(test_set_index, "MAX_DOCS_FOR_ESTIMATE", 4)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/z.pdf", Body=b"x")
 
         result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
 
@@ -9564,6 +9651,82 @@ class TestMembershipEditing:
         row = table.get_item(Key={"PK": "testset#ts1", "SK": "metadata"})["Item"]
         assert row["fileCount"] == 0
 
+    def _nested_set(self, table, s3):
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=2,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        objects = [
+            "ts1/input/folder",
+            "ts1/input/folder/a.pdf",
+            "ts1/baseline/folder/sections/1/result.json",
+            "ts1/baseline/folder/a.pdf/sections/1/result.json",
+        ]
+        for key in objects:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+        return objects
+
+    def _set_keys(self, s3):
+        listed = s3.list_objects_v2(Bucket="test-set-bucket", Prefix="ts1/")
+        return {o["Key"] for o in listed.get("Contents", [])}
+
+    def test_a_name_that_is_not_a_member_removes_nothing(self, labeling_env):
+        # ``dir`` is a directory segment of ``dir/a.pdf``, not a document; its
+        # baseline folder holds that member's labels.
+        table, s3 = labeling_env
+        _seed_test_set(
+            table,
+            "ts1",
+            name="ts1",
+            status="COMPLETED",
+            fileCount=1,
+            createdAt="2026-01-01T00:00:00Z",
+        )
+        keys = {"ts1/input/dir/a.pdf", "ts1/baseline/dir/a.pdf/sections/1/result.json"}
+        for key in keys:
+            s3.put_object(Bucket="test-set-bucket", Key=key, Body=b"{}")
+
+        with (
+            patch.object(test_set_index, "s3_client", s3),
+            pytest.raises(test_set_index.ResourceNotFound, match="dir"),
+        ):
+            test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["dir"]}
+            )
+
+        assert self._set_keys(s3) == keys
+
+    def test_removing_a_member_keeps_the_labels_of_members_beneath_it(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        objects = self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder"]}
+            )
+
+        assert result["lastAddResult"] == "Removed 1 document(s)"
+        assert self._set_keys(s3) == {objects[1], objects[3]}
+
+    def test_a_missing_name_beside_a_member_is_reported(self, labeling_env):
+        table, s3 = labeling_env
+        self._nested_set(table, s3)
+
+        with patch.object(test_set_index, "s3_client", s3):
+            result = test_set_index.remove_documents_from_test_set(
+                {"testSetId": "ts1", "fileNames": ["folder/a.pdf", "ghost.pdf"]}
+            )
+
+        assert result["lastAddResult"] == (
+            "Removed 1 document(s); not in the set: ghost.pdf"
+        )
+
     def test_removing_some_documents_writes_no_marker(self, labeling_env):
         table, s3 = labeling_env
         _seed_test_set(
@@ -10104,14 +10267,34 @@ class TestDeletingATestSet:
         assert _row(table) is None
         assert _set_files(s3) == []
 
-    def test_a_folder_with_no_row_is_still_emptied_and_no_row_appears(self, create_env):
+    def test_a_folder_with_no_row_is_refused_and_left_alone(self, create_env):
+        # A delete names a registered set. Every set getTestSets lists has a row
+        # (it registers a valid folder as it lists it), so a rowless id names
+        # nothing the product shows, and its prefix may hold data no set owns.
         _table, _sqs, _queue_url, s3 = create_env
-        _put_set_files(s3, "stray")
+        keys = _put_set_files(s3, "stray")
 
-        assert self._delete("stray") is True
+        with pytest.raises(test_set_index.ResourceNotFound, match="'stray' not found"):
+            self._delete("stray")
 
-        assert _set_files(s3, "stray") == []
+        assert _set_files(s3, "stray") == sorted(keys)
         assert _row(_table, "stray") is None
+
+    @pytest.mark.parametrize(
+        "bad_id", ["my-set/input", "my-set/versions/1", "my-set/", "..", "", " "]
+    )
+    def test_an_id_that_is_not_one_folder_deletes_nothing(self, create_env, bad_id):
+        table, _sqs, _queue_url, s3 = create_env
+        original = _existing_set(table)
+        keys = _put_set_files(s3)
+        snapshot = "my-set/versions/1/baseline/doc0.pdf/sections/1/result.json"
+        s3.put_object(Bucket="test-set-bucket", Key=snapshot, Body=b"{}")
+
+        with pytest.raises(ValueError, match="Invalid test set id"):
+            self._delete(bad_id)
+
+        assert _set_files(s3) == sorted(keys + [snapshot])
+        assert _row(table) == original
 
     def test_keys_delete_objects_reports_failing_keep_the_row(self, create_env):
         # DeleteObjects answers 200 with per-key failures in Errors; reading only
@@ -11774,7 +11957,7 @@ class TestTestSetQueueClaims:
             ("unlisted", "secret.pdf"),
         ]
 
-    def test_skip_puts_the_document_back_unassigned_and_not_complete(
+    def test_release_puts_the_document_back_unassigned_and_not_complete(
         self, queue_claim_env
     ):
         _, store = queue_claim_env
@@ -11782,7 +11965,7 @@ class TestTestSetQueueClaims:
             "listed", "mine.pdf", "ann@example.com", assigned_by="a", time_limit=5
         )
 
-        test_set_index.skip_test_set_document(
+        test_set_index.release_test_set_document(
             {"testSetId": "listed", "objectKey": "mine.pdf", "reason": "Out of time"},
             _caller("ann@example.com", "Annotator"),
         )
@@ -12029,10 +12212,10 @@ class TestSectionDrafts:
             "newValue": "2",
         }
 
-    def test_skip_keeps_the_drafts(self, drafts_env):
+    def test_release_keeps_the_drafts(self, drafts_env):
         _table, s3, store, _label = drafts_env
         test_set_index.handler(_draft_event(["Annotator"]), None)
-        test_set_index.skip_test_set_document(
+        test_set_index.release_test_set_document(
             {"testSetId": "ts1", "objectKey": "a.pdf", "reason": "Out of time"},
             _caller("ann@example.com", "Annotator"),
         )
@@ -14485,6 +14668,7 @@ class TestExtractedAsClass:
             "a.pdf",
             "W2",
             ["ts1/baseline/a.pdf/sections/1/result.json"],
+            editor=LabelEditor(name="au@example.com"),
         )
 
         label = self._label(s3, "1")
@@ -14724,3 +14908,371 @@ class TestReextractDiscardsTheSectionsDraft:
         assert self._label(s3, "1")["inference_result"] == {"new_field": "new-1"}
         assert self._draft("1") is None
         assert _draft_keys(s3, "ts1/drafts/packet.pdf/") == []
+
+
+@pytest.mark.unit
+class TestAZipUploadNamesAnArchiveAndDoesNotPlaceIt:
+    """Both zip-upload operations put the archive at `<test_set_id>/<fileName>`,
+    the one depth the extractor acts on. A path in `fileName` would choose a
+    different key inside the set, such as a published version's baseline snapshot."""
+
+    @pytest.mark.parametrize(
+        "file_name",
+        [
+            "versions/1/baseline/doc.pdf/sections/1/result.json.zip",
+            "input/x.zip",
+            "../other-set/x.zip",
+            "a\\b.zip",
+        ],
+    )
+    def test_a_path_is_refused_when_creating_a_set(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_test_set_from_upload(
+                {"input": {"fileName": file_name, "name": "new-set"}}
+            )
+
+        assert "Item" not in table.get_item(
+            Key={"PK": "testset#new-set", "SK": "metadata"}
+        )
+
+    @pytest.mark.parametrize(
+        "file_name", ["versions/1/baseline/x.zip", "input/x.zip", "../x.zip"]
+    )
+    def test_a_path_is_refused_when_appending(self, create_env, file_name):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        with pytest.raises(ValueError, match="file name, not a path"):
+            test_set_index.add_documents_to_test_set_from_upload(
+                {"input": {"testSetId": "my-set", "fileName": file_name}}
+            )
+
+        # Refused before the set is moved to UPDATING.
+        assert _row(table)["status"] == "COMPLETED"
+
+    def test_a_plain_name_still_lands_at_the_set_root(self, create_env):
+        table, _sqs, _queue_url, _s3 = create_env
+        _existing_set(table)
+
+        result = test_set_index.add_documents_to_test_set_from_upload(
+            {"input": {"testSetId": "my-set", "fileName": "more.zip"}}
+        )
+
+        assert result["objectKey"] == "my-set/more.zip"
+
+
+# One request per operation that writes a test-set document's ground truth, and the
+# function its dispatch branch hands the request to.
+_GROUND_TRUTH_WRITES = {
+    "saveTestSetDocumentSection": (
+        {"sectionId": "1", "data": json.dumps({"inference_result": {"total": "9"}})},
+        "save_test_set_document_section",
+    ),
+    "saveTestSetDocumentSectionDraft": (
+        {"sectionId": "1", "data": json.dumps({"inference_result": {"total": "9"}})},
+        "save_test_set_document_section_draft",
+    ),
+    "updateTestSetDocumentSections": (
+        {
+            "input": {
+                "testSetId": "ts1",
+                "objectKey": "a.pdf",
+                "sections": [
+                    {"sectionId": "1", "documentClass": "Other", "pageIndices": [0]}
+                ],
+            }
+        },
+        "update_test_set_document_sections",
+    ),
+    "reextractTestSetDocument": (
+        {"input": {"testSetId": "ts1", "objectKey": "a.pdf", "documentClass": "Other"}},
+        "reextract_test_set_document",
+    ),
+}
+
+
+def _ground_truth_event(field, groups, email):
+    arguments = {"testSetId": "ts1", "objectKey": "a.pdf"}
+    arguments.update(_GROUND_TRUTH_WRITES[field][0])
+    return {
+        "info": {"fieldName": field},
+        "arguments": arguments,
+        "identity": {"claims": {"cognito:groups": list(groups), "email": email}},
+    }
+
+
+@pytest.mark.unit
+class TestGroundTruthWritesOnAReviewCopy:
+    """A document with a review copy is completed by Admins and Annotators, so an
+    Author is refused every write to its labels, not only the draft save."""
+
+    def test_the_guarded_operations_are_every_ground_truth_write(self):
+        # Derived from the resolver's own list, which must name every write; the
+        # table above must cover it exactly, or a listed field goes untested.
+        assert set(test_set_index.GROUND_TRUTH_WRITE_FIELDS) == set(
+            _GROUND_TRUTH_WRITES
+        )
+        assert test_set_index.GROUND_TRUTH_WRITE_FIELDS
+
+    def test_every_per_document_save_is_listed_and_calls_the_check(self):
+        """The list is closed over the dispatch: every branch that holds a caller to
+        the document's assignee is a per-document write, and each one either is in
+        GROUND_TRUTH_WRITE_FIELDS and calls the check, or is the one that writes no
+        label (skipping a document hands it back to the queue)."""
+        source = pathlib.Path(test_set_index.__file__).read_text(encoding="utf-8")
+        dispatch = source[source.index("def _dispatch(") :]
+        dispatch = dispatch[: dispatch.index("\ndef ")]
+        branches = re.split(r"\n    (?:el)?if field_name == ", dispatch)[1:]
+        per_document = {}
+        for branch in branches:
+            field = branch.split('"')[1]
+            if "_assert_assignee(" in branch:
+                per_document[field] = "_assert_author_may_edit(" in branch
+        writes_no_label = {"releaseTestSetDocument"}
+        assert set(per_document) - writes_no_label == set(
+            test_set_index.GROUND_TRUTH_WRITE_FIELDS
+        )
+        for field in test_set_index.GROUND_TRUTH_WRITE_FIELDS:
+            assert per_document[field], f"{field} does not call _assert_author_may_edit"
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    def test_an_author_is_refused_a_document_with_a_review_copy(
+        self, drafts_env, field, caplog
+    ):
+        _table, s3, _store, label = drafts_env
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=True),
+            patch.object(test_set_index, "_refresh_summary"),
+            caplog.at_level("WARNING"),
+        ):
+            with pytest.raises(
+                test_set_index.ResourceAccessDenied, match="review copy"
+            ):
+                test_set_index.handler(
+                    _ground_truth_event(field, ["Author"], "au@example.com"), None
+                )
+        assert _stored_label(s3) == label
+        assert _draft_keys(s3) == []
+        assert "Denied" in caplog.text
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    def test_an_author_reaches_authored_ground_truth(self, drafts_env, field):
+        worker = _GROUND_TRUTH_WRITES[field][1]
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=False),
+            patch.object(test_set_index, "_refresh_summary"),
+            patch.object(test_set_index, worker, return_value={}) as called,
+        ):
+            test_set_index.handler(
+                _ground_truth_event(field, ["Author"], "au@example.com"), None
+            )
+        called.assert_called_once()
+
+    @pytest.mark.parametrize("field", sorted(_GROUND_TRUTH_WRITES))
+    @pytest.mark.parametrize(
+        "groups, email",
+        [(["Admin"], "admin@example.com"), (["Annotator"], "ann@example.com")],
+        ids=["admin", "annotator"],
+    )
+    def test_admins_and_the_assigned_annotator_still_edit_a_review_copy(
+        self, drafts_env, field, groups, email
+    ):
+        worker = _GROUND_TRUTH_WRITES[field][1]
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=True),
+            patch.object(test_set_index, "_refresh_summary"),
+            patch.object(test_set_index, worker, return_value={}) as called,
+        ):
+            test_set_index.handler(_ground_truth_event(field, groups, email), None)
+        called.assert_called_once()
+
+
+@pytest.mark.unit
+class TestGroundTruthProvenance:
+    """The label's edit trail names who changed it, on every write path."""
+
+    def test_a_reextract_records_who_demoted_a_reviewed_label(self, labeling_env):
+        _table, s3 = labeling_env
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "labelSource": "reviewed-human",
+                    "document_class": {"type": "Invoice"},
+                    "inference_result": {"total": "1"},
+                    "_editHistory": [{"editedBy": "reviewer"}],
+                }
+            ).encode(),
+        )
+        test_set_index._set_baseline_document_class(
+            "test-set-bucket",
+            "ts1",
+            "a.pdf",
+            "W2",
+            [key],
+            editor=LabelEditor(name="au@example.com", email="au@example.com"),
+        )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert stored["labelSource"] == "draft-machine"
+        assert stored["_editHistory"][0] == {"editedBy": "reviewer"}
+        entry = stored["_editHistory"][-1]
+        assert len(stored["_editHistory"]) == 2
+        assert entry["editedBy"] == "au@example.com"
+        assert entry["source"] == "test-set-reextract"
+
+    def test_a_reextract_names_the_caller_from_the_token(self, labeling_env):
+        """The trail entry's editor comes from the verified token on the request."""
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=1)
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {
+                    "labelSource": "reviewed-human",
+                    "document_class": {"type": "Invoice"},
+                    "split_document": {"page_indices": [0]},
+                    "inference_result": {"total": "1"},
+                }
+            ).encode(),
+        )
+        with patch.object(
+            test_set_index, "generate_draft_labels", return_value={"jobId": "j1"}
+        ):
+            test_set_index.reextract_test_set_document(
+                {
+                    "input": {
+                        "testSetId": "ts1",
+                        "objectKey": "a.pdf",
+                        "documentClass": "W2",
+                    }
+                },
+                _caller("au@example.com", "Admin"),
+            )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        entry = stored["_editHistory"][-1]
+        assert (entry["editedBy"], entry["source"]) == (
+            "au@example.com",
+            "test-set-reextract",
+        )
+
+    def test_the_trail_outlives_the_write_back_of_the_runs_labels(self, labeling_env):
+        """The re-extract's entry, and every earlier one, survive the harvest that
+        replaces the demoted label's values."""
+        _table, s3 = labeling_env
+        s3.create_bucket(Bucket="trail-output")
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        trail = [{"editedBy": "reviewer"}, {"editedBy": "au", "source": "x"}]
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {"labelSource": "draft-machine", "_editHistory": trail}
+            ).encode(),
+        )
+        s3.put_object(
+            Bucket="trail-output",
+            Key="run/a.pdf/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "2"}}).encode(),
+        )
+        with patch.object(test_set_index, "_clear_draft_extracted_as"):
+            wrote = test_set_index._write_draft_labels_for_doc(
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                [
+                    {
+                        "Id": "1",
+                        "OutputJSONUri": "s3://trail-output/run/a.pdf/sections/1/result.json",
+                    }
+                ],
+            )
+        assert wrote
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert stored["inference_result"] == {"total": "2"}
+        assert stored["_editHistory"] == trail
+
+    def test_an_unchanged_class_and_an_authored_label_get_no_entry(self, labeling_env):
+        _table, s3 = labeling_env
+        key = "ts1/baseline/a.pdf/sections/1/result.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(
+                {"document_class": {"type": "W2"}, "inference_result": {}}
+            ).encode(),
+        )
+        with patch.object(test_set_index, "_clear_draft_extracted_as"):
+            test_set_index._set_baseline_document_class(
+                "test-set-bucket",
+                "ts1",
+                "a.pdf",
+                "W2",
+                [key],
+                editor=LabelEditor(name="au@example.com"),
+            )
+        stored = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert "_editHistory" not in stored
+
+
+@pytest.mark.unit
+class TestReviewEffortSizing:
+    """The estimate's work is sized by the documents the set holds."""
+
+    def test_a_stored_count_ahead_of_a_fully_listed_set_does_not_size_the_estimate(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=20000)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                {
+                    "labelSource": "draft-machine",
+                    "explainability_info": [{"f": {"confidence": 0.5}}],
+                }
+            ).encode(),
+        )
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        assert result["wholeSetInspected"] is True
+        assert result["setDocs"] == 1
+        assert result["totalDocs"] == 1
+        assert len(result["burndown"]) == 2
+
+    def test_an_empty_set_with_a_stored_count_estimates_nothing(self, labeling_env):
+        table, _s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=20000)
+
+        result = test_set_index.estimate_review_effort({"testSetId": "ts1"})
+
+        assert (result["totalDocs"], result["setDocs"]) == (0, 0)
+        assert result["burndown"] == []
+
+    @pytest.mark.parametrize("count", [-1, 1.5, "20000", True, None])
+    def test_a_test_set_is_created_only_with_a_count(self, labeling_env, count):
+        with pytest.raises(ValueError, match="fileCount"):
+            test_set_index.add_test_set(
+                {
+                    "name": "my set",
+                    "filePattern": "*.pdf",
+                    "bucketType": "input",
+                    "fileCount": count,
+                }
+            )

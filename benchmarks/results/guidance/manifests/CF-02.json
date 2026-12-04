@@ -1,0 +1,79 @@
+{
+  "ablation": "CF-02",
+  "verdict": "Claude Haiku 5.5 is a good place to start: reviewing the 30% of values it was least sure of found 2.4 times as many wrong values as a random 30% review (ECARB) on RealKIE invoices, as many as Claude Sonnet 5.5, for a fifth of the cost. Amazon Nova Lite, the preset default, found fewer than a random review (0.6 times). Test it on your own documents.",
+  "runs": {
+    "realkie": {
+      "Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261116-172631",
+        "RealKIE-FCC-Verified-20261116-172632",
+        "RealKIE-FCC-Verified-20261116-172644"
+      ],
+      "Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261116-172921",
+        "RealKIE-FCC-Verified-20261116-173033",
+        "RealKIE-FCC-Verified-20261116-173148"
+      ],
+      "Amazon Nova 2 Lite": [
+        "RealKIE-FCC-Verified-20261116-172635",
+        "RealKIE-FCC-Verified-20261116-172638",
+        "RealKIE-FCC-Verified-20261116-172641"
+      ],
+      "Amazon Nova Lite (preset default)": [
+        "RealKIE-FCC-Verified-20261116-172639",
+        "RealKIE-FCC-Verified-20261116-172634"
+      ]
+    },
+    "fake_w2": {
+      "Amazon Nova Lite (preset default)": [
+        "Fake-W2-Tax-Forms-20261116-173240",
+        "Fake-W2-Tax-Forms-20261116-173357",
+        "Fake-W2-Tax-Forms-20261116-173425"
+      ],
+      "Amazon Nova 2 Lite": [
+        "Fake-W2-Tax-Forms-20261116-173459",
+        "Fake-W2-Tax-Forms-20261116-173428",
+        "Fake-W2-Tax-Forms-20261116-173429"
+      ],
+      "Claude Haiku 5.5": [
+        "Fake-W2-Tax-Forms-20261116-173533",
+        "Fake-W2-Tax-Forms-20261116-173554",
+        "Fake-W2-Tax-Forms-20261116-173639"
+      ],
+      "Claude Sonnet 5.5": [
+        "Fake-W2-Tax-Forms-20261116-173657",
+        "Fake-W2-Tax-Forms-20261116-173711",
+        "Fake-W2-Tax-Forms-20261116-173733"
+      ]
+    }
+  },
+  "max_failed": {},
+  "stack": "sr-testing",
+  "region": "us-east-1",
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "cache_isolated": [
+    "Fake-W2-Tax-Forms-20261116-173240",
+    "Fake-W2-Tax-Forms-20261116-173357",
+    "Fake-W2-Tax-Forms-20261116-173425",
+    "Fake-W2-Tax-Forms-20261116-173428",
+    "Fake-W2-Tax-Forms-20261116-173429",
+    "Fake-W2-Tax-Forms-20261116-173459",
+    "Fake-W2-Tax-Forms-20261116-173533",
+    "Fake-W2-Tax-Forms-20261116-173554",
+    "Fake-W2-Tax-Forms-20261116-173639",
+    "Fake-W2-Tax-Forms-20261116-173657",
+    "Fake-W2-Tax-Forms-20261116-173711",
+    "Fake-W2-Tax-Forms-20261116-173733",
+    "RealKIE-FCC-Verified-20261116-172631",
+    "RealKIE-FCC-Verified-20261116-172632",
+    "RealKIE-FCC-Verified-20261116-172634",
+    "RealKIE-FCC-Verified-20261116-172635",
+    "RealKIE-FCC-Verified-20261116-172638",
+    "RealKIE-FCC-Verified-20261116-172639",
+    "RealKIE-FCC-Verified-20261116-172641",
+    "RealKIE-FCC-Verified-20261116-172644",
+    "RealKIE-FCC-Verified-20261116-172921",
+    "RealKIE-FCC-Verified-20261116-173033",
+    "RealKIE-FCC-Verified-20261116-173148"
+  ]
+}

@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route } from 'react-router';
 import { AppLayout, Flashbar } from '@cloudscape-design/components';
 
 import { ConsoleLogger } from 'aws-amplify/utils';
@@ -29,7 +29,7 @@ import { useAppLayoutLabels } from '../common/labels';
 import Navigation from './navigation';
 import Breadcrumbs from './breadcrumbs';
 import ToolsPanel from './tools-panel';
-import ConfigurationLayout from '../configuration-layout';
+import { ConfigurationProfileRoute, ConfigurationProfilesRoute } from '../../routes/ConfigurationRoutes';
 import PricingLayout from '../pricing-layout';
 import ModelConfigLimitsLayout from '../model-config-limits-layout';
 import CapacityPlanningLayout from '../capacity-planning/CapacityPlanningLayout';
@@ -126,7 +126,9 @@ const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Ele
               <Route index element={<DocumentList />} />
               <Route path="query" element={<DocumentsQueryLayout />} />
               <Route path="agents" element={<DocumentsAgentsLayout />} />
-              <Route path="config" element={<ConfigurationLayout />} />
+              {/* The profile list, and one profile's page; above the path="*" catch-all below. */}
+              <Route path="config" element={<ConfigurationProfilesRoute />} />
+              <Route path="config/:profile" element={<ConfigurationProfileRoute />} />
               <Route path="pricing" element={<PricingLayout />} />
               <Route path="model-limits" element={<ModelConfigLimitsLayout />} />
               <Route path="capacity-planning" element={<CapacityPlanningLayout />} />

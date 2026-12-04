@@ -26,7 +26,7 @@ configuration.
 
 import pytest
 
-from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.configuration_manager import ConfigurationManager, ProfileToken
 from idp_common.config.hook_reachability import (
     InertGatingHookError,
     delta_touches_hook_registration,
@@ -274,6 +274,7 @@ def _stub_manager(default_config, current_config, saved):
     manager.get_configuration = lambda *a, **k: default_config
     manager._get_full_config_for_version = lambda version: current_config
     manager._read_record = lambda *a, **k: None
+    manager.read_profile_token = lambda version: ProfileToken(exists=True)
     manager.save_configuration = lambda config_type, config, **k: saved.update(
         config=config, kwargs=k
     )
@@ -346,6 +347,7 @@ def test_reset_to_default_succeeds_even_when_default_holds_an_inert_gate():
 
     manager.get_configuration = _get_configuration
     manager.save_configuration = _save_configuration
+    manager.read_profile_token = lambda version: ProfileToken(exists=True)
 
     assert (
         manager.handle_update_custom_configuration(

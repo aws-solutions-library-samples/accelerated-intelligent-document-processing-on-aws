@@ -3,7 +3,7 @@
 
 # Security Test Results
 
-Curated, **public-safe** snapshots of the four security tests (see
+Curated, **public-safe** snapshots of the security tests (see
 [`../README.md`](../README.md) for what each covers), one folder per release
 version so that a release's security posture is auditable and reviewable
 without git archaeology.
@@ -16,7 +16,8 @@ test-results/
     ├── srt.md               ← SAST & dependency findings (from scripts/srt/issues.json)
     ├── zap-dast.md          ← ZAP alert summary
     ├── rbac-static.md       ← static authorization scan
-    └── rbac-dynamic.md      ← live authorization test gate + failures + coverage
+    ├── rbac-dynamic.md      ← live authorization test gate + failures + coverage
+    └── continuum.md         ← AWS Continuum pentest: counts and dispositions only
 ```
 
 ## Why curated, not raw
@@ -44,6 +45,9 @@ make security-results STACK_NAME=<stack> REGION=<region>
 
 # Offline-only (SRT + RBAC-static; ZAP & RBAC-dynamic stubbed as "not run"):
 make security-results
+
+# Include the AWS Continuum record from a triaged export directory:
+make security-results CONTINUUM_DIR=scratch/continuum/<run id>
 ```
 
 This wraps [`scripts/security/run_security_tests.sh`](../../scripts/security/run_security_tests.sh):
@@ -90,7 +94,7 @@ skill, which runs `make security-results` and reviews the redactions for you.
 
    Flags: `--version` defaults to the repo `VERSION` file; `--srt-issues`,
    `--rbac-dynamic-dir`, `--rbac-static`, `--zap-dir` override the source
-   locations. A test with no raw report gets a **"not run" stub** rather than
+   locations; `--continuum-dir` names a triaged Continuum export (see below). A test with no raw report gets a **"not run" stub** rather than
    silently missing, so gaps are visible.
 
 3. **Review before committing.** The output is public-safe by construction, but
@@ -103,6 +107,19 @@ skill, which runs `make security-results` and reviews the redactions for you.
 
 The [`curate-security-results`](../../.claude/skills/curate-security-results/SKILL.md)
 skill is the operator runbook for this.
+
+## The AWS Continuum record
+
+`continuum.md` is the one file
+here that is built from an export carrying exploit detail, so it is limited to what is
+listed here and the curator reads no other field. It holds the run date, the task-hour
+cap and hours used, whether the cap ended the job, counts by risk level and by
+validation status, and one line per confirmed or not-validated finding: a coarse
+category (for example authorization or input validation) and its disposition, either
+`fixed in #<PR>` or `accepted: <short reason>`. Dispositions come from a
+`dispositions.json` the triager writes beside the export, and the curator refuses to
+write the file while a finding that is not a false positive has none. A release whose
+Continuum test was not run has the same "not run" stub as the other tests.
 
 ## Reading a snapshot
 

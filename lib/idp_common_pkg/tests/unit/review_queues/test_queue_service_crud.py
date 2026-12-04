@@ -27,7 +27,7 @@ from idp_common.review_queues.exceptions import (
 )
 from idp_common.review_queues.models import CallerContext
 from idp_common.review_queues.queue_defs import (
-    DEFAULT_SKIP_REASONS,
+    DEFAULT_RELEASE_REASONS,
     DEFAULT_TIME_LIMIT_MINUTES,
 )
 from idp_common.review_queues.service import ReviewQueueService
@@ -79,7 +79,7 @@ class TestCreate:
         assert (created.id, created.name, created.version) == ("claims", "Claims", 1)
         assert (created.priority, created.enabled) == (50, True)
         assert created.time_limit_minutes == DEFAULT_TIME_LIMIT_MINUTES
-        assert created.skip_reasons == list(DEFAULT_SKIP_REASONS)
+        assert created.release_reasons == list(DEFAULT_RELEASE_REASONS)
         assert service.store.queue_defs.read_current("claims") == created
 
     def test_the_fields_given_are_stored(self, service):
@@ -93,7 +93,7 @@ class TestCreate:
                     "priority": 80,
                     "checklist": ["Check the total"],
                     "rejectReasons": ["Illegible"],
-                    "skipReasons": ["Not mine"],
+                    "releaseReasons": ["Not mine"],
                     "timeLimitMinutes": 120,
                     "eligibleAnnotators": ["Ann@Example.com"],
                     "enabled": False,
@@ -109,7 +109,7 @@ class TestCreate:
         )
         assert created.checklist == ["Check the total"]
         assert created.reject_reasons == ["Illegible"]
-        assert created.skip_reasons == ["Not mine"]
+        assert created.release_reasons == ["Not mine"]
         assert created.time_limit_minutes == 120
         assert created.eligible_annotators == ["ann@example.com"]
         assert created.enabled is False
@@ -171,8 +171,14 @@ class TestUpdate:
 
         assert (updated.priority, updated.version) == (60, 2)
 
-    def test_what_is_left_out_keeps_enabled_and_the_skip_reasons(self, service):
-        _create(service, "claims", enabled=False, skip_reasons=["Not mine"])
+    def test_what_is_left_out_keeps_enabled_and_the_reason_lists(self, service):
+        _create(
+            service,
+            "claims",
+            enabled=False,
+            release_reasons=["Not mine"],
+            reject_reasons=["Illegible"],
+        )
 
         updated = service.update_queue(
             ADMIN, UpdateQueueArgs(id="claims", name="Claims 2")
@@ -180,7 +186,8 @@ class TestUpdate:
 
         assert updated.name == "Claims 2"
         assert updated.enabled is False
-        assert updated.skip_reasons == ["Not mine"]
+        assert updated.release_reasons == ["Not mine"]
+        assert updated.reject_reasons == ["Illegible"]
 
     def test_enabled_can_be_set_back(self, service):
         _create(service, "claims", enabled=False)
@@ -258,6 +265,41 @@ class TestList:
         page, _ = service.list_queues(ADMIN, ListQueuesArgs())
 
         assert {d.id: d.version for d in page}["claims"] == 2
+
+    def test_the_queue_list_token_is_sealed_and_bound_to_the_caller(self, service):
+        self._five(service)
+        _, token = service.list_queues(ADMIN, ListQueuesArgs(limit=2))
+
+        assert token.startswith("pt1.")
+        assert "bravo" not in token
+        other_admin = CallerContext(
+            reviewer_key="other-admin@example.com",
+            email="other-admin@example.com",
+            groups=frozenset({"Admin"}),
+            is_admin=True,
+        )
+        with pytest.raises(ReviewValidationError) as refused:
+            service.list_queues(other_admin, ListQueuesArgs(limit=2, next_token=token))
+        assert refused.value.code == "BAD_CURSOR"
+
+    def test_the_direct_invoke_caller_pages_the_queue_list(self, service):
+        expected = self._five(service)
+        system = CallerContext(
+            reviewer_key="iam:direct-invoke",
+            email="",
+            groups=frozenset({"Admin"}),
+            is_admin=True,
+        )
+        seen, token = [], None
+        for _ in range(10):
+            page, token = service.list_queues(
+                system, ListQueuesArgs(limit=2, next_token=token)
+            )
+            seen.extend(d.id for d in page)
+            if token is None:
+                break
+
+        assert seen == expected
 
     @pytest.mark.parametrize("token", ["not-a-cursor", "e30", "eyJ2IjoxLCJrIjp7fX0"])
     def test_an_invalid_cursor_is_a_validation_error(self, service, token):

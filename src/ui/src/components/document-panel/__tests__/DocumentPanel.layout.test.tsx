@@ -255,6 +255,39 @@ describe('Document Details', () => {
     expect(document.body.textContent).not.toContain('Routed by');
   });
 
+  it('shows how the latest review ended: the result, the reason chosen and a reroute target, after the routing fields', () => {
+    const reviewed = {
+      ...ITEM,
+      reviewQueue: 'claims',
+      reviewQueueName: 'Claims team',
+      reviewRoutedBy: { ...ROUTED_BY, reason: 'Invoice total is over 1000.' },
+      reviewResult: 'rerouted',
+      reviewReason: 'fraud_team',
+      reviewReasonLabel: 'Reroute to Fraud team',
+      reviewTarget: 'Fraud team',
+    };
+    renderWithIntl(<DocumentAttributes item={reviewed as never} versions={[]} />);
+
+    expect(field('Review Result')).toEqual(['Rerouted']);
+    expect(field('Review Reason')).toEqual(['Reroute to Fraud team']);
+    expect(field('Review Target')).toEqual(['Fraud team']);
+    const all = labels();
+    expect(all.slice(all.indexOf('Routing reason'), all.indexOf('Routing reason') + 4)).toEqual([
+      'Routing reason',
+      'Review Result',
+      'Review Reason',
+      'Review Target',
+    ]);
+  });
+
+  it('shows no review result fields for a document whose review has not ended', () => {
+    renderWithIntl(<DocumentAttributes item={ITEM as never} versions={[]} />);
+
+    expect(labels()).not.toContain('Review Result');
+    expect(labels()).not.toContain('Review Reason');
+    expect(labels()).not.toContain('Review Target');
+  });
+
   it('shows the status with the shared status indicator', () => {
     renderWithIntl(<DocumentAttributes item={ITEM as never} versions={[]} />);
     const statusField = [...document.querySelectorAll('[class*="key-label"]')].find((e) => e.textContent === 'Status')!.parentElement!;

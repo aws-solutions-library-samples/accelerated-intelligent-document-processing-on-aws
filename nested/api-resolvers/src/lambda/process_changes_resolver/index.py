@@ -7,9 +7,15 @@ import os
 from datetime import datetime, timezone
 
 import boto3
-from idp_common.api_adapter import ResourceAccessDenied, ResourceNotFound
+
+from idp_common.api_adapter import (
+    ResourceAccessDenied,
+    ResourceNotFound,
+    caller_error_text,
+)
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 
 # Import IDP Common modules
 from idp_common.models import Section, Status
@@ -51,6 +57,55 @@ if os.environ.get("HITL_TABLE_NAME"):
 
 # Environment variables
 QUEUE_URL = os.environ.get("QUEUE_URL")
+#: Where saveDocumentSectionEdits writes a section's evaluation baseline.
+EVALUATION_BASELINE_BUCKET = os.environ.get("EVALUATION_BASELINE_BUCKET", "")
+
+# The document history (idp_common.document_history), built on first use: None
+# when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is
+# recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import history_store_from_env
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def _actor(event):
+    """Who acts, for the document history: the email claim, else the username."""
+    from idp_common.config_scope import caller_email_from_claims
+
+    identity = event.get("identity") or {}
+    claims = identity.get("claims") or {}
+    return (
+        caller_email_from_claims(claims)
+        or claims.get("cognito:username")
+        or identity.get("username")
+        or None
+    )
+
+
+def _record_history(object_key, event_code, source_id, *, actor, details):
+    """Record one document event, best-effort, after the action it records."""
+    store = _history_store()
+    if store is None or not source_id:
+        return False
+    from idp_common.document_history import DocumentHistoryEntry
+
+    return store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            event_code,
+            source="doc",
+            source_id=str(source_id),
+            actor=actor,
+            details=details,
+        )
+    )
+
 
 _QUEUE_MANAGED_MESSAGE = (
     "QUEUE_MANAGED: this document is in a review queue; work it from Review Queues"
@@ -62,11 +117,22 @@ _QUEUE_MANAGED_MESSAGE = (
 # packet split is the same kind of annotation work and, unlike processChanges, it does
 # not requeue the document through the pipeline. getProcessChangesPlan says what
 # processChanges would run, so it admits the callers processChanges admits.
+#
+# saveDocumentSectionEdits writes field edits to a section result (and, with one,
+# the evaluation baseline) outside a review queue, so it admits the groups that
+# edit documents: Admin and Author, the writers uploadDocument allowed for this
+# save before it moved to the server.
 _OPERATION_GROUPS = {
     "processChanges": {"Admin", "Reviewer"},
     "getProcessChangesPlan": {"Admin", "Reviewer"},
     "updateDocumentSections": {"Admin", "Reviewer", "Annotator"},
+    "saveDocumentSectionEdits": {"Admin", "Author"},
 }
+
+#: The operations served outside the processChanges error handling, which answers
+#: a failed write with a 200 ``success: false`` body: each answers its result or
+#: raises (403, 400 or 404).
+_DIRECT_OPERATIONS = ("getProcessChangesPlan", "saveDocumentSectionEdits")
 
 # A document being processed must not be written underneath the pipeline. This is the
 # hazard processChanges avoids by not persisting at all (it hands the document to SQS
@@ -411,7 +477,7 @@ def _caller_config_scope(claims):
     )
 
 
-def _assert_caller_may_process(event, object_key, document):
+def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     """The checks saving review edits applies, for a caller who is not an Admin.
 
     ``saveSectionReviewEdits`` (``src/lambda/complete_section_review``) lets a
@@ -425,6 +491,11 @@ def _assert_caller_may_process(event, object_key, document):
     Order: scope first, because nothing about a document may be acted on for a
     caller it is out of scope for; then the review state; then the document status.
     Admin is unaffected, as it is on every sibling.
+
+    With ``edit_only`` (``saveDocumentSectionEdits``, which admits Admin and
+    Author) the configuration scope is the whole per-object check: a field-edit
+    save writes the section result only, and an Author edits documents without
+    holding a review. The caller's status checks are the save's own.
 
     Refusal classes follow the dispatcher's mapping. Scope and ownership are
     decisions about the OBJECT the caller named, so they raise
@@ -459,6 +530,8 @@ def _assert_caller_may_process(event, object_key, document):
         raise ResourceAccessDenied(
             "Access denied: this document is outside your allowed configuration scope"
         )
+    if edit_only:
+        return
 
     # The review state is read from the tracking row, as the sibling reads it: the
     # owner is not on the Document model.
@@ -708,6 +781,43 @@ _REGROUPED_IN_REVIEW_MESSAGE = (
 )
 
 
+def _record_superseded_review(documents, event, object_key, document, record, start):
+    """Record in the review history that saved edits superseded a finished review.
+
+    The entry is the one a reprocess that supersedes a finished review records
+    (``idp_common.run_plan.reprocess.superseded_review_entry``), with the run kind
+    ``saved_edits``, so the web UI's Review Activity lists it the same way: who
+    saved the edits, when, the step the run starts at (``start``), and the review
+    they superseded, from ``record`` (its review attributes as they were before
+    this call wrote any).
+    """
+    from idp_common.config_scope import caller_email_from_claims
+    from idp_common.run_plan.reprocess import superseded_review_entry
+
+    claims = (event.get("identity") or {}).get("claims") or {}
+    # A name for the history, never a scope lookup key, named as the reprocess
+    # resolver names who asked: the email claim alone, and a caller with no email
+    # claim by username rather than as nobody.
+    actor = caller_email_from_claims(claims)
+    if not actor:
+        actor = claims.get("cognito:username") or claims.get("sub") or ""
+    entry = superseded_review_entry(
+        record,
+        document,
+        actor=actor,
+        requested_via="api",
+        run_kind=RunKind.SAVED_EDITS,
+        start=start,
+    )
+    documents.append_review_history(object_key, [entry])
+    logger.info("Recorded that saved edits superseded a finished review")
+    store = _history_store()
+    if store is not None:
+        from idp_common.run_plan.reprocess import superseded_history_entry
+
+        store.record(superseded_history_entry(object_key, entry))
+
+
 def _caller_key(event):
     """The caller's owner key from verified claims, as a review claim records it."""
     from idp_common.notifications.keys import recipient_key_from_claims
@@ -949,7 +1059,100 @@ def update_document_sections(event):
         f"Re-grouped {object_key} into {len(document.sections)} section(s) without "
         "reprocessing; extracted values preserved"
     )
+    _record_regroup(event, object_key, document, existing_by_id, in_review)
     return {"success": True, "message": message, "processingJobId": None}
+
+
+def _record_regroup(event, object_key, document, previous, in_review):
+    """Record ``page_grouping_edited``: the sections as saved, and those removed."""
+    import hashlib
+    import time
+
+    grouping = [
+        {
+            "section_id": section.section_id,
+            "page_ids": list(section.page_ids),
+            "classification": section.classification,
+        }
+        for section in document.sections
+    ]
+    now_ms = int(time.time() * 1000)
+    source_id = hashlib.sha256(
+        json.dumps([object_key, grouping, now_ms], default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    kept = {section.section_id for section in document.sections}
+    _record_history(
+        object_key,
+        "page_grouping_edited",
+        source_id,
+        actor=_actor(event),
+        details={
+            "sections": grouping,
+            "section_count": len(grouping),
+            "removed_sections": sorted(set(previous) - kept),
+            "during_review": bool(in_review),
+        },
+    )
+
+
+def _changes_event(modified_sections, modified_pages, classes_before):
+    """The history code of a Process Changes request, decided by its shape."""
+    pages = list(modified_pages or [])
+    sections = list(modified_sections or [])
+    if pages and not sections:
+        if all(p.get("textModified") and not p.get("classReset") for p in pages):
+            return "page_text_edited"
+        if all(p.get("classReset") for p in pages):
+            return "page_class_reset"
+    if sections and not pages:
+        unchanged = all(
+            not s.get("isNew")
+            and not s.get("isDeleted")
+            and s.get("sectionId") in classes_before
+            and s.get("classification") == classes_before[s.get("sectionId")]
+            for s in sections
+        )
+        if unchanged:
+            return "reextracted"
+    return "changes_processed"
+
+
+def _record_changes(
+    event,
+    object_key,
+    message_id,
+    modified_sections,
+    modified_pages,
+    classes_before,
+    start,
+):
+    """Record a queued Process Changes run (keyed on its message id)."""
+    _record_history(
+        object_key,
+        _changes_event(modified_sections, modified_pages, classes_before),
+        message_id,
+        actor=_actor(event),
+        details={
+            "start": start,
+            "pages": [
+                {
+                    "page_id": str(p.get("pageId")),
+                    "text_modified": bool(p.get("textModified")),
+                    "class_reset": bool(p.get("classReset")),
+                }
+                for p in modified_pages or []
+            ],
+            "sections": [
+                {
+                    "section_id": str(s.get("sectionId")),
+                    "classification": s.get("classification"),
+                    "is_new": bool(s.get("isNew")),
+                    "is_deleted": bool(s.get("isDeleted")),
+                }
+                for s in modified_sections or []
+            ],
+        },
+    )
 
 
 def process_changes_plan(event):
@@ -996,6 +1199,91 @@ def process_changes_plan(event):
     return _planned_run_for(run_plan, mode).model_dump(by_alias=True)
 
 
+def save_document_section_edits(event):
+    """Save field edits to one section result, outside a review queue.
+
+    ``saveDocumentSectionEdits(objectKey, sectionId, editedData, baseHash,
+    baselineData, baselineBaseHash)``. The caller is checked before the document
+    is read, as for a plan: the document's profile scope, then, with the document,
+    the same scope through ``_assert_caller_may_process``. A document in a review
+    queue is refused (it is edited through its item), and so is one a run is
+    working on. ``baseHash`` is the sha256 of the section result the editor
+    loaded; a result saved since is refused with ``STALE_EDIT`` (400). The server
+    builds the result's ``_editHistory``, writes the baseline at the same key in
+    the evaluation baseline bucket when one is given, and records one
+    ``field_edited`` entry in the document's history
+    (``idp_common.document_history.field_edits.save_section_edits``).
+
+    Returns the ``SectionEditsSaved`` shape.
+    """
+    from idp_common.document_history import StaleEditError, save_section_edits
+    from idp_common.utils import parse_s3_uri
+
+    args = event.get("arguments") or {}
+    object_key = args.get("objectKey")
+    section_id = str(args.get("sectionId") or "")
+    edited = args.get("editedData")
+    base_hash = args.get("baseHash")
+    if not object_key or not section_id or edited is None or not base_hash:
+        raise _refusal(
+            "BAD_ARGUMENT: objectKey, sectionId, editedData and baseHash are required"
+        )
+
+    # Before the document is read: nothing about a document is said to a caller
+    # it is out of scope for, including whether it exists.
+    _assert_production_document_in_profile_scope(event, object_key)
+
+    document = create_document_service(mode="dynamodb").get_document(object_key)
+    if not document:
+        raise ResourceNotFound(f"Document {object_key} not found")
+    if normalize_hitl_status(document.hitl_status).in_review:
+        logger.warning(
+            "Rejecting saveDocumentSectionEdits on a document in a review queue"
+        )
+        raise _refusal(_QUEUE_MANAGED_MESSAGE)
+    _assert_caller_may_process(event, object_key, document, edit_only=True)
+    status = str(getattr(document.status, "value", document.status) or "").upper()
+    if status not in _EDITABLE_STATUSES:
+        logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")
+        raise _refusal(
+            f"{object_key} is currently {status.lower() or 'in an unknown state'}. "
+            "Wait for processing to finish before saving edits."
+        )
+    section = next(
+        (s for s in document.sections if str(s.section_id) == section_id), None
+    )
+    if section is None or not section.extraction_result_uri:
+        raise _refusal(
+            f"BAD_ARGUMENT: section {section_id} of {object_key} has no result to edit"
+        )
+    bucket, key = parse_s3_uri(section.extraction_result_uri)
+    try:
+        saved = save_section_edits(
+            s3=s3_client,
+            store=_history_store(),
+            bucket=bucket,
+            key=key,
+            edited=edited,
+            actor=_actor(event) or "",
+            base_hash=str(base_hash),
+            object_key=object_key,
+            section_id=section_id,
+            baseline_bucket=EVALUATION_BASELINE_BUCKET or None,
+            baseline=args.get("baselineData"),
+            baseline_base_hash=args.get("baselineBaseHash"),
+        )
+    except StaleEditError as e:
+        logger.warning("Rejecting a stale saveDocumentSectionEdits")
+        raise _refusal(str(e)) from None
+    except json.JSONDecodeError:
+        raise _refusal(
+            "BAD_ARGUMENT: editedData and baselineData must be JSON"
+        ) from None
+    except ValueError as e:
+        raise _refusal(str(e)) from None
+    return saved.to_api()
+
+
 def _assert_operation_group(event, field_name):
     """Refuse a caller who is in none of the groups the operation admits (403).
 
@@ -1026,12 +1314,14 @@ def handler(event, context):
         f"ProcessChanges resolver invoked with event: {json.dumps(sanitize_event_for_logging(event))}"
     )
 
-    if (event.get("info") or {}).get("fieldName") == "getProcessChangesPlan":
+    direct = (event.get("info") or {}).get("fieldName")
+    if direct in _DIRECT_OPERATIONS:
         # Served outside the error handling below, which answers a write that
-        # failed with a 200 `success: false` body. This read answers a planned
-        # run or an error: a refusal (403 or 400), a missing document (404) or
-        # a fault.
-        _assert_operation_group(event, "getProcessChangesPlan")
+        # failed with a 200 `success: false` body. These answer their result or
+        # an error: a refusal (403 or 400), a missing document (404) or a fault.
+        _assert_operation_group(event, direct)
+        if direct == "saveDocumentSectionEdits":
+            return save_document_section_edits(event)
         return process_changes_plan(event)
 
     # Add comprehensive error handling
@@ -1041,6 +1331,9 @@ def handler(event, context):
 
         if field_name == "updateDocumentSections":
             return update_document_sections(event)
+
+        # The review record of a finished review these edits supersede, if any.
+        superseded_record = None
 
         # Extract arguments from the GraphQL event
         args = event.get("arguments", {})
@@ -1177,7 +1470,13 @@ def handler(event, context):
                     f"Marked HITL review as completed by {username} via Process Changes"
                 )
             elif document.hitl_status:
-                # Already finished. A review completed section by section used to
+                # Already finished, so the caller is an Admin
+                # (`_assert_caller_may_process` refuses everyone else), and the
+                # edits supersede that review. Its record is read here, before the
+                # reviewer fill-in below, so the history entry written once the run
+                # is planned names who finished it.
+                superseded_record = dynamodb_service.read_review_record(object_key)
+                # A review completed section by section used to
                 # finish without recording who did it; fill that in from this caller,
                 # never overwriting a recorded reviewer. The name and email are one
                 # record, written together or not at all: a review queue records its
@@ -1226,6 +1525,8 @@ def handler(event, context):
 
         # Track modified section IDs for selective processing
         modified_section_ids = []
+        # The classes before the edit: what the history entry's code is decided on.
+        classes_before = {s.section_id: s.classification for s in document.sections}
 
         # Process page-level modifications first (if any)
         if modified_pages:
@@ -1252,7 +1553,9 @@ def handler(event, context):
                 if section_to_delete:
                     # Clear S3 extraction data before removing section
                     if section_to_delete.extraction_result_uri:
-                        clear_extraction_data(section_to_delete.extraction_result_uri)
+                        clear_extraction_data(
+                            section_to_delete.extraction_result_uri, object_key
+                        )
                         logger.info(
                             f"Cleared extraction data for deleted section: {section_id}"
                         )
@@ -1304,7 +1607,9 @@ def handler(event, context):
 
                     # Clear extraction data for reprocessing
                     if existing_section.extraction_result_uri:
-                        clear_extraction_data(existing_section.extraction_result_uri)
+                        clear_extraction_data(
+                            existing_section.extraction_result_uri, object_key
+                        )
                         existing_section.extraction_result_uri = None
                         existing_section.attributes = None
 
@@ -1362,6 +1667,17 @@ def handler(event, context):
             f"reviewed={run_plan.reviewed}"
         )
 
+        if superseded_record is not None:
+            # Before the run is queued, so a failed append queues nothing.
+            _record_superseded_review(
+                dynamodb_service,
+                event,
+                object_key,
+                document,
+                superseded_record,
+                run_plan.start,
+            )
+
         # Update document status and timing - reset for reprocessing
         current_time = datetime.now(timezone.utc).isoformat()
         document.status = Status.QUEUED
@@ -1369,6 +1685,11 @@ def handler(event, context):
         document.start_time = None
         document.completion_time = None
         document.workflow_execution_arn = None
+        # Saved edits supersede the document's finished review, so the run starts
+        # a new processing: the review results of the last one are no longer its
+        # (#1980). The results stay with their review items.
+        had_review_results = bool(document.review_results)
+        document.review_results = []
 
         # What the run produces again is cleared before it is queued. The tracking
         # row attributes that held it are removed with the status write below.
@@ -1425,6 +1746,15 @@ def handler(event, context):
                 prefix="process_changes",
             )
             logger.info(f"Sent document to SQS queue. MessageId: {processing_job_id}")
+            _record_changes(
+                event,
+                object_key,
+                processing_job_id,
+                modified_sections,
+                modified_pages,
+                classes_before,
+                run_plan.start,
+            )
         else:
             logger.warning("QUEUE_URL not configured, skipping SQS message")
             processing_job_id = None
@@ -1434,6 +1764,11 @@ def handler(event, context):
             status_service = create_document_service(mode="dynamodb")
             document.status = Status.QUEUED  # Ensure status is QUEUED for UI
             status_service.update_document(document)
+            if had_review_results:
+                cleared_row_attributes = (
+                    *cleared_row_attributes,
+                    REVIEW_RESULTS_ATTRIBUTE,
+                )
             if cleared_row_attributes:
                 # update_document sets attributes and removes none.
                 status_service.remove_attributes(object_key, cleared_row_attributes)
@@ -1478,9 +1813,10 @@ def handler(event, context):
         # a scope lookup that cannot be answered is turned into a refusal before it
         # reaches here (`_assert_caller_may_process`), and this arm must not read as
         # a success-shaped answer either way.
+        error_text = caller_error_text(e, operation="processChanges")
         return {
             "success": False,
-            "message": f"Error processing changes: {str(e)}",
+            "message": f"Error processing changes: {error_text}",
             "processingJobId": None,
         }
 
@@ -1535,7 +1871,9 @@ def process_page_changes(document, modified_pages, modified_section_ids):
             # Clear extraction data and remove sections
             for section in sections_to_remove:
                 if section.extraction_result_uri:
-                    clear_extraction_data(section.extraction_result_uri)
+                    clear_extraction_data(
+                        section.extraction_result_uri, document.input_key or document.id
+                    )
                 document.sections = [
                     s for s in document.sections if s.section_id != section.section_id
                 ]
@@ -1562,7 +1900,10 @@ def process_page_changes(document, modified_pages, modified_section_ids):
             for section in document.sections:
                 if page_id_str in section.page_ids:
                     if section.extraction_result_uri:
-                        clear_extraction_data(section.extraction_result_uri)
+                        clear_extraction_data(
+                            section.extraction_result_uri,
+                            document.input_key or document.id,
+                        )
                         section.extraction_result_uri = None
                         section.attributes = None
                         logger.info(
@@ -1574,11 +1915,19 @@ def process_page_changes(document, modified_pages, modified_section_ids):
                         modified_section_ids.append(section.section_id)
 
 
-def clear_extraction_data(s3_uri):
-    """Clear extraction data from S3"""
+def clear_extraction_data(s3_uri, object_key=None):
+    """Clear extraction data from S3.
+
+    With ``object_key``, the result's field edits from before the document
+    history existed are copied into it first (best-effort; never raises).
+    """
     try:
         if not s3_uri or not s3_uri.startswith("s3://"):
             return
+        if object_key:
+            from idp_common.document_history import carry_section_edits
+
+            carry_section_edits(s3_client, _history_store(), object_key, [s3_uri])
 
         # Parse S3 URI
         parts = s3_uri.replace("s3://", "").split("/", 1)

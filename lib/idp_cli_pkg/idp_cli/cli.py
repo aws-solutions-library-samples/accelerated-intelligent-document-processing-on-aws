@@ -1306,7 +1306,6 @@ def deploy(
 
             import tempfile
 
-            import boto3 as _boto3
             import requests
 
             from idp_sdk.operations.publish import DEFAULT_GOVCLOUD_LINT_REGION
@@ -1339,19 +1338,10 @@ def deploy(
                     )
                     sys.exit(1)
 
-                sts = _boto3.client("sts", region_name=region)
-                account_id = sts.get_caller_identity()["Account"]
-                bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
-                s3 = _boto3.client("s3", region_name=region)
-                s3_key = "idp-cli/idp-govcloud.yaml"
-                s3.upload_file(
-                    govcloud_template,
-                    bucket_name,
-                    s3_key,
-                    ExtraArgs={"ContentType": "text/yaml"},
-                )
-                template_url = (
-                    f"https://s3.{region}.amazonaws.com/{bucket_name}/{s3_key}"
+                # The SDK creates the per-account artifacts bucket when it does
+                # not exist yet, the same way `publish` does.
+                template_url = client_tmp.publish.upload_variant_template(
+                    govcloud_template, "govcloud", region=region
                 )
                 console.print(
                     f"[green]✓ GovCloud template uploaded: {template_url}[/green]"
@@ -1359,7 +1349,8 @@ def deploy(
 
         # Handle headless mode for pre-built templates (no --from-code)
         elif headless and not template_url:
-            # Download default template, transform to headless, upload to temp bucket
+            # Download default template, transform to headless, upload to the
+            # per-account artifacts bucket
             console.print("[bold cyan]Generating headless template...[/bold cyan]")
             if region in TEMPLATE_URLS:
                 source_url = TEMPLATE_URLS[region]
@@ -1374,7 +1365,6 @@ def deploy(
             # Download template, transform, upload
             import tempfile
 
-            import boto3 as _boto3
             import requests
 
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -1401,20 +1391,10 @@ def deploy(
                     )
                     sys.exit(1)
 
-                # Upload to per-account bucket
-                sts = _boto3.client("sts", region_name=region)
-                account_id = sts.get_caller_identity()["Account"]
-                bucket_name = f"idp-accelerator-artifacts-{account_id}-{region}"
-                s3 = _boto3.client("s3", region_name=region)
-                s3_key = "idp-cli/idp-headless.yaml"
-                s3.upload_file(
-                    headless_template,
-                    bucket_name,
-                    s3_key,
-                    ExtraArgs={"ContentType": "text/yaml"},
-                )
-                template_url = (
-                    f"https://s3.{region}.amazonaws.com/{bucket_name}/{s3_key}"
+                # Upload to the per-account artifacts bucket, which the SDK
+                # creates when it does not exist yet.
+                template_url = client_tmp.publish.upload_variant_template(
+                    headless_template, "headless", region=region
                 )
                 # Note: template_path left as None — the temp file will be deleted
                 # when this `with` block exits. Deploy will use template_url instead.
@@ -2276,6 +2256,14 @@ def delete_documents_cmd(
         dynamodb = boto3.resource("dynamodb", region_name=region)
         s3_client = boto3.client("s3", region_name=region)
         tracking_table = dynamodb.Table(tracking_table_name)
+        # The review queues' items of each document (item, drafts, history) are
+        # purged with it, as the SDK and the UI delete do; a headless stack has none.
+        review_store = None
+        hitl_table = getattr(resources, "hitl_table", None)
+        if hitl_table:
+            from idp_common.review_queues.store import ReviewStore
+
+            review_store = ReviewStore(hitl_table, region=region)
 
         # Get document list
         if document_ids:
@@ -2366,6 +2354,7 @@ def delete_documents_cmd(
                 output_bucket=output_bucket,
                 dry_run=dry_run,
                 continue_on_error=True,
+                review_store=review_store,
             )
 
         # Show results
@@ -3591,6 +3580,10 @@ def status(
 
             _client = _IDPClient(stack_name=stack_name, region=region)
             batch_status = _client.batch.get_status(identifier)
+            if document_id:
+                batch_status = _with_single_document_review(
+                    _client, batch_status, document_id
+                )
             status_data, stats = _batch_status_to_display_dicts(batch_status)
 
             if output_format == "json":
@@ -4706,6 +4699,30 @@ def _timestamp_for_display(value) -> str:
     return str(isoformat()) if callable(isoformat) else str(value)
 
 
+def _with_single_document_review(client, batch_status, document_id: str):
+    """``batch_status`` with the document's review read as single-document status.
+
+    The batch listing carries the latest review result without its note;
+    ``document.get_status`` adds the note and the earlier results from the
+    document's review status object. Best-effort: on any error the listing's
+    review stands.
+    """
+    listed = [doc for doc in batch_status.documents if doc.document_id == document_id]
+    if not listed or listed[0].review is None:
+        return batch_status
+    try:
+        review = client.document.get_status(document_id).review
+    except Exception:  # noqa: BLE001 - the listing's review is still shown
+        return batch_status
+    if review is None:
+        return batch_status
+    documents = [
+        doc.model_copy(update={"review": review}) if doc is listed[0] else doc
+        for doc in batch_status.documents
+    ]
+    return batch_status.model_copy(update={"documents": documents})
+
+
 def _batch_status_to_display_dicts(batch_status):
     """
     Convert a BatchStatus Pydantic model to the legacy dict format expected by display.py.
@@ -4753,6 +4770,9 @@ def _batch_status_to_display_dicts(batch_status):
             # What the reviewer reads, and the policy rules the document failed.
             if review.reason:
                 doc_dict["routing_reason"] = review.reason
+            # The latest review result, and (single-document status only) its
+            # note and the earlier results.
+            doc_dict.update(display.review_result_fields(review))
             if review.policy_failure_count or review.policy_failures:
                 doc_dict["policy_failures"] = [
                     failure.model_dump() for failure in review.policy_failures
@@ -9123,6 +9143,16 @@ cli.add_command(_fit_check_command)
 from .review_queues import review_queues as _review_queues_group  # noqa: E402
 
 cli.add_command(_review_queues_group)
+
+# `idp-cli attributes ...`, likewise.
+from .attributes import attributes as _attributes_group  # noqa: E402
+
+cli.add_command(_attributes_group)
+
+# `idp-cli document-history`, likewise.
+from .document_history import document_history as _history_command  # noqa: E402
+
+cli.add_command(_history_command)
 
 # `idp-cli terraform ...` (Terraform-only commands) likewise.
 from .terraform import configure as _configure_terraform  # noqa: E402

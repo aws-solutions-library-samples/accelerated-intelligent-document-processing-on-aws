@@ -3,7 +3,7 @@ query GetAnnotationQueueDocument($testSetId: String!, $objectKey: String!) {
     testSetId
     name
     claimLeaseMinutes
-    skipReasons
+    releaseReasons
     summaryStatus
     summaryCount
     totalDocs

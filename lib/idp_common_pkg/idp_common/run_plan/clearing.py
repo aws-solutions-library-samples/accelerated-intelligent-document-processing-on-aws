@@ -16,7 +16,7 @@ Skipping a step does not clear its output: the run does not produce it again.
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from .steps import (
     ASSESSMENT,
@@ -52,10 +52,16 @@ def _s3_client(s3: Any) -> Any:
     return get_s3_client()
 
 
-def _delete_result(uri: Optional[str], s3: Any) -> None:
+def _delete_result(
+    uri: Optional[str],
+    s3: Any,
+    before_delete: Optional[Callable[[str], None]] = None,
+) -> None:
     """Delete one section result. A missing object is not an error."""
     if not uri or not uri.startswith("s3://"):
         return
+    if before_delete is not None:
+        before_delete(uri)
     from idp_common.utils import parse_s3_uri
 
     try:
@@ -162,6 +168,7 @@ def clear_for_start(
     s3: Any = None,
     output_bucket: Optional[str] = None,
     keep_objects: bool = False,
+    before_delete: Optional[Callable[[str], None]] = None,
 ) -> Tuple[str, ...]:
     """Clear the outputs of ``start`` and of every later step.
 
@@ -182,6 +189,10 @@ def clear_for_start(
     policy rule validation files stay where they are, and the fields are cleared
     exactly as without it.
 
+    ``before_delete`` is called with each section result's URI just before the
+    result is deleted (the document history copies its pre-history field edits
+    there). It must not raise.
+
     Returns the tracking-row attributes that hold what was cleared, for the
     caller to remove from the row.
 
@@ -199,7 +210,7 @@ def clear_for_start(
     elif at == position(CLASSIFICATION):
         if not keep_objects:
             for section in document.sections or []:
-                _delete_result(section.extraction_result_uri, s3)
+                _delete_result(section.extraction_result_uri, s3, before_delete)
         for page in (document.pages or {}).values():
             page.classification = None
             page.confidence = None
@@ -211,7 +222,7 @@ def clear_for_start(
     elif at == position(EXTRACTION):
         for section in _targets(document, sections):
             if not keep_objects:
-                _delete_result(section.extraction_result_uri, s3)
+                _delete_result(section.extraction_result_uri, s3, before_delete)
             section.extraction_result_uri = None
             section.attributes = None
             _clear_alerts(section)

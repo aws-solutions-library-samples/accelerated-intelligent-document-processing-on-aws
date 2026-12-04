@@ -25,8 +25,9 @@ from idp_common.review_queues import (
     ReviewItemNotFound,
     ReviewValidationError,
 )
+from idp_common.review_queues import caller_scope as _caller_scope
 from idp_common.review_queues.api_models import MyReviewQueues
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS, QueueDefinition
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS, QueueDefinition
 
 #: The operations a queue worker (Admin, Annotator or Reviewer) calls, and the Admin-only
 #: rest. Pinned here, so a change to either set is a deliberate edit to this list.
@@ -40,6 +41,7 @@ _WORKER_FIELDS = dict.fromkeys(
         "claimNextReviewItem",
         "releaseReviewItem",
         "saveReviewDraft",
+        "saveReviewAnswers",
         "completeReviewItem",
         "rejectReviewItem",
         "sendBackReviewItem",
@@ -49,7 +51,7 @@ _WORKER_FIELDS = dict.fromkeys(
 _ADMIN_FIELDS = dict.fromkeys(
     [
         "renewReviewLease",
-        "removeReviewItem",
+        "skipReviewItem",
         "getReviewQueuesOverview",
         "forceReleaseReviewItem",
         "reassignReviewItem",
@@ -61,6 +63,9 @@ _ADMIN_FIELDS = dict.fromkeys(
         "updateReviewQueue",
         "deleteReviewQueue",
         "testRoutingTable",
+        "getReviewResult",
+        "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     ]
 )
 
@@ -149,7 +154,7 @@ class TestGroupGate:
             "createReviewQueue",
             "deleteReviewQueue",
             "reassignReviewItem",
-            "removeReviewItem",
+            "skipReviewItem",
             "takeOverReviewItem",
         ],
     )
@@ -205,7 +210,7 @@ class TestGroupGate:
 class TestCaller:
     def test_admin_is_unscoped_and_never_looks_up_scope(self, module):
         module._SERVICE.overview.return_value = _model({"queues": []})
-        with patch.object(module, "resolve_allowed_config_versions") as scope:
+        with patch.object(_caller_scope, "resolve_allowed_config_versions") as scope:
             assert module.handler(_event("getReviewQueuesOverview"), None) == {
                 "queues": []
             }
@@ -217,7 +222,7 @@ class TestCaller:
     def test_annotator_carries_their_scope(self, module):
         module._SERVICE.list_my_work.return_value = _model({"items": []})
         with patch.object(
-            module, "resolve_allowed_config_versions", return_value=["lending"]
+            _caller_scope, "resolve_allowed_config_versions", return_value=["lending"]
         ):
             module.handler(
                 _event("listMyReviewWork", groups=("Annotator",), email="a@x.com"),
@@ -230,7 +235,7 @@ class TestCaller:
     def test_a_failed_scope_lookup_refuses(self, module):
         with (
             patch.object(
-                module,
+                _caller_scope,
                 "resolve_allowed_config_versions",
                 side_effect=RuntimeError("table down"),
             ),
@@ -241,6 +246,30 @@ class TestCaller:
                 None,
             )
         module._SERVICE.list_my_work.assert_not_called()
+
+    @pytest.mark.parametrize("group", ["Reviewer", "Annotator"])
+    def test_the_scope_lookup_receives_the_claim_as_issued(self, module, group):
+        """EmailIndex matches the stored address exactly, so a lowercased lookup
+        misses a mixed-case row and reads as unrestricted. The lookup gets the claim
+        as issued; the caller's ``email`` stays lowercased."""
+        module._SERVICE.list_my_work.return_value = _model({"items": []})
+        recorded = []
+
+        def lookup(email, **kwargs):
+            recorded.append((email, kwargs.get("caller_sub")))
+            return ["lending"]
+
+        with patch.object(_caller_scope, "resolve_allowed_config_versions", lookup):
+            module.handler(
+                _event(
+                    "listMyReviewWork", groups=(group,), email="Mixed.Case@Example.com"
+                ),
+                None,
+            )
+        assert recorded == [("Mixed.Case@Example.com", "sub-1")]
+        caller = module._SERVICE.list_my_work.call_args.args[0]
+        assert caller.email == "mixed.case@example.com"
+        assert caller.allowed_versions == ["lending"]
 
     def test_no_caller_identity_refuses(self, module):
         event = _event("getReviewQueuesOverview")
@@ -328,12 +357,18 @@ class TestQueueDefinitions:
             "priority": 70,
             "checklist": [],
             "rejectReasons": ["Blurry"],
-            "skipReasons": list(DEFAULT_SKIP_REASONS),
+            "releaseReasons": list(DEFAULT_RELEASE_REASONS),
+            "acceptedReasons": [],
+            "reroutedReasons": [],
             "timeLimitMinutes": 15,
             "eligibleAnnotators": ["a@x.com"],
             "isDefaultQueue": False,
             "enabled": True,
             "version": 0,
+            # A queue never given a questionnaire: today's behaviour (#1980).
+            "questionnaire": None,
+            "extractedData": "edit",
+            "documentPages": "shown",
         }
 
     def test_create_takes_the_switch(self, module):
@@ -394,30 +429,56 @@ class TestQueueDefinitions:
         )
         assert result["enabled"] is True
 
-    def test_update_keeps_the_stored_skip_reasons_when_omitted(self, module):
-        """The queue dialog saves without the lists it does not show."""
+    def test_update_keeps_the_stored_reason_lists_when_omitted(self, module):
+        """A save that leaves a list out keeps it; it never resets to the defaults."""
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(
-            id="claims", skip_reasons=["Needs a specialist"]
+            id="claims",
+            release_reasons=["Needs a specialist"],
+            reject_reasons=["Blurry"],
+            rerouted_reasons=[{"key": "fraud", "label": "Fraud", "target": "Fraud"}],
         )
         result = module.handler(
             _event("updateReviewQueue", {"input": {"id": "claims"}}), None
         )
-        assert result["skipReasons"] == ["Needs a specialist"]
+        assert result["releaseReasons"] == ["Needs a specialist"]
+        assert result["rejectReasons"] == ["Blurry"]
+        assert result["reroutedReasons"] == [
+            {"key": "fraud", "label": "Fraud", "target": "Fraud"}
+        ]
 
-    def test_update_sets_the_skip_reasons_given(self, module):
+    def test_update_sets_the_release_reasons_given(self, module):
         store = module._SERVICE.directory.queue_defs
         store.put.side_effect = _echo
         store.read_current.return_value = QueueDefinition(id="claims")
         result = module.handler(
             _event(
                 "updateReviewQueue",
-                {"input": {"id": "claims", "skipReasons": [" Busy ", "Busy", "Other"]}},
+                {
+                    "input": {
+                        "id": "claims",
+                        "releaseReasons": [" Busy ", "Busy", "Other"],
+                        "acceptedReasons": [{"key": "checked", "label": "Checked"}],
+                    }
+                },
             ),
             None,
         )
-        assert result["skipReasons"] == ["Busy", "Other"]
+        assert result["releaseReasons"] == ["Busy", "Other"]
+        assert result["acceptedReasons"] == [
+            {"key": "checked", "label": "Checked", "target": None}
+        ]
+
+    def test_skip_reasons_is_refused(self, module):
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(
+                _event(
+                    "updateReviewQueue",
+                    {"input": {"id": "claims", "skipReasons": ["Busy"]}},
+                ),
+                None,
+            )
 
     def test_skip_requires_a_reason(self, module):
         with pytest.raises(ValueError, match="BAD_ARGUMENT"):
@@ -430,7 +491,7 @@ class TestQueueDefinitions:
             )
         module._SERVICE.release.assert_not_called()
 
-    def test_skip_passes_its_reason_and_note_to_the_service(self, module):
+    def test_release_passes_its_reason_and_note_to_the_service(self, module):
         module._SERVICE.release.return_value = _model({"state": "OPEN"})
         module.handler(
             _event(
@@ -439,7 +500,7 @@ class TestQueueDefinitions:
                     "objectKey": "a.pdf",
                     "cycleId": "0" * 21,
                     "reason": "Out of time",
-                    "note": "back tomorrow",
+                    "reviewNote": "back tomorrow",
                 },
             ),
             None,
@@ -470,18 +531,93 @@ class TestQueueDefinitions:
         with pytest.raises(ValueError, match="QUEUE_FINALIZING"):
             module.handler(_event("deleteReviewQueue", {"id": "claims"}), None)
 
-    def test_remove_passes_the_note(self, module):
-        module._SERVICE.remove.return_value = _model({"objectKey": "a.pdf"})
+    def test_skip_review_is_skip_all_reviews_on_one_item(self, module):
+        module._SERVICE.skip_all_reviews.return_value = (
+            _model({"objectKey": "a.pdf"}),
+            True,
+        )
         result = module.handler(
             _event(
-                "removeReviewItem",
-                {"objectKey": "a.pdf", "cycleId": "0" * 21, "note": "dup"},
+                "skipReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reason": "Duplicate document",
+                    "reviewNote": "dup",
+                },
             ),
             None,
         )
         assert result == {"objectKey": "a.pdf"}
-        (_caller, key, cycle, note), _ = module._SERVICE.remove.call_args
-        assert (key, cycle, note) == ("a.pdf", "0" * 21, "dup")
+        (_caller, key, cycle), kwargs = module._SERVICE.skip_all_reviews.call_args
+        assert (key, cycle) == ("a.pdf", "0" * 21)
+        assert kwargs == {
+            "reason": "Duplicate document",
+            "review_note": "dup",
+            "source": "review_queue",
+        }
+
+    def test_complete_passes_the_result_reason_and_note(self, module):
+        module._SERVICE.complete.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "completeReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "reviewResult": "rerouted",
+                    "reason": "fraud_team",
+                    "reviewNote": "forged",
+                },
+            ),
+            None,
+        )
+        _args, kwargs = module._SERVICE.complete.call_args
+        assert kwargs == {
+            "review_result": "rerouted",
+            "reason": "fraud_team",
+            "review_note": "forged",
+            "answers": None,
+            "channel": None,
+        }
+
+    def test_move_passes_the_note(self, module):
+        module._SERVICE.move.return_value = _model({"objectKey": "a.pdf"})
+        module.handler(
+            _event(
+                "moveReviewItem",
+                {
+                    "objectKey": "a.pdf",
+                    "cycleId": "0" * 21,
+                    "targetQueue": "fraud",
+                    "reviewNote": "for the fraud team",
+                },
+            ),
+            None,
+        )
+        args = module._SERVICE.move.call_args.args
+        assert args[1:] == ("a.pdf", "0" * 21, "fraud", "for the fraud team")
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "releaseReviewItem",
+            "completeReviewItem",
+            "rejectReviewItem",
+            "skipReviewItem",
+            "moveReviewItem",
+        ],
+    )
+    def test_note_is_not_an_alias(self, module, field):
+        args = {
+            "objectKey": "a.pdf",
+            "cycleId": "0" * 21,
+            "reason": "Other (see note)",
+            "targetQueue": "fraud",
+            "note": "n",
+        }
+        with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+            module.handler(_event(field, args), None)
 
     def test_take_over_routes_to_the_service_with_the_admin_caller(self, module):
         module._SERVICE.take_over.return_value = _model({"objectKey": "a.pdf"})

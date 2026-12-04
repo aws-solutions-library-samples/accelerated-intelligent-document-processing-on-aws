@@ -43,7 +43,7 @@ _ASSUMED = {
 }
 
 # The shape of the 2026-09-08 failure: the real cause buried behind a wall of
-# pip output and teardown inventory, with fail-fast SIGKILL collateral after it.
+# pip output and teardown inventory, with SIGKILLed commands after it.
 _REAL_CAUSE = (
     "idp_sdk.exceptions.IDPProcessingError: Timeout waiting for test run "
     "Fake-W2-Tax-Forms-20260908-195245 to complete after 300s"

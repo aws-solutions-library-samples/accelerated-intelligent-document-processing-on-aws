@@ -88,6 +88,10 @@ run_plan = []
 # separate `dmn` extra, so a Lambda that only evaluates tables installs no parser.
 decision_tables = []
 
+# Document history (idp_common.document_history): server-written history entries
+# beside the tracking row. pydantic and boto3 are base dependencies.
+document_history = []
+
 # DMN XML import and export (idp_common.decision_tables.dmn). defusedxml parses
 # the uploaded file with DTDs and entities refused.
 dmn = [
@@ -207,6 +211,7 @@ agents = [
   "bedrock-agentcore>=1.6.1,<1.9.0; python_version>='3.10'",    # Specifically for the code interpreter tool
   "jsonschema>=4.0.0",
   "PyJWT[crypto]>=2.10.1",     # idp_common.cognito_id_token (the chat streaming endpoint verifies the caller's ID token)
+  "sqlglot==30.37.0",          # idp_common.agents.analytics.query_scope (parses the Analytics agent's SQL to apply the caller's scope)
 ]
 
 # Multi-document discovery dependencies (clustering + agent analysis)
@@ -343,7 +348,8 @@ test = [
 ]
 
 # Full package with all dependencies. The extras that declare no dependency of
-# their own (core, notifications, review_queues, run_plan, decision_tables) add
+# their own (core, notifications, review_queues, run_plan, decision_tables,
+# document_history) add
 # nothing here.
 all = [
   "stickler-eval[docsplit]==1.0.2",
@@ -373,6 +379,7 @@ all = [
   "bedrock-agentcore>=1.6.1,<1.9.0; python_version>='3.10'",  # cap rationale: see the [agents] extra
   "jsonschema>=4.0.0",
   "PyJWT[crypto]>=2.10.1",  # see the [agents] extra
+  "sqlglot==30.37.0",       # see the [agents] extra
   "defusedxml==0.7.1",      # see the [dmn] extra
   # "s3fs==2023.12.2" - - disabled till we fix package dependencies
 ]
@@ -404,5 +411,5 @@ agentic-extraction = [
 # third-party distribution the lock does not record.
 first-party-siblings = [
   "pytest-mock>=3.11.0",  # lib/idp_sdk [dev], lib/idp_cli_pkg [test]
-  "semver>=3.0",          # lib/idp_feature_sdk
+  "semver>=3.1.3",        # lib/idp_feature_sdk
 ]

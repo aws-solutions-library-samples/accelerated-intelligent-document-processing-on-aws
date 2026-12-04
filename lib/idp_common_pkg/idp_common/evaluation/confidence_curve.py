@@ -34,6 +34,7 @@ numbers rather than presenting a prior-driven guess as measurement.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 from dataclasses import dataclass, field
@@ -146,6 +147,13 @@ DEFAULT_ALERT_RATE = 0.15
 # Upper bound on the high-confidence audit sample. See _audit_sample_size for the
 # detection-power reasoning behind 30.
 AUDIT_SAMPLE_TARGET = 30
+
+# Most points the review burndown series carries, endpoints included. A set of any
+# size gets at most this many, spaced evenly across the review depths, so the
+# response and the chart that draws it stay the same size however large the set
+# grows. 500 is about one point per pixel of the dialog's chart, so the sampled
+# curve is indistinguishable from the full one there.
+MAX_BURNDOWN_POINTS = 500
 
 
 def bin_index(confidence: float) -> int:
@@ -625,11 +633,130 @@ def _audit_sample_size(reviewed: int, auto_accepted: int) -> int:
     return min(target, auto_accepted)
 
 
+def _worst_first_runs(
+    doc_confidences: Optional[Sequence[Optional[float]]],
+    doc_counts: Optional[Sequence[int]],
+    total_docs: int,
+) -> List[Tuple[float, int]]:
+    """The worst-first document ordering as ascending ``(confidence, count)`` runs.
+
+    A document with no confidence is ``-1.0``, so it sorts first: an unlabeled or
+    unscored document is the least trustworthy thing in the set, not the most. The
+    runs hold at most ``total_docs`` documents.
+
+    When the confidences stand for fewer documents than ``total_docs`` (a caller
+    read a bounded page), the measured distribution is extrapolated over the
+    remainder rather than padded with the "no confidence" sentinel, which would sort
+    to the front and suppress impliedCutoff and every burndown cutoff to null. The
+    fill is quantile-preserving: the ``i``-th of ``missing`` extra documents takes
+    the measured value at position ``floor(i * measured / missing)``, counted per
+    run here rather than materialised.
+    """
+    if not doc_confidences:
+        # No per-doc confidence: assume documents spread evenly across the curve.
+        per_bin, extra = divmod(total_docs, BIN_COUNT)
+        return [
+            (bin_midpoint(i), per_bin + (1 if i < extra else 0))
+            for i in range(BIN_COUNT)
+            if per_bin + (1 if i < extra else 0) > 0
+        ]
+
+    if doc_counts is None:
+        counts: Sequence[int] = [1] * len(doc_confidences)
+    elif len(doc_counts) != len(doc_confidences):
+        raise ValueError("doc_counts must have one entry per confidence")
+    else:
+        counts = doc_counts
+
+    merged: Dict[float, int] = {}
+    for confidence, count in zip(doc_confidences, counts):
+        value = -1.0 if confidence is None else float(confidence)
+        count = max(0, int(count))
+        if count:
+            merged[value] = merged.get(value, 0) + count
+
+    present = sum(merged.values())
+    if present < total_docs:
+        measured = sorted((v, c) for v, c in merged.items() if v >= 0)
+        measured_docs = sum(c for _, c in measured)
+        if measured_docs:
+            missing = total_docs - present
+            start = 0
+            for value, count in measured:
+                first = -(-start * missing // measured_docs)  # ceil
+                end = min(missing, -(-(start + count) * missing // measured_docs))
+                if end > first:
+                    merged[value] += end - first
+                start += count
+
+    runs: List[Tuple[float, int]] = []
+    remaining = total_docs
+    for value, count in sorted(merged.items()):
+        if remaining <= 0:
+            break
+        take = min(count, remaining)
+        runs.append((value, take))
+        remaining -= take
+    return runs
+
+
+def _even_depths(ordered_docs: int, count: int) -> List[int]:
+    """``count`` (at least 2) depths spread evenly from 0 to ``ordered_docs``, both
+    included."""
+    last = count - 1
+    # Rounded i * ordered_docs / last, in integer arithmetic.
+    return [(i * ordered_docs + last // 2) // last for i in range(count)]
+
+
+def _burndown_depths(
+    ordered_docs: int, marker: int, boundaries: Sequence[int] = ()
+) -> List[int]:
+    """Review depths to chart.
+
+    Every depth ``0..ordered_docs`` while that fits in ``MAX_BURNDOWN_POINTS``.
+    Past the cap: 0, ``ordered_docs``, ``marker`` and every entry of ``boundaries``
+    (where the per-document error changes, the only places the residual curve
+    bends), topped up to the cap with evenly spaced depths. Between two adjacent
+    boundaries the residual falls by the same amount per document, so straight
+    lines through these points draw the curve exactly. With more boundaries than
+    the cap holds, the even grid alone is used, with ``marker`` substituted for its
+    nearest grid point.
+    """
+    if ordered_docs + 1 <= MAX_BURNDOWN_POINTS:
+        return list(range(ordered_docs + 1))
+    required = {0, ordered_docs, marker} | {
+        b for b in boundaries if 0 < b < ordered_docs
+    }
+    if len(required) <= MAX_BURNDOWN_POINTS:
+        depths = set(required)
+        count = MAX_BURNDOWN_POINTS - len(required) + 2
+        # A grid point that lands on a required depth adds nothing, so grow the
+        # grid until the cap is filled; each pass adds at least one new depth.
+        while len(depths) < MAX_BURNDOWN_POINTS and count <= ordered_docs + 1:
+            depths = required | set(_even_depths(ordered_docs, count))
+            count += max(1, MAX_BURNDOWN_POINTS - len(depths))
+        depths = sorted(depths)
+        # The last pass may overshoot; drop surplus grid points, never required ones.
+        surplus = len(depths) - MAX_BURNDOWN_POINTS
+        if surplus > 0:
+            optional = [d for d in depths if d not in required]
+            drop = set(optional[:: max(1, len(optional) // surplus)][:surplus])
+            depths = [d for d in depths if d not in drop]
+        return depths
+    depths = _even_depths(ordered_docs, MAX_BURNDOWN_POINTS)
+    last = MAX_BURNDOWN_POINTS - 1
+    if marker not in depths and 0 < marker < ordered_docs:
+        nearest = min(range(1, last), key=lambda i: abs(depths[i] - marker))
+        depths[nearest] = marker
+        depths.sort()
+    return depths
+
+
 def estimate_for_target(
     curve: ConfidenceCurve,
     target_accuracy: float,
     total_docs: int,
-    doc_confidences: Optional[Sequence[float]] = None,
+    doc_confidences: Optional[Sequence[Optional[float]]] = None,
     prior: Optional[ConfidenceCurve] = None,
     fields_per_doc: float = DEFAULT_FIELDS_PER_DOC,
     pages_per_doc: float = DEFAULT_PAGES_PER_DOC,
@@ -637,6 +764,7 @@ def estimate_for_target(
     seconds_per_alert: float = DEFAULT_SECONDS_PER_ALERT,
     seconds_per_page: float = DEFAULT_SECONDS_PER_PAGE,
     seconds_per_doc: float = DEFAULT_SECONDS_PER_DOC,
+    doc_counts: Optional[Sequence[int]] = None,
 ) -> ReviewEstimate:
     """How many documents must be reviewed to reach ``target_accuracy``?
 
@@ -649,6 +777,17 @@ def estimate_for_target(
     ``doc_confidences`` is the per-document minimum confidence. Without it the
     estimate falls back to spreading documents evenly across the curve, which is
     far cruder, so callers should pass real values whenever they have them.
+
+    ``doc_counts``, when given, is how many documents of the set each entry of
+    ``doc_confidences`` stands for, so a caller extrapolating a sample across a large
+    set passes the sample and its multiplicities instead of a list as long as the
+    set. Without it every entry is one document.
+
+    The work is bounded by the number of distinct confidences plus
+    ``MAX_BURNDOWN_POINTS``, independent of ``total_docs``: ``burndown`` holds every
+    review depth up to that cap and evenly spaced depths beyond it, while every
+    total (``docs_to_review``, ``residual_error``, ``baseline_error``, effort) is
+    computed over the whole ordering.
 
     ``target_accuracy`` is a percentage (99.0), matching the UI slider.
     """
@@ -673,80 +812,88 @@ def estimate_for_target(
             burndown=[],
         )
 
-    # Worst-first ordering. Documents with no confidence sort first: an unlabeled
-    # or unscored document is the least trustworthy thing in the set, not the
-    # most.
-    if doc_confidences:
-        confidences = sorted((-1.0 if c is None else float(c)) for c in doc_confidences)
-        # Callers read a bounded page, so the set may be larger than the sample.
-        # Extrapolate the observed distribution over the remainder rather than
-        # padding with the "no confidence" sentinel, which sorts to the front and
-        # would suppress impliedCutoff and every burndown cutoff to null.
-        if len(confidences) < total_docs:
-            measured = [c for c in confidences if c >= 0]
-            if measured:
-                missing = total_docs - len(confidences)
-                # Quantile-preserving fill: repeat the measured distribution so
-                # the extrapolated documents share its shape.
-                confidences.extend(
-                    measured[int(i * len(measured) / missing)] for i in range(missing)
-                )
-                confidences.sort()
-    else:
-        # No per-doc confidence: assume documents spread across the curve.
-        confidences = [bin_midpoint(i % BIN_COUNT) for i in range(total_docs)]
-        confidences.sort()
-    confidences = confidences[:total_docs]
-
-    # Expected wrong fields per document at its own confidence.
-    per_doc_error = []
-    for value in confidences:
-        # A document with no confidence data gets the neutral prior rather than
-        # being treated as certainly wrong.
-        accuracy = curve.accuracy_at(0.5 if value < 0 else value, prior)
-        per_doc_error.append(max(0.0, 1.0 - accuracy) * fields_per_doc)
-
-    total_fields = fields_per_doc * len(per_doc_error)
-    total_expected_errors = sum(per_doc_error)
+    # Worst-first ordering, held as (confidence, count) runs rather than one entry
+    # per document, so the walk below costs the number of distinct confidences and
+    # not the number of documents in the set.
+    runs = _worst_first_runs(doc_confidences, doc_counts, total_docs)
+    run_values = [value for value, _ in runs]
+    run_counts = [count for _, count in runs]
+    # Expected wrong fields per document at its run's confidence. A document with no
+    # confidence data gets the neutral prior rather than being treated as certainly
+    # wrong.
+    run_errors = [
+        max(0.0, 1.0 - curve.accuracy_at(0.5 if value < 0 else value, prior))
+        * fields_per_doc
+        for value in run_values
+    ]
+    # run_starts[j] is the worst-first position of run j's first document, and
+    # errors_before[j] the expected errors in every document ahead of it.
+    run_starts: List[int] = []
+    errors_before: List[float] = []
+    position, accumulated = 0, 0.0
+    for count, error in zip(run_counts, run_errors):
+        run_starts.append(position)
+        errors_before.append(accumulated)
+        position += count
+        accumulated += count * error
+    ordered_docs = position
+    total_expected_errors = accumulated
+    total_fields = fields_per_doc * ordered_docs
     baseline_error = total_expected_errors / total_fields if total_fields > 0 else 0.0
 
-    # Residual error after reviewing the N worst documents, for every N. One point
-    # per document, so the series is as long as the caller's confidence sample —
-    # bounded there, since docsToReview indexes into it and downsampling here would
-    # move the target marker off the curve.
-    burndown: List[Dict[str, Any]] = []
-    residual_by_n: List[float] = []
-    remaining = total_expected_errors
-    for n in range(len(per_doc_error) + 1):
-        residual = remaining / total_fields if total_fields > 0 else 0.0
-        residual_by_n.append(residual)
-        burndown.append(
-            {
-                "docsReviewed": n,
-                "residualErrorPct": round(residual * 100.0, 4),
-                "cutoff": (
-                    None
-                    if n == 0
-                    else (
-                        None if confidences[n - 1] < 0 else round(confidences[n - 1], 4)
-                    )
-                ),
-            }
-        )
-        if n < len(per_doc_error):
-            remaining -= per_doc_error[n]
+    def residual_at(reviewed: int) -> float:
+        """Expected error over the documents left after reviewing the worst
+        ``reviewed``; non-increasing in ``reviewed``."""
+        if total_fields <= 0 or reviewed >= ordered_docs:
+            return 0.0
+        j = bisect.bisect_right(run_starts, reviewed) - 1
+        removed = errors_before[j] + (reviewed - run_starts[j]) * run_errors[j]
+        return max(0.0, total_expected_errors - removed) / total_fields
 
-    docs_to_review = len(per_doc_error)
-    for n, residual in enumerate(residual_by_n):
-        if residual <= target_error_fraction:
-            docs_to_review = n
-            break
+    def confidence_of(index: int) -> float:
+        """Confidence of the document at worst-first position ``index``."""
+        return run_values[bisect.bisect_right(run_starts, index) - 1]
+
+    # The smallest review depth whose residual error meets the target. Residual
+    # error never rises as more documents are reviewed, so this is a binary search
+    # rather than a walk over every depth. The tolerance makes a residual that equals
+    # the target exactly (5.0% against 95%) meet it whatever the last bit of the
+    # floating-point sum says.
+    meets_target = target_error_fraction + 1e-12
+    low_n, high_n = 0, ordered_docs
+    while low_n < high_n:
+        mid = (low_n + high_n) // 2
+        if residual_at(mid) <= meets_target:
+            high_n = mid
+        else:
+            low_n = mid + 1
+    docs_to_review = low_n
 
     implied_cutoff = (
         None
-        if docs_to_review == 0 or confidences[docs_to_review - 1] < 0
-        else round(confidences[docs_to_review - 1], 4)
+        if docs_to_review == 0 or confidence_of(docs_to_review - 1) < 0
+        else round(confidence_of(docs_to_review - 1), 4)
     )
+
+    # Residual error at each charted review depth: every depth while the set is
+    # small, and at most MAX_BURNDOWN_POINTS depths beyond that, always including
+    # zero, the whole set, docs_to_review and every run boundary, so the curve keeps
+    # its endpoints, the target marker sits on a plotted point, and a sharp drop
+    # over a few documents is not drawn as a gentle slope. Every figure in a point is
+    # exact for its depth, and the curve is a straight line between the points.
+    burndown: List[Dict[str, Any]] = []
+    for n in _burndown_depths(ordered_docs, docs_to_review, run_starts):
+        cutoff = None
+        if n > 0:
+            value = confidence_of(n - 1)
+            cutoff = None if value < 0 else round(value, 4)
+        burndown.append(
+            {
+                "docsReviewed": n,
+                "residualErrorPct": round(residual_at(n) * 100.0, 4),
+                "cutoff": cutoff,
+            }
+        )
 
     # Per document: open and orient, check each flagged field, skim the pages to
     # confirm nothing unflagged is wrong. A document with no alerts still costs the
@@ -789,7 +936,7 @@ def estimate_for_target(
         docs_to_review=docs_to_review,
         total_docs=total_docs,
         implied_cutoff=implied_cutoff,
-        residual_error=residual_by_n[min(docs_to_review, len(residual_by_n) - 1)],
+        residual_error=residual_at(docs_to_review),
         baseline_error=baseline_error,
         effort_minutes=seconds / 60.0,
         # Exposed so a caller can price a different review depth without having to

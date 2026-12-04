@@ -51,7 +51,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from functools import lru_cache
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from boto3.dynamodb.types import TypeDeserializer
@@ -206,7 +206,27 @@ def _s3(pages: list | None = None, input_pages=None) -> MagicMock:
 
     paginator.paginate.side_effect = paginate
     s3.get_paginator.return_value = paginator
+    # The delete first lists ``<key>/`` in the Input bucket for documents stored
+    # beneath the key (``list_objects_v2``). That listing answers "none" here, apart
+    # from the version listings the fixtures above describe.
+    nested_listing = MagicMock()
+    nested_listing.paginate.return_value = [{}]
+    s3.get_paginator.side_effect = lambda name: (
+        nested_listing if name == "list_objects_v2" else DEFAULT
+    )
     return s3
+
+
+def _fail_version_listings(s3):
+    """Refuse every version listing, leaving the nested-document listing working."""
+    listing = s3.get_paginator.side_effect
+
+    def get_paginator(name):
+        if name == "list_object_versions":
+            raise RuntimeError("no access")
+        return listing(name)
+
+    s3.get_paginator.side_effect = get_paginator
 
 
 @pytest.mark.unit
@@ -963,6 +983,11 @@ class TestDeleteSingleDocument:
         # A caller refused the versioned purge must still leave the upload no longer
         # current, which is what the versionless delete gave every caller before.
         s3 = _s3(input_pages=[_ListingFailure("AccessDenied on ListObjectVersions")])
+        # No attributes sidecar beside this document, so the fallback deletes only
+        # the upload (test_delete_input_versions_moto covers one that has a sidecar).
+        s3.head_object.side_effect = ClientError(
+            {"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject"
+        )
         result = delete_single_document(KEY, _table(), s3, "in", "out")
         s3.delete_object.assert_called_once_with(Bucket="in", Key=KEY)
         assert result["success"] is False
@@ -1409,7 +1434,7 @@ class TestDeleteSingleDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
         result = delete_single_document(KEY, table, s3, "in", "out")
         assert result["success"] is False
         assert result["deleted"]["document_record"] is True, (
@@ -2370,7 +2395,7 @@ class TestAListEntryFaultIsNotReportedAsADeletedDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
 
         result = delete_single_document(KEY, table, s3, "in", "out")
 

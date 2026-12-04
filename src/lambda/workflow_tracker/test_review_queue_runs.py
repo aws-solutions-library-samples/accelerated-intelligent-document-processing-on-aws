@@ -69,6 +69,8 @@ def stubs(monkeypatch):
         "idp_common.review_queues": review_queues,
         "idp_common.review_queues.store": MagicMock(),
         "idp_common.review_queues.notify": review_queues.notify,
+        # The finished-run history entry (record_run_finished).
+        "idp_common.document_history": MagicMock(),
     }
     for name, mod in modules.items():
         monkeypatch.setitem(sys.modules, name, mod)

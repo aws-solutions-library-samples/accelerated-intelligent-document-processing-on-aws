@@ -18,6 +18,8 @@ TOOLS: Dict[str, Tuple[str, str]] = {
     "reprocess": ("batch_reprocess", "BatchReprocessTool"),
     "status": ("batch_status", "BatchStatusTool"),
     "get_results": ("batch_results", "GetResultsTool"),
+    "lookup_documents": ("lookup", "AttributeLookupTool"),
+    "review_results": ("review_results", "ReviewResultsTool"),
 }
 
 

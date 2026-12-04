@@ -18,8 +18,13 @@ from botocore.exceptions import ClientError
 
 # Import the analytics agent and configuration utilities from idp_common
 from idp_common.agents.analytics import get_analytics_config, parse_agent_response
+from idp_common.agents.common.caller_context import (
+    caller_claims_from_identity,
+    caller_scope,
+)
 from idp_common.agents.common.config import configure_logging
 from idp_common.agents.factory import agent_factory
+from idp_common.api_adapter import caller_safe_error_summary
 from idp_common.chat_session_agents import orchestrator_selection, requested_agents
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -333,13 +338,17 @@ def handler(event, context):
                 if not agent_ids:
                     raise ValueError("No agentIds provided - at least one agent ID is required")
                 
-                # Process the query using the agent
-                result = process_agent_query(
-                    job_record.get("query"), 
-                    agent_ids, 
-                    job_id, 
-                    user_id
-                )
+                # Process the query using the agent, on behalf of the caller
+                # whose verified claims the request handler forwarded: the
+                # agents' document, log and trace tools apply that user's limits,
+                # and refuse when no caller was forwarded.
+                with caller_scope(caller_claims_from_identity(event.get("identity"))):
+                    result = process_agent_query(
+                        job_record.get("query"),
+                        agent_ids,
+                        job_id,
+                        user_id
+                    )
                 logger.info(f"Successfully processed agent query on attempt {attempt + 1}: {job_id}")
                 break  # Success, exit retry loop
                 
@@ -410,8 +419,17 @@ def handler(event, context):
         
         # Failure path - all retries failed or result processing failed
         if processing_error:
-            error_msg = f"Agent query processing failed: {str(processing_error)}"
-            logger.error(error_msg)
+            # Stored on the job, which its owner reads back: the exception's class
+            # or AWS error code, not its text, which for an AWS error names this
+            # function's role. The full text is logged here.
+            logger.error(
+                f"Agent query processing failed for job {job_id}: {processing_error}"
+            )
+            error_msg = (
+                "Agent query processing failed: "
+                f"{caller_safe_error_summary(processing_error)}. "
+                f"The detail is logged under job {job_id}."
+            )
             
             # Update the job status to FAILED. Writes to DynamoDB (authoritative,
             # polled by the UI) with completedAt, and best-effort notifies AppSync

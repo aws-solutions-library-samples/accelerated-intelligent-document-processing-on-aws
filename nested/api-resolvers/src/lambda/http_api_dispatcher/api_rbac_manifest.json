@@ -143,6 +143,9 @@
       "Reviewer",
       "Viewer"
     ],
+    "deleteConfigAttributeMapping": [
+      "Admin"
+    ],
     "deleteConfigPrefixMapping": [
       "Admin"
     ],
@@ -357,10 +360,16 @@
       "Annotator",
       "Reviewer"
     ],
+    "getReviewQuestionnaire": [
+      "Admin"
+    ],
     "getReviewQueueReferences": [
       "Admin"
     ],
     "getReviewQueuesOverview": [
+      "Admin"
+    ],
+    "getReviewResult": [
       "Admin"
     ],
     "getSampleDocumentUrl": [
@@ -426,6 +435,9 @@
     ],
     "listCatalogFeatures": "ANY",
     "listChatSessions": "ANY",
+    "listConfigAttributeMappings": [
+      "Admin"
+    ],
     "listConfigPrefixMappingHistory": [
       "Admin"
     ],
@@ -445,6 +457,16 @@
     "listDiscoveryJobs": [
       "Admin",
       "Author"
+    ],
+    "listDocumentHistory": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
+    "listDocumentReviewResults": [
+      "Admin"
     ],
     "listDocumentVersions": [
       "Admin",
@@ -470,19 +492,22 @@
     "listDocumentsDateHour": [
       "Admin",
       "Annotator",
-      "Author",
-      "Reviewer",
-      "Viewer"
+      "Author"
     ],
     "listDocumentsDateShard": [
+      "Admin",
+      "Annotator",
+      "Author"
+    ],
+    "listFinetuningJobs": "ANY",
+    "listInboxMessages": [
       "Admin",
       "Annotator",
       "Author",
       "Reviewer",
       "Viewer"
     ],
-    "listFinetuningJobs": "ANY",
-    "listInboxMessages": [
+    "listIndexedAttributeKeys": [
       "Admin",
       "Annotator",
       "Author",
@@ -526,6 +551,11 @@
     "listUsers": [
       "Admin"
     ],
+    "lookupDocumentsByAttribute": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "markAllInboxMessagesRead": [
       "Admin",
       "Annotator",
@@ -561,6 +591,9 @@
     "publishTestSetVersion": [
       "Admin",
       "Author"
+    ],
+    "putConfigAttributeMapping": [
+      "Admin"
     ],
     "putConfigPrefixMapping": [
       "Admin"
@@ -598,12 +631,14 @@
       "Annotator",
       "Reviewer"
     ],
+    "releaseTestSetDocument": [
+      "Admin",
+      "Annotator",
+      "Author"
+    ],
     "removeDocumentsFromTestSet": [
       "Admin",
       "Author"
-    ],
-    "removeReviewItem": [
-      "Admin"
     ],
     "renewReviewLease": [
       "Admin"
@@ -637,6 +672,15 @@
     ],
     "rotateMcpCredential": [
       "Admin"
+    ],
+    "saveDocumentSectionEdits": [
+      "Admin",
+      "Author"
+    ],
+    "saveReviewAnswers": [
+      "Admin",
+      "Annotator",
+      "Reviewer"
     ],
     "saveReviewDraft": [
       "Admin",
@@ -703,10 +747,8 @@
       "Admin",
       "Reviewer"
     ],
-    "skipTestSetDocument": [
-      "Admin",
-      "Annotator",
-      "Author"
+    "skipReviewItem": [
+      "Admin"
     ],
     "startMultiDocDiscovery": [
       "Admin",
@@ -800,6 +842,9 @@
     "uploadSampleDocument": [
       "Admin",
       "Author"
+    ],
+    "validateRoutingCondition": [
+      "Admin"
     ],
     "validateTestFileName": [
       "Admin",

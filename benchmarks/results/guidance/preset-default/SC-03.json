@@ -1,0 +1,897 @@
+{
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "region": "us-east-1",
+  "source": "Test Studio runs DocSplit-Poly-Seq-20261113-195743, DocSplit-Poly-Seq-20261113-195742, DocSplit-Poly-Seq-20261113-195744, DocSplit-Poly-Seq-20261113-200102, DocSplit-Poly-Seq-20261113-200054, DocSplit-Poly-Seq-20261113-200100, DocSplit-Poly-Seq-20261113-200705, DocSplit-Poly-Seq-20261113-200700, DocSplit-Poly-Seq-20261113-200701, DocSplit-Poly-Seq-20261113-201125, DocSplit-Poly-Seq-20261113-201126, DocSplit-Poly-Seq-20261113-201048 (5 failed documents left out of the scores)",
+  "verdict": "Claude Haiku 5.5 or Claude Sonnet 5 for packets. On DocSplit both got 0.71 of sections exactly right, against 0.51 for the default, Amazon Nova 2 Lite, and classified more pages correctly (0.86 and 0.89, against 0.82). They used about three times the classification tokens (about 8,800 per page, against 2,850) and about 37% more total tokens. Amazon Nova Pro scored below the default.",
+  "cells": {
+    "docsplit|Amazon Nova 2 Lite (default)|weighted_accuracy": {
+      "mean": 0.315618,
+      "se": 0.037427
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|classification_tokens": {
+      "mean": 2849.960115,
+      "se": 7.654771
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|extraction_tokens": {
+      "mean": 7274.694944,
+      "se": 11.298859
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|scoring_tokens": {
+      "mean": 4740.375565,
+      "se": 2.121342
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|total_tokens": {
+      "mean": 14865.030624,
+      "se": 19.013459
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|median_seconds": {
+      "mean": 114.071813,
+      "se": 5.715192
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|calibration_error": {
+      "mean": 0.957916,
+      "se": 0.001753
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|errors_caught_30": {
+      "mean": 0.298394,
+      "se": 0.000268
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|errors_caught_30_random": {
+      "mean": 0.298394,
+      "se": 0.000268
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|page_accuracy": {
+      "mean": 0.818291,
+      "se": 0.004133
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|section_accuracy": {
+      "mean": 0.511765,
+      "se": 0.008985
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|grouping_score": {
+      "mean": 0.64608,
+      "se": 0.008837
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|boundary_accuracy": {
+      "mean": 0.499043,
+      "se": 0.014639
+    },
+    "docsplit|Amazon Nova 2 Lite (default)|label_accuracy": {
+      "mean": 0.922932,
+      "se": 0.004066
+    },
+    "docsplit|Amazon Nova Pro|weighted_accuracy": {
+      "mean": 0.369263,
+      "se": 0.03986
+    },
+    "docsplit|Amazon Nova Pro|classification_tokens": {
+      "mean": 4356.63311,
+      "se": 4.923895
+    },
+    "docsplit|Amazon Nova Pro|extraction_tokens": {
+      "mean": 7469.434004,
+      "se": 16.729413
+    },
+    "docsplit|Amazon Nova Pro|scoring_tokens": {
+      "mean": 4804.300895,
+      "se": 17.974387
+    },
+    "docsplit|Amazon Nova Pro|total_tokens": {
+      "mean": 16630.368009,
+      "se": 30.201958
+    },
+    "docsplit|Amazon Nova Pro|median_seconds": {
+      "mean": 111.598497,
+      "se": 4.099176
+    },
+    "docsplit|Amazon Nova Pro|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Amazon Nova Pro|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Amazon Nova Pro|calibration_error": {
+      "mean": 0.968875,
+      "se": 0.001596
+    },
+    "docsplit|Amazon Nova Pro|errors_caught_30": {
+      "mean": 0.298184,
+      "se": 0.00018
+    },
+    "docsplit|Amazon Nova Pro|errors_caught_30_random": {
+      "mean": 0.298184,
+      "se": 0.00018
+    },
+    "docsplit|Amazon Nova Pro|page_accuracy": {
+      "mean": 0.759508,
+      "se": 0.002237
+    },
+    "docsplit|Amazon Nova Pro|section_accuracy": {
+      "mean": 0.477778,
+      "se": 0.0
+    },
+    "docsplit|Amazon Nova Pro|grouping_score": {
+      "mean": 0.603512,
+      "se": 0.009359
+    },
+    "docsplit|Amazon Nova Pro|boundary_accuracy": {
+      "mean": 0.502103,
+      "se": 0.000767
+    },
+    "docsplit|Amazon Nova Pro|label_accuracy": {
+      "mean": 0.854029,
+      "se": 0.005528
+    },
+    "docsplit|Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.277966,
+      "se": 0.03354
+    },
+    "docsplit|Claude Haiku 5.5|classification_tokens": {
+      "mean": 8986.710533,
+      "se": 10.621065
+    },
+    "docsplit|Claude Haiku 5.5|extraction_tokens": {
+      "mean": 7001.652282,
+      "se": 9.036119
+    },
+    "docsplit|Claude Haiku 5.5|scoring_tokens": {
+      "mean": 4678.173777,
+      "se": 56.97938
+    },
+    "docsplit|Claude Haiku 5.5|total_tokens": {
+      "mean": 20666.536592,
+      "se": 62.02283
+    },
+    "docsplit|Claude Haiku 5.5|median_seconds": {
+      "mean": 143.935945,
+      "se": 7.284518
+    },
+    "docsplit|Claude Haiku 5.5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Claude Haiku 5.5|calibration_error": {
+      "mean": 0.967741,
+      "se": 0.000995
+    },
+    "docsplit|Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.298753,
+      "se": 0.000295
+    },
+    "docsplit|Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.298753,
+      "se": 0.000295
+    },
+    "docsplit|Claude Haiku 5.5|page_accuracy": {
+      "mean": 0.86197,
+      "se": 0.003718
+    },
+    "docsplit|Claude Haiku 5.5|section_accuracy": {
+      "mean": 0.70719,
+      "se": 0.013072
+    },
+    "docsplit|Claude Haiku 5.5|grouping_score": {
+      "mean": 0.802978,
+      "se": 0.00766
+    },
+    "docsplit|Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 0.701878,
+      "se": 0.008676
+    },
+    "docsplit|Claude Haiku 5.5|label_accuracy": {
+      "mean": 0.978947,
+      "se": 0.003947
+    },
+    "docsplit|Claude Sonnet 5|weighted_accuracy": {
+      "mean": 0.283231,
+      "se": 0.034758
+    },
+    "docsplit|Claude Sonnet 5|classification_tokens": {
+      "mean": 8670.686339,
+      "se": 7.357297
+    },
+    "docsplit|Claude Sonnet 5|extraction_tokens": {
+      "mean": 7012.603057,
+      "se": 14.97082
+    },
+    "docsplit|Claude Sonnet 5|scoring_tokens": {
+      "mean": 4590.345364,
+      "se": 15.99014
+    },
+    "docsplit|Claude Sonnet 5|total_tokens": {
+      "mean": 20273.63476,
+      "se": 33.547838
+    },
+    "docsplit|Claude Sonnet 5|median_seconds": {
+      "mean": 119.986525,
+      "se": 18.660016
+    },
+    "docsplit|Claude Sonnet 5|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Claude Sonnet 5|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Claude Sonnet 5|calibration_error": {
+      "mean": 0.963714,
+      "se": 0.002323
+    },
+    "docsplit|Claude Sonnet 5|errors_caught_30": {
+      "mean": 0.298873,
+      "se": 0.000216
+    },
+    "docsplit|Claude Sonnet 5|errors_caught_30_random": {
+      "mean": 0.298873,
+      "se": 0.000216
+    },
+    "docsplit|Claude Sonnet 5|page_accuracy": {
+      "mean": 0.885476,
+      "se": 0.00043
+    },
+    "docsplit|Claude Sonnet 5|section_accuracy": {
+      "mean": 0.70915,
+      "se": 0.008172
+    },
+    "docsplit|Claude Sonnet 5|grouping_score": {
+      "mean": 0.790034,
+      "se": 0.010431
+    },
+    "docsplit|Claude Sonnet 5|boundary_accuracy": {
+      "mean": 0.674033,
+      "se": 0.012845
+    },
+    "docsplit|Claude Sonnet 5|label_accuracy": {
+      "mean": 0.985839,
+      "se": 0.000272
+    }
+  },
+  "sample": {
+    "docsplit|Amazon Nova 2 Lite (default)": {
+      "docs": [
+        19,
+        19,
+        20
+      ],
+      "failed": [
+        1,
+        1,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Amazon Nova Pro": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Claude Haiku 5.5": {
+      "docs": [
+        20,
+        19,
+        19
+      ],
+      "failed": [
+        0,
+        1,
+        1
+      ],
+      "runs": 3
+    },
+    "docsplit|Claude Sonnet 5": {
+      "docs": [
+        20,
+        20,
+        19
+      ],
+      "failed": [
+        0,
+        0,
+        1
+      ],
+      "runs": 3
+    }
+  },
+  "models": {
+    "docsplit|Amazon Nova 2 Lite (default)": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova 2 Lite, page by page",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.amazon.nova-2-lite-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    },
+    "docsplit|Amazon Nova Pro": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Amazon Nova Pro, page by page",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.amazon.nova-pro-v1:0"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    },
+    "docsplit|Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Claude Haiku 5.5, page by page",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    },
+    "docsplit|Claude Sonnet 5": {
+      "OCR": "Amazon Textract (Tables, Layout, Signatures)",
+      "Classification": "Claude Sonnet 5, page by page",
+      "Extraction": "Claude Sonnet 5, single-pass",
+      "Confidence": "Amazon Nova Lite, escalating to Claude Sonnet 5",
+      "billed": {
+        "Assessment": [
+          "us.amazon.nova-lite-v1:0"
+        ],
+        "Classification": [
+          "us.anthropic.claude-sonnet-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "docsplit|Amazon Nova 2 Lite (default)": [
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 27193.9474,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12304.1053,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3288.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 29924.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 27473.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 11395.4737,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2618.8947,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 13916.8947,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 91001.8421,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4437.2105,
+        "textract/analyze_document-Tables|pages": 15.0526
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 27003.4737,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 190.4737,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12304.1053,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3283.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 25199.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 31881.8421,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 11701.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2519.2105,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 13750.6316,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 61.4737,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 91001.5263,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4497.8421,
+        "textract/analyze_document-Tables|pages": 15.0526
+      },
+      {
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheReadInputTokens": 26905.1,
+        "bedrock/us.amazon.nova-2-lite-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 12529.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 3257.9,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 32905.15,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 24397.95,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10720.75,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2603.1,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 13822.15,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90446.55,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4460.0,
+        "textract/analyze_document-Tables|pages": 14.9
+      }
+    ],
+    "docsplit|Amazon Nova Pro": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 39084.8,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 18312.2,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 11080.25,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2667.95,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheReadInputTokens": 43050.95,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheWriteInputTokens": 0.0,
+        "bedrock/us.amazon.nova-pro-v1:0|inputTokens": 19552.1,
+        "bedrock/us.amazon.nova-pro-v1:0|outputTokens": 2387.4,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 15389.2,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90698.1,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4727.95,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 34181.5,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 23329.55,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 11245.45,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2781.1,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheReadInputTokens": 42750.4,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheWriteInputTokens": 294.35,
+        "bedrock/us.amazon.nova-pro-v1:0|inputTokens": 19533.8,
+        "bedrock/us.amazon.nova-pro-v1:0|outputTokens": 2405.35,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 15832.55,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90770.2,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4812.75,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 37204.85,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 20583.0,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 11307.45,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2974.15,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheReadInputTokens": 42755.95,
+        "bedrock/us.amazon.nova-pro-v1:0|cacheWriteInputTokens": 149.35,
+        "bedrock/us.amazon.nova-pro-v1:0|inputTokens": 19479.35,
+        "bedrock/us.amazon.nova-pro-v1:0|outputTokens": 2382.5,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 16112.7,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90818.6,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4721.65,
+        "textract/analyze_document-Tables|pages": 14.9
+      }
+    ],
+    "docsplit|Claude Haiku 5.5": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 32283.4,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 23775.05,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10200.8,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1800.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 34821.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90044.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9234.3,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 10374.85,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 89893.05,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 3864.9,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 28844.1579,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 29112.6316,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10731.1579,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2195.3158,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 34071.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 1107.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90609.2632,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9170.4211,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 10781.5789,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 72.4211,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90520.5789,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 3950.2632,
+        "textract/analyze_document-Tables|pages": 15.0526
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 33859.8421,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 24584.7368,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10950.4211,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2221.6842,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 35301.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 90951.6316,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9136.4737,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 10957.0,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 75.7895,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 90558.8421,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 4063.8947,
+        "textract/analyze_document-Tables|pages": 15.0526
+      }
+    ],
+    "docsplit|Claude Sonnet 5": [
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 43682.65,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 12956.3,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 9994.45,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2188.05,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 45941.55,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 180040.15,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 8273.55,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 49250.3,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 6933.2,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 9983.35,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 1830.55,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 45431.8,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 0.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 179955.6,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 8176.0,
+        "textract/analyze_document-Tables|pages": 14.9
+      },
+      {
+        "bedrock/us.amazon.nova-lite-v1:0|cacheReadInputTokens": 40071.3684,
+        "bedrock/us.amazon.nova-lite-v1:0|cacheWriteInputTokens": 16641.8421,
+        "bedrock/us.amazon.nova-lite-v1:0|inputTokens": 10186.8421,
+        "bedrock/us.amazon.nova-lite-v1:0|outputTokens": 2169.8947,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheReadInputTokens": 42280.4211,
+        "bedrock/us.anthropic.claude-sonnet-5|cacheWriteInputTokens": 3813.0,
+        "bedrock/us.anthropic.claude-sonnet-5|inputTokens": 181112.0,
+        "bedrock/us.anthropic.claude-sonnet-5|outputTokens": 8408.0526,
+        "textract/analyze_document-Tables|pages": 15.0526
+      }
+    ]
+  },
+  "cost_basis": {
+    "docsplit|Amazon Nova 2 Lite (default)": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-195742",
+      "index": 1
+    },
+    "docsplit|Amazon Nova Pro": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-200054",
+      "index": 1
+    },
+    "docsplit|Claude Haiku 5.5": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-200700",
+      "index": 1
+    },
+    "docsplit|Claude Sonnet 5": {
+      "mode": "cold-run",
+      "run": "DocSplit-Poly-Seq-20261113-201048",
+      "index": 2
+    }
+  },
+  "per_doc": {
+    "docsplit|Amazon Nova 2 Lite (default)": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.6667
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.1111,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.708333,
+        "label_accuracy": 0.944433
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.583333
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.166667,
+        "label_accuracy": 1.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.416667,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.952367,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Amazon Nova Pro": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.7778
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.1111,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.8333
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.416667
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 0.444433
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.5
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.5238,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 0.833333
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.25,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.416667,
+        "label_accuracy": 0.666667
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.8571,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Claude Haiku 5.5": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 0.866667
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.777767,
+        "label_accuracy": 1.0
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      }
+    },
+    "docsplit|Claude Sonnet 5": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.733333,
+        "label_accuracy": 1.0
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.0
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.7143,
+        "label_accuracy": 1.0
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0
+      }
+    }
+  }
+}

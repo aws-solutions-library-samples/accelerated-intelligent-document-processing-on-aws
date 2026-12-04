@@ -17,8 +17,8 @@
 // open review. A document processed in BDA mode keeps its page grouping. The server
 // enforces all of these.
 import React, { useCallback } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { createIntl, defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
+import { useLocation, useSearchParams } from 'react-router';
+import { createIntl, defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { Link } from '@cloudscape-design/components';
 
 import useAppContext from '../../contexts/app';
@@ -37,10 +37,9 @@ import { actionReasonMessages } from '../document-actions/action-reasons';
 import { editActiveHref, editTrail, homeCrumb } from '../review-queues/breadcrumbs';
 import { documentName } from '../review-queues/review-api';
 import { useDocumentEdit } from './document-edit-adapter';
-import type { DirectEditDocument } from './document-edit-adapter';
 import { BDA_REGROUP_REASON, documentEditStatusMessages, isEditableStatus } from './document-edit-status';
 import { editPageErrorText, editScreenSharedMessages } from './edit-messages';
-import type { EditModel, EditNavigation, ReviewActivity } from './edit-model';
+import type { EditModel, EditNavigation } from './edit-model';
 import { documentMissingModel, loadingDocumentModel } from './edit-mode-states';
 import type { DirectLock } from './edit-mode';
 import type { RawDocument } from './use-edit-mode';
@@ -190,77 +189,12 @@ export const MIRROR_LAG_REASON = String(messages.mirrorLagReason.defaultMessage)
 /** Renders a `<b>...</b>` element value. */
 const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
 
-/** The legacy record of a whole-document skip; any other legacy record is one section's review. */
-const SKIP_ALL_SECTION = 'ALL_SKIPPED';
-const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
-
-const historyMessages = defineMessages<{
-  section: { readonly sectionId: string };
-  notResubmitted: NoMessageValues;
-  job: { readonly jobId: string };
-}>({
-  section: {
-    id: 'editScreen.reviewActivity.section',
-    defaultMessage: 'Section {sectionId}',
-    description:
-      'Part of a Review Activity note in the edit page History: the section the review event was for. {sectionId} is the section id, e.g. "2".',
-  },
-  notResubmitted: {
-    id: 'editScreen.reviewActivity.notResubmitted',
-    defaultMessage: 'Not resubmitted for downstream processing',
-    description:
-      'Part of a Review Activity note: Skip All Reviews ran without re-running Summarization, Evaluation and the post-processing hook.',
-  },
-  job: {
-    id: 'editScreen.reviewActivity.job',
-    defaultMessage: 'Job {jobId}',
-    description: 'Part of a Review Activity note: the bulk job that made the review event. {jobId} is the job id.',
-  },
-});
-
-/**
- * The document's HITL review events, in the shape History's Review Activity lists. The
- * legacy review writes `reviewedAt` and `reviewedBy`/`reviewedByEmail` (a finished section
- * has no `action`; Skip All Reviews is `skip_all`); `timestamp`, `user` and `action` are
- * read as well, for records in that shape.
- */
-export const documentReviewHistory = (
-  events: DirectEditDocument['hitlReviewHistory'],
-  intl: IntlShape,
-): { at: string; event: string; actor: string | null; details: string | null }[] =>
-  (events ?? []).flatMap((e) => {
-    const at = text(e.timestamp) ?? text(e.reviewedAt);
-    const sectionId = text(e.sectionId);
-    const event = text(e.action) ?? (sectionId ? 'section_reviewed' : undefined);
-    if (!at || !event) return [];
-    const reason = text(e.reason);
-    const note = [
-      text(e.note),
-      sectionId && sectionId !== SKIP_ALL_SECTION ? intl.formatMessage(historyMessages.section, { sectionId }) : undefined,
-      e.resubmitted === false ? intl.formatMessage(historyMessages.notResubmitted) : undefined,
-      text(e.jobId) ? intl.formatMessage(historyMessages.job, { jobId: e.jobId as string }) : undefined,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    return [
-      {
-        at,
-        event,
-        actor: text(e.user) ?? text(e.reviewedByEmail) ?? text(e.reviewedBy) ?? null,
-        details: reason || note ? JSON.stringify({ reason, note: note || undefined }) : null,
-      },
-    ];
-  });
-
 export interface DirectEditOptions {
   objectKey: string;
   /** The section to open first (from `?section=`). */
   initialSectionId?: string | null;
-  /**
-   * What the edit page read to choose this mode: the document, why it is read-only when
-   * it is in review, and a finished queue review's activity, for History.
-   */
-  seed?: { document: RawDocument; lock?: DirectLock; reviewActivity?: ReviewActivity };
+  /** What the edit page read to choose this mode: the document, and why it is read-only when it is in review. */
+  seed?: { document: RawDocument; lock?: DirectLock };
 }
 
 export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }: DirectEditOptions, session: EditorSession): EditModel => {
@@ -431,8 +365,9 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
           (!(isAdmin || isReviewer) ? intl.formatMessage(messages.regroupRoleReason) : undefined) ??
           (bdaMode ? intl.formatMessage(documentEditStatusMessages.bdaRegroup) : undefined) ??
           (boardSections.length === 0 ? intl.formatMessage(documentEditStatusMessages.noSections) : undefined),
-        // copyToBaseline is Admin and Author (canWrite), as on the document page.
-        showBaseline: canWrite,
+        // copyToBaseline is Admin and Author (canWrite), as on the document page, and
+        // refuses a Test Studio run's document, so it is not offered on one.
+        showBaseline: canWrite && !doc.isTestRunDocument,
         baselineDisabledReason: unfinishedReason ?? baselineCopyBlockedReason(doc.evaluationStatus, intl),
         showCancel: !readOnly,
         cancelDisabledReason: saving ? savingChanges : undefined,
@@ -468,11 +403,8 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
           return message;
         },
       },
-      // A finished queue review's activity, then the document's own review events.
-      history: {
-        reviewActivity: [...(seed?.reviewActivity ?? []), ...documentReviewHistory(doc.hitlReviewHistory, intl)],
-        baseline: evaluation.baseline,
-      },
+      // The document's History report: every run and review cycle, read from the server.
+      history: { objectKey },
       process: {
         // Where the run starts is the server's decision; the confirmation shows the steps it answers.
         confirm: { kind: 'reprocess' },

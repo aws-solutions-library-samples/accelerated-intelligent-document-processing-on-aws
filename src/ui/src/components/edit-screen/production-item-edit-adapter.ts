@@ -16,6 +16,7 @@ import { getDocument as getDocumentQuery } from '../../graphql/generated';
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import usePolling from '../../hooks/use-polling';
 import { completeItem, fetchReviewItem, reviewErrorCode, saveDraft } from '../review-queues/review-api';
+import type { ReviewEnding } from './edit-model';
 import { EditPageError, failedActionMessages } from './edit-messages';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -24,7 +25,10 @@ import type { RawDocument } from './use-edit-mode';
 const client = generateClient();
 const logger = new ConsoleLogger('ProductionItemEditAdapter');
 
-export const REVIEW_ITEM_POLL_INTERVAL_MS = 20_000;
+// The edit page reloads the review item once a minute (IDP-0015 FR-3, superseding IDP-0002 FR-37's
+// 15-30 s): a reload re-renders the item, so a shorter interval reads as flicker. Autosave is a
+// separate debounce, AUTOSAVE_MS after the last edit.
+export const REVIEW_ITEM_POLL_INTERVAL_MS = 60_000;
 export const AUTOSAVE_MS = 2000;
 
 const messages = defineMessages<{ noResultToReview: NoMessageValues }>({
@@ -65,7 +69,8 @@ export interface ProductionItemEditModel {
   clearNotice: () => void;
   loadSection: (sectionId: string) => Promise<LoadedSection>;
   saveSection: (sectionId: string, data: Record<string, unknown>) => Promise<void>;
-  complete: (checklist?: boolean[]) => Promise<void>;
+  /** Complete the item as `ending` says; with a questionnaire, `answers` are submitted as its result. */
+  complete: (ending?: ReviewEnding, answers?: Record<string, unknown>) => Promise<void>;
 }
 
 /** The page images of a document read. */
@@ -234,9 +239,9 @@ export const useProductionItemEdit = (
   );
 
   const complete = useCallback(
-    async (checklist?: boolean[]): Promise<void> => {
+    async (ending?: ReviewEnding, answers?: Record<string, unknown>): Promise<void> => {
       if (!item) return;
-      await completeItem(item, checklist);
+      await completeItem(item, { ending, answers });
     },
     [item],
   );

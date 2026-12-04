@@ -32,9 +32,14 @@ The web interface allows real-time configuration updates without stack redeploym
 
 The solution supports **multiple named configuration profiles**, enabling you to maintain independent configurations for A/B testing and environment separation — all without redeploying the stack. Each profile stores a complete, self-contained configuration, and every save of a profile records an immutable **revision**, so iterative prompt tuning happens inside one profile rather than across a series of new names. The active profile determines which configuration is used for new document processing.
 
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page,
+which lists the profiles; each profile is edited on its own page, **Configuration:
+<profile>** (see
+[Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui)).
+
 Key capabilities:
 - **Create, edit, and delete** configuration profiles with unique names and descriptions
-- **Activate** any profile to make it the default for new processing
+- **Activate** any profile to make it the default for new processing, on the Configuration Profiles page
 - **Compare** profiles side-by-side to see differences (exportable as CSV/JSON)
 - **Revision history** — view, compare, label and restore earlier revisions of a profile; restoring is forward-only, so no save is ever lost
 - **Track** which profile (and revision) was used for each processed document and test run
@@ -49,7 +54,7 @@ The stack automatically deploys **managed configuration profiles** for each pre-
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
 - **Save disabled** — the Save button is disabled and an info banner explains the config is stack-managed
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
-- **Editable copies** — use **Create profile** in the Configuration Profiles table to create a custom, editable copy
+- **Editable copies** — use **Create profile** on the Configuration Profiles page to create a custom, editable copy
 - **Not importable** — managed configs are stored separately (`config_library/managed_config/`) and do not appear in the configuration import browser
 - **Test Studio integration** — when a test set is selected, the matching managed configuration profile is auto-selected
 
@@ -57,14 +62,15 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
 
 ### Configuration Management Features
 
-- **Save Changes**: Save your current configuration changes. The button is **enabled only when you have unsaved changes** (comparing your edits against the last saved configuration); when it's disabled on a stack-managed profile, hovering it explains why. After a successful save, a confirmation banner **and** a brief success toast (top-right notification area) are shown. Less-frequent actions (Export, Save as default, Restore default (All), Save current edits as new profile, and BDA sync) are grouped under an **Actions** menu next to Save changes. To create a new profile from an existing one's *saved* state, use **Create profile** in the Configuration Profiles table instead.
+- **Save Changes**: Save your current configuration changes. The button is **enabled only when you have unsaved changes** (comparing your edits against the last saved configuration); when it's disabled on a stack-managed profile, hovering it explains why. After a successful save, a confirmation banner **and** a brief success toast (top-right notification area) are shown. Less-frequent actions (Export, Save as default, Restore default (All), Save current edits as new profile, and BDA sync) are grouped under an **Actions** menu next to Save changes, on the profile's page. To create a new profile from an existing one's *saved* state, use **Create profile** on the Configuration Profiles page instead.
+- **View**: The **View** drop-down in the profile page's header switches the editor between **Form View** (the default), **JSON View** and **YAML View**.
 - **Unsaved Changes Indicator**: Individual fields with unsaved edits display an orange dot next to the field label, and an info banner with a "Discard changes" button appears when the configuration form has unsaved edits (shown on all profiles, including the stack-managed `default`).
-- **Browser Navigation Guard**: The browser warns before leaving the page when unsaved configuration changes exist (both on browser close/refresh and SPA navigation).
+- **Browser Navigation Guard**: The browser warns before leaving the page when unsaved configuration changes exist (on browser close/refresh, on navigation within the app and on the browser's Back button).
 - **Save as Default**: Save the current profile's configuration as the new `default` baseline. The configuration it replaces is kept in `default`'s revision history. Stack upgrades also write to `default` (each as a new revision), so keep long-lived customizations in a custom profile rather than in `default`.
 - **Restore Default (All)**: Reset the current profile's configuration back to the default values, replacing all customizations. The save is recorded as a revision, so the customizations can be restored from **Configuration revisions…**.
 - **Refresh**: Reload the configuration from the server. Use this to sync your view with the latest saved configuration, discard unsaved local changes, or verify your configuration after external updates.
 - **Export Configuration**: Download your current configuration to local files in JSON or YAML format with customizable filenames. Use this to backup configurations before upgrades or share configurations between environments.
-- **Import Configuration** (**Import** in the Configuration Profiles table, Admin only): Create a **new profile** from a configuration file on your local machine OR from the Configuration Library:
+- **Import Configuration** (**Import** on the Configuration Profiles page, Admin only): Create a **new profile** from a configuration file on your local machine OR from the Configuration Library:
   - **From Local File**: Upload configuration files from your computer in JSON or YAML format with automatic format detection and validation
   - **From Configuration Library**: Browse and import pre-configured document processing workflows from the solution's built-in configuration library
     - **Library Scope**: Shows the configurations under `config_library/unified/`, which cover both processing modes
@@ -373,16 +379,9 @@ Two failure shapes to distinguish:
   ```
 
   A legacy model also receives no further Service Quota increases, so it is a
-  poor choice for new work even while it answers. No default in the commercial
-  partition names one. **GovCloud is the exception.** That partition offers
-  three models — `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`,
-  `amazon.nova-pro-v1:0` and `amazon.nova-lite-v1:0` — and the
-  `lending-package-sample-govcloud` preset names the Sonnet for extraction,
-  summarization, LLM evaluation and confidence escalation, so a GovCloud
-  deployment runs the legacy Sonnet for those stages until that partition offers
-  a successor. (The `--govcloud` template transform defaults the knowledge-base
-  model to `amazon.nova-pro-v1:0`; it reaches the Sonnet only by selecting that
-  preset.)
+  poor choice for new work even while it answers. The GovCloud lending preset
+  uses the Claude Sonnet 5.5 and Haiku 5.5 inference profiles described in the
+  [GovCloud Deployment Guide](./govcloud-deployment.md#models-in-the-govcloud-preset).
 
 A model removed from the picklists keeps its `pricing.yaml` entry, so cost
 reports covering documents processed while it was selectable still resolve the
@@ -1776,6 +1775,9 @@ ocr:
     - name: TABLES
     - name: LAYOUT
     - name: SIGNATURES
+  # Textract only. Follow text Textract read as handwriting with "(HANDWRITING)"
+  # in the page text. Default false. See "Marking handwriting in the page text".
+  mark_handwriting: false
 
   # For BDA backend (optional): use a specific standard-output SYNC project
   # instead of the per-stack <stackname>_OCR_StdOutput project the stack
@@ -1917,6 +1919,105 @@ with a detection (including false positives on stray ink) add a few prompt token
 and an extra signal the model may over-read, for no benefit when nothing asks about
 signatures. Removing it costs nothing, since the feature was free to begin with.
 
+### Marking handwriting in the page text
+
+Textract reads handwriting less accurately than print ("Smith" can come back as
+"Smlth"), and it reports which is which for every word (`TextType`). The page text
+that classification, extraction and summarization read (`pages/N/result.json`)
+does not carry that, so a document with a printed form and a handwritten note on
+the same page gives the model no way to prefer the printed value, short of the
+page image.
+
+`ocr.mark_handwriting: true` adds the missing signal. On each line, every run of
+words Textract typed as handwriting is followed by `(HANDWRITING)`, and a short
+note after the page text explains the marker and tells the model not to copy it into a value.
+Abridged, with the blank lines between page-text lines left out:
+
+```text
+Account holder: Jane Smith
+Jane Smlth (HANDWRITING)
+
+--- OCR handwriting markers ---
+Text followed by (HANDWRITING) was read from handwriting by the OCR engine. ...
+```
+
+Then say what to do with it in a field description or the extraction prompt:
+
+```yaml
+account_holder_name:
+  type: string
+  description: >
+    Full name of the account holder. Use the name as printed on the document.
+    Text marked (HANDWRITING) is more likely to be misread, so prefer a printed
+    name over a handwritten one. If the name appears only in handwriting, use
+    it, and do not include the (HANDWRITING) marker in the value.
+```
+
+This works without `{DOCUMENT_IMAGE}`, so it suits a profile that deliberately
+never sends page images to a model.
+
+**Scope and limits**
+
+- **Textract only.** Only Textract's per-word `TextType` is read; with any other
+  backend the setting is ignored and a warning is logged when the service starts.
+  Textract recognises handwriting in English only (see
+  [Textract Backend Language Limitations](languages.md#textract-backend-language-limitations)),
+  so handwriting in other languages is not marked reliably.
+- **Per run of words, per line.** Textract types each word, so on each OCR line
+  the marker follows the last word of each run of handwritten words. On a line
+  that mixes a printed label with a handwritten value (`Name: Smlth`), only the
+  value is marked. A handwritten paragraph of three lines carries three markers,
+  one per line. Handwriting inside a table cell or form value is marked as well.
+- **Markers can land mid-sentence.** The page text is reflowed by the layout
+  analysis, so a marker follows the run it belongs to, not the end of a sentence.
+  When layout analysis splits one handwritten line across two table cells, only
+  the cell holding the end of the run carries the marker.
+- **Every step that reads page text sees it,** including classification,
+  summarization, Chat with Document and the Markdown text on the Document
+  Details page. This is deliberate: one marked copy of the text, rather than a second extraction-only
+  copy. Evaluation compares extracted values, not page text, so baselines are
+  unaffected unless a model copies the marker into a value; the note on the
+  page asks it not to.
+- **Page content regexes ignore the markers.** A
+  `x-aws-idp-document-page-content-regex` is matched against the page text with
+  the `(HANDWRITING)` markers and the handwriting legend removed, in all three
+  places that read it:
+  [page-level classification](classification.md#page-content-regex-page-granularity),
+  a [policy class](rule-validation.md#policy-classes) in rule validation, and a
+  page type under `x-aws-idp-page-types` in
+  [missing-page handling](missing-page-handling.md).
+  Write a pattern for the page as printed, with no allowance for the marker. One
+  difference remains inside Markdown tables: a marked cell widens its column, so
+  the padding spaces between cells differ with the setting on. A pattern that
+  spans table cells should match whitespace with `\s+` rather than a fixed run of
+  spaces. The signature-detection note
+  that the `SIGNATURES` feature appends is not removed, so a pattern can still
+  match it, as before this setting existed.
+- **The OCR Lines pane shows no marker.** The page viewer's OCR Lines pane reads
+  `pageData.json`, which is built from the unmarked blocks. Its per-line
+  `textType` is read from the LINE block, which Textract does not generally
+  populate ([Lines and words of text](https://docs.aws.amazon.com/textract/latest/dg/how-it-works-lines-words.html) shows `TextType` on the WORD
+  blocks), so it is usually empty for Textract pages as well.
+- **Token cost.** Each marker adds a few tokens, and the note adds a few dozen
+  tokens to each page that has handwriting. Pages without handwriting are
+  unchanged.
+- **Table parsing.** A handwritten table cell reads `329.00 (HANDWRITING)` in the
+  page text, but the agentic `parse_table` tool removes the markers and legend
+  before parsing, so its rows, and the values `map_table_to_schema` writes from
+  them, carry the bare value.
+- **Unchanged files.** `rawText.json` is the unmodified Textract response, and
+  `textConfidence.json` and `pageData.json` are not changed by this setting.
+- **Takes effect when OCR runs.** Documents already processed keep their page
+  text until reprocessed from the OCR step.
+- **Not a guarantee.** The setting only makes handwriting visible. Whether a model
+  then prefers the printed value depends on the prompt; check it on your own
+  documents.
+- **The marker is plain text.** A document can itself contain the text
+  `(HANDWRITING)` or a copy of the note, and the model cannot tell those apart
+  from the ones OCR added. A document could therefore make printed text look
+  handwritten, or the other way round. Do not rely on the marker as a security
+  control; the signature-detection note has the same property.
+
 ### Bedrock OCR Benefits
 
 - Better handling of complex layouts and tables
@@ -1947,6 +2048,11 @@ Your Lambda receives:
 - Configuration parameters
 
 The Lambda should return modified prompt content or additional context.
+
+The Lambda is not applied to a sharded Advanced section: it returns content for the
+whole section, and each shard is built from the class or configured extraction prompt
+instead. The Lambda is still invoked for such a section, and what it returns is
+discarded. See [Custom prompt generator Lambda](extraction-and-confidence.md#custom-prompt-generator-lambda).
 
 ### Use Cases
 

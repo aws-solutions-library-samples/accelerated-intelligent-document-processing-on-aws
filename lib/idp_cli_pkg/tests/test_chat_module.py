@@ -1172,3 +1172,21 @@ def test_logging_is_restored_when_the_repl_loop_body_raises(
 
     assert logging.root.manager.disable == 0
     assert created_loops[0].is_closed()
+
+
+def test_the_turn_is_recorded_as_the_operators(recording_console):
+    """The agents' tools refuse a turn with no recorded caller; the CLI runs with
+    the operator's own credentials and records that, as the SDK's chat does."""
+    from idp_common.agents.common import caller_context
+
+    seen = {}
+
+    class LimitsReadingOrchestrator:
+        async def stream_async(self, prompt):
+            seen["limits"] = caller_context.reporting_limits()
+            yield {"data": "ok"}
+
+    assert _stream(orchestrator=LimitsReadingOrchestrator()) == "ok"
+    assert seen["limits"].unrestricted
+    with pytest.raises(PermissionError):
+        caller_context.reporting_limits()

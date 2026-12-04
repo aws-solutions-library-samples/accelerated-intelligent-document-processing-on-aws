@@ -19,7 +19,7 @@
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { act, waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -161,7 +161,7 @@ describe('the edit page', () => {
 
   it('renders the bar the model describes', () => {
     renderPage(ready({ bar: { showSkip: true, showSave: true, offerHistory: false } }));
-    expect(barButtonLabels()).toEqual(['Skip', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Release', 'Save', 'Process Changes']);
     expect(menuItems('Reports').map((i) => i.text)).toEqual(['Processing Report']);
     expect(editorProps).toMatchObject({ isReadOnly: false });
   });
@@ -229,7 +229,7 @@ describe('the edit page', () => {
   });
 
   describe('finishing a review', () => {
-    const REVIEW = { kind: 'review-completion' as const, objectKey: 'in/a.pdf', cycleId: 'c9' };
+    const REVIEW = { kind: 'review-completion' as const, objectKey: 'in/a.pdf', cycleId: 'c9', acceptedReasons: [], reroutedReasons: [] };
     const completion = () =>
       createWrapper(document.body)
         .findAllModals()
@@ -415,10 +415,10 @@ describe('the edit page', () => {
     renderPage(
       ready({
         bar: { showSkip: true, offerHistory: true },
-        skip: { header: 'Skip this item', reasons: ['Out of time'], body: 'Back to the queue.', run },
+        release: { header: 'Release this item', reasons: ['Out of time'], body: 'Back to the queue.', run },
       }),
     );
-    button('Skip').click();
+    button('Release').click();
     const modal = createWrapper(document.body).findModal()!;
     const select = modal.findContent().findSelect()!;
     select.openDropdown();
@@ -427,7 +427,7 @@ describe('the edit page', () => {
     modal
       .findFooter()!
       .findAllButtons()
-      .find((b) => b.getElement().textContent === 'Skip')!
+      .find((b) => b.getElement().textContent === 'Release')!
       .click();
     await waitFor(() => expect(run).toHaveBeenCalledWith('Out of time', 'tax'));
     await waitFor(() => expect(exit).toHaveBeenCalledWith(leave));

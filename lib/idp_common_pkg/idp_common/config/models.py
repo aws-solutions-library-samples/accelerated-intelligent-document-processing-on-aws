@@ -1652,6 +1652,28 @@ class HITLConfig(BaseModel):
         return _parse_required_float(v, info, cls)
 
 
+def _prompt_attribute_keys(value: Any) -> List[str]:
+    """``prompt_attributes`` as a list of attribute keys, refusing an invalid one.
+
+    A key that could never match an attribute (#1851) is refused rather than kept:
+    a typo here would otherwise silently send nothing.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError("prompt_attributes must be a list of attribute keys")
+    from idp_common.document_attributes import key_problem
+
+    keys: List[str] = []
+    for key in value:
+        problem = key_problem(key)
+        if problem:
+            raise ValueError(f"prompt_attributes: {str(key)[:64]!r}: {problem}")
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
 class ExtractionConfig(RegionalModelDefaults):
     """Document extraction configuration"""
 
@@ -1686,6 +1708,22 @@ class ExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-5",
         description="Bedrock model ID for extraction. Use 'LambdaHook' to invoke a custom Lambda function instead of Bedrock.",
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to every "
+            "extraction prompt, inside <document-attributes> data tags placed after "
+            "the prompt's cache point, with each value escaped so it cannot close "
+            "the tag. Empty (the default) adds nothing. Only the listed keys are "
+            "sent, and only for a document that carries them."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     prompt_cache: Literal["auto", "off"] = Field(
         default="auto",
         description=(
@@ -3360,6 +3398,22 @@ class ClassificationConfig(BaseModel):
             "configured classes, or the built-in 'unclassified'."
         ),
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to the "
+            "classification prompts (the combined calls and split-then-classify's "
+            "section classification, not its splitting call, which sees no class "
+            "information), inside <document-attributes> data tags placed after the "
+            "prompt's cache point. Empty (the default) adds nothing."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     combined: CombinedConfig = Field(default_factory=CombinedConfig)
     split_then_classify: SplitThenClassifyConfig = Field(
         default_factory=SplitThenClassifyConfig
@@ -3684,6 +3738,18 @@ class OCRConfig(BaseModel):
     features: List[OCRFeature] = Field(
         default_factory=list, description="Textract features to enable"
     )
+    mark_handwriting: bool = Field(
+        default=False,
+        description=(
+            "Textract only. When true, text that Textract classified as "
+            "handwriting is followed by '(HANDWRITING)' in the page text "
+            "(pages/N/result.json), which is what classification, extraction "
+            "and summarization read, and a short note explaining the marker is "
+            "added to the page. Lets a prompt or field description tell "
+            "handwriting, which Textract misreads more often, from printed text "
+            "without sending page images to the model. Off by default."
+        ),
+    )
     max_workers: int = Field(default=20, gt=0, description="Max concurrent workers")
     image: ImageConfig = Field(default_factory=ImageConfig)
 
@@ -3884,7 +3950,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -4115,7 +4181,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 

@@ -260,19 +260,28 @@ async def _stream_response(orchestrator, prompt: str) -> str:
     # part-way -- `_handle_prompt` catches that and prints the error -- and the few
     # characters being withheld at that moment are answer text the user should see
     # before the error rather than text the failure silently swallows.
-    try:
-        async for event in orchestrator.stream_async(prompt):
-            if "data" in event:
-                show(thinking.feed(event["data"]))
+    #
+    # The agents' tools run with the operator's own AWS credentials, as the SDK's
+    # chat does, so the turn is recorded as the operator's: no per-user limit
+    # applies, and a tool that refuses a turn with no recorded caller (the
+    # Analytics agent's Athena tool, the Error Analyzer's tools) runs. Recorded
+    # inside the coroutine, so it holds whichever loop runs it.
+    from idp_common.agents.common.caller_context import operator_scope
 
-            elif "current_tool_use" in event:
-                tool_name = event["current_tool_use"].get("name", "")
-                if tool_name and tool_name != current_subagent:
-                    current_subagent = tool_name
-                    display_name = (
-                        tool_name.replace("_agent", "").replace("_", " ").title()
-                    )
-                    console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
+    try:
+        with operator_scope():
+            async for event in orchestrator.stream_async(prompt):
+                if "data" in event:
+                    show(thinking.feed(event["data"]))
+
+                elif "current_tool_use" in event:
+                    tool_name = event["current_tool_use"].get("name", "")
+                    if tool_name and tool_name != current_subagent:
+                        current_subagent = tool_name
+                        display_name = (
+                            tool_name.replace("_agent", "").replace("_", " ").title()
+                        )
+                        console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
     finally:
         show(thinking.close())
 

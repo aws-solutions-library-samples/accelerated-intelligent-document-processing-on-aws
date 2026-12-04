@@ -33,7 +33,7 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { estimateReviewEffort } from '../../graphql/generated';
-import { formatFixed, formatPercent, useFormatters } from '../../i18n/format';
+import { formatFixed, formatNumber, formatPercent, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
@@ -470,21 +470,37 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                           <ResponsiveContainer width="100%" height="100%">
                             <LineChart data={chartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
                               <CartesianGrid strokeDasharray="3 3" />
-                              <XAxis dataKey="docs" label={{ value: 'documents reviewed', position: 'insideBottom', offset: -10 }} />
+                              {/* Numeric, not categorical: past MAX_BURNDOWN_POINTS the server sends evenly spaced
+                                  review depths plus the target depth, so a category axis would draw unequal gaps
+                                  as equal ones. */}
+                              <XAxis
+                                dataKey="docs"
+                                type="number"
+                                domain={[0, 'dataMax']}
+                                allowDecimals={false}
+                                tickFormatter={(value: number) => formatNumber(value, locale)}
+                                label={{ value: 'documents reviewed', position: 'insideBottom', offset: -10 }}
+                              />
                               <YAxis
                                 label={{ value: 'est. error %', angle: -90, position: 'insideLeft', style: { textAnchor: 'middle' } }}
                               />
                               <Tooltip
                                 formatter={(value) => [`${value}%`, 'Est. remaining error']}
-                                labelFormatter={(label) => `${label} documents reviewed`}
+                                labelFormatter={(label) => `${formatNumber(Number(label), locale)} documents reviewed`}
                               />
                               <ReferenceLine
                                 x={estimate.docsToReview}
                                 stroke="#b8860b"
                                 strokeDasharray="4 4"
-                                label={{ value: `${estimate.docsToReview} docs → target`, fontSize: 11, position: 'top' }}
+                                label={{
+                                  value: `${formatNumber(estimate.docsToReview, locale)} docs → target`,
+                                  fontSize: 11,
+                                  position: 'top',
+                                }}
                               />
-                              <Line type="monotone" dataKey="error" stroke="#0073bb" strokeWidth={2} dot={false} />
+                              {/* Linear: the residual falls in straight segments between the plotted depths, so
+                                  straight lines draw it exactly where a smoothing curve would bend it. */}
+                              <Line type="linear" dataKey="error" stroke="#0073bb" strokeWidth={2} dot={false} />
                             </LineChart>
                           </ResponsiveContainer>
                         </div>

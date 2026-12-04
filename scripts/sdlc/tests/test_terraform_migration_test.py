@@ -3013,13 +3013,73 @@ def test_a_dataset_changed_by_the_destroy_is_a_finding(tmp_path, monkeypatch):
     assert "datasets unchanged" in run.phase_pre_plan_features()
 
 
-def _throttled():
+# ---------------------------------------------------------------------------
+# A throttled listing is retried, not read as a leftover or a failed sweep
+# ---------------------------------------------------------------------------
+
+
+def _throttle(code="ThrottlingException"):
     from botocore.exceptions import ClientError
 
-    return ClientError(
-        {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
-        "DescribeLogGroups",
-    )
+    return ClientError({"Error": {"Code": code, "Message": "Rate exceeded"}}, "Op")
+
+
+def test_retry_throttled_backs_off_then_returns():
+    sleeps, calls = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 4:
+            raise _throttle()
+        return "ok"
+
+    assert tmt.retry_throttled(flaky, sleep=sleeps.append) == "ok"
+    assert sleeps == [2.0, 4.0, 8.0]
+
+
+def test_retry_throttled_raises_other_errors_at_once_and_a_lasting_throttle():
+    from botocore.exceptions import ClientError
+
+    sleeps = []
+
+    def denied():
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "Op")
+
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(denied, sleep=sleeps.append)
+    assert sleeps == []
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(
+            lambda: (_ for _ in ()).throw(_throttle()), attempts=3, sleep=sleeps.append
+        )
+    assert len(sleeps) == 2
+
+
+def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    for name in (
+        "_stacks",
+        "_buckets",
+        "_tables",
+        "_pools",
+        "_roles",
+        "_keys",
+        "_bda",
+        "_gateways",
+    ):
+        monkeypatch.setattr(tmt.Sweeper, name, lambda self: [])
+    attempts = []
+
+    def log_groups(self):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise _throttle()
+        return ["/aws/lambda/left"]
+
+    monkeypatch.setattr(tmt.Sweeper, "_log_groups", log_groups)
+    sweeper = tmt.Sweeper(tmt.Run(_settings(tmp_path)), {})
+    assert sweeper.inventory() == ["log group /aws/lambda/left"]
+    assert len(attempts) == 3
 
 
 class _ThrottledLogs(_FakeClients):
@@ -3027,13 +3087,15 @@ class _ThrottledLogs(_FakeClients):
 
     def get_paginator(self, name):
         if name == "describe_log_groups":
-            raise _throttled()
+            raise _throttle()
         return super().get_paginator(name)
 
 
 def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
     """Measured in a weekly run: a throttled log-group listing raised out of the
-    sweep, so the retained buckets after it were never deleted."""
+    sweep, so the retained buckets after it were never deleted. The throttle here
+    outlasts every retry, which is the case the retries cannot absorb."""
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
     run = tmt.Run(_settings(tmp_path))
     fake = _ThrottledLogs()
     monkeypatch.setattr(run, "boto", fake)
@@ -3044,6 +3106,7 @@ def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
 
 
 def test_an_unlistable_kind_is_a_leftover_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
     run = tmt.Run(_settings(tmp_path))
     monkeypatch.setattr(run, "boto", _ThrottledLogs())
     left = tmt.Sweeper(run, {}).inventory()
@@ -3072,9 +3135,3 @@ def test_only_recorded_log_groups_outside_the_prefixes_are_described(
     found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
     assert fake.described == ["/upstream/odd-name"]
     assert found == ["/upstream/odd-name"]
-
-
-def test_every_client_retries_adaptively(tmp_path):
-    config = tmt.boto_config()
-    assert config.retries["mode"] == "adaptive"
-    assert config.retries["max_attempts"] >= 10

@@ -26,7 +26,16 @@ defeat stale-OCR recovery).
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import (
+    AbstractSet,
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +61,72 @@ def runs_prefix(input_key: str) -> str:
     return f"{input_key}/{RUNS_PREFIX_SEGMENT}/"
 
 
+def nested_document_keys(
+    s3_client, input_bucket: str, input_key: str
+) -> FrozenSet[str]:
+    """Input keys of the other documents stored beneath ``input_key``.
+
+    A document's outputs are written under ``<input_key>/`` in the output bucket,
+    and so are the outputs of any document whose own key sits beneath it: uploads
+    at ``foo`` and ``foo/bar.pdf`` put their outputs at ``foo/...`` and
+    ``foo/bar.pdf/...``. The output bucket cannot tell the two apart, so the input
+    bucket, which holds every uploaded document at its own key, is what answers
+    which sub-paths belong to another document.
+
+    One listing of ``<input_key>/`` in the input bucket, which is empty in the
+    ordinary case of a key with nothing stored beneath it. Folder placeholder
+    objects (keys ending in ``/``) are not documents and are skipped. Any other
+    object there counts, tracked or not: an untracked one makes callers leave its
+    subtree alone, which errs toward keeping objects rather than deleting another
+    document's. A listing
+    failure propagates: every caller deletes or copies with the answer, and
+    reading a failure as "nothing nested" could only widen what it touches.
+    """
+    prefix = f"{input_key.rstrip('/')}/"
+    keys = set()
+    paginator = s3_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=input_bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            key = obj.get("Key") or ""
+            if key and not key.endswith("/"):
+                keys.add(key)
+    return frozenset(keys)
+
+
+def is_own_output(
+    key: str, input_key: str, nested_keys: Optional[AbstractSet[str]] = None
+) -> bool:
+    """Is output object ``key`` part of the document at ``input_key``?
+
+    True for the document's own key and anything under ``<input_key>/`` (a path
+    segment, not a byte prefix, so ``foo.bak/...`` is not ``foo``'s), except what
+    belongs to a document in ``nested_keys`` (see :func:`nested_document_keys`):
+    that document's own key and everything under ``<nested>/``. Checked by walking
+    ``key``'s ancestors, so the cost is the key's depth rather than the number of
+    nested documents.
+    """
+    input_key = input_key.rstrip("/")
+    if key != input_key and not key.startswith(f"{input_key}/"):
+        return False
+    if not nested_keys:
+        return True
+    if key in nested_keys:
+        return False
+    position = key.find("/", len(input_key) + 1)
+    while position != -1:
+        if key[:position] in nested_keys:
+            return False
+        position = key.find("/", position + 1)
+    return True
+
+
 def delete_current_output_objects(
     s3_client,
     output_bucket: str,
     input_key: str,
     subprefixes: Optional[Sequence[str]] = None,
+    *,
+    input_bucket: Optional[str] = None,
 ) -> int:
     """
     Delete the current output objects for a document, preserving run manifests.
@@ -71,17 +141,13 @@ def delete_current_output_objects(
     ``subprefixes``:
       - ``None`` (default) — purge ``<key>/*``, preserving only
         ``<key>/runs/``. Used by the Reprocess resolver, where "start
-        over" is the intent. ⚠️ For nested-key deployments (uploads
-        exist at ``foo`` AND ``foo/bar.pdf``) this deletes the ENTIRE
-        nested document — ``foo/bar.pdf/pages/*``,
-        ``foo/bar.pdf/sections/*``, ``foo/bar.pdf/summary/*``,
-        ``foo/bar.pdf/evaluation/*`` AND ``foo/bar.pdf/runs/*`` — not
-        just its version history. The preserved-prefix filter only
-        protects THIS document's ``<key>/runs/``, so anything under a
-        nested document's prefix is unreachable and gets swept. Reprocess
-        accepts that risk because the caller is an authenticated admin
-        action ("start over" is deliberate); other callers should scope
-        via ``subprefixes`` to avoid destroying nested-doc data.
+        over" is the intent. ⚠️ Pass ``input_bucket`` with it. Where
+        uploads exist at ``foo`` AND ``foo/bar.pdf``, the outputs of
+        ``foo/bar.pdf`` (its ``pages/``, ``sections/``, ``runs/`` and the
+        rest) sit under ``foo/`` too, and without ``input_bucket`` the
+        broad purge cannot tell them from ``foo``'s own and deletes them.
+        With it, every object belonging to a document stored beneath the
+        key (:func:`nested_document_keys`) is skipped.
       - ``("pages/",)`` (or similar list) — purge ONLY those subprefixes
         under ``<key>/``. Used by queue_sender for re-upload cleanup so a
         re-upload of ``foo`` cannot destroy nested-document data at
@@ -174,6 +240,13 @@ def delete_current_output_objects(
     else:
         # None → broad purge under ``<key>/`` (reprocess semantics).
         prefixes_to_scan = [f"{input_key}/"]
+    # Documents stored beneath this one keep their outputs under ``<key>/`` too;
+    # they are not this document's to delete.
+    nested = (
+        nested_document_keys(s3_client, input_bucket, input_key)
+        if input_bucket and prefixes_to_scan
+        else frozenset()
+    )
     deleted = 0
     total_errors: List[Dict[str, Any]] = []
     paginator = s3_client.get_paginator("list_objects_v2")
@@ -187,6 +260,7 @@ def delete_current_output_objects(
                 obj
                 for obj in page.get("Contents", [])
                 if not obj["Key"].startswith(preserved_prefix)
+                and is_own_output(obj["Key"], input_key, nested)
             ]
             if not objects:
                 continue
@@ -230,6 +304,25 @@ def delete_current_output_objects(
     return deleted
 
 
+def run_started_at(start_time: Optional[str]) -> Optional[datetime]:
+    """A run's start time, as the lower bound for what it wrote, or ``None``.
+
+    Truncated to the second, because S3 reports ``LastModified`` at one-second
+    resolution: an object written in the run's first second must still compare as
+    written since the start. An absent or unparseable value gives ``None``, which
+    leaves the key-based rule alone in force.
+    """
+    if not start_time:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(start_time).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.replace(microsecond=0)
+
+
 def build_run_id(completion_time: str, workflow_execution_arn: Optional[str]) -> str:
     """
     Build a stable, human-sortable run id from the completion timestamp and the
@@ -268,7 +361,12 @@ def build_run_id(completion_time: str, workflow_execution_arn: Optional[str]) ->
 
 
 def list_current_output_versions(
-    s3_client, output_bucket: str, input_key: str
+    s3_client,
+    output_bucket: str,
+    input_key: str,
+    *,
+    input_bucket: Optional[str] = None,
+    written_since: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """
     List the *current* S3 version of every output object for a document.
@@ -276,13 +374,27 @@ def list_current_output_versions(
     Uses ListObjectVersions and keeps only ``IsLatest`` non-delete-marker
     entries, excluding the reserved ``runs/`` prefix (prior run manifests are
     not artifacts of this run) and ``review/`` (the review status object and
-    drafts belong to the review, not to a run).
+    drafts belong to the review, not to a run). With ``input_bucket``, the
+    outputs of documents stored beneath this one (:func:`nested_document_keys`)
+    are excluded as well, so a run manifest pins only this document's objects.
+
+    ``written_since`` is when the run being recorded started. An object under
+    ``<input_key>/`` written at or after it is this run's own output and is kept
+    even when a nested document's key would claim it: the nested-document rule
+    infers ownership from keys, and a document stored at one of this document's
+    artifact paths (``<input_key>/sections``) would otherwise make this run's own
+    section results look like that document's, leaving them unpinned.
 
     Returns:
         List of ``{"key", "version_id", "size", "last_modified", "etag"}``.
     """
     prefix = f"{input_key}/"
     excluded_prefixes = (runs_prefix(input_key), review_prefix(input_key))
+    nested = (
+        nested_document_keys(s3_client, input_bucket, input_key)
+        if input_bucket
+        else frozenset()
+    )
     files: List[Dict[str, Any]] = []
 
     paginator = s3_client.get_paginator("list_object_versions")
@@ -294,6 +406,13 @@ def list_current_output_versions(
             if key.startswith(excluded_prefixes):
                 continue
             last_modified = version.get("LastModified")
+            if not is_own_output(key, input_key, nested) and not (
+                written_since is not None
+                and key.startswith(prefix)
+                and last_modified is not None
+                and last_modified >= written_since
+            ):
+                continue
             files.append(
                 {
                     "key": key,
@@ -316,6 +435,9 @@ def snapshot_output_versions(
     input_key: str,
     run_id: str,
     metadata: Optional[Dict[str, Any]] = None,
+    *,
+    input_bucket: Optional[str] = None,
+    written_since: Optional[datetime] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """
     Snapshot the current output object versions for a document into a per-run
@@ -328,11 +450,23 @@ def snapshot_output_versions(
         run_id: Run identifier (see :func:`build_run_id`)
         metadata: Optional run metadata merged into the manifest (e.g.
             completion_time, config_version, workflow_execution_arn)
+        input_bucket: The input bucket, so the outputs of documents stored
+            beneath this one are left out of its manifest (see
+            :func:`list_current_output_versions`)
+        written_since: When the run started, so the objects it wrote are pinned
+            whatever key-based rule would exclude them (see
+            :func:`list_current_output_versions`)
 
     Returns:
         Tuple of (manifest dict, manifest S3 URI)
     """
-    files = list_current_output_versions(s3_client, output_bucket, input_key)
+    files = list_current_output_versions(
+        s3_client,
+        output_bucket,
+        input_key,
+        input_bucket=input_bucket,
+        written_since=written_since,
+    )
 
     manifest: Dict[str, Any] = {
         "manifest_version": "1.0",
@@ -422,7 +556,12 @@ def referenced_versions_excluding(
 
 
 def delete_run_artifacts(
-    s3_client, output_bucket: str, input_key: str, run_id: str
+    s3_client,
+    output_bucket: str,
+    input_key: str,
+    run_id: str,
+    *,
+    input_bucket: Optional[str] = None,
 ) -> int:
     """
     Delete a run's pinned S3 object versions and its manifest.
@@ -437,6 +576,13 @@ def delete_run_artifacts(
     any ``(key, version_id)`` still referenced elsewhere, so deleting one run
     never destroys bytes another retained run still points at.
 
+    Only manifest entries that are this document's own outputs are deleted
+    (:func:`is_own_output`): an entry outside ``<input_key>/`` is skipped always,
+    and with ``input_bucket`` so is an entry belonging to a document stored
+    beneath this one. Manifests written before snapshots excluded those documents
+    pin their object versions too, and a hard delete of a version leaves nothing
+    to recover from.
+
     Returns:
         Number of object versions deleted.
     """
@@ -447,11 +593,20 @@ def delete_run_artifacts(
         still_referenced = referenced_versions_excluding(
             s3_client, output_bucket, input_key, run_id
         )
+        nested = (
+            nested_document_keys(s3_client, input_bucket, input_key)
+            if input_bucket
+            else frozenset()
+        )
         objects = []
         skipped = 0
+        not_own = 0
         for f in manifest.get("files", []):
             version_id = f.get("version_id")
             if not version_id:
+                continue
+            if not is_own_output(str(f.get("key") or ""), input_key, nested):
+                not_own += 1
                 continue
             if (f["key"], version_id) in still_referenced:
                 skipped += 1
@@ -461,6 +616,11 @@ def delete_run_artifacts(
             logger.info(
                 f"Skipping {skipped} object version(s) for run {run_id} still "
                 "referenced by other retained versions"
+            )
+        if not_own:
+            logger.info(
+                f"Skipping {not_own} object version(s) in run {run_id}'s manifest "
+                "that belong to another document"
             )
         for i in range(0, len(objects), 1000):
             batch = objects[i : i + 1000]
@@ -486,3 +646,28 @@ def delete_run_artifacts(
             )
     logger.info(f"Deleted {deleted} pinned object versions for run {run_id}")
     return deleted
+
+
+def output_namespace_in_use(s3_client, output_bucket: str, input_key: str) -> bool:
+    """Whether the output bucket already holds objects at ``input_key`` or under it.
+
+    A document's outputs are written at ``<input_key>/...`` in the output bucket, so
+    a NEW document whose key already has objects there would share that namespace
+    with whatever wrote them: typically another document whose artifacts sit at
+    that path (``<parent>/sections``, ``<parent>/sections/1``,
+    ``<parent>/pages/1/result.json``). Run manifests, the version viewer and the
+    reprocess purge all decide what belongs to which document from the key alone,
+    so two documents in one namespace cannot be told apart afterwards. Callers
+    refuse to create such a document.
+
+    Two listings of at most one key each: ``input_key`` itself is the smallest key
+    with prefix ``input_key``, so the first answers "is there an object AT the
+    key", and the second "is there anything under ``<input_key>/``". A listing
+    failure propagates.
+    """
+    key = input_key.rstrip("/")
+    at_key = s3_client.list_objects_v2(Bucket=output_bucket, Prefix=key, MaxKeys=1)
+    if any(obj.get("Key") == key for obj in at_key.get("Contents", [])):
+        return True
+    under = s3_client.list_objects_v2(Bucket=output_bucket, Prefix=f"{key}/", MaxKeys=1)
+    return bool(under.get("Contents"))

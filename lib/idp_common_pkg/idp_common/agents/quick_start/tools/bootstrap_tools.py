@@ -470,6 +470,14 @@ def request_document_generation_impl(
         schema = json.loads(schema_text)
     except json.JSONDecodeError:
         return json.dumps({"error": "schema_text is not valid JSON"})
+    if not isinstance(schema, dict):
+        return json.dumps({"error": "schema_text must be a JSON object"})
+    try:
+        schema_bridge.field_names(schema)
+    except ValueError as e:
+        return json.dumps(
+            {"enqueued": False, "reason": f"The schema cannot be generated from: {e}"}
+        )
 
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.synthesis import bootstrap as bootstrap_mod
@@ -491,7 +499,6 @@ def request_document_generation_impl(
         )
 
     job_id = uuid.uuid4().hex
-    allowed = schema_bridge.field_names(schema)
     message = {
         "jobId": job_id,
         "prompt": "",
@@ -502,7 +509,6 @@ def request_document_generation_impl(
         "scenario": scenario or "",
         "generateDocs": True,
         "preauthoredSchema": schema,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -613,9 +619,15 @@ def generate_from_existing_config_impl(
                 "availableClasses": available_classes,
             }
         )
-
-    schema = schema_bridge.config_class_to_generator_schema(target)
-    allowed = schema_bridge.field_names(schema)
+    try:
+        schema_bridge.config_class_to_generator_schema(target)
+    except ValueError as e:
+        return json.dumps(
+            {
+                "enqueued": False,
+                "reason": f"Class '{class_name}' cannot be generated from: {e}",
+            }
+        )
 
     job_id = uuid.uuid4().hex
     message = {
@@ -630,7 +642,6 @@ def generate_from_existing_config_impl(
         "augment": augment,
         "scenario": scenario or "",
         "generateDocs": True,
-        "allowedFieldNames": allowed,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(

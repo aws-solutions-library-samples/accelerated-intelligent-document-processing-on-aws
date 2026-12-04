@@ -20,6 +20,7 @@ import pytest
 from _harness import event, load
 
 from idp_common.review_queues import ReviewAccessDenied, ReviewConflict
+from idp_common.review_queues import caller_scope as _caller_scope
 
 pytestmark = pytest.mark.unit
 
@@ -56,7 +57,9 @@ def module(monkeypatch):
     m = load()
     # A caller who is not an Admin has their configuration scope looked up; these
     # callers have none.
-    monkeypatch.setattr(m, "resolve_allowed_config_versions", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        _caller_scope, "resolve_allowed_config_versions", lambda *a, **kw: None
+    )
     m._SERVICE = MagicMock(name="ReviewQueueService")
     m._SERVICE.authorize_send_back.return_value = MagicMock(cycle_id=CYCLE)
     m._LAMBDA = MagicMock(name="lambda")
@@ -74,7 +77,7 @@ class TestTheHolder:
         result = module.handler(
             event(
                 "sendBackReviewItem",
-                dict(ARGS, note="wrong class"),
+                dict(ARGS, reviewNote="wrong class"),
                 groups=("Reviewer",),
                 email="Rev@Example.com",
             ),
@@ -121,7 +124,7 @@ class TestTheHolder:
 
     def test_the_request_names_no_step(self, module):
         """The reprocess service decides where a sent-back run starts."""
-        module.handler(event("sendBackReviewItem", dict(ARGS, note="n")), None)
+        module.handler(event("sendBackReviewItem", dict(ARGS, reviewNote="n")), None)
 
         _, payload = _sent(module)
         assert "startStep" not in payload["arguments"]
@@ -236,3 +239,8 @@ class TestAFault:
 
         with pytest.raises(RuntimeError):
             module.handler(event("sendBackReviewItem", ARGS), None)
+
+
+def test_note_is_not_an_alias(module):
+    with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+        module.handler(event("sendBackReviewItem", dict(ARGS, note="n")), None)

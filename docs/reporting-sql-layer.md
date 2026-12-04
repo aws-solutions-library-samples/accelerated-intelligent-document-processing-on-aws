@@ -301,16 +301,22 @@ pure overhead.
 **Population — same rollup Lambda that writes the metering rollups.**
 Every hour, for the sealed hour N-1:
 
-1. Discover control-plane Lambda ARNs via a two-stage walk:
+1. Discover control-plane Lambda ARNs via a three-stage walk:
    first `cloudformation:ListStackResources` on the root stack and
    its nested-stack children (`_enumerate_stack_tree` — needed
    because nested-stack Lambdas carry the nested stack's
    `aws:cloudformation:stack-name` tag, not the root's, and a
-   pure-tag query on the root name would miss most of the fleet),
-   then `resourcegroupstaggingapi:GetResources` filtered on the
-   discovered stack names (`_get_resources_by_tag`). Every Lambda
-   in the stack tree that does *not* carry `idp:plane=data` (see
-   §10.3) is treated as control-plane.
+   pure-tag query on the root name would miss most of the fleet);
+   then `resourcegroupstaggingapi:GetResources` on the
+   `aws:cloudformation:stack-name` key alone, keeping values that
+   start with `<root>-feature-`, to add the feature stacks
+   (`_feature_stack_names` — an installed feature is its own *root*
+   stack, so the walk above cannot reach it); then
+   `GetResources` again, filtered on all the discovered stack names
+   (`_get_resources_by_tag`, which batches the names because the
+   filter caps at 25 values). Every Lambda in that set that does
+   *not* carry `idp:plane=data` (see §10.3) is treated as
+   control-plane.
 2. For each ARN, call CloudWatch `GetMetricData`:
    - `AWS/Lambda/Duration` and `Invocations` (native, all Lambdas)
    - `IDPControlPlane/AthenaBytesScanned` (custom, emitted by
@@ -350,6 +356,7 @@ Every hour, for the sealed hour N-1:
 | `version-check` | Version-check resolver | Every UI page load |
 | `multi-doc-discovery` | Multi-doc discovery orchestration | Admin batch tool |
 | `rollup-lambda` | The rollup Lambda itself | EventBridge cron |
+| `feature:<id>` | Each Lambda of a Feature Platform extension that carries the `idp:feature-id` tag its template applies | Whatever that extension does |
 | `other-control` | Fallback for Lambdas that don't match a category | — |
 
 **Data-plane component labels** — round-24 UI polish. Data-plane rows
@@ -381,9 +388,24 @@ the CFN-generated Lambda ID):
 | `post-processing` | Dispatcher for the user-supplied custom post-processor |
 | `hitl-review` | HITL section-review completion callback |
 
-The mapping is heuristic (substring match on function name) in
-`_component_for_function()`. Anything unmatched lands under
-`other-control`.
+`_component_for_lambda()` resolves the label, and both rollups call it.
+A resource that declares `idp:feature-id` is attributed to
+`feature:<id>`; otherwise the label comes from a substring match on the
+function name in `_component_for_function()`, and anything unmatched
+lands under `other-control`. The declared tag outranks the name match
+because the name is the feature's to choose — see §10.3.
+
+⚠️ The `feature:` prefix is load-bearing. A feature id may be any
+string, including a label in the table above, so an unprefixed value
+would merge a feature into that component's row.
+
+⚠️ The data-plane labels above are the pipeline stages, and a
+feature-supplied Lambda carrying **both** `idp:plane=data` and
+`idp:feature-id` would be labelled `feature:<id>` there too — so
+"`other-control` on a data-plane row is always a bug" holds, but
+`feature:<id>` on one is not a pipeline stage and is not covered by
+that table. No bundled extension contributes a data-plane Lambda
+today.
 
 For a **data-plane** row, `other-control` is always a bug — the Lambda carries
 `idp:plane=data`, so a label saying "control" contradicts the table it sits in.
@@ -425,6 +447,32 @@ don't touch either.
 `aws:cloudformation:stack-name` tag (present on every stack-created
 resource — no custom tagging work required). No custom `idp:stack`
 tag is defined or maintained.
+
+**Component attribution for a Feature Platform extension** uses the
+`idp:feature-id` tag the feature's own template applies, read from the
+same `GetResources` response that discovers the Lambda. A tagged
+resource is attributed to `feature:<id>`; an untagged one falls through
+to `_COMPONENT_RULES` and then to `other-control`, so attribution
+degrades rather than failing.
+
+⚠️ The tag is applied per resource and the bundled extensions apply it
+sparsely — to the Lambdas the host must reach by tag, such as a pipeline
+hook or a bootstrap processor, since that is what its IAM condition
+needs. None sets it in `Globals.Function`, and the two templates a new
+extension starts from set it on no Lambda. So installing a bundled
+extension prices all of its compute, but reports only its tagged
+Lambdas under `feature:<id>`. Attributing a whole extension is a
+one-line `Globals.Function` tag in that extension's template. This is the same declared-tag model as
+`idp:plane=data` and for the same reason: `_COMPONENT_RULES` matches
+the function *name*, which a feature chooses, so a feature that names
+its Lambdas its own way is silently misattributed — the IDP Monitor's
+`<stack>-idp-monitor-dashboard-resolver` matches no rule even though
+its logical id would have. What this attributes is **Lambda compute**,
+which is the bulk of control-plane cost (measured at ~100% of it on a
+live stack, with Athena a rounding error and Bedrock bursty); compute
+can only be attributed at the resource, because `Duration` and
+`Invocations` are AWS-native metrics with no custom dimensions. The
+emitted `Component` remains the finer signal for Athena and Bedrock.
 
 **Untagged Lambda default at runtime:** treated as control plane —
 the safe default, since we track control plane cost. If a data-plane
@@ -763,10 +811,7 @@ dependency-sensitive; tracks are independent.
   materially, deliver the swap via a custom resource that
   delete-then-recreates the function rather than an in-place
   configuration update.
-- **`GetResources` tag-filter chunking.** `TagFilters[].Values` caps at
-  25; the stack tree today is 6, but a deep future topology would
-  throw `ValidationException` rather than degrade. Trivial fix, low
-  urgency.
+
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description
   doesn't match the actual `PartitionKeys` and `GROUP BY` in the SQL —
@@ -796,8 +841,10 @@ up; they aren't a commitment to ship in any particular window.
   their deploy contain data from that point forward only. Backfilling
   a lifecycle table for months of pre-Phase-2 tracking-DDB history is
   out of scope.
-- **Bring feature-platform extensions into the stack-tree walk.**
-  Extensions deployed as separate top-level stacks stay invisible to
-  `_discover_control_plane_lambdas` by design — an extension author who
-  wants cost visibility must register with the reporting pipeline
-  explicitly.
+- **Discover a feature installed under a non-default stack name.** A
+  feature stack named by the `idp-feature-cli` default,
+  `<host>-feature-<id>`, is found through the tag query described in
+  §10.2 and its Lambdas are priced like any other control-plane
+  Lambda; an extension author need not register with the reporting
+  pipeline. One installed with `--stack-name` is not found, because the
+  stack name is the only signal the rollup's grants can reach.

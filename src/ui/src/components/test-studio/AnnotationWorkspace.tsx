@@ -19,7 +19,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   Alert,
   Box,
@@ -494,7 +494,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         claimLeaseMinutes: ref?.claimLeaseMinutes,
         eligibleAnnotators: ref?.eligibleAnnotators,
         checklist: ref?.checklist,
-        skipReasons: ref?.skipReasons,
+        releaseReasons: ref?.releaseReasons,
       });
     } catch (err) {
       setErrorMessage(describeApiError(err, 'load the queue settings'));

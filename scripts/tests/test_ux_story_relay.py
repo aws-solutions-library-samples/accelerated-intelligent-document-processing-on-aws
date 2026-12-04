@@ -1790,6 +1790,9 @@ _ANNOTATE = "components/test-studio/AnnotationWorkspace.tsx"
 _ASSIGN = "components/review-queues/AssignModal.tsx"
 _BREAKER = "components/common/CircuitBreakerPanel.tsx"
 _CONFIG = "components/configuration-layout/ConfigurationLayout.tsx"
+#: The dialog that confirms a BDA sync: before activating a BDA profile on the
+#: Configuration Profiles list, and Sync to BDA on a profile's page.
+_BDA_SYNC = "components/configuration-layout/BdaSyncConfirmModal.tsx"
 _DETAIL_ACTIONS = "components/document-actions/use-document-actions.tsx"
 _EDIT_TEXT = "components/document-actions/EditPageTextDialog.tsx"
 #: The edit page's read-only notice, which offers Claim beside the bar's own.
@@ -1802,9 +1805,12 @@ _COMPLETION = "components/review-queues/ReviewCompletionModal.tsx"
 _PROCESS_CHANGES = "sharedLabelMessages.processChanges"
 _INBOX = "components/inbox/InboxMessagesTable.tsx"
 _MAPPINGS = "components/config-prefix-mappings/ConfigPrefixMappingsLayout.tsx"
+_ATTRIBUTE_MAPPINGS = "components/config-prefix-mappings/AttributeMappingsSection.tsx"
 _MCP = "components/mcp-configuration/McpConfigurationLayout.tsx"
 _TENANTS = "components/config-prefix-mappings/TenantsSection.tsx"
 _PRODUCTION_MODEL = "components/edit-screen/production-item-edit-model.tsx"
+_ANSWERS = "components/edit-screen/use-review-answers.ts"
+_QUESTIONNAIRE_VIEW = "components/edit-screen/production-item-questionnaire.tsx"
 _QUEUE = "components/review-queues/ReviewQueuePage.tsx"
 _QUEUE_SETTINGS = "components/review-queues/QueueDefinitionModal.tsx"
 _REEXTRACT = "components/document-actions/ReextractSectionsDialog.tsx"
@@ -1902,6 +1908,12 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             source="autosaveMs: canEdit",
             kind="autosave",
         ),
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
         Shipped(_SECTION_EDITOR, "Edit Page Grouping", kind="claims_first"),
     ),
     "ClaimTestSetDocument": (
@@ -1916,6 +1928,8 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "ClearReadInboxMessages": (Shipped(_INBOX, "Clear read", inside_dialog=True),),
     "CompleteReviewItem": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
+        # The same button, named Submit on an item with a questionnaire.
+        Shipped(_QUESTIONNAIRE_VIEW, "Submit", source="defaultMessage: 'Submit'"),
         Shipped(_COMPLETION, "Complete review", inside_dialog=True),
     ),
     "CompleteSectionReview": (
@@ -1962,6 +1976,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             source="defaultMessage: 'Delete chat session: {title}'",
         ),
     ),
+    "DeleteConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Delete"),),
     "DeleteConfigPrefixMapping": (Shipped(_MAPPINGS, "Delete"),),
     "DeleteTenant": (Shipped(_TENANTS, "Delete tenant"),),
     "DeleteConfigProfileRevision": (Shipped(_REVISIONS, "Delete"),),
@@ -2086,13 +2101,15 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "PublishTestSetVersion": (
         Shipped("components/test-studio/PublishVersionModal.tsx", "Publish version"),
     ),
+    "PutConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Save"),),
     "PutConfigPrefixMapping": (Shipped(_MAPPINGS, "Save"),),
     "PutTenant": (Shipped(_TENANTS, "Save tenant"),),
     "ReassignReviewItem": (Shipped(_ASSIGN, "Assign", inside_dialog=True),),
     "ReextractTestSetDocument": (Shipped(_SLOTS, "Re-extract", source="'Re-extract'"),),
     "RejectReviewItem": (Shipped(_FRAME, "Reject"),),
     "ReleaseReview": (Shipped(_REVIEW_MENU, "Release Review", role="menuitem"),),
-    "ReleaseReviewItem": (Shipped(_FRAME, "Skip"),),
+    "ReleaseReviewItem": (Shipped(_FRAME, "Release"),),
+    "ReleaseTestSetDocument": (Shipped(_FRAME, "Release"),),
     "RemoveDocumentsFromTestSet": (
         Shipped(
             "components/test-studio/RemoveDocumentsModal.tsx",
@@ -2101,11 +2118,6 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         ),
         Shipped(
             _ANNOTATE, "Delete", source='header="Delete document"', inside_dialog=True
-        ),
-    ),
-    "RemoveReviewItem": (
-        Shipped(
-            _SUPERVISOR, "Remove", source="defaultMessage: 'Remove'", inside_dialog=True
         ),
     ),
     "ReprocessDocument": (
@@ -2135,6 +2147,14 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "RotateMcpCredential": (
         Shipped(_MCP, "Rotate", source="'Rotate'", inside_dialog=True),
     ),
+    "SaveReviewAnswers": (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
+    ),
     "SaveReviewDraft": (
         Shipped(_FRAME, "Save"),
         Shipped(
@@ -2144,6 +2164,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             kind="autosave",
         ),
     ),
+    "SaveDocumentSectionEdits": (Shipped(_FRAME, "Save"),),
     "SaveSectionReviewEdits": (Shipped(_FRAME, "Save"),),
     "SaveTestSetDocumentSection": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
@@ -2175,14 +2196,23 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/configuration-layout/ConfigurationVersionsTable.tsx", "Activate"
         ),
-        Shipped(_CONFIG, "Confirm Activate"),
+        Shipped(
+            _BDA_SYNC, "Confirm Activate", source="defaultMessage: 'Confirm Activate'"
+        ),
     ),
     "SendBackReviewItem": (Shipped(_COMPLETION, "Send back", inside_dialog=True),),
     "SendToReview": (Shipped(_SEND_TO_REVIEW, "Send to review", inside_dialog=True),),
     "SkipAllSectionsReview": (
         Shipped(_DETAIL_ACTIONS, "Skip All Reviews", inside_dialog=True),
     ),
-    "SkipTestSetDocument": (Shipped(_FRAME, "Skip"),),
+    "SkipReviewItem": (
+        Shipped(
+            _SUPERVISOR,
+            "Skip review",
+            source="defaultMessage: 'Skip review'",
+            inside_dialog=True,
+        ),
+    ),
     "StartMultiDocDiscovery": (
         Shipped(
             "components/discovery/MultiDocDiscoveryPanel.tsx",
@@ -2198,7 +2228,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     ),
     "SyncBdaIdp": (
         Shipped(_CONFIG, "Sync from BDA"),
-        Shipped(_CONFIG, "Confirm Sync"),
+        Shipped(_BDA_SYNC, "Confirm Sync", source="defaultMessage: 'Confirm Sync'"),
     ),
     "TakeOverReviewItem": (Shipped(_PRODUCTION_MODEL, "Take over"),),
     "UnassignTestSetDocuments": (
@@ -2516,6 +2546,16 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
             _PRODUCTION_MODEL,
             "Cancel and discard changes",
             source="autosaveMs: canEdit",
+            kind="autosave",
+        ),
+    ),
+    # The first save of an Admin's answers on an unassigned item assigns it to them, as a
+    # field correction's does.
+    (_ANSWERS, "useReviewAnswers.save"): (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
             kind="autosave",
         ),
     ),

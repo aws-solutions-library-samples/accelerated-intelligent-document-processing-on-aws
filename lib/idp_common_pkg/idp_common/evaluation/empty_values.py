@@ -32,14 +32,53 @@ The module uses only the standard library, so the benchmark harness can import t
 same predicate without the ``[evaluation]`` extra.
 """
 
+import logging
+import math
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from idp_common.evaluation.contract import _is_empty_value, _is_match_true
+
+logger = logging.getLogger(__name__)
+
+# How many unusable confidences one warning names. A model answering on a
+# percentage scale makes every field unusable, so an uncapped list would put a
+# whole table's paths into one log line.
+MAX_UNUSABLE_NAMED = 20
+
+
+def describe_unusable(entries: List[str]) -> str:
+    """``entries`` joined for a warning, the first ``MAX_UNUSABLE_NAMED`` named."""
+    named = ", ".join(entries[:MAX_UNUSABLE_NAMED])
+    rest = len(entries) - MAX_UNUSABLE_NAMED
+    return f"{named}, ... ({rest} more)" if rest > 0 else named
+
 
 # Key in a section's ``stickler_comparison_result`` holding ``{field path: confidence}``
 # for empty predictions whose confidence Stickler did not record. Absent on results
 # written before #2052, which the reader reports as "not measured" rather than zero.
 EMPTY_PREDICTION_CONFIDENCES_KEY = "empty_prediction_confidences"
+
+
+def usable_confidence(value: Any) -> Optional[float]:
+    """The confidence as a float when Stickler can score it, otherwise ``None``.
+
+    Stickler's ``ConfidencePair`` accepts only a finite ``int`` or ``float`` (never a
+    ``bool``) in [0.0, 1.0], and raises on anything else. One such value used to fail
+    the evaluation of its whole section (#2295), so every confidence handed to
+    Stickler, here and in the aggregation Lambda, passes through this rule first.
+
+    An unusable value is treated as **missing**, never clamped. A model answering on a
+    percentage scale writes ``100``, and clamping that to 1.0 produces a plausible
+    figure that hides the defect for good (#1395). The assessment step already reports
+    a numeric out-of-range value as an ``assessment_confidence_out_of_range``
+    processing issue; a non-numeric one is visible only in the evaluation log.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        return None
+    return value
 
 
 def is_empty_prediction(value: Any) -> bool:
@@ -81,14 +120,24 @@ def empty_prediction_confidences(
     """
     recorded = prediction_confidences or {}
     found: Dict[str, float] = {}
+    unusable: List[str] = []
     for fc in _empty_prediction_rows(field_comparisons):
         path = fc["actual_key"]
         if path in recorded or path in found:
             continue
-        confidence = confidence_for(path)
-        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raw = confidence_for(path)
+        confidence = usable_confidence(raw)
+        if confidence is None:
+            if raw is not None:
+                unusable.append(f"{path}={raw!r}")
             continue
-        found[path] = float(confidence)
+        found[path] = confidence
+    if unusable:
+        logger.warning(
+            f"{len(unusable)} empty prediction(s) have a confidence Stickler cannot "
+            f"score and are left out of the calibration metrics: "
+            f"{describe_unusable(unusable)}"
+        )
     return found
 
 
@@ -117,12 +166,14 @@ def empty_value_observations(
         confidence = recorded.get(path)
         if confidence is None:
             confidence = added.get(path)
-        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        # Results written before #2295 can hold an out-of-range value here.
+        confidence = usable_confidence(confidence)
+        if confidence is None:
             continue
         similarity = fc.get("score")
         if isinstance(similarity, bool) or not isinstance(similarity, (int, float)):
             similarity = 0.0
-        scored.append((path, float(confidence), is_match, float(similarity)))
+        scored.append((path, confidence, is_match, float(similarity)))
     return empty_count, empty_wrong, scored
 
 

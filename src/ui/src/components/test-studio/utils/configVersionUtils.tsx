@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { Link } from '@cloudscape-design/components';
+import { configurationProfileHref } from '../../../routes/constants';
 
 export interface ConfigVersion {
   version?: string;
@@ -10,6 +11,8 @@ export interface ConfigVersion {
   created?: string;
   isActive?: boolean;
   managed?: boolean;
+  /** Only an Admin may write this profile (`default` or stack-managed), as the server decides it. */
+  adminOnlyWrite?: boolean | null;
   [key: string]: unknown;
 }
 
@@ -45,7 +48,7 @@ export const formatConfigVersionLink = (
   }
 
   return (
-    <Link href={`#/documents/config?version=${configVersion}`}>
+    <Link href={configurationProfileHref(configVersion)}>
       {configVersion}
       {suffix}
     </Link>

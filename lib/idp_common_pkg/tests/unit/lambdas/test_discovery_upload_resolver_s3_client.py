@@ -57,6 +57,12 @@ def _mock_config_manager(monkeypatch, existing):
 
     fake_cm_module = MagicMock()
     fake_cm_module.ConfigurationManager.return_value = manager
+    # The clear's retry loop reads these from the module; a mock attribute is not
+    # an attempt count or an exception class.
+    fake_cm_module.DISCOVERY_SAVE_ATTEMPTS = 6
+    fake_cm_module.ConfigurationConflictError = type(
+        "ConfigurationConflictError", (RuntimeError,), {}
+    )
     monkeypatch.setitem(
         sys.modules, "idp_common.config.configuration_manager", fake_cm_module
     )

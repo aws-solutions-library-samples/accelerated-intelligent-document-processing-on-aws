@@ -102,7 +102,7 @@ _How a document moves through review: processing decides whether it is queued, a
 
 | Persona | What they do in review |
 |---|---|
-| **Admin** | Manages the queues in **Review Studio › Review Management**: their settings, their **Eligible Annotators**, and their items (**Assign to…**, **Unassign**, **Move…**, **Remove from queue…**). Can open any item, work an unassigned one, and **Take over** one assigned to someone else. |
+| **Admin** | Manages the queues in **Review Studio › Review Management**: their settings, their **Eligible Annotators**, and their items (**Assign to…**, **Unassign**, **Move…**, **Skip review…**). Can open any item, work an unassigned one, and **Take over** one assigned to someone else. |
 | **Reviewer** | Works **every** Production queue, with no Admin assignment: claims items, corrects them, and finishes or skips them. Works Production queues only: Test Studio queues are for Annotators, Admins and Authors. A Reviewer is never assigned work; they claim their own. |
 | **Annotator** | Works the queues that list them in **Eligible Annotators**: claims their items, or is assigned them by an Admin, and finishes or skips them. Also works the test sets in their `allowedTestSets`. |
 | **Author**, **Viewer** | Don't work review queues. A document in review opens read-only for them, saying it is edited in its queue. |
@@ -111,8 +111,9 @@ _How a document moves through review: processing decides whether it is queued, a
 which profiles' items they can work. An item whose profile is outside it isn't listed
 in any queue or in Tasks, is skipped by **Next item**, and can't be opened, claimed,
 saved, skipped or finished. That holds even for an item the user already holds, if
-their scope has been narrowed since. A user with no restriction works every profile's
-items. See [rbac.md](rbac.md).
+their scope has been narrowed since, and whatever the letter case of the address their
+user record stores. A list's page token names nothing outside the scope either. A user
+with no restriction works every profile's items. See [rbac.md](rbac.md#page-tokens).
 
 **What reviewers see.** A Reviewer or Annotator whose only work is review (no Admin,
 Author or Viewer role) sees **Home** (**Inbox**, **Tasks** and **Queues**) and
@@ -173,7 +174,7 @@ When the review ends, the document finishes:
 | **Process Changes** › **Complete review** | `COMPLETED`, with the corrected data, after the run that applies the review. A routing rule can place the document in a queue again |
 | **Process Changes** › **Send back** | Processed again from classification (from the beginning in BDA mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
 | **Reject** | `REJECTED`, with the machine output unchanged |
-| An Admin's **Remove from queue…** | `COMPLETED`, with the machine output unchanged |
+| An Admin's **Skip review…** | `COMPLETED`, with the machine output unchanged; the review status object says `not_reviewed` |
 
 See [How a review ends](review-queues.md#how-a-review-ends).
 
@@ -229,9 +230,11 @@ are never held in a Production queue.
    in your Tasks. You can open any item read-only first; an item someone else holds
    stays view-only.
 3. **Review and correct.** Open the item from Tasks. It opens in the
-   [edit page](#document-editor). **Review Reason** says why it is in review: the
-   routing rule that placed it with its reason, the policy rules the document
-   failed, and its confidence alerts, worst first. The editor opens on the fields
+   [edit page](#document-editor). **Review information** says why it is in review: the
+   routing rule that placed it with its reason first, then, under **Show details
+   (n)**, the policy rules the document failed and its confidence alerts, worst
+   first. Earlier reviews of the document, with their results and notes, are in
+   **Reports › History**. The editor opens on the fields
    with alerts. Choose an alert to move to its field, or **Next alert** to step
    through them. Correct the values. Your edits are saved as a draft as you type, or
    at once with **Save**; saving doesn't finish the review, so you can come back to
@@ -241,12 +244,20 @@ are never held in a Production queue.
    the review ends, and lists the steps the ending you choose will run. **Complete
    review** keeps your corrections: the item leaves your Tasks, the queue counts it as
    completed, and the document ends `COMPLETED` unless a routing rule places it in a
-   queue again. **Send back** discards your corrections and has the document
-   processed again from classification (from the beginning in BDA mode). You choose
-   no step for either. **Reject**, in the action bar, ends the document as rejected.
-5. **Or give it back.** If you can't finish it, choose **Skip** and pick a reason from
-   the queue's skip list, with an optional note. The item goes back to its queue,
-   unassigned and unfinished, and its draft is kept for whoever claims it next.
+   queue again. **Reroute**, offered when the queue has reroute reasons, completes
+   the review with a reroute reason (for example "Reroute to Fraud team"), so a
+   routing rule can place the document in another queue. **Send back** discards
+   your corrections and has the document processed again from classification (from
+   the beginning in BDA mode). You choose no step for any of them. When the queue
+   lists reasons for the ending, pick one, and add an optional **Review note** on
+   every ending: the result, reason and note are recorded as the
+   [review result](review-queues.md#review-results), which the next reviewer and
+   downstream systems read. **Reject**, in the action bar, ends the document as
+   rejected.
+5. **Or give it back.** If you can't finish it, choose **Release** and pick a reason
+   from the queue's release reasons, with an optional review note. The item goes back
+   to its queue, unassigned and unfinished, and its draft is kept for whoever claims
+   it next.
 
 #### What changed for Reviewers in v0.6.13
 
@@ -286,8 +297,9 @@ and work in both flows.
   choosing **Process Changes** on it, assigns it to you. An item assigned to someone
   else is view-only, with **Take over**, which assigns it to you, keeps its draft and
   tells the former assignee.
-- **Take an item out of review.** **Remove from queue…** ends the document `COMPLETED`
-  with its machine output, applying no draft; an assignee is told.
+- **Take an item out of review.** **Skip review…**, with a Skip All Reviews reason,
+  ends the document `COMPLETED` with its machine output, applying no draft; an
+  assignee is told.
 - **Reminders.** An assignment doesn't expire. When a queue's time limit passes on an
   open item, its assignee gets one **still to complete** reminder in the Inbox.
 
@@ -336,8 +348,8 @@ review.
 corrections and any page regrouping are discarded, and the document is processed
 again from classification, which keeps the page text and splits the document into
 sections again. In BDA mode, and for a document whose page text is missing, the run
-starts at the beginning. The reviewer chooses no step and may add a note, which is
-kept in the review history. When the new run reaches the Review Routing step the
+starts at the beginning. The reviewer chooses no step and may add a review note, which is
+kept with the `sent_back` review result. When the new run reaches the Review Routing step the
 document is routed as one that was never reviewed, so it can return to a queue. See
 [How a review ends](review-queues.md#how-a-review-ends).
 
@@ -434,14 +446,14 @@ object key under it. The actions are in one bar at the top:
 | Where | Action | What it does |
 |---|---|---|
 | Bar | **Edit \| View** | **View** shows the original file in the editor's place; unsaved edits are kept |
-| Reports | **History** | **Field Edits** (every field a save changed: **When**, **By**, **Field**, **From**, **To**) and **Review Activity** (who claimed, was assigned, skipped or completed the item) |
+| Reports | **History** | The document's [History](#review-history): **Timeline**, **Field Edits** (every field a save changed, in every section) and **Review Results** (how each review ended, with its reason and review note) |
 | Reports | **Summary** | The document's summary, once its review is complete |
 | Reports | **Policy Rule Validation Summary** | The policy rules the document passed and failed, with the reason for each; disabled for a document with no such report |
 | Reports | **Processing Report** | How the open section was extracted |
 | More Actions | **Use As Evaluation Baseline** | Copies the finished document's results into the evaluation baseline (Admin, Author) |
 | Document Editor panel | **Edit Page Grouping** | Opens the page-grouping board, where each section's pages are changed (the item's holder) |
-| Button | **Skip** | Gives the item back to its queue, with a reason |
-| Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject list, with an optional note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run. Unavailable, with the reason on hover, when the queue lists no reject reasons |
+| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note |
+| Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject reasons, with an optional review note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run |
 | Button | **Cancel** | Leaves the item without finishing it; asks before discarding unsaved edits, and keeps the saved draft |
 | Button | **Save** | Saves the draft now (it is also saved as you type) |
 | Button | **Process Changes** | Saves your latest edits and opens **Finish the review**, which asks how the review ends and lists the steps that ending runs |
@@ -453,15 +465,17 @@ assigned to you and shows in Home › Tasks.*, with **Claim** in the notice, or,
 Admin on an item assigned to someone else, *Assigned to {name}. Take over to edit it
 and process its changes.* with **Take over**. **Edit** and **View** keep their labels. A button that doesn't apply is left out; a menu item
 that doesn't apply yet stays in its menu, disabled, with the reason on hover. The info
-icon opens a panel describing the screen. **Review Reason**, above the editor, says
+icon opens a panel describing the screen. **Review information**, above the editor, says
 why the item is in review. First comes the routing rule that placed the document
-(**Routed by rule: …**) with its reason for the reviewer, then **Failed policy
+(**Routed by rule: …**) with its reason for the reviewer. **Show details (n)** holds
+the rest, where n counts the failed policy rules and the alerts: **Failed policy
 rules**, the policy rules the document failed with the reason policy rule validation
-gave for each, then the item's alerts, worst first: the five lowest-confidence are
-shown, **+N more alerts** lists the rest, and hovering an alert shows the field, the
-score and the threshold. Each alert is a link that moves to its field, and **Next
-alert**, in the Review Reason header, steps through them in turn. Long texts are
-shortened and open in full on request; see the
+gave for each, then the item's alerts, worst first. The five lowest-confidence are
+shown, **Show n more alerts** lists the rest, and hovering an alert shows the field,
+the score and the threshold. For an item no routing rule placed and nobody sent to
+review, Show details opens expanded. Each alert is a link that moves to its field, and
+**Next alert**, in the Review information header, steps through them in turn. Long
+texts are shortened and open in full on request; see the
 [Annotator guide](review-queues.md#annotator-guide).
 
 The **Document Editor** panel holds the editor: the page images beside the fields,
@@ -520,12 +534,12 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 - **Claim before editing**: claim an item (or use **Next item**) so nobody else works it
   at the same time
-- **Skip rather than abandon**: if you can't finish an item, **Skip** it with a reason so
+- **Release rather than abandon**: if you can't finish an item, **Release** it with a reason so
   it goes back to the queue for someone else
 - **Keep the Default queue staffed**: list Annotators on it, or give reviewers the
   Reviewer role, so queued documents don't wait
 - **Consistent standards**: agree correction guidelines across reviewers, and use the
-  queue's skip reasons to record why work was handed back
+  queue's release reasons to record why work was handed back
 - **Quality checks**: spot-check finished items through **Reports › History**
 
 ### Threshold Optimization
@@ -589,16 +603,65 @@ When evaluation data is available, turn on **Show Evaluation**:
 
 ### Review History
 
-Each item's history records who claimed it, was assigned it, skipped it (with the
-reason and note) and completed it, with timestamps. It is shown in the edit page's
-**Reports › History › Review Activity**, and the document records **Review Owner** and
-**Review Completed By**.
+Every document has a **History**: a durable record, kept on the server, of each
+upload, each processing run, every review cycle with its results and review notes,
+and every saved field edit. It covers every document, reviewed or not, and every
+review cycle and run, so a reroute, a send-back, a routing hold, a Reprocess, Process
+Changes and a new upload of the same file all leave the earlier entries in place. An
+entry is kept for the document's data retention.
 
-For a document reviewed outside the queues, Review Activity lists each section a
-Reviewer completed (**Section review completed**, with the section) and each **Skip All
-Reviews** (**Skipped (Skip All Reviews)**), with who did it, when, the reason and note,
-the bulk job it ran in, and whether the document was resubmitted for downstream
-processing.
+Open it from **Reports › History**, on the Document Details page or on the edit page.
+It has three tabs, each read a page at a time with **Load more**:
+
+| Tab | What it lists |
+|---|---|
+| **Timeline** | Every entry, newest first: **Time**, **Event**, **By**, **Details** (the queue, the routing rule and its reason, the review result and note, the section, the fields changed, a run's status) and **Run or cycle** |
+| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To** |
+| **Review Results** | How each review ended, latest first: **When**, **Review result**, **By**, **Queue**, **Review reason** and **Review note** |
+
+Any user whose role and configuration scope let them open the document can read its
+History, review notes included. The SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history) and the CLI's
+[`document-history`](idp-cli.md#document-history) read the same entries with the
+operator's AWS credentials, which a Cognito user's configuration scope does not limit.
+
+The Timeline names each event as it happened, for example **Uploaded**, **Uploaded
+again**, **Processing run finished**, **Routed to a queue**, **Claimed**, **Edits
+saved**, **Completed**, **Rejected**, **Released**, **Sent back for reprocessing**,
+**Routed to a queue again after review**, **Reprocessed**, **Changes processed**,
+**Page grouping edited** and **Fields edited**. The document still records **Review
+Owner** and **Review Completed By**.
+
+History a document recorded before durable history existed is listed after the
+durable entries and marked **From the earlier review records**. Before a Reprocess,
+Process Changes or a new upload removes the records it was kept in (a section
+result's field edits, the document's earlier review entries), it is copied into the
+History, so it is kept.
+
+For a document reviewed outside the queues, the History lists each section a
+Reviewer completed (**Section review completed**, with the section) and each **Skip
+All Reviews** (**Review skipped (Skip All Reviews)**), with who did it, when, the
+reason and note, the bulk job it ran in, and whether the document was resubmitted for
+downstream processing.
+
+**Reprocessing a document whose review has finished is recorded.** It is allowed:
+an Admin or Author may reprocess a document after its review was completed,
+skipped or rejected, from the web UI, the SDK, the CLI or the MCP server. When the
+run replaces the review's result (it starts before policy rule validation, or the
+review was not completed), the History lists **Finished review superseded by
+reprocessing**, with who asked for it (for the SDK and CLI, the AWS principal they
+ran as), when, the step the run starts at, and who had finished the review. This
+applies to queue reviews and to reviews outside the queues alike, and the History
+keeps every earlier entry whichever step the run starts at. A reprocess that
+starts at policy rule validation or later leaves a completed review standing: the
+History lists the **Reprocessed** entry and no superseded review.
+
+**Saving edits to a document whose review has finished is recorded too.** Only an
+Admin may do it: on such a document **Process Changes** is refused to every other
+role. The Admin's saved edits change the result the review finished with, so the
+History lists the same **Finished review superseded by reprocessing** entry, with
+the Admin who saved the edits, when, the step the run starts at and who had finished
+the review, whichever step that is.
 
 ## Skip All Reviews for many documents
 
@@ -660,6 +723,11 @@ Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
   active job first.
 
 A Reviewer can cancel and delete their own jobs; an Admin can cancel and delete any job.
+
+A job re-checks the requester's scope before each step. A Reviewer's job that was
+queued or running when the stack was upgraded to a release that records the
+requester's address for that re-check stops as **Failed** with `resubmit_required`;
+submit it again. Admins' jobs are not affected.
 
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test

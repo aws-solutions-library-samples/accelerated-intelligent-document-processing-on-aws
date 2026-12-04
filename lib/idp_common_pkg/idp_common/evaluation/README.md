@@ -154,6 +154,21 @@ parallel but folds their results in section order, so the document's
 finished first. A transient failure in any section still cancels the sections not yet
 started and leaves as `TransientError`.
 
+**A confidence Stickler cannot score is treated as missing.** Stickler's
+`ConfidencePair` accepts only a finite number in [0.0, 1.0] and raises on anything
+else, and it does so inside `compare_with`, after the tolerant model build, so one such
+value used to fail the evaluation of its whole section as `schema_configuration_error`
+(#2295). `empty_values.usable_confidence` is that rule, applied before Stickler sees a
+value: the rich-value conversion in `EvaluationService`, the empty-prediction record
+below, and every reader in the aggregation Lambda (which skip such a value in results
+written earlier). The field is still evaluated, without a confidence, and a warning
+names it. The value is never clamped: a model answering on a percentage scale writes
+`100`, and 1.0 in its place would hide that (#1395). The assessment step reports a
+numeric out-of-range value as an `assessment_confidence_out_of_range` processing issue;
+a non-numeric one is visible only in the evaluation log. The warning names at most
+`MAX_UNUSABLE_NAMED` fields and counts the rest. The attribute's `confidence` in the
+report still shows what assessment stored.
+
 **Empty predictions are reported separately.** `_remove_none_values` drops every `None`
 before the Stickler models are built, so Stickler's `prediction_confidences` has no entry
 for a field the extractor returned as null, and the `overall` and `fields` figures above
@@ -242,6 +257,21 @@ because either would let the estimator certify an inaccurate set:
   coverage is tracked as an independent signal.
 
 Either sets `estimateConfidence="unreliable"` and `recommendReviewAll=True`.
+
+**Cost does not grow with the set.** The worst-first ordering is held as
+`(confidence, count)` runs, so a caller that extrapolates a bounded sample across a
+large set passes the sample with `doc_counts` (one multiplicity per confidence)
+instead of a list as long as the set; the test-set resolver does this. Review
+depth is found by binary search over the runs, and `burndown` holds every depth
+`0..N` while that is at most `MAX_BURNDOWN_POINTS` (500) points. Otherwise it holds
+500 depths: 0, `N`, `docs_to_review` and every run boundary, with the rest spaced
+evenly. Within a run every document carries the same expected error, so the residual
+is a straight line between run boundaries, and straight lines through the plotted
+points (the chart draws `type="linear"`) reproduce it exactly at every depth. With
+more run boundaries than the cap holds, the even grid alone is used. Each plotted
+point is exact for its depth, and every total (`docs_to_review`, `residual_error`,
+`baseline_error`, effort, audit sample) is computed over the whole ordering, so the
+work is proportional to the distinct confidences plus 500, independent of `N`.
 
 **Quality tiers.** `quality_tier()` derives a `QualityTier` (`gold` / `silver` /
 `bronze` / `unrated`) from the estimated accuracy *and* how it was obtained: 99%

@@ -118,7 +118,8 @@ def _get_caller_identity(event):
 
     The same rules are stated canonically as ``caller_email_from_claims`` and
     ``caller_sub_from_claims`` in ``idp_common.config_scope``. They are restated
-    here because this function has no ``idp_common`` layer, and
+    here because they were written before this function carried the ``idp_common``
+    layer, and
     ``scripts/tests/test_scope_lookup_fail_closed.py`` covers this file so the two
     cannot drift.
     """

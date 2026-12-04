@@ -82,6 +82,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from sse import now_iso, sse
 
+from idp_common.api_adapter import caller_safe_error_message
+from idp_common.chat_models import check_requested_chat_model_for_document
 from idp_common.chat_session_owner import (
     claim_chat_session,
     has_stored_messages,
@@ -250,6 +252,29 @@ def _claim_session_or_403(session_id: str, claims: dict) -> None:
         raise refusal
 
 
+def _check_chat_model_or_400(model_id: str, object_key: str) -> None:
+    """Refuse a document chat turn on a model the chat panel does not offer.
+
+    Raised in the route, before the stream is committed, so the refusal is a real
+    400 (see ``idp_common.chat_models``). The processor applies the same check
+    again before it calls Bedrock.
+    """
+    try:
+        check_requested_chat_model_for_document(
+            model_id,
+            object_key,
+            tracking_table=lambda: _dynamodb().Table(os.environ["TRACKING_TABLE_NAME"]),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+def _dynamodb():
+    import boto3
+
+    return boto3.resource("dynamodb")
+
+
 def _enforce_groups_or_403(identity: dict, method: str) -> None:
     """Apply the Agent Chat group gate BEFORE the SSE response is committed.
 
@@ -298,13 +323,16 @@ def _run_in_thread(target, q: "queue.Queue") -> threading.Thread:
         try:
             target()
         except Exception as e:  # noqa: BLE001
-            logger.exception("stream producer failed: %s", e)
+            # Logged in full under a request id; the frame carries only the id,
+            # because an SDK exception's text names the role and the account.
             q.put(
                 sse(
                     {
                         "method": "assistant_error",
                         "status": "ERROR",
-                        "content": str(e),
+                        "content": caller_safe_error_message(
+                            e, operation="chat stream"
+                        ),
                         "role": "assistant",
                         "isProcessing": False,
                         "timestamp": now_iso(),
@@ -345,6 +373,7 @@ async def chat_document(
     identity = _caller_identity(claims)
     _require_a_group_or_403(identity)
     _claim_session_or_403(session_id, claims)
+    _check_chat_model_or_400(body.modelId, body.s3Uri)
 
     q: "queue.Queue" = queue.Queue()
 

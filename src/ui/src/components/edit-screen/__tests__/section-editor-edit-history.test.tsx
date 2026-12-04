@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * Field edits are recorded on save. What has to hold: with `recordEditHistory`, a save
- * that changed a field appends one `_editHistory` entry naming who changed which field
- * from what to what (the shape History › Field Edits lists); a save with no field
- * change appends nothing; and without the prop nothing is appended (a save path that
- * records its own entry).
+ * Field edits are recorded by the server, never by the editor. What has to hold: a save
+ * that changed a field sends the section as edited, with its `_editHistory` as loaded
+ * (the server builds the entry and records the edit in the document's history); and a
+ * save with no field change sends nothing.
  */
 
 import React from 'react';
@@ -29,7 +28,7 @@ const English = ({ children }: { children: React.ReactNode }) => (
   </IntlProvider>
 );
 
-const setup = async (record?: { editedBy: string; source: string }) => {
+const setup = async () => {
   const onSave = vi.fn(async (_id: string, _data: Record<string, unknown>) => undefined);
   const controller: { current: SectionEditorController | null } = { current: null };
   let ctx: SectionEditorContext | null = null;
@@ -42,7 +41,6 @@ const setup = async (record?: { editedBy: string; source: string }) => {
       loadSection={async () => ({ data: JSON.parse(JSON.stringify(ORIGINAL)), raw: JSON.stringify(ORIGINAL) })}
       onSave={onSave}
       controllerRef={controller}
-      recordEditHistory={record}
       headerExtras={(c) => {
         ctx = c;
         return null;
@@ -55,32 +53,18 @@ const setup = async (record?: { editedBy: string; source: string }) => {
 };
 
 describe('SectionEditor edit history', () => {
-  it('appends one entry for a save that changed a field', async () => {
-    const { onSave, controller, ctx } = await setup({ editedBy: 'alice', source: 'review-queue' });
-    act(() => ctx().setData({ ...ctx().data!, inference_result: { Name: 'Bob', Total: 10 } }));
-    await act(async () => {
-      await controller.current!.save();
-    });
-    const saved = onSave.mock.calls[0][1] as { _editHistory: Record<string, unknown>[] };
-    expect(saved._editHistory).toHaveLength(2);
-    expect(saved._editHistory[1]).toMatchObject({
-      editedBy: 'alice',
-      source: 'review-queue',
-      predictionEdits: { changedFields: ['Name'], changeCount: 1, diffs: { Name: { originalValue: 'Ann', newValue: 'Bob' } } },
-    });
-  });
-
-  it('appends nothing without the prop', async () => {
+  it('sends the edited section with its edit history as loaded', async () => {
     const { onSave, controller, ctx } = await setup();
     act(() => ctx().setData({ ...ctx().data!, inference_result: { Name: 'Bob', Total: 10 } }));
     await act(async () => {
       await controller.current!.save();
     });
-    expect((onSave.mock.calls[0][1] as { _editHistory: unknown[] })._editHistory).toHaveLength(1);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toEqual({ inference_result: { Name: 'Bob', Total: 10 }, _editHistory: ORIGINAL._editHistory });
   });
 
   it('saves nothing when no field changed', async () => {
-    const { onSave, controller } = await setup({ editedBy: 'alice', source: 'review-queue' });
+    const { onSave, controller } = await setup();
     await act(async () => {
       await controller.current!.save();
     });

@@ -8,10 +8,16 @@ record under an optimistic ``Version`` condition and derives the sparse GSI keys
 from its state (:func:`index_attributes`), so a state and its index placement
 can't disagree. Drafts, history, counters and the registry are separate items in
 the same table (see :mod:`.keys`).
+
+With ``document_history_table`` set, every queue history item has a twin: the
+document history entry (``idp_common.document_history``) in the tracking table,
+written in the same transaction, and the queue item is marked ``Mirrored`` so the
+history read does not show it twice.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -83,6 +89,17 @@ def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
 
 
+def _after_condition(
+    sort_name: str, start_key: Optional[dict[str, Any]], after: Optional[str]
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """The range condition that resumes a query strictly after a sort key."""
+    if start_key is not None and after is not None:
+        raise ValueError("give start_key or after, not both")
+    if after is None:
+        return "", None
+    return f" AND {sort_name} > :after", {":after": after}
+
+
 class ReviewStore:
     """Data access for the HITLTable."""
 
@@ -92,8 +109,12 @@ class ReviewStore:
         region: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
         client_factory: Optional[Callable[[], DynamoDBClient]] = None,
+        document_history_table: Optional[str] = None,
     ):
         self.table_name = table_name
+        #: The tracking table that gets each history item's document twin, or
+        #: ``None`` for no twin.
+        self.document_history_table = document_history_table or None
         self._client_factory = client_factory or (
             lambda: DynamoDBClient(table_name=table_name, region=region)
         )
@@ -143,13 +164,14 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         supersede: Optional[ReviewItemRecord] = None,
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Write a HOLDING item for a phase-1 execution (D14).
 
         Without ``supersede``: create, or overwrite an item of the same
         execution (retry) or a terminal one. With ``supersede``: replace the old
-        live cycle in one transaction, releasing its owner's claim slot.
+        live cycle in one transaction, releasing its owner's claim slot, with
+        ``history`` (``history_txn_items``) last.
         """
         item = item_to_dynamo(record)
         if supersede is None:
@@ -184,8 +206,7 @@ class ReviewStore:
                     supersede.owner_key, -1, now_iso=record.enqueued_at
                 )
             )
-        if history:
-            txn.append(history)
+        txn.extend(history)
         self.client.transact_write_items(txn)
 
     def put_manual_holding(
@@ -193,7 +214,7 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         replaces: Optional[ReviewItemRecord],
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Create a Send to review item (HOLDING, no phase-1 run).
 
@@ -220,10 +241,7 @@ class ReviewStore:
                     ":t2": terminal[2],
                 }
             )
-        items = [{"Put": put}]
-        if history is not None:
-            items.append(history)
-        self.client.transact_write_items(items)
+        self.client.transact_write_items([{"Put": put}, *history])
 
     def delete_item_if_cycle(self, doc_key: str, cycle_id: str) -> None:
         """Delete the document's item only while it is still ``cycle_id``'s."""
@@ -377,24 +395,24 @@ class ReviewStore:
         open_only: bool,
         limit: int,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
-        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED)."""
-        if open_only:
-            return self._query(
-                keys.OPEN_INDEX,
-                "OpenPK",
-                ref.partition,
-                limit=limit,
-                start_key=start_key,
-                client=client,
-            )
+        """Items of a queue, oldest first (OPEN only, or OPEN and CLAIMED).
+
+        ``after`` resumes strictly after a ``QueueSK`` (a sealed list cursor's
+        position); ``start_key`` resumes from a ``LastEvaluatedKey`` (internal
+        paging). At most one of them may be given.
+        """
+        rc, vals = _after_condition("QueueSK", start_key, after)
         return self._query(
-            keys.QUEUE_INDEX,
-            "QueuePK",
+            keys.OPEN_INDEX if open_only else keys.QUEUE_INDEX,
+            "OpenPK" if open_only else "QueuePK",
             ref.partition,
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 
@@ -441,14 +459,19 @@ class ReviewStore:
         *,
         limit: Optional[int] = None,
         start_key: Optional[dict[str, Any]] = None,
+        after: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
     ) -> tuple[list[ReviewItemRecord], Optional[dict[str, Any]]]:
+        """The reviewer's claimed items, oldest first; ``after`` is an ``OwnerSK``."""
+        rc, vals = _after_condition("OwnerSK", start_key, after)
         return self._query(
             keys.OWNER_INDEX,
             "OwnerPK",
             keys.owner_pk(reviewer_key),
             limit=limit,
             start_key=start_key,
+            range_condition=rc,
+            values=vals,
             client=client,
         )
 
@@ -670,9 +693,129 @@ class ReviewStore:
             {"PK": keys.doc_pk(doc_key), "SK": keys.draft_sk(cycle_id, section_id)}
         )
 
+    # ------------------------------------------------ questionnaire answers
+
+    def get_answers(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
+        """The answers saved as a draft for the cycle's item, or ``None``.
+
+        A dict with ``answers`` (the answers, by key), ``revision``,
+        ``questionnaire_version``, ``updated_by``, ``updated_at`` and
+        ``logged_for_claim_ms``.
+        """
+        raw = self.client.get_item(
+            keys.answers_key(doc_key, cycle_id), consistent_read=True
+        )
+        if not raw:
+            return None
+        return {
+            "answers": json.loads(raw.get("AnswersJson") or "{}"),
+            "revision": int(raw.get("Revision") or 0),
+            "questionnaire_version": int(raw.get("QuestionnaireVersion") or 0),
+            "updated_by": raw.get("UpdatedBy"),
+            "updated_at": raw.get("UpdatedAt"),
+            "logged_for_claim_ms": (
+                int(raw["LoggedForClaimMs"])
+                if raw.get("LoggedForClaimMs") is not None
+                else None
+            ),
+        }
+
+    def answers_txn_item(
+        self,
+        doc_key: str,
+        cycle_id: str,
+        *,
+        answers_json: str,
+        revision: int,
+        expected_revision: Optional[int],
+        questionnaire_version: int,
+        updated_by: str,
+        updated_at: str,
+        logged_for_claim_ms: Optional[int],
+        expires_after: Optional[int],
+    ) -> dict[str, Any]:
+        """A transact ``Put`` of the answers draft, conditional on its revision."""
+        item: dict[str, Any] = {
+            **keys.answers_key(doc_key, cycle_id),
+            "AnswersJson": answers_json,
+            "Revision": revision,
+            "QuestionnaireVersion": questionnaire_version,
+            "UpdatedBy": updated_by,
+            "UpdatedAt": updated_at,
+        }
+        if logged_for_claim_ms is not None:
+            item["LoggedForClaimMs"] = logged_for_claim_ms
+        if expires_after:
+            item["ExpiresAfter"] = expires_after
+        if expected_revision is None:
+            return {
+                "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
+            }
+        return {
+            "Put": {
+                "Item": item,
+                "ConditionExpression": "Revision = :r",
+                "ExpressionAttributeValues": {":r": expected_revision},
+            }
+        }
+
+    def answers_check_txn_item(
+        self, doc_key: str, cycle_id: str, revision: Optional[int]
+    ) -> dict[str, Any]:
+        """A transact check that the answers draft is still at ``revision``
+        (``None``: that there is none)."""
+        check: dict[str, Any] = {"Key": keys.answers_key(doc_key, cycle_id)}
+        if revision is None:
+            check["ConditionExpression"] = "attribute_not_exists(PK)"
+        else:
+            check["ConditionExpression"] = "Revision = :r"
+            check["ExpressionAttributeValues"] = {":r": revision}
+        return {"ConditionCheck": check}
+
+    def delete_answers(self, doc_key: str, cycle_id: str) -> None:
+        self.client.delete_item(keys.answers_key(doc_key, cycle_id))
+
+    # --------------------------------------------------------------- results
+
+    def result_txn_item(
+        self,
+        doc_key: str,
+        cycle_id: str,
+        *,
+        result_json: str,
+        queue: str,
+        outcome: str,
+        submitted_at: str,
+        expires_after: Optional[int],
+    ) -> dict[str, Any]:
+        """A transact ``Put`` of the item's result. Written once: a result that
+        exists is never replaced."""
+        item: dict[str, Any] = {
+            **keys.result_key(doc_key, cycle_id),
+            "ResultJson": result_json,
+            "Queue": queue,
+            "CycleId": cycle_id,
+            "Outcome": outcome,
+            "SubmittedAt": submitted_at,
+        }
+        if expires_after:
+            item["ExpiresAfter"] = expires_after
+        return {
+            "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
+        }
+
+    def get_result(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
+        """The result of a cycle's item, in its published shape, or ``None``."""
+        raw = self.client.get_item(
+            keys.result_key(doc_key, cycle_id), consistent_read=True
+        )
+        if not raw or not raw.get("ResultJson"):
+            return None
+        return json.loads(raw["ResultJson"])
+
     # ---------------------------------------------------------------- history
 
-    def history_txn_item(
+    def history_txn_items(
         self,
         doc_key: str,
         cycle_id: str,
@@ -683,7 +826,13 @@ class ReviewStore:
         *,
         now_ms: int,
         now_iso: str,
-    ) -> dict[str, Any]:
+    ) -> list[dict[str, Any]]:
+        """The transact items of one history entry: the queue's own item, then
+        its document history twin when the store has a tracking table.
+
+        Callers put these items after every item whose cancellation reason they
+        read by index, so the twin never shifts those indices.
+        """
         item: dict[str, Any] = {
             "PK": keys.doc_pk(doc_key),
             "SK": keys.history_sk(cycle_id, now_ms),
@@ -695,7 +844,16 @@ class ReviewStore:
             item["Actor"] = actor
         if expires_after:
             item["ExpiresAfter"] = expires_after
-        return {"Put": {"Item": to_dynamo(item)}}
+        if not self.document_history_table:
+            return [{"Put": {"Item": to_dynamo(item)}}]
+        from idp_common.document_history.keys import queue_twin_put
+
+        item["Mirrored"] = True
+        h_item = to_dynamo(item)
+        return [
+            {"Put": {"Item": h_item}},
+            queue_twin_put(self.document_history_table, h_item),
+        ]
 
     def put_history(
         self,
@@ -711,18 +869,16 @@ class ReviewStore:
     ) -> None:
         """Append one history entry outside an item write (best-effort callers)."""
         self.client.transact_write_items(
-            [
-                self.history_txn_item(
-                    doc_key,
-                    cycle_id,
-                    event,
-                    actor,
-                    details,
-                    expires_after,
-                    now_ms=now_ms,
-                    now_iso=now_iso,
-                )
-            ]
+            self.history_txn_items(
+                doc_key,
+                cycle_id,
+                event,
+                actor,
+                details,
+                expires_after,
+                now_ms=now_ms,
+                now_iso=now_iso,
+            )
         )
 
     def list_history(
@@ -758,14 +914,27 @@ class ReviewStore:
         return len(delete_keys)
 
 
+#: The environment variable naming the tracking table that gets the document
+#: history twin of each queue history item (opt-in: unset, no twin is written).
+DOCUMENT_HISTORY_TABLE_ENV = "DOCUMENT_HISTORY_TABLE"
+
+
 def create_review_store(
     table_name: Optional[str] = None, region: Optional[str] = None
 ) -> Optional[ReviewStore]:
-    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set."""
+    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set.
+
+    With ``DOCUMENT_HISTORY_TABLE`` set, each history item gets its document
+    history twin in that table.
+    """
     name = (
         table_name if table_name is not None else os.environ.get("HITL_TABLE_NAME", "")
     )
     if not name:
         logger.debug("HITL_TABLE_NAME is not set; review queues are unavailable")
         return None
-    return ReviewStore(name, region=region)
+    return ReviewStore(
+        name,
+        region=region,
+        document_history_table=os.environ.get(DOCUMENT_HISTORY_TABLE_ENV) or None,
+    )
