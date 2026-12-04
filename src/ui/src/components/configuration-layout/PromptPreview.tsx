@@ -1215,8 +1215,8 @@ const PYDANTIC_FALSE_STRINGS = ['false', 'no', 'off', '0', 'f', 'n'];
  * Read a config flag the way pydantic would, with an explicit default for an
  * ABSENT key.
  *
- * `whenAbsent` is a required argument on purpose: `multi_instance_detection.enabled`
- * defaults FALSE while `agentic.restate_schema_in_system_prompt` defaults TRUE, so a
+ * `whenAbsent` is a required argument on purpose: `forced_tool.enabled` defaults
+ * FALSE while `agentic.restate_schema_in_system_prompt` defaults TRUE, so a
  * missing key means the OPPOSITE thing in the two cases. A single truthiness
  * test — which is what this replaced — silently gets the second one wrong, and
  * the wrong answer there is "the preview under-reports the prompt by ~40%".
@@ -1410,9 +1410,7 @@ export const classPromptConfidenceFallback = (
  * - `forcedTool` is Simple-only: the forced toolConfig is built in the non-agentic
  *   branch of `_invoke_extraction_model`, and Advanced already sends the schema as
  *   the Strands tool. Assessment never sends a forced tool at all. It is ALSO
- *   model-dependent — see `modelCanBeForced` — and mode-dependent: under
- *   `schema_enforcement.mode: auto` a model that takes structured outputs gets
- *   that instead, and no toolConfig is sent (see `modelTakesStructuredOutput`).
+ *   model-dependent — see `modelCanBeForced`.
  * - `restatesSchema` is Advanced-only and DEFAULTS TRUE — see `boolish`.
  */
 
@@ -1494,22 +1492,6 @@ export const modelTakesStructuredOutput = (modelId: unknown): boolean => {
   return STRUCTURED_OUTPUT_MODEL_STEMS.some((stem) => base.startsWith(stem));
 };
 
-/**
- * The effective `extraction.schema_enforcement.mode`. Mirrors
- * ``SchemaEnforcementConfig``: absent means 'off', and an unquoted YAML `off`
- * arrives as the boolean false.
- */
-export const schemaEnforcementModeOf = (
-  formValues: Record<string, unknown> | null | undefined,
-): 'off' | 'auto' | 'structured_output' | 'forced_tool' => {
-  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
-  const enforcement = (extraction.schema_enforcement as Record<string, unknown>) || {};
-  const raw = enforcement.mode;
-  if (typeof raw !== 'string') return 'off';
-  const mode = raw.trim().toLowerCase();
-  return mode === 'auto' || mode === 'structured_output' || mode === 'forced_tool' ? mode : 'off';
-};
-
 export const schemaDivergenceFor = (
   formValues: Record<string, unknown> | null | undefined,
   selectedClass: Record<string, unknown> | null | undefined,
@@ -1517,18 +1499,22 @@ export const schemaDivergenceFor = (
 ): { wrapped: boolean; probe: boolean; forcedTool: boolean; restatesSchema: boolean } => {
   const extraction = (formValues?.extraction as Record<string, unknown>) || {};
   const detection = (extraction.multi_instance_detection as Record<string, unknown>) || {};
-  const enforcement = schemaEnforcementModeOf(formValues);
-  const classModel = extractionModelFor(formValues, selectedClass).model;
-  const sendsForcedTool = enforcement === 'forced_tool' || (enforcement === 'auto' && !modelTakesStructuredOutput(classModel));
+  const forcedTool = (extraction.forced_tool as Record<string, unknown>) || {};
+  const structuredOutput = (extraction.structured_output as Record<string, unknown>) || {};
   const agentic = (extraction.agentic as Record<string, unknown>) || {};
   const mode = extractionModeOf(formValues);
   const isExtraction = selectedStep === 'extraction';
+  const classModel = extractionModelFor(formValues, selectedClass).model;
+  // Where structured outputs applies it replaces the forced tool, so no toolConfig
+  // is sent and there is no Tool Schema tab to show.
+  const structuredInstead = boolish(structuredOutput.enabled, false) && modelTakesStructuredOutput(classModel);
   return {
     wrapped: Boolean(selectedClass?.[X_AWS_IDP_MULTI_INSTANCE]),
     probe: boolish(detection.enabled, false) && isExtraction,
     // The forced-tool gate is fed the model this class actually calls, so a class
     // whose own model rejects forcing gets no Tool Schema tab (and the reverse).
-    forcedTool: sendsForcedTool && mode === 'simple' && isExtraction && modelCanBeForced(classModel),
+    forcedTool:
+      boolish(forcedTool.enabled, false) && !structuredInstead && mode === 'simple' && isExtraction && modelCanBeForced(classModel),
     restatesSchema: boolish(agentic.restate_schema_in_system_prompt, true) && mode === 'advanced' && isExtraction,
   };
 };

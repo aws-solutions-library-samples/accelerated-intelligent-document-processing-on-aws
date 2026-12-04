@@ -26,7 +26,9 @@ models" (``structured-output.html``):
   ``anyOf``). This module spends the nullable allowance first — a required
   nullable field the document lacks comes back ``null``, where an optional one was
   measured coming back as ``""`` — leaves the overflow optional, and reports the
-  schema as not fitting when the two limits together cannot hold it.
+  schema as not fitting when the two limits together cannot hold it. Whatever
+  allowance is left makes required scalar fields nullable too, still required, so
+  a field the document lacks can come back ``null`` instead of a forced value.
 
 All of the above was confirmed live against Bedrock (us-east-1, 2026-11-11): 13
 optional properties fail compilation with "Schema is too complex" after ~80 s, 17
@@ -143,6 +145,12 @@ class PreparedSchema:
     made_required: int = 0
     #: Optional properties made required AND nullable to fit the optional limit.
     made_nullable: int = 0
+    #: Required scalar properties made nullable (still required), so they can
+    #: abstain.
+    required_made_nullable: int = 0
+    #: Required scalar properties left non-nullable because the union-typed
+    #: allowance ran out: constrained decoding must write a value for each.
+    required_not_nullable: int = 0
     #: Keyword -> how many times it was removed (or, for ``minItems``, clamped).
     relaxed_keywords: Dict[str, int] = field(default_factory=dict)
 
@@ -153,6 +161,8 @@ class PreparedSchema:
             "union_properties": self.union_properties,
             "made_required": self.made_required,
             "made_nullable": self.made_nullable,
+            "required_made_nullable": self.required_made_nullable,
+            "required_not_nullable": self.required_not_nullable,
         }
         if self.relaxed_keywords:
             out["relaxed_keywords"] = dict(sorted(self.relaxed_keywords.items()))
@@ -424,6 +434,23 @@ def _nullable(node: Dict[str, Any]) -> Dict[str, Any]:
     return wrapped
 
 
+def _is_required_scalar(parent: Dict[str, Any], name: str) -> bool:
+    """A required, non-nullable scalar or enum property (no const)."""
+    if _is_optional(parent, name):
+        return False
+    node = parent["properties"][name]
+    if not isinstance(node, dict) or "const" in node or "anyOf" in node:
+        return False
+    if _is_nullable(node):
+        return False
+    t = node.get("type")
+    if isinstance(t, str):
+        return t in _SCALAR_TYPES
+    if isinstance(t, list):
+        return bool(t) and all(x in _SCALAR_TYPES for x in t)
+    return isinstance(node.get("enum"), list)
+
+
 def _optional_count(schema: Dict[str, Any]) -> int:
     return sum(1 for p, n in _property_sites(schema) if _is_optional(p, n))
 
@@ -502,6 +529,27 @@ def prepare_schema(
         _make_required(parent, name)
         made_nullable += 1
 
+    # 3. Make required scalars nullable, still required, with whatever union-typed
+    #    allowance is left. Constrained decoding cannot leave a required field
+    #    out, so a required non-nullable field forces a value even when the
+    #    document has none, where the prompt path returns null and lets validation
+    #    flag it. Measured on RealKIE invoices (Claude Haiku 5.5, us-east-1,
+    #    2026-12-04): the required ``Agency`` field came back as the string
+    #    "null". This comes last because the optional limit is a hard fit
+    #    condition and this is not: a required scalar left non-nullable is
+    #    counted in ``required_not_nullable``.
+    required_made_nullable = 0
+    for parent, name in _property_sites(work):
+        if not _is_required_scalar(parent, name):
+            continue
+        if _count_unions(work) >= max_union:
+            break
+        parent["properties"][name] = _nullable(parent["properties"][name])
+        required_made_nullable += 1
+    required_not_nullable = sum(
+        1 for p, n in _property_sites(work) if _is_required_scalar(p, n)
+    )
+
     optional = _optional_count(work)
     unions = _count_unions(work)
     result = PreparedSchema(
@@ -511,6 +559,8 @@ def prepare_schema(
         union_properties=unions,
         made_required=made_required,
         made_nullable=made_nullable,
+        required_made_nullable=required_made_nullable,
+        required_not_nullable=required_not_nullable,
         relaxed_keywords=dict(relaxed),
     )
     if optional > max_optional or unions > max_union:
@@ -554,16 +604,3 @@ def converse_output_config(
             "structure": {"jsonSchema": json_schema},
         }
     }
-
-
-def invoke_model_output_config(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """The ``output_config`` member of an Anthropic InvokeModel request body.
-
-    Unlike Converse, the Anthropic-native body takes the schema as a JSON
-    **object**. Merge this into the body's ``output_config`` — which is also where
-    reasoning ``effort`` goes — rather than replacing it.
-
-    ``BedrockClient.invoke_model`` sends Converse requests only, so this is for
-    callers that build an InvokeModel body themselves.
-    """
-    return {"format": {"type": "json_schema", "schema": copy.deepcopy(schema)}}

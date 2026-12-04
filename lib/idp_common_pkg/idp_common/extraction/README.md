@@ -692,34 +692,23 @@ mirrors both in `src/ui/src/components/common/promptCacheModel.ts` (per-class in
 section's Processing Report tab, per-phase on the document cost table's subtotal rows).
 See [#780](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/780) and `docs/benchmarking/studies/prompt-caching.md` for the measurements.
 
-## Schema enforcement (Simple mode, `extraction.schema_enforcement`)
+## Schema enforcement (Simple mode)
 
-One setting makes the reply match the class schema instead of only describing the
-schema in the prompt. Off by default.
+Two settings make the reply match the class schema instead of only describing the
+schema in the prompt. Both are off by default.
 
-| `mode` | Mechanism | Decided by |
+| Setting | Mechanism | Decided by |
 |---|---|---|
-| `off` | none — prose schema in the prompt | — |
-| `structured_output` | Bedrock structured outputs (`outputConfig.textFormat`) | `structured_output.should_use_structured_output`, then `prepare_schema` fitting the limits |
-| `forced_tool` | forced Converse tool (`toolChoice: {"tool": ...}`) | `forced_tool.should_force_tool` |
-| `auto` | structured outputs when it applies, otherwise the forced tool, otherwise the prompt | both, in that order |
+| `extraction.structured_output.enabled` | Bedrock structured outputs (`outputConfig.textFormat`) | `structured_output.should_use_structured_output`, then `prepare_schema` fitting the limits |
+| `extraction.forced_tool.enabled` | forced Converse tool (`toolChoice: {"tool": ...}`) | `forced_tool.should_force_tool` |
 
-`SchemaEnforcementConfig.wants_structured_output` / `wants_forced_tool` are what the
-service asks. Structured outputs is planned first; the forced tool is planned only
-when no output format will be sent, so the two are never combined on one request.
-If Bedrock rejects the output format, the section is retried with the forced tool
-under `auto` and with the prompt under `structured_output`.
+Structured outputs is planned first. Where it applies, the forced tool stands down
+for that request and records why in `metadata.forced_tool.skipped`, so the two are
+never combined. Where it can't apply, the section runs exactly as it would with
+structured outputs off: the forced tool if that is on, otherwise the prompt. If
+Bedrock rejects the output format, the section is retried the same way.
 
-**`metadata.schema_enforcement`** records `mode` and `used` (`structured_output`,
-`forced_tool` or `prompt`) whenever the mode is not `off`. The mechanism blocks below
-carry the detail.
-
-**Config migration.** The setting replaces `extraction.forced_tool` (and a
-pre-release `extraction.structured_output`); `config/migrations/v010_to_v011.py`
-moves them on read (format v0.11): `forced_tool.enabled` → `mode: forced_tool`, both
-on → `mode: auto`, and `fallback_to_prompt` moves with it.
-
-### Forced tool call (`mode: forced_tool`)
+### Forced tool call (`extraction.forced_tool`)
 
 Coercion and validation act on a result that already exists. Forced tool use tries
 to prevent one failure mode up front: instead of describing the schema in prose
@@ -762,11 +751,11 @@ effect" from "forcing never ran", and both look identical in the output.
 > `bedrock.<name>(...)` calls and asserts each resolves; add the re-export line
 > whenever you call a new client method that way.
 
-### Structured outputs (`mode: structured_output`)
+### Structured outputs (`extraction.structured_output`)
 
 Bedrock structured outputs constrains decoding to a JSON Schema, so the reply is
 **guaranteed** to be JSON matching it — where a forced tool only steers the shape.
-Under `mode: structured_output` or `auto` (off by default), the Simple path
+With `extraction.structured_output.enabled` (off by default), the Simple path
 sends the wire class schema as a Converse `outputConfig.textFormat` and, for a reply
 that ends with `stopReason: end_turn`, parses it with `json.loads` directly: no
 fenced-block heuristics and no `repair_truncated_json`. The prompt is unchanged.
@@ -778,7 +767,7 @@ fenced-block heuristics and no `repair_truncated_json`. The prompt is unchanged.
 | `should_use_structured_output(model_id, enabled, class_schema)` | `(use, skip_reason)`. Refuses routes that cannot carry it (Lambda hook, GPT-5.x Responses API) and models outside `bedrock.client.STRUCTURED_OUTPUT_BASE_NAMES` — the Claude models whose Bedrock model card lists structured outputs. Nova, Grok and Astra are refused. |
 | `build_extraction_output_config(class_schema)` | `(output_config, name_map, prepared)`. Sanitizes names (as forced tool does), then `bedrock.structured_output.prepare_schema`. `output_config` is None when the schema does not fit, and `prepared.reason` says why. |
 | `parse_structured_reply(text, stop_reason, name_map)` | The parsed, name-restored reply, or None to use the ordinary text path. |
-| `record_rejection` / `rejected_reason` | Per-container memory of schemas Bedrock rejected. |
+| `record_rejection` / `rejected_reason` | Per-container memory of schemas Bedrock rejected, keyed on model and schema. |
 
 **Schema preparation** (`idp_common.bedrock.structured_output.prepare_schema`) sets
 `additionalProperties: false` on every object, inlines `$ref` (so the limits are
@@ -787,7 +776,10 @@ the documented keyword subset (`minItems` above 1 is clamped to 1; `minimum`,
 `maxLength`, `maxItems`, unlisted `format` values, lookaround patterns and
 annotations such as `data_type` are removed), and fits the limits: optional
 properties are listed in `required` and made nullable while the **16** union-typed
-allowance lasts, and at most **12** may stay optional across the whole schema.
+allowance lasts, and at most **12** may stay optional across the whole schema. Any
+allowance left makes required scalars nullable too, still required, so a required
+field the document lacks can come back `null` instead of a forced value; the audit
+counts the ones left non-nullable as `required_not_nullable`.
 Nullable is spent first because, measured live, a required nullable field the
 document lacks comes back `null` while an optional string comes back `""`. A nullable
 enum is wrapped in `anyOf` rather than given a type array, which Bedrock rejects. Full-schema validation still
@@ -797,22 +789,20 @@ reads the original class schema, so a removed constraint is still checked when
 `tests/unit/bedrock/test_structured_output.py` does exactly that.
 
 **Fallbacks never fail the section.** An unsupported model or a schema that does not
-fit uses the forced tool under `auto` and the prompt otherwise. A `ValidationException`
+fit runs as it would with structured outputs off. A `ValidationException`
 from Bedrock — a schema is validated immediately, but the optional-property limit is
 enforced while the grammar compiles, up to ~90 s — is retried once without the output
-format, and remembered for the container once that retry succeeds. A content-filter
+format, and remembered for the container, per model, once that retry succeeds. A content-filter
 block is the exception: whether it arrives as a `ValidationException` or as a
 `content_filtered` stop, it is not retried or remembered, and fails the section as
 any content-filter block does. A `max_tokens` stop or a refusal is never trusted as
 complete, even if the text parses, and goes down the ordinary parse-and-repair path.
 
-**Under `auto`**, when structured outputs applies no forced tool is sent, and
-`metadata.forced_tool.skipped` says so.
-
 **`metadata.structured_output`** records `requested`, `applied`, `parsed`,
 `stop_reason`, `skipped` or `rejected` with the reason, and `schema` — the
 preparation audit (`optional_properties`, `union_properties`, `made_required`,
-`made_nullable`, `relaxed_keywords`).
+`made_nullable`, `required_made_nullable`, `required_not_nullable`,
+`relaxed_keywords`).
 
 **Latency.** Bedrock compiles a grammar the first time it sees a schema (up to ~90 s)
 and caches it for 24 hours per account. The schema string keeps the authored property

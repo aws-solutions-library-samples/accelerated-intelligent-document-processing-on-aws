@@ -528,7 +528,6 @@ if supports_structured_output(model_id) and prepared.fits:
 | `structured_output_unsupported_reason(model_id)` / `supports_structured_output` | The capability gate. An allowlist, `STRUCTURED_OUTPUT_BASE_NAMES`, of the Claude models whose Bedrock model card lists structured outputs; every Claude model the solution offers is on it, and a test fails if one is offered without being decided. Lambda hook, GPT-5.x, Nova, Grok and Astra are refused, as is a botocore whose service model lacks Converse `outputConfig` (read from the installed model, not a version number). |
 | `prepare_schema(schema)` | Makes a sanitized schema acceptable: `additionalProperties: false` on every object, `$ref` inlined, only the documented keyword subset kept (`minItems` clamped to 1), and the limits of **16** union-typed and **12** optional properties met by listing optional properties in `required` and making them nullable while the union allowance lasts (a required nullable field comes back `null`; an optional string was measured coming back `""`). Returns a `PreparedSchema` with `fits`, `reason` and an `audit()` of what changed. |
 | `converse_output_config(schema, name, description)` | The Converse carrier. The schema is a JSON **string** there. Property order is kept as authored, not sorted: the model emits fields in schema order, and alphabetizing them was measured to change extracted values. Insertion order is deterministic, so an identical schema still hits Bedrock's 24-hour grammar cache. |
-| `invoke_model_output_config(schema)` | The `output_config` member of an Anthropic InvokeModel body, where the schema is an **object**. `invoke_model` sends Converse only; this is for code that builds an InvokeModel body itself, and it must be merged with any `effort` already in `output_config`. |
 
 `invoke_model` raises `ValueError` before any request when the model cannot take it,
 or when the dict is not a `textFormat` JSON Schema with a string `schema`.
@@ -615,7 +614,7 @@ its retry budget on a 400 that cannot succeed.
 
 Because a forced `toolChoice` is the strongest shape enforcement `bedrock-runtime`
 offers, there is no equivalent to fall back to on such a model — so
-`extraction.schema_enforcement` (`mode: forced_tool`) degrades to the prose schema and records the reason in the
+`extraction.forced_tool` degrades to the prose schema and records the reason in the
 section's audit metadata. Every other currently selectable Claude and Nova family
 accepts all three modes.
 
@@ -709,7 +708,7 @@ emits the `toolUse` block (verified live on Converse,
 absent.
 
 Consult the forcing gate whenever you pass `tool_choice`; `auto` never needs it.
-`extraction.schema_enforcement` (`mode: forced_tool`) already does, and falls back to the prose schema with the
+`extraction.forced_tool` already does, and falls back to the prose schema with the
 reason in its audit metadata.
 
 xAI Grok and OpenAI GPT-6 Astra reach Converse, so they **do** support

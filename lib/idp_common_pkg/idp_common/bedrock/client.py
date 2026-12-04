@@ -970,8 +970,11 @@ def supports_forced_tool_choice(model_id: str) -> bool:
 #
 # Keyed on base names and matched by prefix, like _CLAUDE_EFFORT_BASE_NAMES, so
 # dated foundation ids (``...-20251001-v1:0``) resolve. Each model is listed even
-# where a shorter entry would already match it by prefix, so that a future model
-# sharing a stem has to be decided here rather than inheriting an answer.
+# where a shorter entry already matches it, to record that it was checked. Prefix
+# matching still means a future model that extends a listed stem (a
+# ``claude-sonnet-5-7`` under ``claude-sonnet-5``) inherits that entry's answer;
+# if its card doesn't list the capability, Bedrock's rejection falls back to the
+# prompt path, so the cost is one rejected request, not a failed document.
 STRUCTURED_OUTPUT_BASE_NAMES = (
     "anthropic.claude-haiku-4-5",
     "anthropic.claude-haiku-5-5",

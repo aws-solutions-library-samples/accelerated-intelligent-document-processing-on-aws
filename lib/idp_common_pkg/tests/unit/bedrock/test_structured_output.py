@@ -37,7 +37,6 @@ from idp_common.bedrock.structured_output import (
     MAX_UNION_PROPERTIES,
     MIN_READ_TIMEOUT_SECONDS,
     converse_output_config,
-    invoke_model_output_config,
     prepare_schema,
 )
 from idp_common.bedrock.tool_schema import sanitize_tool_schema
@@ -237,6 +236,78 @@ class TestDoesNotFit:
         assert "at most 12 optional and 16 union-typed" in out.reason
 
 
+class TestRequiredScalarsCanAbstain:
+    """Constrained decoding cannot leave a required field out. A required scalar
+    is made nullable, still required, with whatever union allowance is left, so a
+    field the document lacks comes back ``null`` instead of a forced value.
+
+    Measured on RealKIE invoices (Claude Haiku 5.5, us-east-1, 2026-12-04): the
+    required ``Agency`` field came back as the string ``"null"``.
+    """
+
+    def test_a_required_scalar_is_made_nullable_and_stays_required(self):
+        out = prepare_schema(_flat(3, required=["f0", "f1", "f2"]))
+        assert out.fits and out.schema is not None
+        assert out.required_made_nullable == 3 and out.required_not_nullable == 0
+        assert out.schema["required"] == ["f0", "f1", "f2"]
+        assert all(
+            p["type"] == ["string", "null"] for p in out.schema["properties"].values()
+        )
+
+    def test_a_required_enum_takes_the_anyof_form(self):
+        schema = {
+            "type": "object",
+            "properties": {"kind": {"type": "string", "enum": ["A", "B"]}},
+            "required": ["kind"],
+        }
+        out = prepare_schema(schema)
+        assert out.fits and out.schema is not None
+        kind = out.schema["properties"]["kind"]
+        assert kind["anyOf"] == [
+            {"type": "string", "enum": ["A", "B"]},
+            {"type": "null"},
+        ]
+        assert out.schema["required"] == ["kind"]
+
+    def test_objects_arrays_and_consts_are_left_alone(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "c": {"const": "x"},
+                "rows": {"type": "array", "items": {"type": "string"}},
+                "addr": {"type": "object", "properties": {}},
+            },
+            "required": ["c", "rows", "addr"],
+        }
+        out = prepare_schema(schema)
+        assert out.fits and out.schema is not None
+        assert out.required_made_nullable == 0
+        assert out.schema["properties"]["c"] == {"const": "x"}
+        assert out.schema["properties"]["rows"]["type"] == "array"
+
+    def test_optional_properties_are_served_first(self):
+        # Sixteen optional fields spend the whole union allowance; the required
+        # scalar is left as it was, and counted.
+        schema = _flat(MAX_UNION_PROPERTIES)
+        schema["properties"]["must"] = {"type": "string"}
+        schema["required"] = ["must"]
+        out = prepare_schema(schema)
+        assert out.fits and out.schema is not None
+        assert out.made_nullable == MAX_UNION_PROPERTIES
+        assert out.required_made_nullable == 0 and out.required_not_nullable == 1
+        assert out.schema["properties"]["must"] == {"type": "string"}
+        assert out.audit()["required_not_nullable"] == 1
+
+    def test_the_union_limit_still_holds(self):
+        out = prepare_schema(
+            _flat(MAX_UNION_PROPERTIES + 2, required=[f"f{i}" for i in range(18)])
+        )
+        assert out.fits and out.schema is not None
+        assert _unions(out.schema) == MAX_UNION_PROPERTIES
+        assert out.required_made_nullable == MAX_UNION_PROPERTIES
+        assert out.required_not_nullable == 2
+
+
 class TestTheOptionalAndUnionLimits:
     """Nullable is spent first, then optional.
 
@@ -361,7 +432,11 @@ class TestTheOptionalAndUnionLimits:
         out = prepare_schema(schema)
         assert out.schema is not None
         assert out.schema["properties"]["s"] == {"enum": ["A", None]}
-        assert out.schema["properties"]["n"] == {"enum": [1, 2.5]}
+        # Required and no longer nullable after restriction, so step 3 widens it
+        # back to accept null, as its authored type did.
+        assert out.schema["properties"]["n"] == {
+            "anyOf": [{"enum": [1, 2.5]}, {"type": "null"}]
+        }
 
     def test_nullable_object_is_wrapped_and_keeps_its_own_limits(self):
         schema = {
@@ -496,12 +571,6 @@ class TestCarriers:
         assert text.index('"zeta"') < text.index('"alpha"')
         assert list(json.loads(text)["properties"]) == ["zeta", "alpha"]
 
-    def test_invoke_model_carries_the_schema_as_an_object(self):
-        schema = {"type": "object", "properties": {}, "additionalProperties": False}
-        cfg = invoke_model_output_config(schema)
-        assert cfg == {"format": {"type": "json_schema", "schema": schema}}
-        assert cfg["format"]["schema"] is not schema
-
 
 # ---------------------------------------------------------------------------
 # Capability gate
@@ -600,8 +669,8 @@ class TestCapabilityGate:
         assert named == expected
 
     def test_the_prompt_preview_mirror_matches_the_gate(self):
-        """The Web UI's Prompt Preview decides, under ``mode: auto``, whether a
-        forced tool is shown from a TypeScript copy of this allowlist. A copy is
+        """The Web UI's Prompt Preview decides, with structured outputs on, whether
+        a forced tool is shown from a TypeScript copy of this allowlist. A copy is
         exactly what drifts, so it is read back and compared."""
         import re
 

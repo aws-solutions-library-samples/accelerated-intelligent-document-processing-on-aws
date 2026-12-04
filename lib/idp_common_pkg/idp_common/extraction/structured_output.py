@@ -11,8 +11,7 @@ is JSON that matches it. Unlike a forced tool (``forced_tool.py``) it needs no
 ``toolChoice``, so it also works on Claude Opus 5.5 and Sonnet 5.5, which reject a
 forced one.
 
-**Off by default** (``extraction.schema_enforcement.mode``: ``structured_output``
-or ``auto``). Constraining the
+**Off by default** (``extraction.structured_output.enabled``). Constraining the
 shape says nothing about the values, so whether it changes accuracy is a question
 for the benchmark, not this module.
 
@@ -25,8 +24,8 @@ apply:
   :func:`idp_common.bedrock.structured_output.prepare_schema`;
 * Bedrock rejects the schema anyway. That is a 400 which can take up to ~90 s
   (the limit on optional properties is enforced while the grammar compiles), so
-  the rejection is remembered for the life of the container and the next section
-  of the same class does not pay for it again.
+  the rejection is remembered, per model, for the life of the container and the
+  next section of the same class on the same model does not pay for it again.
 
 The prompt is left exactly as it is. Whether the prose schema can then be dropped
 is a separate question (#710), and bundling it would confound the comparison.
@@ -57,9 +56,10 @@ _OUTPUT_FORMAT_DESCRIPTION = (
     "document itself; use null for a field the document does not contain."
 )
 
-#: Schema fingerprint -> the reason Bedrock gave for rejecting it. Per container,
-#: deliberately: a rejection is a property of the schema and the service, and a
-#: deploy or a container recycle is the right point to ask again.
+#: (model, schema) fingerprint -> the reason Bedrock gave for rejecting it. Per
+#: container, deliberately: a deploy or a container recycle is the right point to
+#: ask again. Keyed on the model too, so one model's rejection doesn't turn
+#: structured outputs off for another.
 _REJECTED_SCHEMAS: Dict[str, str] = {}
 
 #: Bound on the rejection cache, so a stream of distinct schemas cannot grow it
@@ -67,21 +67,21 @@ _REJECTED_SCHEMAS: Dict[str, str] = {}
 _MAX_REJECTED = 256
 
 
-def _fingerprint(output_config: Dict[str, Any]) -> str:
-    raw = json.dumps(output_config, sort_keys=True, separators=(",", ":"))
+def _fingerprint(model_id: str, output_config: Dict[str, Any]) -> str:
+    raw = json.dumps([model_id, output_config], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def rejected_reason(output_config: Dict[str, Any]) -> Optional[str]:
-    """The reason Bedrock rejected this exact output format earlier, if it did."""
-    return _REJECTED_SCHEMAS.get(_fingerprint(output_config))
+def rejected_reason(model_id: str, output_config: Dict[str, Any]) -> Optional[str]:
+    """The reason Bedrock rejected this output format for this model, if it did."""
+    return _REJECTED_SCHEMAS.get(_fingerprint(model_id, output_config))
 
 
-def record_rejection(output_config: Dict[str, Any], reason: str) -> None:
-    """Remember that Bedrock rejected this output format."""
+def record_rejection(model_id: str, output_config: Dict[str, Any], reason: str) -> None:
+    """Remember that Bedrock rejected this output format for this model."""
     if len(_REJECTED_SCHEMAS) >= _MAX_REJECTED:
         _REJECTED_SCHEMAS.pop(next(iter(_REJECTED_SCHEMAS)))
-    _REJECTED_SCHEMAS[_fingerprint(output_config)] = reason
+    _REJECTED_SCHEMAS[_fingerprint(model_id, output_config)] = reason
 
 
 def should_use_structured_output(

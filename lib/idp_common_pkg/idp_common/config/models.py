@@ -74,10 +74,8 @@ from idp_common.regional_models import (
 # moved the file-shape assertions under `document_shape`, and replaced
 # `invalidClassFallback` with `fallback_class`. v0.10 made the error analyzer's
 # `parameters.max_log_events` take effect with a default of 10, and raises a stored
-# 5 (the old default, which the tools ignored in favour of 10) to 10. v0.11 merged
-# `extraction.forced_tool` (and the pre-release `extraction.structured_output`)
-# into `extraction.schema_enforcement.mode`.
-CONFIG_FORMAT_VERSION = "0.11"
+# 5 (the old default, which the tools ignored in favour of 10) to 10.
+CONFIG_FORMAT_VERSION = "0.10"
 
 
 #: Exceptions a field validator here can raise on malformed input that pydantic
@@ -636,74 +634,81 @@ class AgenticConfig(BaseModel):
         return v
 
 
-class SchemaEnforcementConfig(BaseModel):
-    """Make Simple extraction's reply match the class schema (WS-05, #1785).
+class ForcedToolConfig(BaseModel):
+    """Put the class schema on the wire as a forced Converse tool (WS-05 / #710).
 
-    One setting, two mechanisms, chosen by ``mode``:
+    Simple extraction asks for JSON in prose and parses the reply. This declares
+    the class schema as a tool and forces the model to call it, so the response
+    SHAPE is enforced by the API rather than requested in text.
 
-    * ``structured_output`` — Bedrock structured outputs. The class schema is sent
-      as a Converse ``outputConfig.textFormat`` JSON Schema and constrained decoding
-      **guarantees** the reply is JSON matching it, so a reply that ends normally is
-      read without JSON repair. Claude models whose Bedrock model card lists the
-      capability, and class schemas within its limits (16 nullable plus 12 optional
-      properties).
-    * ``forced_tool`` — the class schema is declared as a Converse tool and the call
-      is forced. Constrains the shape on a **best-effort** basis; works on most
-      Converse models, but not Claude Opus 5.5 or Sonnet 5.5, which reject a forced
-      ``toolChoice``.
-    * ``auto`` — structured outputs where it applies, otherwise the forced tool where
-      that applies, otherwise the prompt.
-    * ``off`` — the schema is described in the prompt only (the default).
+    **Off by default, and gated on evidence.** Forcing constrains shape, not
+    values: a model that would have returned a stray key may instead return a
+    worse value that happens to fit the schema. Whether that trade is a net win is
+    an empirical question the benchmark ``forcing`` suite exists to answer, and it
+    is entirely possible the answer is no — in which case this stays off.
 
-    **Off by default, and gated on evidence**: either mechanism constrains the
-    SHAPE of the reply, not the accuracy of the values in it. Whenever the selected
-    mechanism cannot apply — a custom Lambda hook, an unsupported model, a schema
-    beyond the limits, or Bedrock rejecting the schema — the section falls back and
-    records why in ``metadata.structured_output`` / ``metadata.forced_tool``; a
-    document never fails because of it. Replaces ``extraction.forced_tool`` (config
-    format v0.11 migrates it on read).
+    What it buys regardless of accuracy is that a malformed-JSON parse failure
+    becomes structurally impossible for the declared fields. On Claude, Bedrock
+    structured outputs (``StructuredOutputConfig``) is the stronger guarantee.
     """
 
-    mode: Literal["off", "auto", "structured_output", "forced_tool"] = Field(
-        default="off",
+    enabled: bool = Field(
+        default=False,
         description=(
-            "How the reply is made to match the document schema. 'off' (default): "
-            "described in the prompt only. 'structured_output': Bedrock structured "
-            "outputs — guaranteed schema-valid JSON, Claude models only. "
-            "'forced_tool': the schema is a forced tool call — best effort, most "
-            "Converse models except Claude Opus 5.5 and Sonnet 5.5. 'auto': "
-            "structured outputs where supported, else the forced tool, else the "
-            "prompt. Anything that cannot apply falls back to the prompt and records "
-            "why in the section metadata."
+            "Send the document schema as a forced Converse tool instead of "
+            "describing it in the prompt. OFF by default: forcing constrains the "
+            "response SHAPE, not the values in it, so it is not self-evidently an "
+            "improvement and is gated on a measured win. Models that cannot carry "
+            "a toolConfig (a custom Lambda hook, GPT-5.x) or that reject a forced "
+            "toolChoice (Claude Opus 5.5, Claude Sonnet 5.5) fall back to the "
+            "prompt automatically, and the reason is recorded in the section "
+            "metadata. "
+            "Property names Bedrock rejects are sanitized on the way out and "
+            "restored on the way back, so no extracted field is renamed."
         ),
     )
     fallback_to_prompt: bool = Field(
         default=True,
         description=(
-            "Forced tool only: when the model accepts the tool but answers in prose "
-            "anyway (a normal outcome, not an error), parse the text response as "
-            "before. Turn this OFF only to make such a response a hard parse "
-            "failure — useful for measuring how often forcing is honored, and a bad "
-            "idea in production."
+            "When the model accepts the tool but answers in prose anyway (a normal "
+            "outcome, not an error), parse the text response as before. Turn this "
+            "OFF only to make such a response a hard parse failure — useful for "
+            "measuring how often forcing is actually honored, and a bad idea in "
+            "production."
         ),
     )
 
-    @field_validator("mode", mode="before")
-    @classmethod
-    def _normalise_mode(cls, value: Any) -> Any:
-        # YAML 1.1 reads an unquoted ``mode: off`` as the boolean False, which is
-        # what a hand-written file most often says.
-        if value is False:
-            return "off"
-        return value.strip().lower() if isinstance(value, str) else value
 
-    @property
-    def wants_structured_output(self) -> bool:
-        return self.mode in ("auto", "structured_output")
+class StructuredOutputConfig(BaseModel):
+    """Constrain Simple extraction's reply with Bedrock structured outputs (#1785).
 
-    @property
-    def wants_forced_tool(self) -> bool:
-        return self.mode in ("auto", "forced_tool")
+    The class schema goes on the request as a Converse ``outputConfig.textFormat``
+    JSON Schema, and constrained decoding guarantees the reply is JSON matching it.
+    Claude models only, and class schemas within its limits (see
+    ``idp_common.bedrock.structured_output``). It needs no ``toolChoice``, so it
+    also works on Claude Opus 5.5 and Sonnet 5.5, which reject a forced tool.
+
+    **Off by default.** It constrains the shape of the reply, not the values in
+    it. Measured on long invoices, it lost line items unless the list's
+    description asked for every row (``docs/schema-enforcement.md``).
+
+    Where it applies, it replaces the forced tool for that request. Where it
+    cannot apply (another model, a custom Lambda hook, a schema beyond the limits,
+    or Bedrock rejecting the schema), the section runs exactly as it would with
+    this off, and the reason is recorded in ``metadata.structured_output``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Send the document schema as a Bedrock structured-outputs JSON Schema, "
+            "so the reply is guaranteed to be valid JSON that matches it. Claude "
+            "models only. OFF by default: it constrains the response SHAPE, not "
+            "the values in it. Where it cannot apply, the section runs as it "
+            "would with this off, and the reason is recorded in the section "
+            "metadata."
+        ),
+    )
 
 
 class MultiInstanceDetectionConfig(BaseModel):
@@ -1921,12 +1926,19 @@ class ExtractionConfig(RegionalModelDefaults):
             "'assessment.geometry_mode')."
         ),
     )
-    schema_enforcement: SchemaEnforcementConfig = Field(
-        default_factory=SchemaEnforcementConfig,
+    forced_tool: ForcedToolConfig = Field(
+        default_factory=ForcedToolConfig,
         description=(
-            "Make the reply match the class schema: off, Bedrock structured "
-            "outputs (Claude), a forced tool call, or auto. Off by default and "
-            "gated on a measured win — see SchemaEnforcementConfig."
+            "Send the class schema as a forced Converse tool rather than "
+            "describing it in the prompt. Off by default and gated on a measured "
+            "win — see ForcedToolConfig."
+        ),
+    )
+    structured_output: StructuredOutputConfig = Field(
+        default_factory=StructuredOutputConfig,
+        description=(
+            "Constrain the reply with Bedrock structured outputs (Claude models). "
+            "Off by default — see StructuredOutputConfig."
         ),
     )
     multi_instance_detection: MultiInstanceDetectionConfig = Field(
