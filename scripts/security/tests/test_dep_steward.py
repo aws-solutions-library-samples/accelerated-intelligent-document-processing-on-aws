@@ -13,6 +13,7 @@ and no clock: the registry and "now" are passed in.
 import datetime as dt
 import json
 import pathlib
+import re
 import sys
 
 import pytest
@@ -487,3 +488,69 @@ def test_the_required_checks_are_derived_from_the_workflows():
     required = dep_steward.required_contexts("develop")
     assert "SRT Security Review" in required
     assert not set(required) & {"Plan dependency fixes", "plan", "publish"}
+
+
+WORKFLOW = SCRIPT_DIR.parents[1] / ".github" / "workflows" / "dep-steward.yml"
+TOKEN_ACTION = "actions/create-github-app-token@"
+INSTALLS = re.compile(
+    r"\b(pip3?|uv pip|npm (?:ci|install|i)\b|npx|apt(?:-get)?|brew|gem|curl|wget)\b"
+)
+
+
+def _token_jobs():
+    import yaml
+
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return {
+        name: job["steps"]
+        for name, job in jobs.items()
+        if any(TOKEN_ACTION in (s.get("uses") or "") for s in job["steps"])
+    }
+
+
+@pytest.mark.unit
+class TestTheWriteTokenIsNotExposed:
+    """The App token is the steward's only write credential. Anything a job
+    installs after minting it runs beside it, and a checkout that persists
+    credentials writes it to .git/config for every later process to read."""
+
+    def test_the_workflow_has_a_job_that_mints_the_token(self):
+        assert _token_jobs(), "the assertions below would hold vacuously"
+
+    def test_nothing_is_installed_after_the_token_is_minted(self):
+        for job, steps in _token_jobs().items():
+            first = next(
+                i for i, s in enumerate(steps) if TOKEN_ACTION in (s.get("uses") or "")
+            )
+            for step in steps[first:]:
+                hit = INSTALLS.search(step.get("run") or "")
+                assert not hit, (
+                    f"{job}: step {step.get('name')!r} runs {hit.group(0)!r} after the "
+                    "App token is minted; install it in a job with no secret instead"
+                )
+
+    def test_every_checkout_beside_the_token_stores_no_credential(self):
+        for job, steps in _token_jobs().items():
+            for step in steps:
+                if (step.get("uses") or "").startswith("actions/checkout@"):
+                    with_ = step.get("with") or {}
+                    assert with_.get("persist-credentials") is False, job
+                    assert "token" not in with_, job
+
+    def test_the_token_reaches_only_the_steps_that_use_it_through_env(self):
+        for job, steps in _token_jobs().items():
+            for step in steps:
+                for key, value in (step.get("with") or {}).items():
+                    assert "outputs.token" not in str(value), (job, step.get("name"))
+
+    def test_the_push_carries_the_token_per_command(self, monkeypatch):
+        monkeypatch.setenv("GH_TOKEN", "ghs_example")
+        argv = dep_steward._authed_git()
+        assert argv[0] == "git" and argv[1] == "-c"
+        assert argv[2].startswith("http.https://github.com/.extraheader=AUTHORIZATION")
+
+    def test_the_helper_dependency_is_pinned_by_hash(self):
+        req = SCRIPT_DIR / "requirements-dep-steward.txt"
+        text = req.read_text(encoding="utf-8")
+        assert "==" in text and "--hash=sha256:" in text
+        assert "requirements-dep-steward.txt" in WORKFLOW.read_text(encoding="utf-8")

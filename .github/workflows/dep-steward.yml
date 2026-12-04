@@ -104,6 +104,13 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/steward"
           mkdir -p "$out"
+          # Pinned by hash; the job that holds the write token installs nothing,
+          # so the check list it waits for is derived here.
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes \
+            -r scripts/security/requirements-dep-steward.txt
+          "$RUNNER_TEMP/venv/bin/python" scripts/security/dep_steward.py required \
+            --out "$out/required.json"
           python3 scripts/security/dep_steward.py plan \
             --report "$RUNNER_TEMP/report.json" --out "$out/plan.json"
           python3 scripts/security/dep_steward.py apply --plan "$out/plan.json" --class auto
@@ -215,13 +222,15 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      # Anonymous and credential-free: the token never reaches .git/config. The
+      # one push passes it per command (dep_steward.py `_authed_git`).
       - name: Checkout develop
         if: steps.app.outputs.configured == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: develop
           fetch-depth: 0
-          token: ${{ steps.token.outputs.token }}
+          persist-credentials: false
 
       - name: Download plan
         if: steps.app.outputs.configured == 'true'
@@ -230,12 +239,11 @@ jobs:
           name: dep-steward
           path: ${{ runner.temp }}/steward
 
-      - name: Set up
+      - name: Set the commit author
         if: steps.app.outputs.configured == 'true'
         env:
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
         run: |
-          pip install PyYAML
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
 
@@ -268,7 +276,8 @@ jobs:
         run: |
           python3 scripts/security/dep_steward.py merge --check-only \
             --deadline-minutes 100 --pr "${{ steps.auto.outputs.pr }}" \
-            --plan "$RUNNER_TEMP/steward/plan.json"
+            --plan "$RUNNER_TEMP/steward/plan.json" \
+            --required-file "$RUNNER_TEMP/steward/required.json"
 
       - name: Mint a token for the merge
         id: merge_token
@@ -286,7 +295,8 @@ jobs:
           GH_TOKEN: ${{ steps.merge_token.outputs.token }}
         run: |
           python3 scripts/security/dep_steward.py merge --deadline-minutes 0 \
-            --pr "${{ steps.auto.outputs.pr }}" --plan "$RUNNER_TEMP/steward/plan.json"
+            --pr "${{ steps.auto.outputs.pr }}" --plan "$RUNNER_TEMP/steward/plan.json" \
+            --required-file "$RUNNER_TEMP/steward/required.json"
 
   notify:
     needs: [plan, test, publish]

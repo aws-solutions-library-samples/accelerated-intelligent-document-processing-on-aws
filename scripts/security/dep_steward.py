@@ -641,6 +641,26 @@ def _set_output(key: str, value: str) -> None:
             fh.write(f"{key}={value}\n")
 
 
+def _authed_git() -> Tuple[str, ...]:
+    """``git`` carrying ``GH_TOKEN`` for this one command only.
+
+    The checkout stores no credential (``persist-credentials: false``), so the
+    token is never written to ``.git/config`` where any later process could read
+    it; it is passed as a per-command header instead.
+    """
+    import base64
+
+    token = os.environ.get("GH_TOKEN", "")
+    if not token:
+        return ("git",)
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return (
+        "git",
+        "-c",
+        f"http.https://github.com/.extraheader=AUTHORIZATION: basic {basic}",
+    )
+
+
 def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> str:
     """Push ``patch`` to this class's fixed branch and open or update its pull
     request. One branch per class, force-pushed, so a re-run replaces the batch
@@ -656,7 +676,7 @@ def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> 
         else "Bump vulnerable direct npm dependencies (review)"
     )
     _run("git", "commit", "-m", title)
-    _run("git", "push", "--force", "origin", f"HEAD:refs/heads/{branch}")
+    _run(*_authed_git(), "push", "--force", "origin", f"HEAD:refs/heads/{branch}")
     body = (
         "Opened by the dependency steward (`scripts/security/dep_steward.py`) from "
         "the daily dependency audit.\n\n"
@@ -731,10 +751,12 @@ def merge_when_green(
     base: str,
     deadline_minutes: int,
     check_only: bool = False,
+    required: Optional[List[str]] = None,
 ) -> int:
     import time
 
-    required = required_contexts(base)
+    if required is None:
+        required = required_contexts(base)
     end = time.monotonic() + deadline_minutes * 60
     while True:
         pr = json.loads(
@@ -821,12 +843,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     m.add_argument("--base", default="develop")
     m.add_argument("--deadline-minutes", type=int, default=90)
     m.add_argument(
+        "--required-file",
+        help="JSON list of check names, written by `required` in a job with no secret",
+    )
+    m.add_argument(
         "--check-only",
         action="store_true",
         help="wait for the checks and report; do not merge (needs only read access)",
     )
+    r = sub.add_parser("required")
+    r.add_argument("--out", required=True)
+    r.add_argument("--base", default="develop")
     args = ap.parse_args(argv)
 
+    if args.cmd == "required":
+        names = required_contexts(args.base)
+        Path(args.out).write_text(json.dumps(names) + "\n", encoding="utf-8")
+        print("\n".join(names))
+        return 0
     if args.cmd == "open-pr":
         items = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         number = open_pr(args.klass, Path(args.patch), items, args.base)
@@ -835,8 +869,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.cmd == "merge":
         items = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        required = (
+            json.loads(Path(args.required_file).read_text(encoding="utf-8"))
+            if args.required_file
+            else None
+        )
         return merge_when_green(
-            args.pr, items, args.base, args.deadline_minutes, args.check_only
+            args.pr, items, args.base, args.deadline_minutes, args.check_only, required
         )
 
     if args.cmd == "plan":
