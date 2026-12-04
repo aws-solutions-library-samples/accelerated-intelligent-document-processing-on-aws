@@ -464,6 +464,7 @@ class TestActivateConfigVersion:
         ):
             out = json.loads(bt.activate_config_version_impl("missing"))
         assert out == {
+            "config_version": "missing",
             "activated": False,
             "refused": False,
             "error": "version not found",
@@ -592,6 +593,21 @@ class TestGetClassSchema:
 
 
 class TestCreateConfigVersionErrors:
+    def test_invalid_json_is_a_failure_without_accessing_configuration(self):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        with patch(
+            "idp_common.config.configuration_manager.ConfigurationManager"
+        ) as manager:
+            out = json.loads(bt.create_config_version_impl("{", "v1"))
+
+        manager.assert_not_called()
+        assert out == {
+            "activated": False,
+            "refused": False,
+            "error": "schema_text is not valid JSON",
+        }
+
     @staticmethod
     def _create(merge_error):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
