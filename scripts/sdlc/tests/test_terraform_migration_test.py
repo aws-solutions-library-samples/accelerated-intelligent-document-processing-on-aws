@@ -3011,3 +3011,70 @@ def test_a_dataset_changed_by_the_destroy_is_a_finding(tmp_path, monkeypatch):
     run, _ = _feature_run(tmp_path / "b", monkeypatch, plan, variant="mcp-datasets")
     monkeypatch.setattr(run, "dataset_snapshot", lambda b, t: _snapshot())
     assert "datasets unchanged" in run.phase_pre_plan_features()
+
+
+def _throttled():
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
+        "DescribeLogGroups",
+    )
+
+
+class _ThrottledLogs(_FakeClients):
+    """A sweep whose log-group listing is throttled, as in the weekly run."""
+
+    def get_paginator(self, name):
+        if name == "describe_log_groups":
+            raise _throttled()
+        return super().get_paginator(name)
+
+
+def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
+    """Measured in a weekly run: a throttled log-group listing raised out of the
+    sweep, so the retained buckets after it were never deleted."""
+    run = tmt.Run(_settings(tmp_path))
+    fake = _ThrottledLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert fake.deleted == ["gitf2-input-x"]
+    assert deleted == ["bucket gitf2-input-x"]
+    assert len(errors) == 1 and errors[0].startswith("log groups: cannot list:")
+
+
+def test_an_unlistable_kind_is_a_leftover_not_a_crash(tmp_path, monkeypatch):
+    run = tmt.Run(_settings(tmp_path))
+    monkeypatch.setattr(run, "boto", _ThrottledLogs())
+    left = tmt.Sweeper(run, {}).inventory()
+    assert "bucket gitf2-input-x" in left
+    assert any(x.startswith("log groups (cannot list:") for x in left)
+
+
+class _CountingLogs(_FakeClients):
+    def __init__(self):
+        super().__init__()
+        self.described = []
+
+    def describe_log_groups(self, logGroupNamePrefix):
+        self.described.append(logGroupNamePrefix)
+        return {"logGroups": [{"logGroupName": logGroupNamePrefix}]}
+
+
+def test_only_recorded_log_groups_outside_the_prefixes_are_described(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    fake = _CountingLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    old, new = run.s.old_name, run.s.new_name
+    recorded = [f"/aws/lambda/{old}-a", f"/{new}/lambda/B", "/upstream/odd-name"]
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == ["/upstream/odd-name"]
+    assert found == ["/upstream/odd-name"]
+
+
+def test_every_client_retries_adaptively(tmp_path):
+    config = tmt.boto_config()
+    assert config.retries["mode"] == "adaptive"
+    assert config.retries["max_attempts"] >= 10

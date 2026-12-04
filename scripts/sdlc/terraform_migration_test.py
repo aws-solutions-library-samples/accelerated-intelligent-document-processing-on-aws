@@ -1050,6 +1050,20 @@ def owned_name(
     )
 
 
+#: Retries for every AWS client the driver creates. The default of 4 standard-mode
+#: retries ran out in a weekly run: the sweep's log-group listing is throttled by an
+#: account-wide limit that every job in the CI account shares, so a call has to wait
+#: out other jobs' bursts as well as its own. Adaptive mode also slows the client's
+#: own send rate once it sees throttling.
+BOTO_RETRIES = {"max_attempts": 10, "mode": "adaptive"}
+
+
+def boto_config():
+    from botocore.config import Config
+
+    return Config(retries=dict(BOTO_RETRIES))
+
+
 #: Phases whose recorded result must be PASS before any later phase runs: a
 #: resumed run never continues past a verification that failed, however the
 #: context file came to list it as completed.
@@ -1403,7 +1417,9 @@ class Run:
         if service not in self._boto_cache:
             import boto3
 
-            self._boto_cache[service] = boto3.client(service, region_name=self.s.region)
+            self._boto_cache[service] = boto3.client(
+                service, region_name=self.s.region, config=boto_config()
+            )
         return self._boto_cache[service]
 
     def env(self) -> Dict[str, str]:
@@ -3526,7 +3542,14 @@ class Sweeper:
                     for g in page["logGroups"]
                     if self.owned(g["logGroupName"], "log_groups")
                 )
+        # A recorded name under one of the prefixes was found by the scans above if
+        # it exists, so only the others need a call each. Describing every recorded
+        # name sent one unpaced call per log group in both states, hundreds in a
+        # run, and was throttled.
+        all_prefixes = tuple(prefixes)
         for name in self.recorded.get("log_groups", []):
+            if name.startswith(all_prefixes):
+                continue
             page = logs.describe_log_groups(logGroupNamePrefix=name)
             found.update(
                 g["logGroupName"]
@@ -3604,17 +3627,33 @@ class Sweeper:
         )
 
     def inventory(self) -> List[str]:
-        return (
-            [f"stack {n}" for n in self._stacks()]
-            + [f"bucket {n}" for n in self._buckets()]
-            + [f"table {n}" for n in self._tables()]
-            + [f"log group {n}" for n in self._log_groups()]
-            + [f"user pool {i} ({n})" for i, n in self._pools()]
-            + [f"role {n}" for n in self._roles()]
-            + [f"kms key {k}" for k in self._keys()]
-            + [f"bda project {a}" for a in self._bda()]
-            + [f"agentcore gateway {i} ({n})" for i, n in self._gateways()]
-        )
+        """Every in-scope resource still standing, one label each. A kind that
+        cannot be listed is reported as a label of its own rather than raised, so
+        one failed listing neither hides the other kinds nor reads as clean."""
+        out: List[str] = []
+        kinds: List[Tuple[str, Callable[[], List[str]]]] = [
+            ("stacks", lambda: [f"stack {n}" for n in self._stacks()]),
+            ("buckets", lambda: [f"bucket {n}" for n in self._buckets()]),
+            ("tables", lambda: [f"table {n}" for n in self._tables()]),
+            ("log groups", lambda: [f"log group {n}" for n in self._log_groups()]),
+            (
+                "user pools",
+                lambda: [f"user pool {i} ({n})" for i, n in self._pools()],
+            ),
+            ("roles", lambda: [f"role {n}" for n in self._roles()]),
+            ("kms keys", lambda: [f"kms key {k}" for k in self._keys()]),
+            ("bda projects", lambda: [f"bda project {a}" for a in self._bda()]),
+            (
+                "agentcore gateways",
+                lambda: [f"agentcore gateway {i} ({n})" for i, n in self._gateways()],
+            ),
+        ]
+        for kind, list_kind in kinds:
+            try:
+                out += list_kind()
+            except Exception as e:  # noqa: BLE001 - reported as a leftover
+                out.append(f"{kind} (cannot list: {e})")
+        return out
 
     def sweep(self) -> Tuple[List[str], List[str]]:
         deleted: List[str] = []
@@ -3627,13 +3666,23 @@ class Sweeper:
             except Exception as e:  # noqa: BLE001 - collected and reported
                 errors.append(f"{label}: {e}")
 
+        def listed(kind: str, list_kind: Callable[[], List[Any]]) -> List[Any]:
+            # A listing that fails is one error, and the sweep goes on to the next
+            # kind: raising here once ended the sweep at the log groups and left
+            # every retained bucket, pool, key and role standing.
+            try:
+                return list_kind()
+            except Exception as e:  # noqa: BLE001 - collected and reported
+                errors.append(f"{kind}: cannot list: {e}")
+                return []
+
         s3 = self.owner.boto("s3")
         ddb = self.owner.boto("dynamodb")
         logs = self.owner.boto("logs")
         cognito = self.owner.boto("cognito-idp")
         kms = self.owner.boto("kms")
         bda = self.owner.boto("bedrock-data-automation")
-        for name in self._tables():
+        for name in listed("tables", self._tables):
 
             def drop_table(n=name):
                 ddb.update_table(TableName=n, DeletionProtectionEnabled=False)
@@ -3641,15 +3690,17 @@ class Sweeper:
                 ddb.delete_table(TableName=n)
 
             attempt(f"table {name}", drop_table)
-        for name in self._log_groups():
+        for name in listed("log groups", self._log_groups):
             attempt(
                 f"log group {name}",
                 lambda n=name: logs.delete_log_group(logGroupName=n),
             )
-        buckets = sorted(self._buckets(), key=lambda n: ("log" in n, n))
+        buckets = sorted(
+            listed("buckets", self._buckets), key=lambda n: ("log" in n, n)
+        )
         for name in buckets:
             attempt(f"bucket {name}", lambda n=name: empty_and_delete_bucket(s3, n))
-        for pool_id, name in self._pools():
+        for pool_id, name in listed("user pools", self._pools):
 
             def drop_pool(p=pool_id):
                 desc = cognito.describe_user_pool(UserPoolId=p)["UserPool"]
@@ -3664,24 +3715,24 @@ class Sweeper:
                 cognito.delete_user_pool(UserPoolId=p)
 
             attempt(f"user pool {pool_id} ({name})", drop_pool)
-        for arn in self._bda():
+        for arn in listed("bda projects", self._bda):
             attempt(
                 f"bda project {arn}",
                 lambda a=arn: bda.delete_data_automation_project(projectArn=a),
             )
-        for gateway_id, name in self._gateways():
+        for gateway_id, name in listed("agentcore gateways", self._gateways):
             attempt(
                 f"agentcore gateway {gateway_id} ({name})",
                 lambda g=gateway_id: delete_gateway(
                     self.owner.boto("bedrock-agentcore-control"), g
                 ),
             )
-        for key in self._keys():
+        for key in listed("kms keys", self._keys):
             attempt(
                 f"kms key {key} (scheduled)",
                 lambda k=key: schedule_key_deletion(kms, k),
             )
-        for role in self._roles():
+        for role in listed("roles", self._roles):
             attempt(
                 f"role {role}", lambda r=role: delete_role(self.owner.boto("iam"), r)
             )
