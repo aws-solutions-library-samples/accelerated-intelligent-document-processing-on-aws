@@ -536,21 +536,18 @@ class DynamoDBClient:
             DynamoDBError: If the DynamoDB operation fails otherwise
         """
         try:
-            # Convert table references to use the table name. Deep-copied:
-            # a shallow copy shares the nested Put/Update/Delete dicts with
-            # the caller, so injecting TableName below would write into the
-            # caller's own payload.
+            # Items default to this client's table; an item naming its own
+            # ``TableName`` keeps it (a write to a second table in the same
+            # transaction). Deep-copied: a shallow copy shares the nested
+            # Put/Update/Delete dicts with the caller, so injecting TableName
+            # below would write into the caller's own payload.
             processed_items = []
             for item in transact_items:
                 processed_item = copy.deepcopy(item)
-                if "Put" in processed_item:
-                    processed_item["Put"]["TableName"] = self.table_name
-                elif "Update" in processed_item:
-                    processed_item["Update"]["TableName"] = self.table_name
-                elif "Delete" in processed_item:
-                    processed_item["Delete"]["TableName"] = self.table_name
-                elif "ConditionCheck" in processed_item:
-                    processed_item["ConditionCheck"]["TableName"] = self.table_name
+                for action in ("Put", "Update", "Delete", "ConditionCheck"):
+                    if action in processed_item:
+                        processed_item[action].setdefault("TableName", self.table_name)
+                        break
                 processed_items.append(processed_item)
 
             response = self.dynamodb.meta.client.transact_write_items(

@@ -1,1 +1,1 @@
-../../lib/idp_common_pkg[core,docs_service,review_queues,decision_tables,run_plan]  # core utilities, document service, review queues with dependencies, routing tables and run plans
+../../lib/idp_common_pkg[core,docs_service,review_queues,decision_tables,run_plan,document_history]  # core utilities, document service, review queues with dependencies, routing tables, run plans and document history

@@ -8,6 +8,11 @@ record under an optimistic ``Version`` condition and derives the sparse GSI keys
 from its state (:func:`index_attributes`), so a state and its index placement
 can't disagree. Drafts, history, counters and the registry are separate items in
 the same table (see :mod:`.keys`).
+
+With ``document_history_table`` set, every queue history item has a twin: the
+document history entry (``idp_common.document_history``) in the tracking table,
+written in the same transaction, and the queue item is marked ``Mirrored`` so the
+history read does not show it twice.
 """
 
 from __future__ import annotations
@@ -104,8 +109,12 @@ class ReviewStore:
         region: Optional[str] = None,
         client: Optional[DynamoDBClient] = None,
         client_factory: Optional[Callable[[], DynamoDBClient]] = None,
+        document_history_table: Optional[str] = None,
     ):
         self.table_name = table_name
+        #: The tracking table that gets each history item's document twin, or
+        #: ``None`` for no twin.
+        self.document_history_table = document_history_table or None
         self._client_factory = client_factory or (
             lambda: DynamoDBClient(table_name=table_name, region=region)
         )
@@ -155,13 +164,14 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         supersede: Optional[ReviewItemRecord] = None,
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Write a HOLDING item for a phase-1 execution (D14).
 
         Without ``supersede``: create, or overwrite an item of the same
         execution (retry) or a terminal one. With ``supersede``: replace the old
-        live cycle in one transaction, releasing its owner's claim slot.
+        live cycle in one transaction, releasing its owner's claim slot, with
+        ``history`` (``history_txn_items``) last.
         """
         item = item_to_dynamo(record)
         if supersede is None:
@@ -196,8 +206,7 @@ class ReviewStore:
                     supersede.owner_key, -1, now_iso=record.enqueued_at
                 )
             )
-        if history:
-            txn.append(history)
+        txn.extend(history)
         self.client.transact_write_items(txn)
 
     def put_manual_holding(
@@ -205,7 +214,7 @@ class ReviewStore:
         record: ReviewItemRecord,
         *,
         replaces: Optional[ReviewItemRecord],
-        history: Optional[dict[str, Any]] = None,
+        history: Sequence[dict[str, Any]] = (),
     ) -> None:
         """Create a Send to review item (HOLDING, no phase-1 run).
 
@@ -232,10 +241,7 @@ class ReviewStore:
                     ":t2": terminal[2],
                 }
             )
-        items = [{"Put": put}]
-        if history is not None:
-            items.append(history)
-        self.client.transact_write_items(items)
+        self.client.transact_write_items([{"Put": put}, *history])
 
     def delete_item_if_cycle(self, doc_key: str, cycle_id: str) -> None:
         """Delete the document's item only while it is still ``cycle_id``'s."""
@@ -809,7 +815,7 @@ class ReviewStore:
 
     # ---------------------------------------------------------------- history
 
-    def history_txn_item(
+    def history_txn_items(
         self,
         doc_key: str,
         cycle_id: str,
@@ -820,7 +826,13 @@ class ReviewStore:
         *,
         now_ms: int,
         now_iso: str,
-    ) -> dict[str, Any]:
+    ) -> list[dict[str, Any]]:
+        """The transact items of one history entry: the queue's own item, then
+        its document history twin when the store has a tracking table.
+
+        Callers put these items after every item whose cancellation reason they
+        read by index, so the twin never shifts those indices.
+        """
         item: dict[str, Any] = {
             "PK": keys.doc_pk(doc_key),
             "SK": keys.history_sk(cycle_id, now_ms),
@@ -832,7 +844,16 @@ class ReviewStore:
             item["Actor"] = actor
         if expires_after:
             item["ExpiresAfter"] = expires_after
-        return {"Put": {"Item": to_dynamo(item)}}
+        if not self.document_history_table:
+            return [{"Put": {"Item": to_dynamo(item)}}]
+        from idp_common.document_history.keys import queue_twin_put
+
+        item["Mirrored"] = True
+        h_item = to_dynamo(item)
+        return [
+            {"Put": {"Item": h_item}},
+            queue_twin_put(self.document_history_table, h_item),
+        ]
 
     def put_history(
         self,
@@ -848,18 +869,16 @@ class ReviewStore:
     ) -> None:
         """Append one history entry outside an item write (best-effort callers)."""
         self.client.transact_write_items(
-            [
-                self.history_txn_item(
-                    doc_key,
-                    cycle_id,
-                    event,
-                    actor,
-                    details,
-                    expires_after,
-                    now_ms=now_ms,
-                    now_iso=now_iso,
-                )
-            ]
+            self.history_txn_items(
+                doc_key,
+                cycle_id,
+                event,
+                actor,
+                details,
+                expires_after,
+                now_ms=now_ms,
+                now_iso=now_iso,
+            )
         )
 
     def list_history(
@@ -895,14 +914,27 @@ class ReviewStore:
         return len(delete_keys)
 
 
+#: The environment variable naming the tracking table that gets the document
+#: history twin of each queue history item (opt-in: unset, no twin is written).
+DOCUMENT_HISTORY_TABLE_ENV = "DOCUMENT_HISTORY_TABLE"
+
+
 def create_review_store(
     table_name: Optional[str] = None, region: Optional[str] = None
 ) -> Optional[ReviewStore]:
-    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set."""
+    """The store for ``HITL_TABLE_NAME``, or ``None`` when it isn't set.
+
+    With ``DOCUMENT_HISTORY_TABLE`` set, each history item gets its document
+    history twin in that table.
+    """
     name = (
         table_name if table_name is not None else os.environ.get("HITL_TABLE_NAME", "")
     )
     if not name:
         logger.debug("HITL_TABLE_NAME is not set; review queues are unavailable")
         return None
-    return ReviewStore(name, region=region)
+    return ReviewStore(
+        name,
+        region=region,
+        document_history_table=os.environ.get(DOCUMENT_HISTORY_TABLE_ENV) or None,
+    )

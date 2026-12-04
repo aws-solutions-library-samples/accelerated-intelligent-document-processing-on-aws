@@ -846,6 +846,74 @@ def test_status_without_documents_in_review_carries_no_review_message(sdk, looku
     assert "message" not in out
 
 
+def test_detailed_status_carries_the_latest_review_result_without_a_note(
+    sdk, lookup, monkeypatch
+):
+    """A listing names how each document's latest review ended (result, reason,
+    target) and never its note: notes may hold personal data (D24)."""
+    from idp_sdk.models import ReviewInfo
+
+    def get_status(batch_id):
+        def one(document_id, review):
+            return SimpleNamespace(
+                document_id=document_id,
+                status=SimpleNamespace(value="COMPLETED"),
+                duration_seconds=1,
+                review_status=review.status if review else None,
+                review=review,
+                bucket=SimpleNamespace(value="completed"),
+            )
+
+        docs = [
+            one(
+                "a.pdf",
+                ReviewInfo(
+                    status="complete",
+                    review_result="rerouted",
+                    review_reason="fraud_team",
+                    review_reason_label="Reroute to Fraud team",
+                    review_target="Fraud team",
+                    review_note="Signature looks altered",
+                ),
+            ),
+            one("b.pdf", None),
+        ]
+        return SimpleNamespace(
+            documents=docs,
+            total=2,
+            completed=2,
+            in_progress=0,
+            failed=0,
+            queued=0,
+            awaiting_review=0,
+            all_complete=True,
+        )
+
+    monkeypatch.setattr(sdk, "get_status", get_status)
+    tool = tool_module("batch_status").BatchStatusTool()
+
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=caller())
+
+    reviewed, unreviewed = out["documents"]
+    assert {
+        key: reviewed[key]
+        for key in (
+            "review_result",
+            "review_reason",
+            "review_reason_label",
+            "review_target",
+        )
+    } == {
+        "review_result": "rerouted",
+        "review_reason": "fraud_team",
+        "review_reason_label": "Reroute to Fraud team",
+        "review_target": "Fraud team",
+    }
+    assert unreviewed["review_result"] is None
+    assert "Signature looks altered" not in json.dumps(out)
+    assert not any("note" in key for doc in out["documents"] for key in doc)
+
+
 # --- the lookup_documents tool (#1851) ------------------------------------------
 
 

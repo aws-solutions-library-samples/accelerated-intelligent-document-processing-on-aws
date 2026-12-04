@@ -1346,8 +1346,15 @@ SDK could fall back on (a profile, the shared files, container and web-identity
 credentials, instance metadata), so the model process inherits only the review
 role's session. An assume that fails, or an unset variable, exits 1 before any
 review runs. The first role's credential values stay registered with the posting
-check. The UX test jobs keep the integration-test role and its own Bedrock grant.
-GitHub's OIDC session already is the review role and takes no assume step.
+check. A session assumed from another role's session lasts an hour at most, so
+before each review the script renews it, from the job's own credentials, when it
+would end within that review's timeout plus a margin. A renewal STS refuses stops
+the reviews that remain, each listed with the reason, and the job exits 1. A
+renewal is signed with the job's own session, so it can only succeed while that
+session is valid: a run that outlasts the session the runner gives the job still
+stops there. The UX test jobs keep the
+integration-test role and its own Bedrock grant. GitHub's OIDC session already is
+the review role and takes no assume step.
 
 **Neither job runs the checkout's copy of the reviewer.** Each extracts
 `REVIEW_HARNESS_PATHS` (in `ai_mr_review.py`) from the target branch with
@@ -1982,14 +1989,36 @@ artifact, `edge-sweep/`.
   record (no token, no earlier sweep, a head that is not an ancestor or is more than
   a week old) it is the last 24 hours of `develop`'s first-parent history, and the
   report says which. An edge is touched when a changed path matches one of its
-  `sides` globs, with the map gate's own glob semantics, or when the range changes a
-  template resource one of its `grant:` sites names. Touched edges are ranked by how
+  `sides` globs, with the map gate's own glob semantics, is one of its `docs` pages,
+  or is the story or flow catalogue when the edge cites a story or flow (the review
+  judges those too), or when the range changes a template resource one of its
+  `grant:` sites names. A catalogue is one file, so a change anywhere in it touches
+  every edge that cites one of its entries. Touched edges are ranked by how
   many changed lines fell on them and capped; an edge that is touched but not
   reviewed (over the cap, out of budget, failed) leaves the recorded head where it
   was, so the next night covers its changes again. That holds until the recorded
   head is older than `--max-window-hours`: the sweep then refuses it and falls back
   to the last day, and the summary line ends `NOT SWEPT:` naming the head it refused,
   because what merged in between is not swept by any run.
+- **An unfixed finding stays listed.** `state.json` also remembers each edge's last
+  review: the head it read, when, its verdict and its text. Every remembered edge
+  none of whose sides, docs pages or cited catalogues changed since that head,
+  whether or not the night's range touched it, is not reviewed again; its earlier findings are carried into each
+  night's report under "Still open from earlier sweeps" (with no row in the Edges
+  table unless the range touched it), screened again on the way (what is written and
+  remembered is the screened text), and counted in the summary line as carried
+  forward, and it counts as covered. An edge whose sides, docs pages or cited
+  catalogues changed is reviewed again, and its new review replaces the old one, so
+  a finding leaves the list when the edge changes and the next review no longer
+  makes it, or when the weekly full sweep reviews the edge and no longer makes it. A
+  fix in a file the edge does not name waits for one of those.
+  Edges never reviewed, or changed since, are reviewed before any carried edge is.
+  A night that cannot read the earlier sweeps' states carries nothing, says so in
+  its summary line and report, and writes `memoryRead: false`; the next night reads
+  past that state to the newest one whose memory was read, so one bad night does
+  not erase the list. A night that reads them only in part, because one state on
+  the way could not be read, carries what it found, says the memory was read only
+  in part, and also writes `memoryRead: false`.
 - **The weekly full sweep** reviews every edge, touched or not, on the UTC weekday
   `IDP_EDGE_SWEEP_FULL_WEEKDAY` names (`sun` by default; empty turns it off).
   `IDP_EDGE_SWEEP_SCOPE=all` on Run pipeline for `develop` does the same on demand.
@@ -2007,7 +2036,9 @@ artifact, `edge-sweep/`.
   `ai_mr_review` posts through.
 - **Credentials** are `ai_mr_review`'s: the job assumes `idp-sdlc-GitLabReview` with
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
-  same pinned CLI and model.
+  same pinned CLI and model. That session lasts an hour, so it is renewed before a
+  review that would outlive it, and a renewal STS refuses stops the run, naming
+  each edge it did not reach.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it

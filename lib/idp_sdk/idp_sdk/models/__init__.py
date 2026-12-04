@@ -3,7 +3,7 @@
 
 """IDP SDK Models - Pydantic models for typed responses."""
 
-from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
 from .assessment import (
     AssessmentConfidenceResult,
@@ -74,7 +74,9 @@ from .document import (
     ReprocessStepOption,
     ReviewInfo,
     ReviewPolicyFailure,
+    ReviewResultEntry,
 )
+from .document_history import DocumentHistoryItem, DocumentHistoryResult
 from .evaluation import (
     BaselineInfo,
     BaselineResult,
@@ -89,7 +91,7 @@ from .fit_check import FitCheckResult
 from .manifest import ManifestDocument, ManifestResult, ManifestValidationResult
 from .mcp import McpCredential, McpCredentialIssued
 from .publish import PublishResult, TemplateTransformResult
-from .review_queues import ReviewQueueDefinition, ReviewQueuePage
+from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
 from .search import SearchCitation, SearchDocumentReference, SearchResult
 from .stack import (
     BucketInfo,
@@ -171,6 +173,9 @@ __all__ = [
     "DocumentStatus",
     "ReviewInfo",
     "ReviewPolicyFailure",
+    "ReviewReasonEntry",
+    "ReviewResult",
+    "ReviewResultEntry",
     "ReviewStatus",
     "DocumentUploadResult",
     "DocumentDownloadResult",
@@ -240,6 +245,9 @@ __all__ = [
     "AttributeIndexBackfillResult",
     "AttributeLookupDocument",
     "AttributeLookupResult",
+    # Document history models
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     # Review queue models
     "ReviewQueueDefinition",
     "ReviewQueuePage",

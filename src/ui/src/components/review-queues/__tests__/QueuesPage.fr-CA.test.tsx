@@ -56,7 +56,7 @@ const def = (id: string, over: Record<string, unknown> = {}) => ({
   priority: 0,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: [],
   isDefaultQueue: id === 'default',

@@ -42,14 +42,29 @@ const HISTORY = [
 ];
 
 describe('ReviewHistoryModal', () => {
-  it('shows a skip with its reason and note, newest first', () => {
+  it('shows a release with its reason and note, newest first', () => {
     render(<ReviewHistoryModal history={HISTORY} onDismiss={() => undefined} />, { wrapper: English });
     expect(screen.getByText('Review history (2)')).toBeInTheDocument();
     const rows = screen.getAllByRole('row').slice(1);
-    expect(within(rows[0]).getByText('Skipped')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('Released')).toBeInTheDocument();
     expect(within(rows[0]).getByText('Needs expert review')).toBeInTheDocument();
     expect(within(rows[0]).getByText('tax schedule')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Claimed')).toBeInTheDocument();
+  });
+
+  it('shows the review result an event recorded, with its reason', () => {
+    const lines = entryDetailLines(intl, {
+      at: 'x',
+      event: 'completed',
+      actor: 'ann@example.com',
+      details: JSON.stringify({ result: 'rerouted', reason: 'fraud_team' }),
+    });
+    expect(lines).toEqual(['Review result: Rerouted', 'fraud_team']);
+  });
+
+  it('labels Skip review and Skip All Reviews as skipped reviews', () => {
+    expect(eventText(intl, 'removed')).toBe('Review skipped');
+    expect(eventText(intl, 'skipped')).toBe('Review skipped (Skip All Reviews)');
   });
 
   it('reads details defensively', () => {
@@ -60,7 +75,7 @@ describe('ReviewHistoryModal', () => {
   it('labels an event it does not know readably', () => {
     expect(eventLabel('something_new')).toBe('Something new');
     expect(eventText(intl, 'something_new')).toBe('Something new');
-    expect(eventText(intl, 'released')).toBe('Skipped');
+    expect(eventText(intl, 'released')).toBe('Released');
   });
 });
 

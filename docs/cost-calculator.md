@@ -432,8 +432,8 @@ By default, Bedrock usage appears in AWS Cost Explorer as a single line item per
 
 #### Step 2 — Update the IDP Configuration (No Code Change Needed)
 
-1. In the IDP web UI, go to **View/Edit Configuration**
-2. Toggle to **JSON View** or **YAML View**
+1. In the IDP web UI, go to **Configuration › View/Edit Configuration** and open the profile from **Configuration Profiles**
+2. Choose **View › JSON View** or **View › YAML View**
 3. Find the `model` or `model_id` fields in the relevant processing step sections — for example:
    - **Classification**: `classification.combined.llm.model` (or, under `strategy: split_then_classify`, each call's `llm.model`: `classification.split_then_classify.splitting.llm.model` and `classification.split_then_classify.section_classification.llm.model`)
    - **Extraction**: `extraction.model`

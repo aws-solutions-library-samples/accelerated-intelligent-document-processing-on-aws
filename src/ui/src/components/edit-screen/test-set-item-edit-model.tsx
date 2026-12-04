@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The edit page's model for a Test Studio document: the test-set adapter and the Test
-// Studio slots over the shared editor, with Save, Skip, Cancel and Process Changes and
+// Studio slots over the shared editor, with Save, Release, Cancel and Process Changes and
 // the Edit | View switch. Save keeps the open section's edits as a draft, which is not
-// reviewed: any later session, and the next assignee after a Skip, opens with it.
+// reviewed: any later session, and the next assignee after a Release, opens with it.
 // Process Changes saves the open section's edits, then applies every section (its draft,
 // or its labels as they are) and leaves once the server counts the document reviewed,
 // so "the labels are correct" and "I corrected them" end the same way. For a document
 // with a review copy, completing its last section re-runs evaluation and summarization
 // on that copy (not OCR, classification or extraction); authored ground truth has no
-// copy, so Process Changes only marks it reviewed. Skip gives the document
+// copy, so Process Changes only marks it reviewed. Release gives the document
 // back to its queue, unassigned and not reviewed, for another Annotator to claim. The
 // assignee works the document; an Admin or Author may too. An Annotator listed on the
 // set's queue can open any document read-only, and Claim an unassigned one to work it.
@@ -212,33 +212,33 @@ const messages = defineMessages<{
   alreadyReviewed: {
     id: 'testStudio.itemEdit.alreadyReviewed',
     defaultMessage: 'This document is already reviewed',
-    description: "Why Skip and Process Changes are unavailable on a test-set item's edit page: the document is already reviewed.",
+    description: "Why Release and Process Changes are unavailable on a test-set item's edit page: the document is already reviewed.",
   },
   alreadySkipped: {
     id: 'testStudio.itemEdit.alreadySkipped',
     defaultMessage: 'This document was already skipped',
-    description: "Why Skip and Process Changes are unavailable on a test-set item's edit page: the document was already skipped.",
+    description: "Why Release and Process Changes are unavailable on a test-set item's edit page: the document was already skipped.",
   },
   notAssignedToYou: {
     id: 'testStudio.itemEdit.notAssignedToYou',
     defaultMessage: 'This document is not assigned to you',
-    description: "Why Skip and Process Changes are unavailable on an unassigned test-set item's edit page.",
+    description: "Why Release and Process Changes are unavailable on an unassigned test-set item's edit page.",
   },
   loadingShort: {
     id: 'testStudio.itemEdit.loadingShort',
     defaultMessage: 'Loading…',
-    description: "Why Skip, Refresh or Process Changes is unavailable on a test-set item's edit page while the document is being read.",
+    description: "Why Release, Refresh or Process Changes is unavailable on a test-set item's edit page while the document is being read.",
   },
   saveFirst: {
     id: 'testStudio.itemEdit.saveFirst',
     defaultMessage: 'Save your changes first',
-    description: "Why Skip is unavailable on a test-set item's edit page: the open section has unsaved changes.",
+    description: "Why Release is unavailable on a test-set item's edit page: the open section has unsaved changes.",
   },
   noLabelsSkipCompletes: {
     id: 'testStudio.itemEdit.noLabelsSkipCompletes',
-    defaultMessage: 'This document has no labels yet; Skip completes it',
+    defaultMessage: 'This document has no labels yet; Release completes it',
     description:
-      "Why Process Changes is unavailable on a test-set item's edit page: the document has no labels yet. Skip is the button on the same bar.",
+      "Why Process Changes is unavailable on a test-set item's edit page: the document has no labels yet. Release is the button on the same bar.",
   },
   roleCannotSave: {
     id: 'testStudio.itemEdit.roleCannotSave',
@@ -247,9 +247,9 @@ const messages = defineMessages<{
   },
   noSectionsSkipCompletes: {
     id: 'testStudio.itemEdit.noSectionsSkipCompletes',
-    defaultMessage: 'This document has no sections; Skip completes it',
+    defaultMessage: 'This document has no sections; Release completes it',
     description:
-      "Why Process Changes is unavailable on a test-set item's edit page: the document has no sections. Skip is the button on the same bar.",
+      "Why Process Changes is unavailable on a test-set item's edit page: the document has no sections. Release is the button on the same bar.",
   },
   statusReviewed: {
     id: 'testStudio.itemEdit.status.reviewed',
@@ -318,13 +318,14 @@ const messages = defineMessages<{
   },
   skipHeader: {
     id: 'testStudio.itemEdit.skipHeader',
-    defaultMessage: 'Skip this document',
-    description: "Title of the dialog that Skip opens on a test-set item's edit page, which asks why the document is skipped.",
+    defaultMessage: 'Release this document',
+    description:
+      "Title of the dialog that Release opens on a test-set item's edit page, which asks why the document is handed back to its queue.",
   },
   skipBody: {
     id: 'testStudio.itemEdit.skipBody',
     defaultMessage: 'It goes back to its queue, unassigned and not reviewed, for another Annotator to claim.',
-    description: "Text of the dialog that Skip opens on a test-set item's edit page: what skipping the document does.",
+    description: "Text of the dialog that Release opens on a test-set item's edit page: what releasing the document does.",
   },
   processingReviewed: {
     id: 'testStudio.itemEdit.processingReviewed',
@@ -353,9 +354,9 @@ const failedActionMessages = defineMessages<Record<Exclude<EditAction, ReviewOut
   },
   skip: {
     id: 'testStudio.itemEdit.action.skip',
-    defaultMessage: 'skip this document',
+    defaultMessage: 'release this document',
     description:
-      'Infinitive verb phrase placed inside the shared error sentence ("Failed to {action}: {error}", or the permission sentence) when Skip failed on a test-set item\'s edit page.',
+      'Infinitive verb phrase placed inside the shared error sentence ("Failed to {action}: {error}", or the permission sentence) when Release failed on a test-set item\'s edit page.',
   },
   process: {
     id: 'testStudio.itemEdit.action.process',
@@ -732,16 +733,16 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
         : null,
       board: slots.canRegroup ? slots.board : null,
       history: { reviewActivity: testSetReviewHistory(doc, intl) },
-      skip: {
+      release: {
         header: intl.formatMessage(messages.skipHeader),
-        reasons: queue.skipReasons ?? [],
+        reasons: queue.releaseReasons ?? [],
         body: (
           <Box>
             <FormattedMessage {...messages.skipBody} />
           </Box>
         ),
-        run: async (reason, note) => {
-          await adapter.skip(reason, note);
+        run: async (reason, reviewNote) => {
+          await adapter.release(reason, reviewNote);
           return { to: leavePath(queuePath), message: intl.formatMessage(editScreenSharedMessages.returnedToQueue, { name }), workItemId };
         },
       },

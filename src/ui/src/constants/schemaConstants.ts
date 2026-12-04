@@ -199,6 +199,14 @@ export const X_AWS_IDP_DOCUMENT_TYPE = 'x-aws-idp-document-type';
 /** Marks a schema as a policy type (for rule validation) */
 export const X_AWS_IDP_POLICY_TYPE = 'x-aws-idp-policy-type';
 
+/**
+ * On a policy rule: `{ name, description }`, written by "Mark as reviewed" on the
+ * Policy Schema tab. The server's document-specific check
+ * (`idp_common.config.rule_specificity`) stops flagging the rule while both still
+ * match its current name and description.
+ */
+export const X_AWS_IDP_SPECIFICITY_REVIEWED = 'x-aws-idp-specificity-reviewed';
+
 /** The Policy Discovery group a policy class accumulates (#608); later uploads naming it find the class by this key */
 export const X_AWS_IDP_POLICY_GROUP = 'x-aws-idp-policy-group';
 

@@ -537,20 +537,22 @@ revisions.
 
 ### Configuration Profiles Table
 
-The **View/Edit Configuration** page includes a Configuration Profiles table that lists all profiles with:
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`), whose table, **Configuration Profiles (n)**, lists every
+profile you can see. Profiles are listed, compared, activated, imported, created and
+deleted here, and a profile's revision history opens from here; a profile is edited on
+its own page (see [Editing a Profile](#editing-a-profile)). The table lists:
 
 | Column | Description |
 |--------|-------------|
-| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open in editor |
+| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open the profile's page |
 | **Type** | Badges showing **Managed** (blue) or **Custom** (grey), plus **Active** (green) if applicable. Sortable. |
 | **Description** | Optional description (max 200 characters) |
 | **Updated** | Timestamp of the last modification |
 | **History** | Number of retained revisions — click to open the revision history |
 
 **Created** is available in the preferences gear but hidden by default: two
-timestamps cost a column for something **Updated** already answers, and the table
-sits above the configuration editor, so every column it does not need is vertical
-space taken from the thing you came to edit.
+timestamps cost a column for something **Updated** already answers.
 
 The table includes a **type filter** (All / Managed / Custom) and a **preferences gear** to configure page size and visible columns.
 
@@ -558,10 +560,10 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 
 #### Available Actions
 
-- **Open/Edit**: Click a profile name to open it in the configuration editor
-- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row, or the profile currently open in the editor), give the copy a name and optional description, and the new profile is created and opened in the editor. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
-- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile
-- **Activate**: Set a selected profile as the active profile for processing
+- **Open/Edit**: Click a profile name to open its page
+- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
+- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile, whose page then opens
+- **Activate**: Set a selected profile as the active profile for processing. Activation is offered on this page only; a profile's page shows an **Active** badge in its header
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
@@ -569,7 +571,19 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 
 ### Editing a Profile
 
-When you open a profile in the configuration editor:
+A profile's page is `#/documents/config/<profile>`, with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. Its header holds the **View**
+drop-down (**Form View**, the default, **JSON View** or **YAML View**), **Refresh**,
+**Preview prompts**, the **Actions** menu and **Save changes**, with the profile's
+**Managed**, **Custom** and **Active** badges. A profile that does not exist, or that
+you can't open, shows **Configuration profile not found** with a link back to
+Configuration Profiles.
+
+A link from before profiles had their own page, `#/documents/config?version=<profile>`
+with `tab=` and `highlight=`, opens the profile's page on the same tab and highlight,
+and `?tab=` with no profile opens the active profile's page there.
+
+When you open a profile's page:
 
 1. The full configuration is loaded and displayed in the form editor
 2. Fields that differ from the current `default` are visually highlighted
@@ -594,7 +608,7 @@ The editor protects against accidental data loss:
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** in the profiles table. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |
@@ -611,11 +625,11 @@ Select two or more profiles using the checkboxes, then click **Compare Selected*
 ### Export and Import
 
 #### Export
-- Click **Export** to download the currently open profile as a JSON or YAML file
+- On a profile's page, choose **Actions › Export…** to download the profile as a JSON or YAML file
 - The export contains the complete configuration — it can be imported into another stack or profile
 
 #### Import as New Profile
-- From the Configuration Profiles table, click **Import** to create a new profile from a file
+- On the Configuration Profiles page, click **Import** to create a new profile from a file
 - Provide a unique profile name and optional description
 - The imported configuration becomes a new independent profile
 

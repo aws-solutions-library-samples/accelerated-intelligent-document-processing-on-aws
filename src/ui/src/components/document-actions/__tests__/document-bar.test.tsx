@@ -5,9 +5,10 @@
  * The document page's header and action bar. What has to hold: the page opens on one
  * h1, "<document> (<status>)" over the object key, whose bar reads, left to right, the
  * Details | Source switch, Reports, More Actions, Refresh, Troubleshoot, Start Review
- * (where it applies) and Edit, the primary action; Reports lists Summary, Evaluation
- * Report, Policy Rule Validation Summary and Processing Flow, each disabled with its reason when
- * it doesn't apply, and each opens its dialog; More Actions holds the changes, then the
+ * (where it applies) and Edit, the primary action; Reports lists History, Summary,
+ * Evaluation Report, Policy Rule Validation Summary and Processing Flow, each disabled with
+ * its reason when it doesn't apply, and each opens its dialog (History, the document's
+ * History report, for every role); More Actions holds the changes, then the
  * downloads as one group, then Reprocess, Abort and Delete as another, Delete last; Source shows the source
  * document in place of the page's widgets, which stay mounted; Refresh re-reads the
  * document; a role is offered only what the server lets it do; Use As Evaluation
@@ -31,6 +32,7 @@ const state = vi.hoisted(() => ({
   flowVisible: false,
   troubleshootVisible: false,
   user: null as { username: string } | null,
+  listDocumentHistory: vi.fn(),
 }));
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => state.graphql(...a) }) }));
@@ -38,6 +40,10 @@ vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({ versions: [], loaded: true, loading: false, error: null }),
 }));
 vi.mock('../../../hooks/use-configuration', () => ({ default: () => state.config }));
+vi.mock('../../document-history/history-api', () => ({
+  HISTORY_PAGE_SIZE: 50,
+  listDocumentHistory: (...a: unknown[]) => state.listDocumentHistory(...a),
+}));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => state.role }));
 vi.mock('../../../hooks/use-pricing', () => ({ default: () => ({ pricing: null, nonChargeableUnits: [], loading: false }) }));
 vi.mock('../../../hooks/use-polling', () => ({
@@ -197,9 +203,10 @@ describe('the document page header', () => {
 });
 
 describe('Reports', () => {
-  it('lists Summary, Evaluation Report, Policy Rule Validation Summary, Estimated Cost and Processing Flow', () => {
+  it('lists History, Summary, Evaluation Report, Policy Rule Validation Summary, Estimated Cost and Processing Flow', () => {
     renderPanel(doc({ metering: { 'OCR/textract/pages': { pages: 1 } } }));
     expect(detailBar.menuItems('Reports')).toEqual([
+      { text: 'History', disabled: false, disabledReason: null },
       { text: 'Summary', disabled: false, disabledReason: null },
       { text: 'Evaluation Report', disabled: false, disabledReason: null },
       { text: 'Policy Rule Validation Summary', disabled: false, disabledReason: null },
@@ -263,6 +270,20 @@ describe('Reports', () => {
     const modal = await waitFor(() => shown(createWrapper(document.body).findModal()));
     expect(modal.findHeader().getElement().textContent).toBe('Evaluation Report');
     expect(modal.find('[data-testid="evaluation-report"]')!.getElement().textContent).toBe('s3://o/in/a.pdf/evaluation.md');
+  });
+
+  it.each(['Admin', 'Viewer'])('History opens the document’s History report, for a %s too', async (group) => {
+    if (group === 'Viewer') state.role = { ...VIEWER };
+    state.listDocumentHistory.mockReset().mockResolvedValue({
+      entries: [{ id: 'h1', at: '2026-10-20T09:00:00Z', event: 'uploaded', actor: null, source: 'doc', legacy: false }],
+      nextToken: null,
+    });
+    renderPanel();
+    detailBar.chooseMenuItem('Reports', 'History');
+    const modal = await waitFor(() => shown(createWrapper(document.body).findModal()));
+    expect(modal.findHeader().getElement().textContent).toBe('History');
+    await waitFor(() => expect(modal.findContent().getElement().textContent).toContain('Uploaded'));
+    expect(state.listDocumentHistory).toHaveBeenCalledWith(expect.objectContaining({ objectKey: 'in/a.pdf', kind: 'ALL' }));
   });
 
   it('Processing Flow opens the flow viewer', async () => {
