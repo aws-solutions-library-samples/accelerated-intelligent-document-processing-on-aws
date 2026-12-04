@@ -411,7 +411,7 @@ Every hour, for the sealed hour N-1:
 | `doc-chat` | Chat-with-document + streaming chat | User chat about a specific doc |
 | `test-set-mgmt` | Test set CRUD + S3 polling | Test Studio UI + on-open scan |
 | `test-runner` | Kick off test runs + copy files | User clicks "Run test" |
-| `test-results` | Aggregate test runs + serve dashboard reads | Scheduled end-of-run sweep + results page open |
+| `test-results` | Aggregate test runs + serve dashboard reads, including the Athena scans those reads issue | Scheduled end-of-run sweep + results page open |
 | `config-mgmt` | Config CRUD, apply-preset custom resource | Config UI + feature installs |
 | `capacity-planner` | Capacity calculation tool | User action |
 | `policy-discovery` | Policy Discovery API + async processor | Admin action |
@@ -475,14 +475,32 @@ resolver is tagged `idp:feature-id=idp-monitor`, so its compute lands on
 function emits `Component=monitor-agent` and its **Bedrock** spend reports
 there.
 
-⚠️ **Only two components ever carry Athena spend**, because
-`AthenaBytesScanned` is emitted from exactly two places: the analytics
-agent's query tool (`analytics-agent`) and the rollup's own INSERTs
-(`rollup-lambda`). Every other component's `athena_bytes_sum`,
-`athena_queries` and `est_athena_cost` are zero by construction, including
-`monitor-dashboard` — the resolver's reads go through the feature's own API
-and emit no metric. Do not read a zero there as "this component ran no
-queries"; read it as "this component does not report them".
+⚠️ **Athena spend reaches only the components that emit it, and that set
+is not closed.** `AthenaBytesScanned` is published by three call sites
+today — the analytics agent's query tool (`analytics-agent`), the rollup's
+own INSERTs (`rollup-lambda`), and the test-results resolver's scans
+(`test-results`) — and any component added later that calls
+`emit_control_plane_cost_metric` with `athena_bytes` joins them. Every
+other component's `athena_bytes_sum`, `athena_queries` and
+`est_athena_cost` are zero by construction, including `monitor-dashboard`,
+whose reads go through the feature's own API and emit no metric.
+
+So do **not** write a fixed `component IN (...)` list: it is correct only
+until the next emitter is added, and it fails silently by dropping that
+component's spend. Discover the set from the data, and read a zero as
+"this component does not report Athena" rather than "it ran no queries":
+
+```sql
+-- Which components actually report Athena spend, and how much.
+SELECT "component",
+       SUM("athena_queries")   AS queries,
+       SUM("est_athena_cost")  AS athena_cost
+FROM control_plane_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND "athena_queries" > 0
+GROUP BY "component"
+ORDER BY athena_cost DESC
+```
 
 This is deliberate — the emitted label records *which part* of the
 feature spent the money, which a resource tag cannot — but it means

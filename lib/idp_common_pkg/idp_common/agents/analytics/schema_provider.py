@@ -445,27 +445,38 @@ tail AS (
 )
 SELECT (SELECT cost FROM sealed) + (SELECT cost FROM tail) AS cost_24h
 
--- Control-plane cost by component last week.
--- Sum each cost column separately (not `SUM(a + b + c)`): with the
--- combined form, if any single column is NULL in a row the whole row's
--- contribution becomes NULL and that row drops out of the aggregate.
--- Three separate SUMs are NULL-safe by default.
--- GROUP BY component is also what makes this correct across the three
--- column scopes: one component's Athena usage sits on a single one of
--- its model rows, so a per-row reading would miss it.
+-- Control-plane SERVICE spend by component last week (Athena + Bedrock).
+-- est_lambda_cost is deliberately NOT here. Athena and Bedrock columns
+-- carry the emitted Component dimension, so grouping them by component is
+-- meaningful; compute does not, and is stamped on the function's own
+-- component row. Adding it would give a shared function's whole compute
+-- to one of its components and report zero for the others. Group compute
+-- by function_name instead - the next query.
+-- Sum each column separately (not `SUM(a + b)`): with the combined form, a
+-- single NULL column makes the whole row's contribution NULL and drops it
+-- from the aggregate. Separate SUMs are NULL-safe by default.
 -- Caveat on a multi-day window: rollup partitions are immutable, so
 -- hours written before the 10 MB-per-query floor shipped keep their
 -- older, lower est_athena_cost and have athena_queries NULL. A week-long
 -- total can therefore straddle both pricings; it cannot be recomputed
 -- from the row for the earlier hours.
 SELECT "component",
-       COALESCE(SUM("est_lambda_cost"), 0)
-         + COALESCE(SUM("est_athena_cost"), 0)
-         + COALESCE(SUM("est_bedrock_cost"), 0) AS total_cost
+       COALESCE(SUM("est_athena_cost"), 0)
+         + COALESCE(SUM("est_bedrock_cost"), 0) AS service_cost
 FROM control_plane_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 GROUP BY "component"
-ORDER BY total_cost DESC
+ORDER BY service_cost DESC
+
+-- Control-plane Lambda COMPUTE last week, by function.
+-- function_name is the finest key est_lambda_cost can be grouped by,
+-- because Duration and Invocations are AWS/Lambda metrics with no
+-- Component dimension. Do not group this column by component.
+SELECT "function_name", SUM("est_lambda_cost") AS compute_cost
+FROM control_plane_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+GROUP BY "function_name"
+ORDER BY compute_cost DESC
 
 -- Total Lambda compute (data plane + control plane) last 7 days
 SELECT SUM("est_lambda_cost") AS lambda_cost
