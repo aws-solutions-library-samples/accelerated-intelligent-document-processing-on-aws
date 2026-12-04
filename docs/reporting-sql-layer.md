@@ -281,17 +281,53 @@ CREATE EXTERNAL TABLE control_plane_hourly (
                                   -- 'test-runner', 'test-results',
                                   -- 'analytics-agent', 'rollup-lambda', etc.
   bedrock_model       string,     -- nullable; only for Bedrock invocations
-  invocations         bigint,
-  duration_ms_sum     bigint,
-  athena_bytes_sum    bigint,
+  invocations         bigint,    -- per (function, hour); see scopes below
+  duration_ms_sum     bigint,    -- per (function, hour)
+  athena_bytes_sum    bigint,    -- per (function, component); bytes SCANNED
   bedrock_tokens_in   bigint,
   bedrock_tokens_out  bigint,
-  est_lambda_cost     double,
-  est_athena_cost     double,
-  est_bedrock_cost    double
+  est_lambda_cost     double,    -- per (function, hour)
+  est_athena_cost     double,    -- per (function, component); includes the floor
+  est_bedrock_cost    double,
+  athena_queries      bigint     -- per (function, component); the floor's divisor
 )
 PARTITIONED BY (date string, hour string)
 ```
+
+⚠️ **Three column scopes share one row shape.** A row is one
+`(function, component, bedrock_model)`, but not every column varies at
+that grain:
+
+| Columns | Scope | Carried on |
+|---|---|---|
+| `invocations`, `duration_ms_sum`, `est_lambda_cost` | per (function, hour) | ONE row — the function's own component |
+| `athena_bytes_sum`, `athena_queries`, `est_athena_cost` | per (function, component) | one row per component |
+| `bedrock_tokens_in/out`, `est_bedrock_cost` | per (function, component, model) | every row |
+
+`SUM()` with any `GROUP BY` is therefore correct. Reading a *single*
+row's `invocations` is not: a zero means "counted on a sibling row", not
+"idle". Compute cannot be split finer because `Duration` and
+`Invocations` are AWS/Lambda metrics with no custom dimensions — see
+§10.5.
+
+⚠️ **`est_athena_cost` is not `athena_bytes_sum` × $5/TB.** Athena bills a
+**10 MB minimum per query**, so the cost is
+`max(athena_bytes_sum, 10 MiB × athena_queries)` priced at $5/TB.
+Pricing on bytes alone understates by the ratio of the floor to the real
+scan, and that ratio is largest exactly where this solution operates:
+many small queries. Measured on a live stack over 24 h — 264 queries
+scanning 4.79 MB — bytes-only pricing gave $0.0000239 against a true
+$0.0138, **580× under**, and 1148× for the analytics agent alone. That is
+why `athena_queries` is in the table: without the divisor the figure
+cannot be checked from the row, and a near-zero Athena cost on the
+dashboard is indistinguishable from a bug. `athena_bytes_sum` stays the
+bytes actually scanned, because it is a usage fact.
+
+One deliberate imprecision in that direction: a query scanning 0 bytes
+(DDL, a fully-pruned partition) is priced at one floor here, where AWS
+charges nothing. At this solution's query rate that is cents, and it errs
+high — the right direction for a number whose credibility problem was
+understatement.
 
 Cardinality: ~20 control-plane Lambdas × few components × few models
 = ~50-100 rows/hour, ~40K rows/month. No `control_plane_daily` — the
@@ -468,11 +504,15 @@ the function *name*, which a feature chooses, so a feature that names
 its Lambdas its own way is silently misattributed — the IDP Monitor's
 `<stack>-idp-monitor-dashboard-resolver` matches no rule even though
 its logical id would have. What this attributes is **Lambda compute**,
-which is the bulk of control-plane cost (measured at ~100% of it on a
-live stack, with Athena a rounding error and Bedrock bursty); compute
+which dominates control-plane cost for most of the fleet but not for
+the agent Lambdas, where Bedrock tokens do; compute
 can only be attributed at the resource, because `Duration` and
 `Invocations` are AWS-native metrics with no custom dimensions. The
-emitted `Component` remains the finer signal for Athena and Bedrock.
+emitted `Component` remains the finer signal for Athena and Bedrock,
+and §10.5 is where that split and its one hard limit are written out.
+Measure the ratio on your own stack rather than taking one from here:
+any figure computed before Athena's per-query floor was applied
+(§10.2) understated Athena by orders of magnitude.
 
 **Untagged Lambda default at runtime:** treated as control plane —
 the safe default, since we track control plane cost. If a data-plane
@@ -558,14 +598,47 @@ control-plane Lambda:
 | `IDPControlPlane/AthenaBytesScanned` (dims: `Component`, `FunctionName`) | Any control-plane Lambda that runs an Athena query | Emit at end of `athena.get_query_execution`, one `PutMetricData` call with `bytes_scanned` value. |
 | `IDPControlPlane/BedrockInputTokens` / `BedrockOutputTokens` (dims: `Component`, `FunctionName`, `Model`) | Any control-plane Lambda that calls Bedrock | Emit at end of every `converse` / `invoke_model` response with the token counts from the response envelope. |
 
-`FunctionName` is load-bearing — the rollup Lambda scopes its
-`GetMetricData` calls on `FunctionName` alone (not `Component`) so a
-Lambda whose emitter-side hardcoded component label differs from the
+`FunctionName` is load-bearing — the rollup Lambda **discovers** metrics
+with a `ListMetrics` filter on `FunctionName` alone (not `Component`), so
+a Lambda whose emitter-side hardcoded component label differs from the
 rollup-side derived label (e.g. a Lambda that vendors the analytics
 agent — emitted as `analytics-agent` but mapped to a different
-component by `_COMPONENT_RULES`) still has its metrics found. The
-`Component` and `Model` dims are informational — useful for direct
-CloudWatch queries by an operator but not required by the rollup.
+component by `_COMPONENT_RULES`) still has its metrics found. Discovery
+returns each metric's full dim set, which is then read back verbatim,
+because CloudWatch matches on the *complete* dimension set and a subset
+query returns zero datapoints silently.
+
+**`Component` decides which row the Athena and Bedrock usage lands on.**
+It is not merely informational: one Lambda can host more than one
+component, and then the emitted label is the only thing that can tell
+them apart. The live case is the agent function, which serves both the
+AI summary (`monitor-agent`) and the companion chat
+(`analytics-agent`) — reading those back under a single per-function
+label filed the chat's Bedrock spend under the Monitor, which is most of
+the spend on that function.
+
+⚠️ **Lambda compute does not split, and this is a hard limit rather than
+a gap to close.** `Duration` and `Invocations` are AWS/Lambda metrics
+with no custom dimensions, and a function cannot report its own billed
+duration, so there is no measurement that attributes a shared
+function's compute between the components inside it. The rollup stamps
+it on the row for the Lambda's **own** component
+(`_component_for_lambda`) and zeroes it elsewhere. Two alternatives were
+rejected: stamping whichever component sorts first hands the agent
+Lambda's whole compute to `analytics-agent` while looking like a
+measurement, and splitting pro-rata means inventing a weighting. So the
+residual is: for a multi-component Lambda, `est_lambda_cost` grouped by
+`component` attributes all of it to the resource's own component. Group
+by `function_name` for compute, and by `component` for Athena and
+Bedrock. Compute is the dominant term for most control-plane Lambdas but
+not for the agent function, where Bedrock tokens are — which is why the
+split is worth having even with compute unsplittable.
+
+**`SampleCount` on `AthenaBytesScanned` is the query count.** The emitter
+publishes it exactly once per query, so the rollup reads both `Sum` and
+`SampleCount` off every discovered signature. That count is what Athena's
+10 MB-per-query billing minimum is applied against (see §10.2); nothing
+extra is emitted for it.
 
 Both custom metrics are one-line calls to a shared helper —
 `idp_common.metrics.emit_control_plane_cost_metric(...)` — that

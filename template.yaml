@@ -6440,6 +6440,17 @@ Resources:
               Type: double
             - Name: est_bedrock_cost
               Type: double
+            # Athena bills a 10 MB MINIMUM per query, so the query count is
+            # what est_athena_cost is actually driven by whenever our scans
+            # are smaller than that — which they usually are. Keeping it in
+            # the table is what makes the cost figure auditable from the row:
+            # est_athena_cost / athena_bytes_sum is NOT $5/TB when the floor
+            # binds, so a reader checking the number needs the divisor.
+            # Appended at the END: Athena resolves Parquet columns by name
+            # here, so partitions written before this column existed read it
+            # as NULL rather than shifting.
+            - Name: athena_queries
+              Type: bigint
           Compressed: true
         PartitionKeys:
           - Name: date

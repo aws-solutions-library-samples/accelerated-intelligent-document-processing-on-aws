@@ -159,6 +159,19 @@ def _require_stack_name() -> str:
 # unit explicit at the callsite.
 ATHENA_PRICE_PER_TB = 5.0
 _BYTES_PER_TB = 10**12  # decimal TB — matches AWS billing.
+# ⚠️ Athena bills a MINIMUM of 10 MB per query. Pricing purely on bytes
+# scanned understates by the ratio of the floor to the real scan, so the
+# error is largest exactly where our queries are smallest and most
+# numerous — which is this solution's whole profile. Measured on a live
+# stack: 264 queries scanning 4.79 MB in 24h priced at $0.0000239 against
+# a true floor of $0.0138, i.e. 580x under, and 1148x for the analytics
+# agent alone. A reviewer disbelieving a near-zero Athena figure on the
+# dashboard was right to.
+#
+# 10 MB here is MEBIbytes (10 * 1024**2), which is how the Athena pricing
+# page states the minimum, and is the conservative reading — it prices
+# slightly higher than 10 decimal MB would.
+_ATHENA_MIN_BYTES_PER_QUERY = 10 * 1024**2
 # Lambda Duration is billed in GB-seconds; the rate depends on the function's
 # architecture. Missing invocation request pricing before → ~20% under-count
 # on any control-plane Lambda that isn't ARM64 (most of the root-stack
@@ -1242,7 +1255,7 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
         )
         return _build_control_plane_rows(
             function_name=function_name,
-            component=component,
+            own_component=component,
             hour_ts=hour_start,
             metrics=metrics,
         )
@@ -1277,17 +1290,20 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
             f"{len(failed)} function(s) failed to fetch metrics: "
             f"{sorted(failed)[:10]}{'...' if len(failed) > 10 else ''}"
         )
-    # Restore deterministic order (function_name is the natural sort key —
-    # component/hour are shared across rows within this partition). Round-14
-    # review fix: sort key is ``bedrock_model``, not ``model`` — the latter
-    # is always None and silently collapsed the sort to function-name-only.
-    # This is currently masked by ``_build_control_plane_rows`` iterating
-    # ``sorted(bedrock_by_model.keys())`` internally so per-function rows
-    # already come out in model order, but the round-8
-    # shared-columns-on-first-model invariant would silently break if that
-    # inner iteration ever changed.
+    # Restore deterministic order. Round-14 review fix: sort key is
+    # ``bedrock_model``, not ``model`` — the latter is always None and
+    # silently collapsed the sort to function-name-only. ``component`` is
+    # now part of the key because a function can produce rows for several
+    # components (one Lambda hosting two features); it is no longer
+    # constant within a function. This mirrors the ``ordered`` key inside
+    # ``_build_control_plane_rows``, which decides which rows carry the
+    # stamped columns.
     rows.sort(
-        key=lambda r: (r.get("function_name") or "", r.get("bedrock_model") or "")
+        key=lambda r: (
+            r.get("function_name") or "",
+            r.get("component") or "",
+            r.get("bedrock_model") or "",
+        )
     )
 
     # Round-14 review fix: if EVERY function's fetch failed, ``rows`` is
@@ -1414,8 +1430,9 @@ def _rollup_data_plane_lambda_hourly(
             },
         ]
         # Round-23 review fix (#659): loop on NextToken for defensive
-        # consistency with the sibling paths in ``_get_athena_bytes_sum``
-        # / ``_get_bedrock_tokens_by_model`` (round-19 pagination fix).
+        # consistency with the sibling paths in
+        # ``_get_athena_usage_by_component`` /
+        # ``_get_bedrock_tokens_by_component_model`` (round-19 pagination fix).
         # In practice this call returns 2 datapoints and cannot paginate,
         # but the accumulate-safe ``_flatten_cw_response`` handles multi-
         # page responses correctly if CW ever changes behavior.
@@ -3656,10 +3673,15 @@ def _get_cw_metrics_for_function(
     """Aggregate the hour's CloudWatch metrics for one Lambda.
 
     Returns a dict with:
-      - ``duration_ms``, ``invocations`` (Lambda-scoped, native)
-      - ``athena_bytes`` (Component-scoped, custom)
-      - ``bedrock_by_model``: {model_id: {"in": tokens, "out": tokens}}
-        Empty when the component didn't call Bedrock this hour.
+      - ``duration_ms``, ``invocations`` (Lambda-scoped, native — these are
+        AWS/Lambda metrics with no custom dimensions, so they cannot be
+        split by component)
+      - ``athena_by_component``: {component: {"bytes": …, "queries": …}}
+      - ``bedrock_by_component_model``: {(component, model_id):
+        {"in": tokens, "out": tokens}}
+        Both are empty when the function didn't do that this hour, and
+        both use a ``None`` component key for a signature that carried no
+        ``Component`` dim.
 
     Bedrock metrics carry a ``Model`` dimension. GetMetricData requires
     exact dimension sets, so we ListMetrics first to discover which
@@ -3715,26 +3737,41 @@ def _get_cw_metrics_for_function(
     return {
         "duration_ms": flat.get("duration", 0.0),
         "invocations": flat.get("invocations", 0.0),
-        "athena_bytes": _get_athena_bytes_sum(function_name, hour_start, hour_end),
-        "bedrock_by_model": _get_bedrock_tokens_by_model(
+        "athena_by_component": _get_athena_usage_by_component(
+            function_name, hour_start, hour_end
+        ),
+        "bedrock_by_component_model": _get_bedrock_tokens_by_component_model(
             function_name, hour_start, hour_end
         ),
     }
 
 
-def _get_athena_bytes_sum(
+def _get_athena_usage_by_component(
     function_name: str,
     hour_start: datetime,
     hour_end: datetime,
-) -> float:
-    """Sum ``IDPControlPlane/AthenaBytesScanned`` for this function over the
-    hour.
+) -> Dict[Optional[str], Dict[str, float]]:
+    """Read ``IDPControlPlane/AthenaBytesScanned`` for this function over the
+    hour, split by the emitted ``Component``.
+
+    Returns ``{component: {"bytes": float, "queries": float}}``. The key is
+    ``None`` for a signature that carries no ``Component`` dim — the caller
+    resolves that to the Lambda's own component rather than inventing a
+    label here.
+
+    **Two values per signature, not one.** ``bytes`` is the ``Sum`` and
+    ``queries`` is the ``SampleCount`` of the same metric. The emitter
+    (``idp_common.metrics.emit_control_plane_cost_metric``) publishes
+    AthenaBytesScanned exactly once per query, so its sample count *is* the
+    query count — which is what the 10 MB-per-query billing minimum has to
+    be applied against (see ``_ATHENA_MIN_BYTES_PER_QUERY``). Nothing new is
+    emitted to get it; the statistic was always there and was being left on
+    the floor.
 
     CloudWatch identifies metrics by their **full** dimension set — a
     GetMetricData query with a *subset* of the emitted dims (e.g. only
     ``FunctionName``) matches no metric at all and returns 0 datapoints
-    silently. The emitter (``idp_common.metrics.emit_control_plane_cost_metric``)
-    always publishes AthenaBytesScanned with dims
+    silently. The emitter always publishes AthenaBytesScanned with dims
     ``[Component, FunctionName]``. To read those back reliably, we
     ``ListMetrics`` first — filtered by ``FunctionName`` (subset filter is
     fine on ListMetrics) — to discover the full dim signatures the
@@ -3746,24 +3783,36 @@ def _get_athena_bytes_sum(
         function_name=function_name,
     )
     if not signatures:
-        return 0.0
+        return {}
     queries: List[Dict[str, Any]] = []
+    # id -> (component, field). Component is None when the signature carries
+    # no Component dim; the caller resolves it.
+    id_to_target: Dict[str, Tuple[Optional[str], str]] = {}
     for i, dims in enumerate(signatures):
-        queries.append(
-            {
-                "Id": f"a{i}",
-                "MetricStat": {
-                    "Metric": {
-                        "Namespace": "IDPControlPlane",
-                        "MetricName": "AthenaBytesScanned",
-                        "Dimensions": dims,
-                    },
-                    "Period": 3600,
-                    "Stat": "Sum",
-                },
-            }
+        component = next(
+            (d["Value"] for d in dims if d.get("Name") == "Component"), None
         )
-    total = 0.0
+        for field, stat, prefix in (
+            ("bytes", "Sum", "ab"),
+            ("queries", "SampleCount", "aq"),
+        ):
+            qid = f"{prefix}{i}"
+            id_to_target[qid] = (component, field)
+            queries.append(
+                {
+                    "Id": qid,
+                    "MetricStat": {
+                        "Metric": {
+                            "Namespace": "IDPControlPlane",
+                            "MetricName": "AthenaBytesScanned",
+                            "Dimensions": dims,
+                        },
+                        "Period": 3600,
+                        "Stat": stat,
+                    },
+                }
+            )
+    usage: Dict[Optional[str], Dict[str, float]] = {}
     # Round-16 review fix: get_metric_data response is paginated via
     # NextToken. Chunking QUERIES at 500 per-call handles the per-request
     # query limit, but each response can still return NextToken if the
@@ -3782,21 +3831,27 @@ def _get_athena_bytes_sum(
                 kwargs["NextToken"] = next_token
             resp = cloudwatch_client.get_metric_data(**kwargs)
             for r in resp.get("MetricDataResults", []):
+                target = id_to_target.get(r["Id"])
+                if target is None:
+                    continue
+                component, field = target
                 # Filter NaN before summing — a broken metric occasionally yields
                 # NaN, which would poison the int() cast at the athena_bytes_sum
                 # cast site downstream (raises ValueError, aborts the rollup,
                 # lands in the DLQ). Sibling paths (_flatten_cw_response,
-                # _get_bedrock_tokens_by_model) filter — this one must too.
+                # _get_bedrock_tokens_by_component_model) filter — this one
+                # must too.
                 values = [
                     v
                     for v in (r.get("Values") or [])
                     if v is not None and math.isfinite(v)
                 ]
-                total += float(math.fsum(values))
+                bucket = usage.setdefault(component, {"bytes": 0.0, "queries": 0.0})
+                bucket[field] += float(math.fsum(values))
             next_token = resp.get("NextToken")
             if not next_token:
                 break
-    return total
+    return usage
 
 
 def _list_ipdcp_metric_signatures(
@@ -3837,13 +3892,25 @@ def _list_ipdcp_metric_signatures(
     return signatures
 
 
-def _get_bedrock_tokens_by_model(
+def _get_bedrock_tokens_by_component_model(
     function_name: str,
     hour_start: datetime,
     hour_end: datetime,
-) -> Dict[str, Dict[str, float]]:
+) -> Dict[Tuple[Optional[str], str], Dict[str, float]]:
     """List Bedrock token metrics for this function and return
-    ``{model_id: {"in": tokens, "out": tokens}}``.
+    ``{(component, model_id): {"in": tokens, "out": tokens}}``.
+
+    The component key is ``None`` for a signature carrying no ``Component``
+    dim; the caller resolves that to the Lambda's own component.
+
+    **Why the component is kept.** Two features can share one Lambda and be
+    told apart only by what they emitted: the AI summary
+    (``monitor-agent``) and companion chat (``analytics-agent``) run in the
+    same function, so a per-function label collapses them and files the
+    chat's token spend under the Monitor. Bedrock tokens are the dominant
+    cost on that function, and they carry ``Component``, so keeping the dim
+    is what makes the split possible. Lambda compute does **not** split —
+    see ``_build_control_plane_rows``.
 
     CloudWatch identifies metrics by their **full** dimension set — a
     GetMetricData with a *subset* of the emitted dims returns 0 datapoints
@@ -3853,7 +3920,7 @@ def _get_bedrock_tokens_by_model(
     discover each emitted metric's full dim signature, then GetMetricData
     with that signature verbatim. See §10.5 in docs/reporting-sql-layer.md.
     """
-    result: Dict[str, Dict[str, float]] = {}
+    result: Dict[Tuple[Optional[str], str], Dict[str, float]] = {}
     for direction, metric_name in (
         ("in", "BedrockInputTokens"),
         ("out", "BedrockOutputTokens"),
@@ -3865,7 +3932,7 @@ def _get_bedrock_tokens_by_model(
         if not signatures:
             continue
         queries: List[Dict[str, Any]] = []
-        id_to_model: Dict[str, str] = {}
+        id_to_key: Dict[str, Tuple[Optional[str], str]] = {}
         for i, dims in enumerate(signatures):
             model = next((d["Value"] for d in dims if d.get("Name") == "Model"), None)
             if model is None:
@@ -3876,8 +3943,11 @@ def _get_bedrock_tokens_by_model(
                     f"{function_name!r}: {dims!r}"
                 )
                 continue
+            component = next(
+                (d["Value"] for d in dims if d.get("Name") == "Component"), None
+            )
             qid = f"b{i}"
-            id_to_model[qid] = model
+            id_to_key[qid] = (component, model)
             queries.append(
                 {
                     "Id": qid,
@@ -3908,8 +3978,8 @@ def _get_bedrock_tokens_by_model(
                     kwargs["NextToken"] = next_token
                 resp = cloudwatch_client.get_metric_data(**kwargs)
                 for r in resp.get("MetricDataResults", []):
-                    model = id_to_model.get(r["Id"])
-                    if model is None:
+                    key = id_to_key.get(r["Id"])
+                    if key is None:
                         continue
                     values = [
                         v
@@ -3917,7 +3987,7 @@ def _get_bedrock_tokens_by_model(
                         if v is not None and math.isfinite(v)
                     ]
                     total = float(math.fsum(values))
-                    bucket = result.setdefault(model, {"in": 0.0, "out": 0.0})
+                    bucket = result.setdefault(key, {"in": 0.0, "out": 0.0})
                     bucket[direction] += total
                 next_token = resp.get("NextToken")
                 if not next_token:
@@ -3992,27 +4062,142 @@ def _get_lambda_memory_mb(function_name: str) -> Tuple[int, str]:
     return result
 
 
+def _resolve_component_keys(
+    usage: Dict[Optional[str], Dict[str, float]], own_component: str
+) -> Dict[str, Dict[str, float]]:
+    """Resolve ``None`` component keys to the Lambda's own component and drop
+    entries with no activity.
+
+    ⚠️ The drop is load-bearing, not tidying. ``ListMetrics`` answers about
+    the metric's whole retention window, not about this hour, so a function
+    that ran one Athena query last week is still discovered today and comes
+    back with ``bytes=0, queries=0``. Under the old function-level sum that
+    was a harmless ``+= 0``; now that each component becomes a ROW, keeping
+    it would invent a row — and a component — for an hour in which nothing
+    happened, inflating partition size and making an idle component look
+    present on the dashboard.
+    """
+    resolved: Dict[str, Dict[str, float]] = {}
+    for component, values in usage.items():
+        bytes_ = float(values.get("bytes", 0.0))
+        queries = float(values.get("queries", 0.0))
+        if bytes_ <= 0 and queries <= 0:
+            continue
+        key = component if component else own_component
+        bucket = resolved.setdefault(key, {"bytes": 0.0, "queries": 0.0})
+        bucket["bytes"] += bytes_
+        bucket["queries"] += queries
+    return resolved
+
+
+def _resolve_bedrock_keys(
+    data: Dict[Tuple[Optional[str], str], Dict[str, float]],
+    own_component: str,
+    function_name: str,
+) -> Dict[Tuple[str, Optional[str]], Dict[str, float]]:
+    """Resolve ``None`` component keys, drop malformed models, drop entries
+    with no tokens this hour.
+
+    Round-15 review fix, preserved: drop empty-string / falsy model keys
+    entirely. A malformed CW dimension can emit ``Model=""``, which sorts
+    FIRST and would steal the stamped-columns row from the real model, so a
+    downstream ``WHERE bedrock_model = 'us.anthropic.claude-opus-4-1'``
+    query would see 0 invocations / duration for the real model. Losing
+    their tokens is the lesser evil against mis-attributing stamped values
+    to a non-identifiable model, and the read-side WARN in
+    ``_get_bedrock_tokens_by_component_model`` already surfaces the
+    malformed dim.
+
+    The zero-token drop is there for the same ``ListMetrics`` retention
+    reason as ``_resolve_component_keys`` — see the warning there.
+    """
+    resolved: Dict[Tuple[str, Optional[str]], Dict[str, float]] = {}
+    dropped_models = 0
+    for (component, model), tokens in data.items():
+        if not model:
+            dropped_models += 1
+            continue
+        tokens_in = float(tokens.get("in", 0.0))
+        tokens_out = float(tokens.get("out", 0.0))
+        if tokens_in <= 0 and tokens_out <= 0:
+            continue
+        key = (component if component else own_component, model)
+        bucket = resolved.setdefault(key, {"in": 0.0, "out": 0.0})
+        bucket["in"] += tokens_in
+        bucket["out"] += tokens_out
+    if dropped_models:
+        logger.warning(
+            f"Dropped {dropped_models} bedrock row(s) with empty-string Model "
+            f"dim for {function_name}: their stamped-column values would "
+            f"otherwise be mis-attributed."
+        )
+    return resolved
+
+
 def _build_control_plane_rows(
     function_name: str,
-    component: str,
+    own_component: str,
     hour_ts: datetime,
     metrics: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
     """Compose output rows for the given function.
 
-    Emits one row per (function, model) — the ``bedrock_by_model`` dict
-    can have zero, one, or many entries. When zero, emits a single row
-    with ``bedrock_model=None`` capturing Lambda+Athena cost only.
+    Emits one row per ``(component, bedrock_model)`` seen this hour.
+    ``own_component`` is the Lambda's own label from
+    ``_component_for_lambda``; it is used for anything a metric did not
+    attribute itself, and it always gets a row so the function's compute
+    has somewhere to land.
 
-    Skips writing if the function had zero activity this hour — an
+    **Which columns are per-what, and why it matters.** Three different
+    scopes share one row shape, and getting this wrong double-counts:
+
+    - ``invocations`` / ``duration_ms_sum`` / ``est_lambda_cost`` are
+      **per function-hour**. They come from AWS/Lambda metrics, which carry
+      no custom dimensions, so a function hosting two features cannot have
+      its compute split between them — see ``_component_for_lambda``. They
+      are stamped on exactly ONE row, the ``own_component`` row, and zeroed
+      everywhere else. Attributing them to whichever component sorted first
+      would hand the agent Lambda's entire compute to ``analytics-agent``
+      and call it measurement; attributing them pro-rata would mean
+      inventing a weighting. Neither is honest, so the compute goes to the
+      resource's own component and the residual is documented
+      (docs/reporting-sql-layer.md §10.5) rather than hidden.
+    - ``athena_bytes_sum`` / ``athena_queries`` / ``est_athena_cost`` are
+      **per (function, component)**. AthenaBytesScanned carries
+      ``Component``, so these do split, and they are stamped on the first
+      row of each component and zeroed on that component's sibling model
+      rows.
+    - ``bedrock_tokens_in/out`` / ``est_bedrock_cost`` are **per
+      (function, component, model)** — every row carries its own.
+
+    So ``SUM(col) GROUP BY function_name`` is correct for all three, and
+    ``GROUP BY component`` is correct for the Athena and Bedrock columns.
+
+    Skips writing if the function had no activity at all this hour — an
     all-zero row just adds noise to Athena scans.
     """
     duration_ms = float(metrics.get("duration_ms", 0.0))
     invocations = int(metrics.get("invocations", 0.0))
-    if duration_ms == 0 and invocations == 0:
+    athena_by_component = _resolve_component_keys(
+        metrics.get("athena_by_component") or {}, own_component
+    )
+    bedrock_by_component_model = _resolve_bedrock_keys(
+        metrics.get("bedrock_by_component_model") or {}, own_component, function_name
+    )
+    # The zero-activity skip must consider the custom metrics too, not just
+    # Duration/Invocations. A function whose AWS/Lambda metrics are missing
+    # for the hour (a CloudWatch gap on the native side) but which emitted
+    # Athena or Bedrock usage would otherwise have real, dimensioned spend
+    # dropped on the floor — and the partition idempotency skip makes that
+    # permanent.
+    if (
+        duration_ms == 0
+        and invocations == 0
+        and not athena_by_component
+        and not bedrock_by_component_model
+    ):
         return []
 
-    athena_bytes = int(metrics.get("athena_bytes", 0.0))
     memory_mb, architecture = _get_lambda_memory_mb(function_name)
     # GB-second rate depends on architecture: arm64 is ~20% cheaper than x86_64.
     gb_second_rate = (
@@ -4025,80 +4210,107 @@ def _build_control_plane_rows(
     est_lambda_cost = (
         lambda_gb_seconds * gb_second_rate + invocations * LAMBDA_REQUEST_PRICE
     )
-    est_athena_cost = (athena_bytes / _BYTES_PER_TB) * ATHENA_PRICE_PER_TB
 
-    bedrock_by_model = metrics.get("bedrock_by_model") or {}
-
-    # Row shape: shared function-hour columns (invocations, duration_ms_sum,
-    # athena_bytes_sum, est_lambda_cost, est_athena_cost) are stamped on ONE
-    # row per (function, hour) — the first one — and zeroed on subsequent
-    # per-model rows. Otherwise a
-    # ``SELECT SUM(invocations) FROM control_plane_hourly GROUP BY function_name``
-    # would over-count by the number of Bedrock models the function touched
-    # (fan-out class, same shape as the round-2 sum_pages blocker). Bedrock
-    # columns (bedrock_tokens_in/out, est_bedrock_cost) stay per-model on
-    # each row. Round-5 review fix.
     def _row(
+        component: str,
         model: Optional[str],
         tokens_in: int,
         tokens_out: int,
-        include_shared: bool,
+        include_lambda: bool,
+        include_athena: bool,
     ) -> Dict[str, Any]:
         price = _bedrock_price_for_model(model)
         # Prices are per-TOKEN USD (matches config_library/pricing.yaml scale,
         # e.g. 3.0E-7 for Nova-2 Lite input = $0.30/M). No divisor needed.
         est_bedrock_cost = tokens_in * price["in"] + tokens_out * price["out"]
+        usage = athena_by_component.get(component) or {}
+        athena_bytes = int(usage.get("bytes", 0.0))
+        athena_queries = int(usage.get("queries", 0.0))
+        # Athena bills a 10 MB minimum PER QUERY, so the billable figure is
+        # the greater of what was scanned and the floor. ``athena_bytes_sum``
+        # stays the bytes actually scanned — it is a usage fact and
+        # overwriting it with billable bytes would make the table lie about
+        # what the queries did. The consequence is that
+        # ``est_athena_cost / athena_bytes_sum`` is NOT $5/TB whenever the
+        # floor binds; divide by ``athena_queries`` instead, which is why
+        # that column exists.
+        #
+        # A query scanning 0 bytes (DDL, fully-pruned partition) still prices
+        # at one floor here while AWS would charge nothing. That is cents at
+        # this solution's query rate and errs high, which is the right
+        # direction for a number a reviewer is checking for understatement.
+        billable_bytes = max(
+            float(athena_bytes), float(athena_queries) * _ATHENA_MIN_BYTES_PER_QUERY
+        )
+        est_athena_cost = (billable_bytes / _BYTES_PER_TB) * ATHENA_PRICE_PER_TB
         return {
             "hour_ts": hour_ts,
             "function_name": function_name,
             "component": component,
             "bedrock_model": model,
-            # Shared function-hour columns — stamped once, zeroed on siblings.
-            "invocations": invocations if include_shared else 0,
-            "duration_ms_sum": int(duration_ms) if include_shared else 0,
-            "athena_bytes_sum": athena_bytes if include_shared else 0,
-            "est_lambda_cost": est_lambda_cost if include_shared else 0.0,
-            "est_athena_cost": est_athena_cost if include_shared else 0.0,
-            # Per-model columns — carry their own value on every row.
+            # Per function-hour — stamped once, on the own_component row.
+            "invocations": invocations if include_lambda else 0,
+            "duration_ms_sum": int(duration_ms) if include_lambda else 0,
+            "est_lambda_cost": est_lambda_cost if include_lambda else 0.0,
+            # Per (function, component) — stamped once per component.
+            "athena_bytes_sum": athena_bytes if include_athena else 0,
+            "athena_queries": athena_queries if include_athena else 0,
+            "est_athena_cost": est_athena_cost if include_athena else 0.0,
+            # Per (function, component, model) — on every row.
             "bedrock_tokens_in": tokens_in,
             "bedrock_tokens_out": tokens_out,
             "est_bedrock_cost": est_bedrock_cost,
         }
 
-    # Round-15 review fix: drop empty-string / falsy model keys entirely.
-    # A malformed CW dimension can emit ``Model=""`` — that used to sort
-    # FIRST under ``sorted(bedrock_by_model.keys())`` and steal the
-    # shared-columns row from the real model, so a downstream
-    # ``WHERE bedrock_model = 'us.anthropic.claude-opus-4-1'`` query
-    # would see 0 invocations / duration / athena_bytes for the real
-    # model. Filtering them out here means their tokens are lost, which
-    # is the lesser evil vs. mis-attributing shared columns to a
-    # non-identifiable model — the emitter-side WARN (see
-    # ``_get_bedrock_tokens_by_model``) already surfaces the malformed
-    # dim.
-    filtered = {m: v for m, v in bedrock_by_model.items() if m}
-    if len(filtered) != len(bedrock_by_model):
-        logger.warning(
-            f"Dropped {len(bedrock_by_model) - len(filtered)} bedrock model "
-            f"row(s) with empty-string Model dim for {function_name}: their "
-            f"shared-column values would otherwise be mis-attributed."
-        )
+    # Every (component, model) pair with Bedrock activity, plus a
+    # model-less row for any component that only used Athena, plus a
+    # guaranteed row for own_component so the function's compute always
+    # lands. ``""`` stands in for "no model" in the sort key only —
+    # empty-string models were already dropped by _resolve_bedrock_keys,
+    # so it cannot collide with a real one, and it sorts a component's
+    # model-less row first.
+    keys: set = set(bedrock_by_component_model.keys())
+    components_with_models = {c for c, _ in keys}
+    for component in athena_by_component:
+        if component not in components_with_models:
+            keys.add((component, None))
+    if own_component not in {c for c, _ in keys}:
+        keys.add((own_component, None))
 
-    if not filtered:
-        # Component didn't call Bedrock this hour — one row without a model.
-        return [_row(None, 0, 0, include_shared=True)]
-    # One row per Bedrock model, but shared columns only on the FIRST.
-    # Round-8 review fix: sort by model name so the shared-column row is
-    # the same one every time regardless of the (undocumented)
-    # ListMetrics traversal order — otherwise a re-run of the same hour
-    # could put shared columns on a different row and (if unlucky) a
-    # consumer's LEFT JOIN could pick up different values across
-    # rebuilds of the same partition.
+    # Deterministic order so a re-run of the same hour puts the stamped
+    # columns on the same rows. Round-8 review fix, extended to the
+    # component axis: the ListMetrics traversal order is undocumented, so
+    # without this a rebuild of a partition could move shared values to a
+    # different row and a consumer's LEFT JOIN would pick up different
+    # numbers across rebuilds.
+    ordered = sorted(keys, key=lambda k: (k[0], k[1] or ""))
+    # The one row that carries the function's compute: own_component's first
+    # row in that order. own_component is guaranteed to be in `keys` above,
+    # so this always finds one — if it ever did not, the function's compute
+    # would silently vanish from the hour rather than being misfiled, which
+    # is why this is a lookup and not a running flag.
+    lambda_key = next(k for k in ordered if k[0] == own_component)
+    athena_stamped: set = set()
     rows: List[Dict[str, Any]] = []
-    for i, model in enumerate(sorted(filtered.keys())):
-        tokens = filtered[model]
+    for component, model in ordered:
+        tokens = bedrock_by_component_model.get((component, model)) or {
+            "in": 0.0,
+            "out": 0.0,
+        }
+        include_athena = (
+            component in athena_by_component and component not in athena_stamped
+        )
+        if include_athena:
+            athena_stamped.add(component)
         rows.append(
-            _row(model, int(tokens["in"]), int(tokens["out"]), include_shared=(i == 0))
+            _row(
+                component=component,
+                model=model,
+                tokens_in=int(tokens["in"]),
+                tokens_out=int(tokens["out"]),
+                include_lambda=(component, model) == lambda_key,
+                include_athena=include_athena,
+            )
         )
     return rows
 
@@ -4449,12 +4661,16 @@ def _component_for_lambda(
     by the template that owns the resource — the same model
     ``idp:plane=data`` uses, and for the same reason (§10.3).
 
-    ⚠️ This attributes LAMBDA COMPUTE, which is what control-plane cost mostly
-    is — measured at ~100% of it on a live stack, with Athena a rounding error
-    and Bedrock bursty. Compute can only be attributed at the resource, because
+    ⚠️ This attributes LAMBDA COMPUTE, which dominates control-plane cost for
+    most of the fleet but not for the agent Lambdas, where Bedrock tokens do.
+    Compute can only be attributed at the resource, because
     ``Duration``/``Invocations`` are AWS-native metrics with no custom
     dimensions and a function cannot report its own billed duration. The
-    emitted ``Component`` stays the finer signal for Athena and Bedrock.
+    emitted ``Component`` is the finer signal for Athena and Bedrock, and
+    ``_build_control_plane_rows`` keeps it — one Lambda can host two
+    components. Measure the split per stack rather than assuming one; a
+    figure taken before Athena's per-query floor was applied understated
+    Athena by orders of magnitude, so any ratio quoted against it is void.
 
     A feature that carries no tag still reaches rule 2 and then
     ``other-control``, so attribution degrades rather than failing — and
@@ -5408,6 +5624,13 @@ def _write_parquet(
                 ("est_lambda_cost", pa.float64()),
                 ("est_athena_cost", pa.float64()),
                 ("est_bedrock_cost", pa.float64()),
+                # Appended at the END on purpose. The Glue table is Parquet
+                # with no ``parquet.column.index.access``, so Athena resolves
+                # columns by NAME and partitions written before this column
+                # existed read it as NULL. Inserting it mid-list would be
+                # safe for name resolution but not for any reader that does
+                # use positional access, and the cost of appending is zero.
+                ("athena_queries", pa.int64()),
             ]
         )
     elif schema_name == "data_plane_lambda":

@@ -270,11 +270,30 @@ number of (service, unit) rows a doc touched.
 ### 5. `control_plane_hourly`
 - **Grain**: (hour, function_name, component, bedrock_model)
 - **Columns**: `hour_ts`, `function_name`, `component`, `bedrock_model` (nullable),
-  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in`,
+  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in`,
   `bedrock_tokens_out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`, plus partition keys `date` (VARCHAR YYYY-MM-DD) and `hour` (VARCHAR HH)
+- **Column scopes differ — do not assume every column is per-row.**
+  `invocations`, `duration_ms_sum` and `est_lambda_cost` are per
+  (hour, `function_name`) and are carried on ONE of that function's rows,
+  zero on the rest; `athena_bytes_sum`, `athena_queries` and
+  `est_athena_cost` are per (hour, `function_name`, `component`), carried on
+  one row per component. `SUM()` with `GROUP BY` is therefore always
+  correct, but reading a single row's `invocations` is not — a zero there
+  means "counted on a sibling row", not "idle".
+- **`est_athena_cost` includes Athena's 10 MB-per-query minimum**, so it is
+  `max(athena_bytes_sum, 10 MiB * athena_queries)` priced at $5/TB. When our
+  scans are below the floor — which is usual — the cost is driven by
+  `athena_queries`, not by bytes. Do not re-derive cost from
+  `athena_bytes_sum` alone: that understates, by three orders of magnitude
+  on small frequent queries. `athena_bytes_sum` remains the bytes actually
+  scanned.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
+  One Lambda can host several components (the AI summary and the companion
+  chat share a function), so `component` is finer than `function_name` for
+  Athena and Bedrock spend — and for Lambda compute it is not, which is what
+  the scope note above is about.
   An installed Feature Platform extension appears as `feature:` followed by its
   extension id. The set is open-ended — one value per installed extension — so
   for "what is each extension costing?" filter on the prefix
