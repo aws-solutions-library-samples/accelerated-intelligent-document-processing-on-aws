@@ -305,7 +305,13 @@ def create_config_version_impl(schema_text: str, version_name: str = "") -> str:
     try:
         schema = json.loads(schema_text)
     except json.JSONDecodeError:
-        return json.dumps({"error": "schema_text is not valid JSON"})
+        return json.dumps(
+            {
+                "activated": False,
+                "refused": False,
+                "error": "schema_text is not valid JSON",
+            }
+        )
 
     version = version_name or bootstrap_mod._default_version_name(schema)
     config_manager = ConfigurationManager()
@@ -384,7 +390,14 @@ def activate_config_version_impl(version_name: str) -> str:
         return json.dumps({"config_version": version_name, "activated": True})
     except Exception as e:
         logger.error(f"Error activating config version '{version_name}': {e}")
-        return json.dumps({"activated": False, "refused": False, "error": str(e)})
+        return json.dumps(
+            {
+                "config_version": version_name,
+                "activated": False,
+                "refused": False,
+                "error": str(e),
+            }
+        )
 
 
 def set_processing_options_impl(
@@ -810,10 +823,10 @@ def set_processing_options(
             it as it is.
         long_tables: True when a document can hold a long list of rows (more than
             about a page of line items, transactions or log entries): extraction
-            then uses the advanced engine, which processes long lists in smaller
-            groups to reduce truncation. In v0.6.16 benchmarks with table-aware
-            OCR, advanced cost less on statements with at least 100 rows. False
-            for short documents. Omit to leave it.
+            then uses the advanced engine, which kept every row in the long-table
+            benchmarks. With table-aware OCR, advanced also cost less on statements
+            with at least 100 rows in those benchmarks. False for short documents.
+            Omit to leave it.
     """
     return set_processing_options_impl(
         version_name, documents_per_file, summaries, long_tables
