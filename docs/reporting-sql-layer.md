@@ -611,11 +611,15 @@ query returns zero datapoints silently.
 **`Component` decides which row the Athena and Bedrock usage lands on.**
 It is not merely informational: one Lambda can host more than one
 component, and then the emitted label is the only thing that can tell
-them apart. The live case is the agent function, which serves both the
-AI summary (`monitor-agent`) and the companion chat
-(`analytics-agent`) — reading those back under a single per-function
-label filed the chat's Bedrock spend under the Monitor, which is most of
-the spend on that function.
+them apart. The live case is the agent-chat processor. The orchestrator
+builds each specialised agent as a *tool* in its own process, so one
+invocation can emit six components — `chat-orchestrator` plus
+`analytics-agent`, `code-intelligence`, `error-analyzer`,
+`external-mcp` and `quick-start` — and `_component_for_function` maps
+that function's name to `analytics-agent` for all of them. Reading the
+metrics back under that single per-function label filed every
+sub-agent's Bedrock spend under `analytics-agent`, which is the
+dominant cost on that function.
 
 ⚠️ **Lambda compute does not split, and this is a hard limit rather than
 a gap to close.** `Duration` and `Invocations` are AWS/Lambda metrics

@@ -436,6 +436,14 @@ SELECT (SELECT cost FROM sealed) + (SELECT cost FROM tail) AS cost_24h
 -- combined form, if any single column is NULL in a row the whole row's
 -- contribution becomes NULL and that row drops out of the aggregate.
 -- Three separate SUMs are NULL-safe by default.
+-- GROUP BY component is also what makes this correct across the three
+-- column scopes: one component's Athena usage sits on a single one of
+-- its model rows, so a per-row reading would miss it.
+-- Caveat on a multi-day window: rollup partitions are immutable, so
+-- hours written before the 10 MB-per-query floor shipped keep their
+-- older, lower est_athena_cost and have athena_queries NULL. A week-long
+-- total can therefore straddle both pricings; it cannot be recomputed
+-- from the row for the earlier hours.
 SELECT "component",
        COALESCE(SUM("est_lambda_cost"), 0)
          + COALESCE(SUM("est_athena_cost"), 0)
@@ -1062,7 +1070,9 @@ Table name: `metering_docs_hourly` / `metering_docs_daily`
 ### Operational cost (Lambda compute, control-plane vs data-plane)
 Table name: `control_plane_hourly`
 **Purpose**: Per-hour compute + service cost for CONTROL-PLANE Lambdas (rollup Lambda, resolvers, agents).
-**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Do NOT derive Athena cost from `athena_bytes_sum`**: Athena bills a 10 MB minimum per query, so `est_athena_cost` is priced on `max(athena_bytes_sum, 10 MiB x athena_queries)`. Bytes alone understate it — by over 500x on a real stack, where the queries are small and frequent. Use `est_athena_cost`.
+**Column scopes differ, so always `SUM()` with `GROUP BY`**: compute columns are per (function, hour), Athena columns per (function, component), Bedrock columns per (function, component, model). A single row showing `invocations = 0` means the compute was counted on a sibling row, NOT that the function was idle.
 
 Table name: `data_plane_lambda_hourly`
 **Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is already in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes.

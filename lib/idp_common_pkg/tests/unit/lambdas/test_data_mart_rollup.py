@@ -1642,9 +1642,16 @@ class TestControlPlaneRowBuilding:
     # ------------------------------------------------------------------
 
     def _two_component_rows(self, rollup, monkeypatch):
-        """One Lambda, two components — the real shape of the agent
-        function, which hosts both the AI summary (``monitor-agent``) and
-        the companion chat (``analytics-agent``).
+        """One Lambda, two components — a real configuration of the
+        agent-chat processor.
+
+        ``_component_for_function("AgentProcessorFunction")`` returns
+        ``analytics-agent``, so that is the function's own component. The
+        orchestrator builds each specialised agent as a *tool* in the same
+        process, so ``chat-orchestrator`` is emitted from that same
+        invocation. Both labels are reachable together; pairing this
+        function with any other own-component would pin a state the mapping
+        cannot produce.
         """
         monkeypatch.setattr(
             rollup,
@@ -1656,39 +1663,39 @@ class TestControlPlaneRowBuilding:
         ):
             return rollup._build_control_plane_rows(
                 function_name="AgentProcessorFunction",
-                own_component="monitor-agent",
+                own_component="analytics-agent",
                 hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 60_000.0,
                     "invocations": 7.0,
                     "athena_by_component": {
-                        "monitor-agent": {"bytes": 1_000_000, "queries": 4},
-                        "analytics-agent": {"bytes": 3_000_000, "queries": 20},
+                        "analytics-agent": {"bytes": 1_000_000, "queries": 4},
+                        "chat-orchestrator": {"bytes": 3_000_000, "queries": 20},
                     },
                     "bedrock_by_component_model": {
-                        ("monitor-agent", "m1"): {"in": 100, "out": 10},
-                        ("analytics-agent", "m1"): {"in": 5000, "out": 900},
+                        ("analytics-agent", "m1"): {"in": 100, "out": 10},
+                        ("chat-orchestrator", "m1"): {"in": 5000, "out": 900},
                     },
                 },
             )
 
     def test_two_components_in_one_lambda_do_not_collapse(self, rollup, monkeypatch):
-        """The defect this fixes: the AI summary and the companion chat
-        run in the same Lambda, so a per-function label filed the chat's
-        Bedrock spend under the Monitor. The emitted ``Component`` is the
+        """The defect this fixes: the orchestrator and its sub-agents run
+        in the same Lambda, so a per-function label filed every one of
+        them under ``analytics-agent``. The emitted ``Component`` is the
         only thing that can tell them apart, so it must survive into the
         rows.
         """
         rows = self._two_component_rows(rollup, monkeypatch)
         by_component = {r["component"]: r for r in rows}
-        assert set(by_component) == {"monitor-agent", "analytics-agent"}
+        assert set(by_component) == {"analytics-agent", "chat-orchestrator"}
         # Tokens stay with the component that spent them — not merged, and
         # not both attributed to the function's own label.
-        assert by_component["monitor-agent"]["bedrock_tokens_in"] == 100
-        assert by_component["analytics-agent"]["bedrock_tokens_in"] == 5000
+        assert by_component["analytics-agent"]["bedrock_tokens_in"] == 100
+        assert by_component["chat-orchestrator"]["bedrock_tokens_in"] == 5000
         assert (
-            by_component["analytics-agent"]["est_bedrock_cost"]
-            > by_component["monitor-agent"]["est_bedrock_cost"]
+            by_component["chat-orchestrator"]["est_bedrock_cost"]
+            > by_component["analytics-agent"]["est_bedrock_cost"]
         )
 
     def test_lambda_compute_is_stamped_once_on_its_own_component(
@@ -1696,23 +1703,66 @@ class TestControlPlaneRowBuilding:
     ):
         """Duration/Invocations are AWS/Lambda metrics with no custom
         dimensions, so a function hosting two components cannot have its
-        compute split between them. Two failure modes to exclude:
+        compute split between them. The failure mode to exclude here is
+        replicating it onto both rows — then
+        ``SUM(invocations) GROUP BY function_name`` fans out by the
+        component count. Same bug class as the round-5 model fan-out.
 
-        1. Replicating it onto both rows — then
-           ``SUM(invocations) GROUP BY function_name`` fans out by the
-           component count. Same bug class as the round-5 model fan-out.
-        2. Stamping it on whichever component sorts first — here that is
-           ``analytics-agent``, which would hand the whole agent Lambda's
-           compute to the chat and call it a measurement.
+        Stamping it on whichever component sorts first is the other
+        failure mode, and it cannot be caught from this fixture: every
+        component the agent-chat processor hosts sorts after
+        ``analytics-agent``, so the function's own component IS the
+        alphabetically-first one and the two rules agree. It is pinned
+        separately by
+        ``test_compute_is_not_stamped_on_the_alphabetically_first_component``.
         """
         rows = self._two_component_rows(rollup, monkeypatch)
         assert sum(r["invocations"] for r in rows) == 7
         assert sum(r["duration_ms_sum"] for r in rows) == 60_000
         carriers = [r for r in rows if r["invocations"]]
         assert len(carriers) == 1
-        assert carriers[0]["component"] == "monitor-agent"
-        # Explicitly NOT the alphabetically-first component.
-        assert sorted(r["component"] for r in rows)[0] == "analytics-agent"
+        assert carriers[0]["component"] == "analytics-agent"
+
+    def test_compute_is_not_stamped_on_the_alphabetically_first_component(
+        self, rollup, monkeypatch
+    ):
+        """Compute goes to the function's OWN component, which is not the
+        same rule as "the component that sorts first" even though the two
+        agree for the agent-chat processor.
+
+        The component labels here are deliberately synthetic: no real
+        function in this repo hosts a component sorting before its own,
+        so the discriminating case has to be constructed. What is being
+        pinned is the rule in ``_build_control_plane_rows``, not a
+        configuration — a reader should not take this pair for one.
+        """
+        monkeypatch.setattr(
+            rollup,
+            "_bedrock_pricing_map",
+            {"bedrock/m1": {"inputTokens": 1e-6, "outputTokens": 1e-6}},
+        )
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(1024, "arm64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="SomeFunction",
+                own_component="zzz-own",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 60_000.0,
+                    "invocations": 7.0,
+                    "athena_by_component": {
+                        "aaa-other": {"bytes": 3_000_000, "queries": 20},
+                        "zzz-own": {"bytes": 1_000_000, "queries": 4},
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        carriers = [r for r in rows if r["invocations"]]
+        assert len(carriers) == 1
+        assert carriers[0]["component"] == "zzz-own"
+        # The alphabetically-first component carries none of the compute.
+        assert sorted(r["component"] for r in rows)[0] == "aaa-other"
 
     def test_athena_is_stamped_once_per_component_not_once_per_function(
         self, rollup, monkeypatch
@@ -1723,10 +1773,10 @@ class TestControlPlaneRowBuilding:
         """
         rows = self._two_component_rows(rollup, monkeypatch)
         by_component = {r["component"]: r for r in rows}
-        assert by_component["monitor-agent"]["athena_bytes_sum"] == 1_000_000
-        assert by_component["monitor-agent"]["athena_queries"] == 4
-        assert by_component["analytics-agent"]["athena_bytes_sum"] == 3_000_000
-        assert by_component["analytics-agent"]["athena_queries"] == 20
+        assert by_component["analytics-agent"]["athena_bytes_sum"] == 1_000_000
+        assert by_component["analytics-agent"]["athena_queries"] == 4
+        assert by_component["chat-orchestrator"]["athena_bytes_sum"] == 3_000_000
+        assert by_component["chat-orchestrator"]["athena_queries"] == 20
         assert sum(r["athena_bytes_sum"] for r in rows) == 4_000_000
         assert sum(r["athena_queries"] for r in rows) == 24
 

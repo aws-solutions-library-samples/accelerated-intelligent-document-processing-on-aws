@@ -3010,7 +3010,8 @@ def _hourly_ever_written(before_date: str) -> bool:
 
     Fast SELECTs: LIMIT 1 with partition-pruned WHERE date < '{X}'.
     ``emit_self_cost=False`` — bookkeeping probe, not a genuine
-    cost-attribution query.
+    cost-attribution query. It still costs a billable 10 MiB each; the
+    bound on the resulting under-count is in ``_run_athena``.
     """
     # nosec B608 — before_date is from datetime.strftime, not user input.
     hourly_sql = (
@@ -3903,14 +3904,18 @@ def _get_bedrock_tokens_by_component_model(
     The component key is ``None`` for a signature carrying no ``Component``
     dim; the caller resolves that to the Lambda's own component.
 
-    **Why the component is kept.** Two features can share one Lambda and be
-    told apart only by what they emitted: the AI summary
-    (``monitor-agent``) and companion chat (``analytics-agent``) run in the
-    same function, so a per-function label collapses them and files the
-    chat's token spend under the Monitor. Bedrock tokens are the dominant
-    cost on that function, and they carry ``Component``, so keeping the dim
-    is what makes the split possible. Lambda compute does **not** split —
-    see ``_build_control_plane_rows``.
+    **Why the component is kept.** Several features can share one Lambda and
+    be told apart only by what they emitted. The agent-chat processor is the
+    live case: the orchestrator builds each specialised agent as a *tool* in
+    its own process, so one invocation can emit six components
+    (``chat-orchestrator`` plus ``analytics-agent``, ``code-intelligence``,
+    ``error-analyzer``, ``external-mcp`` and ``quick-start``), while
+    ``_component_for_function`` maps that function's name to
+    ``analytics-agent`` for all of them. A per-function label therefore
+    collapses all six onto ``analytics-agent``. Bedrock tokens are the
+    dominant cost on that function and they carry ``Component``, so keeping
+    the dim is what makes the split possible. Lambda compute does **not**
+    split — see ``_build_control_plane_rows``.
 
     CloudWatch identifies metrics by their **full** dimension set — a
     GetMetricData with a *subset* of the emitted dims returns 0 datapoints
@@ -4952,13 +4957,14 @@ def _partition_already_written(
         where += f" AND hour = '{hour}'"
     sql = f'SELECT 1 FROM "{DATABASE}"."{table}" WHERE {where} LIMIT 1'  # nosec B608
     try:
-        # emit_self_cost=False — these idempotency probes are tiny
-        # LIMIT-1 partition-pruned SELECTs and would otherwise emit one
-        # AthenaBytesScanned metric per rollup fire per table, drowning
-        # the rollup-lambda component's real Athena cost signal in noise.
-        # Round-9 review fix. Reached only when the S3 List above
-        # returned False AND we can't yet distinguish "genuinely empty"
-        # from "S3 lag / eventual consistency".
+        # emit_self_cost=False — avoids one AthenaBytesScanned datapoint
+        # per table per rollup fire. Note this probe still costs a full
+        # billable 10 MiB despite scanning almost nothing, so the
+        # suppression understates rollup-lambda's Athena cost rather than
+        # removing noise; the bound and why it is accepted are in
+        # _run_athena's docstring. Round-9 review fix. Reached only when
+        # the S3 List above returned False AND we can't yet distinguish
+        # "genuinely empty" from "S3 lag / eventual consistency".
         rows = _run_athena_query_with_results(sql, emit_self_cost=False)
         return bool(rows)
     except Exception as e:
@@ -5028,9 +5034,29 @@ def _run_athena(
 
     ``emit_self_cost=False`` skips the self-attribution CloudWatch metric
     for the query's ``DataScannedInBytes``. Idempotency-check SELECTs
-    (LIMIT 1 partition probes) use this to avoid emitting per-partition
-    ``AthenaBytesScanned`` metrics for every rollup fire, which was noise
-    on the ``rollup-lambda`` component. Round-9 review fix.
+    (LIMIT 1 partition probes) use this to avoid emitting one
+    ``AthenaBytesScanned`` datapoint per partition per rollup fire.
+    Round-9 review fix.
+
+    ⚠️ **This under-counts, and the under-count is not "tiny" in the way
+    the byte count suggests.** Athena bills a 10 MB minimum per query
+    (``_ATHENA_MIN_BYTES_PER_QUERY``), so a LIMIT-1 partition-pruned probe
+    scanning a few KB still costs a full 10 MiB — about $0.0000524 at
+    ``ATHENA_PRICE_PER_TB``. These probes are therefore the queries where
+    the floor dominates most completely, not the ones where it is
+    negligible. Suppressing them understates the ``rollup-lambda``
+    component's ``est_athena_cost`` by ``$0.0000524 x suppressed probes``,
+    and because the metric's ``SampleCount`` is what
+    ``_get_athena_usage_by_component`` reads as the query count, the
+    suppressed queries are missing from the divisor as well as from the
+    bytes.
+
+    The suppression is kept deliberately: the probe count is driven by S3
+    consistency lag rather than by workload, so the residual is bounded at
+    well under a cent a day on any realistic fire rate, while emitting a
+    datapoint per partition per table per fire costs custom-metric charges
+    of the same order and buries the rollup's real INSERT-INTO signal. It
+    is an accepted residual, not a measurement.
 
     ``idempotency_key`` (round-16 review fix): if provided, passed to
     Athena as ``ClientRequestToken``. On Lambda async retry, the same
@@ -5315,7 +5341,8 @@ def _wait_for_athena(
 
     ``emit_self_cost=False`` opts out — used by
     ``_partition_already_written`` so a per-partition LIMIT-1 probe
-    doesn't emit one AthenaBytesScanned metric per idempotency check.
+    doesn't emit one AthenaBytesScanned metric per idempotency check. That
+    opt-out is a bounded under-count, not a free saving; see ``_run_athena``.
 
     On timeout, call StopQueryExecution before raising — otherwise an
     orphaned Athena query keeps scanning (and billing) after we've
