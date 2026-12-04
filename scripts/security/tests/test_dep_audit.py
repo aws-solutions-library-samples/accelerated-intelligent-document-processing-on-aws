@@ -1353,3 +1353,69 @@ class TestNpmNamesInTheUnmappedMatch:
             [("npm", "decimal.js", "1.0.0")],
         )
         assert found == []
+
+
+@pytest.mark.unit
+class TestAllowlistExpiry:
+    """An entry with ``expires`` is a holding position: it suppresses until that
+    date and gates the day after, so the follow-up it records cannot be lost."""
+
+    ENTRY = {"id": "GHSA-aaaa", "reason": "fix too new to install", "expires": ""}
+
+    def _run(self, tmp_path, monkeypatch, expires, on, severity="HIGH"):
+        _manifests(tmp_path, monkeypatch)
+        _osv(
+            monkeypatch,
+            {"PyPI|pillow|12.3.0": ["GHSA-aaaa"]},
+            {"GHSA-aaaa": _advisory(severity)},
+            allowlist={"GHSA-aaaa": {**self.ENTRY, "expires": expires}},
+        )
+        monkeypatch.setattr(dep_audit, "today", lambda: on)
+        return dep_audit.main(["--no-generate"])
+
+    def test_it_suppresses_through_its_date(self, tmp_path, monkeypatch, capsys):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 6)) == 0
+        out = capsys.readouterr().out
+        assert "ALLOWLISTED" in out and "EXPIRING" in out and "2026-12-06" in out
+
+    def test_it_gates_the_day_after(self, tmp_path, monkeypatch, capsys):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 7)) == 1
+        out = capsys.readouterr().out
+        assert "GATING" in out and "EXPIRED on 2026-12-06" in out
+        assert "fix too new to install" in out
+        assert "stale allowlist" in out and "0 stale allowlist" in out
+
+    def test_an_expired_entry_below_the_threshold_does_not_gate(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        rc = self._run(
+            tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 9), "MODERATE"
+        )
+        assert rc == 0
+        assert "BELOW THRESHOLD" in capsys.readouterr().out
+
+    def test_a_distant_expiry_is_not_listed_as_expiring(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2027-01-31", dt.date(2026, 12, 4)) == 0
+        assert "EXPIRING" not in capsys.readouterr().out
+
+    def test_a_malformed_date_means_the_audit_did_not_run(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "Dec 6", dt.date(2026, 12, 4)) == 2
+        assert "not YYYY-MM-DD" in capsys.readouterr().err
+
+    def test_every_committed_expiry_parses(self):
+        for entry in dep_audit.load_allowlist().values():
+            dep_audit.entry_expiry(entry)
