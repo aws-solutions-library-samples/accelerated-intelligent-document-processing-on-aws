@@ -1490,6 +1490,8 @@ govcloud_teardown:
   # Both upstream jobs allow failure so cleanup still runs after a failed test.
   # The state file comes from the deploy job's artifacts.
   needs: [govcloud_deploy, govcloud_test]
+  # Let the notification report a failed cleanup before failing the pipeline.
+  allow_failure: true
   rules: *govcloud_followup_rules
   script:
     # No state file means the deploy job never started: nothing to delete.
@@ -1506,22 +1508,17 @@ govcloud_teardown:
 govcloud_notification:
   stage: notify
   needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
-  allow_failure: true
-  when: always
+  # Use on_success so GitLab waits for the optional manual DAG to start.
+  # GitLab can run when: always as soon as a needed job is skipped (#496174).
   rules: *govcloud_followup_rules
   variables:
     GIT_STRATEGY: empty
   script:
     - |
-      if [ -z "$SLACK_WEBHOOK_URL" ]; then
-        echo "SLACK_WEBHOOK_URL not set; skipping notification"
-        exit 0
-      fi
       python3 - <<'PY'
       import json
       import os
       from pathlib import Path
-      from urllib.error import URLError
       from urllib.request import Request, urlopen
 
       phases = ("deploy", "test", "teardown")
@@ -1547,16 +1544,23 @@ govcloud_notification:
               f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
           ),
       }
-      try:
-          request = Request(
-              os.environ["SLACK_WEBHOOK_URL"],
-              data=json.dumps(payload).encode(),
-              headers={"Content-Type": "application/json"},
-          )
-          with urlopen(request, timeout=15):
-              print("GovCloud integration test result posted to Slack")
-      except (URLError, TimeoutError, ValueError):
-          raise SystemExit("GovCloud Slack notification failed")
+      webhook = os.environ.get("SLACK_WEBHOOK_URL")
+      if webhook:
+          try:
+              request = Request(
+                  webhook,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urlopen(request, timeout=15):
+                  print("GovCloud integration test result posted to Slack")
+          except (OSError, ValueError):
+              print("GovCloud Slack notification failed")
+      else:
+          print("SLACK_WEBHOOK_URL not set; skipping notification")
+
+      if statuses.get("teardown") not in {"success", "skipped"}:
+          raise SystemExit("GovCloud cleanup failed or did not report a status")
       PY
 
 srt_security_review:
