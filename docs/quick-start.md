@@ -125,13 +125,13 @@ ends the conversation.
    It asks one plain question only when it can't tell, such as *"Does each file
    hold one invoice, or can one file hold several documents?"* Simple extraction
    reads a document in one pass and can stop partway through a long list of rows.
-   The advanced engine processes long lists in smaller groups to reduce truncation. In the
-   [v0.6.16 benchmarks](benchmarking/config-guidance.md#3-scaling-limits-by-document-size)
-   with table-aware OCR, advanced extraction cost less on statements with at least
+   In the [v0.6.16 benchmarks](benchmarking/config-guidance.md#3-scaling-limits-by-document-size),
+   advanced extraction kept every row through the largest tested table of 3,200
+   rows. With table-aware OCR, it also cost less on statements with at least
    100 rows. Quick Start uses simple extraction for short documents and forms.
    If processed documents come out split wrongly or with rows missing, or you
-   change your mind about summaries, tell Quick Start and it changes the setting. Then process the
-   documents again. Other extraction settings, such as models and prompts, are not
+   change your mind about summaries, tell Quick Start and it changes the setting.
+   Then process the documents again. Other extraction settings, such as models and prompts, are not
    something Quick Start changes: they're under **Extraction** on the Configuration
    page.
 6. **Activate.** The agent then **activates** the new profile and confirms it's
