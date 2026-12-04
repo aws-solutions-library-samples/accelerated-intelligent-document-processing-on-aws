@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-11-17 |
+| **Document Version** | 3.6 |
+| **Last Updated** | 2026-11-24 |
 | **Applies to release** | v0.6.16 |
 | **Classification** | Internal |
 | **System Name** | GenAI Intelligent Document Processing (IDP) Accelerator |
@@ -25,7 +25,7 @@
 > `scripts/api_rbac_expectations.yaml`, the dispatcher / queue-processor /
 > review-queue / MCP interceptor source, the Terraform translator
 > (`terraform/translator`) and `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`. The
-> main user pool has **five** groups; **180** operations are routable through the
+> main user pool has **five** groups; **198** operations are routable through the
 > dispatcher, with the group distribution in §5 taken from
 > `scripts/api_rbac_expectations.yaml`; §5 names what each layer does *not* cover;
 > §5.2 covers the three non-REST authenticated entry points (chat streaming, the
@@ -117,7 +117,7 @@ flowchart TD
 | **Edge / WAF** | CloudFront, optional WAFv2 (REGIONAL) | SPA delivery with a content security policy in both hosting modes; optional IP allow-list WebACL on the REST API stage, whose requests are logged to `aws-waf-logs-<StackName>-api` (`ApiWafLogGroup`, KMS-encrypted) |
 | **Authentication** | Amazon Cognito (2 user pools + 1 identity pool) | Main user pool (**5 RBAC groups**: Admin, Author, Reviewer, Annotator, Viewer), which also holds the MCP app clients (`ExternalAppClient` for signed-in users, `MCPConnectorClient` and each Admin-created client-credentials app); Identity Pool mints the SigV4 credentials the chat Function URL requires; separate M2M pool for the Jobs API |
 | **Secrets** | AWS Secrets Manager (CMK-encrypted) | With `EnableMCP=true`: the stack-created MCP clients' IDs and secrets (`McpConnectorClientSecret`, `McpUserClientSecret`, published as the ARNs `MCPConnectorClientSecretArn` and `MCPClientSecretArn`, never as values), one secret per Admin-created MCP credential under `<StackName>/mcp/credentials/`, and the key that signs MCP caller identities (`McpCallerSigningSecret`) |
-| **Encryption keys** | AWS KMS customer-managed key | One stack-owned CMK (`CustomerManagedEncryptionKey`, `EnableKeyRotation: true`) used by 11 of the 13 buckets, the DynamoDB tables except `InstalledFeaturesTable` (AWS-managed key), the SQS queues, the Secrets Manager secrets and 134 of the 136 explicitly declared log groups; the optional bastion host adds a second key of its own |
+| **Encryption keys** | AWS KMS customer-managed key | One deployment CMK — the stack-owned `CustomerManagedEncryptionKey` (`EnableKeyRotation: true`, retained on stack deletion), or since v0.6.16 a key the customer supplies through `CustomerManagedKmsKeyArn`, in which case the stack creates none — used by 11 of the 13 buckets, the DynamoDB tables except `InstalledFeaturesTable` (AWS-managed key), the SQS queues, the Secrets Manager secrets and 136 of the 139 explicitly declared log groups; the optional bastion host adds a second key of its own |
 | **Compute** | AWS Lambda (130+ functions) | Processing logic, API resolvers, agents, hooks |
 | **Monitoring** | Amazon CloudWatch | Alarms, dashboards, KMS-encrypted log groups |
 
@@ -158,7 +158,10 @@ flowchart TD
 | **Reporting** | Analytics database with Athena, Glue, Parquet | S3, Glue, Athena |
 | **Rule Validation** | Configurable business rule checks on extracted data | Lambda, Bedrock |
 | **Evaluation** | Automated accuracy measurement against ground truth | Lambda, S3 |
-| **Quick Start** | Conversational config bootstrap agent | Bedrock, AgentCore |
+| **Quick Start** | Conversational config bootstrap agent; Admin-only, and off on the server when `EnableQuickStartWidget=false` (v0.6.16) | Bedrock, AgentCore |
+| **Review routing** (v0.6.16) | A per-profile routing table, Admin-only to change and importable from DMN, decides whether a processed document is held for review and in which production queue; review outcomes include send-back for reprocessing (HITL.T06) | Lambda, DynamoDB (`HITLTable`), Step Functions |
+| **Document attributes** (v0.6.16) | Uploader-supplied key-value pairs carried from upload to results and the post-processing hook (PM.T10) | S3 metadata, DynamoDB |
+| **Decision models** | Optional classification and extraction-confidence calls to a deployment-named decision model, including the Strands Decider extension built in the account (HOOK.T08 to HOOK.T10, FEAT.T06) | Lambda, CodeBuild, ECR |
 
 ## 4. Trust Boundaries
 
@@ -272,7 +275,7 @@ flowchart TD
 | Boundary | Description | Controls |
 |----------|-------------|----------|
 | **TB1: Internet/End User** | Untrusted external users and clients | TLS 1.2+, authentication required |
-| **TB2: AWS Edge** | CDN, identity, optional WAF, and the MCP gateway's token check | CloudFront OAC, Cognito JWT validation, optional WAFv2 IP allow-list (default-block WebACL, requests logged), the same content security policy in both hosting modes (`SecurityHeadersPolicy` in `template.yaml`, the `WebUiSecurity` mapping in `nested/api-resolvers/template.yaml`, held in sync by `scripts/tests/test_csp_policies_in_sync.py`; `default-src 'self'` with named sources per resource kind, but `script-src` keeps `'unsafe-inline'` and `'unsafe-eval'` — UI.T01, UI.T07), and the AgentCore Gateway's JWT authorizer, which admits access tokens only from the stack's MCP app clients |
+| **TB2: AWS Edge** | CDN, identity, optional WAF, and the MCP gateway's token check | CloudFront OAC, Cognito JWT validation, optional WAFv2 IP allow-list (default-block WebACL, requests logged), the same content security policy in both hosting modes (`SecurityHeadersPolicy` in `template.yaml`, the `WebUiSecurity` mapping in `nested/api-resolvers/template.yaml`, held in sync by `scripts/tests/test_csp_policies_in_sync.py`; `default-src 'self'` with named sources per resource kind, and `script-src 'self' https://cdn.jsdelivr.net/npm/` with no `'unsafe-inline'` or `'unsafe-eval'`, while `style-src` keeps `'unsafe-inline'` — UI.T01, UI.T07), and the AgentCore Gateway's JWT authorizer, which admits access tokens only from the stack's MCP app clients |
 | **TB3: Application Layer** | Core application infrastructure | IAM roles, least-privilege Lambda execution roles, a **default-deny group floor at the dispatcher** with every narrower check (scope, ownership, review-queue eligibility) in the resolver Lambdas, VPC-optional (`ApiGatewayVisibility=PRIVATE`). On the MCP path the same role and scope model is applied by `idp_common.mcp_access` in two halves — the gateway interceptor and the MCP handler — joined by an HMAC-signed caller block (§5.2) |
 | **TB4: Managed AI Services** | AWS-managed AI/ML services | Service-linked roles, encryption in transit/at rest, an optional Bedrock guardrail, applied when configured through `idp_common/bedrock/guardrail.py` on the shared client and on the agentic extraction, Chat with Document, discovery and rule-translation paths (OpenAI GPT-5.x models do not receive it, and a warning is logged); note GPT-5.x is a non-Anthropic model family on Bedrock |
 | **TB5: Analytics Layer** | Data analytics and search | Athena workgroup isolation, OpenSearch encryption |
@@ -317,25 +320,25 @@ table.
 | In-process handlers (`ddb_direct`, 11 ops) | **Enforces `cognito:groups`** from its own `_REQUIRED_GROUPS` table before touching DynamoDB — the only group check at dispatcher level | Returns without denying for any field absent from that table, so the check is opt-in per field |
 | **Resolver Lambda** (~40 functions) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
 
-**181 operations** are routable — 44 mapped directly by the
+**198 operations** are routable — 44 mapped directly by the
 `FIELD_FUNCTION_MAP` published to SSM at
-`/${StackName}/http-api/field-function-map`, **127** aliased onto shared
+`/${StackName}/http-api/field-function-map`, **144** aliased onto shared
 resolvers by `FIELD_ALIASES`, and 11 served in process by `ddb_direct`. Those
-three sets sum to 182, not 181, because one field (`getCircuitBreakerStatus`)
+three sets sum to 199, not 198, because one field (`getCircuitBreakerStatus`)
 appears in both `FIELD_FUNCTION_MAP` and `ddb_direct._HANDLED`; the distinct
-union is 181, which is exactly the number of entries in
+union is 198, which is exactly the number of entries in
 `scripts/api_rbac_expectations.yaml`. Their required-group distribution:
 
 | Required groups | Ops |
 |---|---|
-| Admin only | 50 |
-| Admin + Author | 42 |
+| Admin only | 58 |
+| Admin + Author | 43 |
 | Any assigned group, whichever one (`ANY_GROUP`) | 27 |
-| Admin + Author + Viewer | 15 |
-| Admin + Annotator + Reviewer | 14 |
-| Admin + Annotator + Author | 11 |
+| Admin + Author + Viewer | 17 |
+| Admin + Annotator + Reviewer | 17 |
+| Admin + Annotator + Author | 13 |
 | Any authenticated user, group or no group (`ANY`) | 8 |
-| Admin + Reviewer | 9 |
+| Admin + Reviewer | 10 |
 | Admin + Annotator | 1 |
 | Annotator only | 1 |
 | All five groups | 1 |
@@ -351,7 +354,9 @@ create an unscoped one. The bulk review operations (`bulkSkipAllReviews`,
 `sendToReview` and the four job operations, in `bulk_review_resolver`) are Admin +
 Reviewer. Test Studio queue, labelling and test-set operations admit Admin, Author
 and Annotator (Admin and Annotator for `listTestSetQueues`, Annotator alone for
-`claimTestSetDocument`), so a Reviewer works production review queues only.
+`claimTestSetDocument`), so a Reviewer works production review queues only. On a
+test-set document with a review copy the resolver refuses an Author every write to
+the labels, so there only Admin and the assigned Annotator edit them.
 
 `ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
 group added there joins those 27 without an edit per operation; what they refuse is a
@@ -383,8 +388,8 @@ no profile and is refused every document. Per-user document ownership is not mod
 at all; per-*tenant* isolation is, through tenant declarations (see
 [Multi-Tenant Isolation](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/multi-tenancy.md)).
 
-Beyond the group check, **61** operations verify config-version scope, **10** filter
-their result rows by it, and **21** verify per-object ownership.
+Beyond the group check, **68** operations verify config-version scope, **11** filter
+their result rows by it, and **23** verify per-object ownership.
 [`scripts/api_rbac_expectations.yaml`](../../../scripts/api_rbac_expectations.yaml)
 is the manifest of record for all of this and is asserted by
 `make api-test-static` in both CI systems and by the live matrix in
@@ -532,8 +537,8 @@ to the whole Output bucket.
 > access-log bucket and the Web UI asset bucket use SSE-S3 (`AES256`) instead,
 > which is appropriate — one is a log sink S3 itself writes to, the other holds
 > public SPA assets. The DynamoDB tables (except `InstalledFeaturesTable`, which
-> uses the AWS-managed key), the SQS queues, the Secrets Manager secrets and 134 of
-> the 136 explicitly declared CloudWatch log groups also use the CMK; the knowledge-base stack declares no log
+> uses the AWS-managed key), the SQS queues, the Secrets Manager secrets and 136 of
+> the 139 explicitly declared CloudWatch log groups also use the CMK; the knowledge-base stack declares no log
 > groups for its five functions, which therefore take Lambda's defaults. **All 13 buckets** block public access, enable
 > versioning, and carry a bucket policy that denies any request where
 > `aws:SecureTransport` is false, so cleartext access is refused at the bucket
@@ -541,9 +546,19 @@ to the whole Output bucket.
 > should be modelled rather than assumed: it grants the account root full
 > `kms:*`, and it carries **no `kms:ViaService` condition**, so a principal in the
 > account that holds the key's data actions can use it directly rather than only
-> through the services that hold the data. The key is a stack resource, so its
-> deletion is a stack-scoped availability event for everything encrypted under
-> it. A Terraform deployment adds one bucket of its own, the custom-resource
+> through the services that hold the data. Since v0.6.16 the stack key has
+> `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`, so the buckets the
+> stack retains on deletion stay readable afterwards, and the key with its
+> root-delegated policy outlives the stack until someone schedules its deletion.
+> A new stack can instead take a customer's own key (`CustomerManagedKmsKeyArn`):
+> a create-time custom resource checks that it is an enabled, symmetric,
+> encrypt/decrypt customer managed key in the stack's account and Region, and any
+> later change that sets, clears or swaps the key is refused. The check does not
+> read the key policy, so a policy that admits `DescribeKey` but withholds the
+> data actions passes and the stack fails at its first write. A supplied key is
+> administered outside the stack: disabling it, scheduling its deletion or
+> narrowing its policy makes every store in the deployment unreadable, and the
+> stack raises no alarm on the key's state. A Terraform deployment adds one bucket of its own, the custom-resource
 > bridge's, which is SSE-KMS with the same key and TLS-only, and holds
 > custom-resource responses, the label stack's template and the resource directory
 > (§7).
@@ -585,7 +600,9 @@ to the whole Output bucket.
   Access Points. `TenantGrantSource` decides who writes a non-Admin's scope
   (`Manual`, `IdpClaim` or `Api`); under the two external sources an unscoped
   non-Admin is denied whatever the isolation mode, and Admin scope edits are
-  refused. Admins are cross-tenant in every mode. Threats: TEN.T01–T05 in
+  refused. Under `IdpClaim`, `TenantSelection=UserSelect` (v0.6.16) lets a user
+  the provider grants several tenants choose the active one among exactly those
+  (`selectActiveTenant`). Admins are cross-tenant in every mode. Threats: TEN.T01–T05 in
   [`tenant-isolation.md`](../feature-threats/tenant-isolation.md)
 - **Infrastructure as Code**: `template.yaml` + nested stacks (`api-resolvers`, `bedrockkb`, `multi-doc-discovery`, feature-platform); feature-platform extensions install as CloudFormation stacks under either deployment route
 
@@ -614,6 +631,16 @@ service role above passed as `--terraform-assume-role-arn` — plus the Cloud Co
 actions for the `awscc` resources and `kms:GenerateDataKey`/`kms:Decrypt` on the
 stack key. Every role the module creates, the custom-resource bridge's included,
 takes `PermissionsBoundaryArn` when it is set.
+
+The Region's API Gateway CloudWatch logging role is one setting per account and
+Region. By default the stack creates that role and sets it
+(`ApiGatewayCloudWatchRole`, `ApiGatewayAccount`, both retained on deletion);
+with `ManageApiGatewayAccountSettings=false` (v0.6.16) it creates neither and
+relies on the Region's existing setting, so several deployments in one Region do
+not overwrite one another. With that setting absent, stage creation at an INFO or
+DEBUG log level fails at create rather than running unlogged. Deleting or
+replacing the shared role later stops REST API execution logging for every
+deployment in the Region, and the stack raises no alarm for it.
 
 ### 7.2 Terraform deployment (experimental)
 

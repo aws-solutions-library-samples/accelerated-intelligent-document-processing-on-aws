@@ -11,14 +11,10 @@ from typing import Any, Dict, Generator, Optional
 from idp_common.config import get_config
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
-    SCHEMA_DESCRIPTION,
-    SCHEMA_ITEMS,
     SCHEMA_PROPERTIES,
-    SCHEMA_TYPE,
-    TYPE_ARRAY,
-    TYPE_OBJECT,
     X_AWS_IDP_DOCUMENT_TYPE,
 )
+from idp_common.reporting.schema_columns import iter_schema_columns
 
 logger = logging.getLogger(__name__)
 
@@ -275,6 +271,11 @@ number of (service, unit) rows a doc touched.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
+  An installed Feature Platform extension appears as `feature:` followed by its
+  extension id. The set is open-ended — one value per installed extension — so
+  for "what is each extension costing?" filter on the prefix
+  (`WHERE component LIKE 'feature:%'`) and group by `component`, rather than
+  naming extensions you would have to know in advance.
 - **Partitioned by**: `date`, `hour`.
 
 ### 6. `data_plane_lambda_hourly`
@@ -641,6 +642,8 @@ def get_rule_validation_tables_description() -> str:
 - `reasoning` (string): Explanation for the recommendation
 - `supporting_pages` (string): JSON array of page numbers
 - `validation_date` (timestamp): When the validation was performed
+- `rule_id` (string): Stable id of the rule, `<policy type>.<rule key>`. Null for rows written before rule ids existed
+- `verdict` (string): The recommendation as one of `pass`, `fail`, `not_found`, `unknown`. Null for rows written before verdicts existed. Prefer it to `recommendation` when counting, because `recommendation` is free text
 
 **Partitioned by**: date (YYYY-MM-DD format)
 
@@ -918,6 +921,12 @@ def _walk_properties_for_columns(
     """
     Walk JSON Schema properties and yield (column_description, count) tuples.
 
+    The columns themselves come from
+    ``idp_common.reporting.schema_columns.iter_schema_columns``, the same walk
+    the reporting writer uses for the Glue column comments, so the prompt and
+    those comments describe the same columns. The catalog's column list itself
+    comes from the Parquet the writer produces, which this walk does not read.
+
     Args:
         properties: JSON Schema properties dict
         parent_path: Parent column path
@@ -927,46 +936,14 @@ def _walk_properties_for_columns(
     Yields:
         Tuples of (description_text, columns_added_count)
     """
-    for prop_name, prop_schema in properties.items():
-        # Handle $ref by resolving to the actual definition
-        if "$ref" in prop_schema and defs:
-            ref_path = prop_schema["$ref"]
-            # Extract the definition name from the reference (e.g., "#/$defs/employer_info")
-            if ref_path.startswith("#/$defs/"):
-                def_name = ref_path.replace("#/$defs/", "")
-                if def_name in defs:
-                    # Merge the referenced definition with any override fields
-                    resolved_schema = {**defs[def_name], **prop_schema}
-                    # Remove $ref from the resolved schema
-                    resolved_schema.pop("$ref", None)
-                    prop_schema = resolved_schema
-
-        prop_type = prop_schema.get(SCHEMA_TYPE)
-        prop_desc = prop_schema.get(SCHEMA_DESCRIPTION, "")
-        column_path = f"{parent_path}.{prop_name.lower()}"
-
-        if prop_type == TYPE_OBJECT:
-            # Group - recurse to get leaf columns only (no group header)
-            # Groups don't become columns themselves - only leaf attributes do
-            nested_props = prop_schema.get(SCHEMA_PROPERTIES, {})
-            yield from _walk_properties_for_columns(
-                nested_props, column_path, indent, defs
+    for column in iter_schema_columns(properties, defs=defs, parent_path=parent_path):
+        desc = f'{indent}- `"{column.path}"` (string): {column.description}\n'
+        if column.item_names:
+            desc += (
+                f"{indent}  - JSON array containing items with: "
+                f"{', '.join(column.item_names)}\n"
             )
-
-        elif prop_type == TYPE_ARRAY:
-            # List - single array column
-            items_schema = prop_schema.get(SCHEMA_ITEMS, {})
-            item_props = items_schema.get(SCHEMA_PROPERTIES, {})
-            item_names = list(item_props.keys())
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            if item_names:
-                desc += f"{indent}  - JSON array containing items with: {', '.join(item_names)}\n"
-            yield (desc, 1)
-
-        else:
-            # Simple - single column
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            yield (desc, 1)
+        yield (desc, 1)
 
 
 def _get_error_aware_fallback(

@@ -21,10 +21,10 @@
     "triagedOn": "2026-08-25"
   },
   {
-    "id": "GHSA-c4qx-w738-7hr3",
-    "package": "@graphql-tools/utils",
-    "severity": "HIGH",
-    "reason": "Not reachable at runtime. Prototype pollution in mergeIncrementalResult. In src/ui the package is reached only through the @graphql-codegen/* dev tooling (npm ls @graphql-tools/utils), and nothing under src/ui/src imports @graphql-tools, so it never ships in the built bundle. The fixed releases depend on @whatwg-node/promise-helpers@2, which requires Node >=22.15.0, while the UI build pins Node 22.14.0 (.gitlab-ci.yml, the UI CodeBuild project in template.yaml, scripts/sdlc/cfn/codepipeline-s3.yml) and src/ui/.npmrc sets engine-strict=true, so the bump fails npm ci. Revisit when the Node pin moves to 22.15 or later.",
-    "triagedOn": "2026-10-22"
+    "id": "GHSA-ghv9-86vm-4v8m",
+    "package": "cross-spawn",
+    "severity": "CRITICAL",
+    "reason": "Not reachable in the shipped product, and the fixed releases are inside the repository's release-age window. The advisory affects Windows only: cross-spawn spawning a non-shim batch file with crafted arguments. Here cross-spawn is a development-time dependency of eslint in src/ui (npm ls: eslint -> cross-spawn); it is not part of the built Web UI bundle, and lint runs on Linux CI runners and developer machines. Every fixed version (7.1.0 through 8.0.0) was published on 2026-11-28/29, and src/ui/.npmrc sets min-release-age=7, so none can be installed before 2026-12-06. Remove this entry and add an override to cross-spawn ^7.1.2 in src/ui/package.json once that date has passed.",
+    "triagedOn": "2026-12-01"
   }
 ]

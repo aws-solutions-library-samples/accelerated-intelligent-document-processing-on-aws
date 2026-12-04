@@ -9,7 +9,7 @@
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,6 @@ const skip = vi.fn();
 const exit = vi.fn();
 
 vi.mock('../test-set-item-edit-adapter', () => ({
-  NOT_ASSIGNED_MESSAGE: 'not assigned',
   useTestSetItemEdit: () => ({
     queue: { testSetId: 'ts-1', skipReasons: ['Out of time', 'Needs expert review'], documents: [] },
     doc: {

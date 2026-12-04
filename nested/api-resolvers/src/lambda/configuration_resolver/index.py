@@ -10,7 +10,14 @@ import re
 import boto3
 from pydantic import ValidationError
 
+from idp_common.api_adapter import caller_error_text
+from idp_common.config.attribute_mappings import AttributeMappingStore
+from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
+from idp_common.config.attribute_mappings import (
+    mapping_rejection_reason as attribute_mapping_rejection_reason,
+)
 from idp_common.config.configuration_manager import (
+    ConfigurationConflictError,
     ConfigurationManager,
     ConfigurationValidationError,
 )
@@ -38,6 +45,11 @@ from idp_common.config.prefix_mappings import (
     resolve_config_assignment,
 )
 from idp_common.config.revisions import RevisionNotRecordedError
+from idp_common.config.routing_models import RoutingConfig
+from idp_common.config.routing_references import (
+    DEFAULT_PROFILES_PER_PAGE,
+    find_queue_references,
+)
 from idp_common.config.tenants import (
     TenantConflict,
     TenantStore,
@@ -55,7 +67,16 @@ from idp_common.config_scope import (
     resolve_allowed_config_versions,
     scope_allows,
 )
+from idp_common.decision_tables.dmn import MAX_DMN_BYTES
+from idp_common.decision_tables.models import DecisionTableError
+from idp_common.document_attributes import (
+    AttributeValidationError,
+    validate_attributes,
+)
 from idp_common.metering_units import declared_free_units
+from idp_common.review_queues import routing_dmn
+from idp_common.review_queues.queue_defs import production_queue_lookup
+from idp_common.review_queues.store import create_review_store
 from idp_common.user_scope import tenant_grant_source
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -74,6 +95,59 @@ _USER_SCOPE_CACHE_TTL = 60  # seconds
 
 # Lazy-initialized RuleTranslator (reused across requests within same container)
 _rule_translator = None
+
+# Review queues: None when HITL_TABLE_NAME is unset (a stack with no review
+# table), in which case a routing rule's queue is checked for its form only.
+_REVIEW_STORE = create_review_store()
+
+
+def _routing_write_guard(is_admin):
+    """A ``WriteGuard`` that lets only an Admin change a profile's routing rules.
+
+    Routing decides which documents people review and in which queue, so the
+    ``routing`` section is Admin-only while the rest of a profile stays editable
+    by an Author. The guard compares the section before and after the write, so
+    it holds for every way a save can change it: an edit, a restored revision, a
+    reset to default, a Save as. A profile with nothing stored compares against
+    the built-in table.
+    """
+
+    def guard(before, after, profile):
+        if is_admin:
+            return
+        stored = before.routing if before is not None else RoutingConfig()
+        if stored.model_dump() != after.routing.model_dump():
+            logger.warning(
+                f"Rejecting a change to the routing rules of profile '{profile}': "
+                f"the caller is not an Admin"
+            )
+            raise PermissionError("ROLE: only Admins can change routing rules")
+
+    return guard
+
+
+def _assert_may_write_profile(manager, caller, profile):
+    """Refuse (403) a non-Admin write to a profile only an Admin may write.
+
+    See ``ConfigurationManager.profile_write_refusal`` for which profiles those
+    are. Admins are never looked up.
+    """
+    if caller["is_admin"]:
+        return
+    refusal = manager.profile_write_refusal(profile)
+    if refusal:
+        logger.warning(f"Rejecting a write to profile '{profile}': {refusal}")
+        raise PermissionError(f"ROLE: {refusal}")
+
+
+def _routing_queue_lookup():
+    """Looks up a production review queue by id, or ``None`` with no review table.
+
+    See ``production_queue_lookup`` for what is read and what counts as a queue.
+    """
+    if _REVIEW_STORE is None:
+        return None
+    return production_queue_lookup(_REVIEW_STORE.queue_defs)
 
 
 def _get_caller_info(event):
@@ -138,12 +212,20 @@ _OPERATION_REQUIRED_GROUPS = {
     # every record carries a whole mapping entry before and after, so it is the
     # routing policy plus who set it, including for mappings since deleted.
     "listConfigPrefixMappingHistory": {"Admin"},
+    # Attribute mappings (#1851): Admin-only on the same grounds as prefix mappings.
+    "listConfigAttributeMappings": {"Admin"},
+    "putConfigAttributeMapping": {"Admin"},
+    "deleteConfigAttributeMapping": {"Admin"},
     # Tenant declarations: Admin-only on the same grounds as mapping CRUD. A
     # declaration decides which prefixes and profiles a scoped user may be
     # confined to, and the list is the deployment's isolation policy.
     "listTenants": {"Admin"},
     "putTenant": {"Admin"},
     "deleteTenant": {"Admin"},
+    # Which profiles' routing rules name a review queue: shown to an Admin who is
+    # about to delete or disable it. It reads every profile, so it is Admin-only
+    # like the queue operations themselves.
+    "getReviewQueueReferences": {"Admin"},
     # Admin + Author writes
     "updateConfiguration": {"Admin", "Author"},
     "setActiveVersion": {"Admin", "Author"},
@@ -175,7 +257,15 @@ _OPERATION_REQUIRED_GROUPS = {
     "getModelConfigLimits": {"Admin", "Author", "Viewer"},
     "listConfigurationLibrary": {"Admin", "Author", "Viewer"},
     "getConfigurationLibraryFile": {"Admin", "Author", "Viewer"},
+    # A conversion between a routing section and DMN XML. It reads and writes
+    # nothing: what goes in comes from the caller and what comes out goes back to
+    # them, so everyone who can open a configuration may use it.
+    "convertRoutingDmn": {"Admin", "Author", "Viewer"},
 }
+
+#: ``convertRoutingDmn``'s two directions.
+_TO_DMN = "to_dmn"
+_FROM_DMN = "from_dmn"
 
 
 # Groups entitled to the configuration in full.
@@ -302,7 +392,12 @@ def handler(event, context):
         }
     }
     """
-    logger.info(f"Event received: {json.dumps(sanitize_event_for_logging(event))}")
+    # `attributes` (the dry run's) and `attributeValue` (an attribute mapping's)
+    # are document data, never logged (#1851).
+    logger.info(
+        "Event received: "
+        f"{json.dumps(sanitize_event_for_logging(event, extra_deny_keys=('attributes', 'attributeValue')))}"
+    )
 
     # Extract the GraphQL operation type
     operation = event["info"]["fieldName"]
@@ -337,6 +432,17 @@ def handler(event, context):
         logger.info(
             f"Config scope for {caller['email']}: {allowed_versions or 'unrestricted'}"
         )
+
+    # The two routing operations answer a bad request by raising ``ValueError``,
+    # which the dispatcher returns as a 400 with the message. They are dispatched
+    # here because the block below turns every exception into a
+    # ``{success: false}`` payload, a shape their result types do not have.
+    if operation == "getReviewQueueReferences":
+        return handle_get_review_queue_references(
+            manager, event.get("arguments") or {}, allowed_versions
+        )
+    if operation == "convertRoutingDmn":
+        return handle_convert_routing_dmn(event.get("arguments") or {})
 
     try:
         if operation == "getConfigVersions":
@@ -435,17 +541,31 @@ def handler(event, context):
                             "message": f"Access denied: '{operation_name}' is an Admin-only operation",
                         },
                     }
+            # Writing `default`, a stack-managed profile or a profile that does not
+            # exist yet is Admin-only whatever the request's flags say: an
+            # unflagged save reaches the same state Save as Default and Save as
+            # Profile do. `must_exist` keeps the decision true at the write, should
+            # the profile be deleted after this check.
+            _assert_may_write_profile(manager, caller, version)
+            # What the saved configuration will not do although the save is
+            # accepted; the manager adds to the list and still returns a bool.
+            collected: list[str] = []
             success = manager.handle_update_custom_configuration(
                 custom_config,
                 version,
                 description,
                 created_by=caller["email"],
+                write_guard=_routing_write_guard(caller["is_admin"]),
+                routing_queue_lookup=_routing_queue_lookup(),
+                warnings=collected,
+                must_exist=not caller["is_admin"],
             )
             return {
                 "success": success,
                 "message": "Configuration updated successfully"
                 if success
                 else "Configuration update failed",
+                "warnings": collected or None,
             }
         elif operation == "setActiveVersion":
             args = event["arguments"]
@@ -523,8 +643,15 @@ def handler(event, context):
             if operation == "getConfigProfileRevision":
                 return handle_get_profile_revision(manager, profile, revision)
             if operation == "restoreConfigProfileRevision":
+                # A restore rewrites the profile's configuration, so it follows
+                # the same rule as a save.
+                _assert_may_write_profile(manager, caller, profile)
                 return handle_restore_profile_revision(
-                    manager, profile, revision, caller["email"]
+                    manager,
+                    profile,
+                    revision,
+                    caller["email"],
+                    write_guard=_routing_write_guard(caller["is_admin"]),
                 )
             if operation == "labelConfigProfileRevision":
                 return handle_label_profile_revision(
@@ -547,6 +674,19 @@ def handler(event, context):
         elif operation == "deleteConfigPrefixMapping":
             return handle_delete_prefix_mapping(
                 manager, event["arguments"].get("prefix") or "", caller["email"]
+            )
+        elif operation == "listConfigAttributeMappings":
+            # Admin-only and unfiltered, like the prefix mappings beside it.
+            return handle_list_attribute_mappings(manager)
+        elif operation == "putConfigAttributeMapping":
+            # Admin-only: the scope that matters is enforced where a document is
+            # routed, on the resolved profile.
+            return handle_put_attribute_mapping(
+                manager, event["arguments"], caller["email"]
+            )
+        elif operation == "deleteConfigAttributeMapping":
+            return handle_delete_attribute_mapping(
+                manager, event["arguments"], caller["email"]
             )
         elif operation == "listConfigPrefixMappingHistory":
             # Admin-only and unfiltered, like the list it explains.
@@ -621,6 +761,15 @@ def handler(event, context):
             "success": False,
             "error": {"type": "ValidationError", "message": str(e)},
         }
+    except ConfigurationConflictError as e:
+        # The profile kept changing while this save was re-applied to it, and the
+        # write that would have replaced the newer configuration was refused.
+        # Reloading shows the configuration that won.
+        logger.warning(f"Configuration save refused, concurrent change: {e}")
+        return {
+            "success": False,
+            "error": {"type": "Conflict", "message": str(e)},
+        }
     except RevisionNotRecordedError as e:
         # A deliberate refusal (#1778): the profile has revision history and this
         # save's revision could not be recorded, so it was refused or undone
@@ -689,13 +838,101 @@ def handler(event, context):
     except Exception as e:
         # Catch all other exceptions to prevent lambda failures
         logger.error(f"Unexpected error in {operation}: {str(e)}", exc_info=True)
+        error_text = caller_error_text(
+            e, operation=str(operation), context=context, event=event
+        )
         return {
             "success": False,
             "error": {
                 "type": "UnexpectedError",
-                "message": f"An unexpected error occurred: {str(e)}",
+                "message": f"An unexpected error occurred: {error_text}",
             },
         }
+
+
+def handle_get_review_queue_references(manager, args, allowed_versions):
+    """One page of the routing rules that send documents to a review queue.
+
+    The page covers a number of profiles, not a number of references, so it can
+    be empty and still have a ``nextToken``.
+    """
+    queue_id = args.get("queueId")
+    if not isinstance(queue_id, str) or not queue_id.strip():
+        raise ValueError("BAD_ARGUMENT: queueId is required")
+    limit = args.get("limit")
+    if limit is None:
+        limit = DEFAULT_PROFILES_PER_PAGE
+    elif isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("BAD_ARGUMENT: limit must be a positive integer")
+    cursor = args.get("nextToken")
+    if cursor is not None and not isinstance(cursor, str):
+        raise ValueError("BAD_ARGUMENT: nextToken must be a string")
+    references, next_cursor = find_queue_references(
+        manager,
+        queue_id.strip().lower(),
+        limit=limit,
+        cursor=cursor or None,
+        allowed_versions=allowed_versions,
+    )
+    return {
+        "items": [
+            {
+                "profile": reference.profile,
+                "revision": reference.revision,
+                "published": reference.published,
+                "ruleId": reference.rule_id,
+                "ruleLabel": reference.rule_label or None,
+            }
+            for reference in references
+        ],
+        "nextToken": next_cursor,
+    }
+
+
+def handle_convert_routing_dmn(args):
+    """Convert a routing section to DMN XML, or DMN XML to a routing section.
+
+    ``to_dmn`` takes the routing section as JSON text and returns ``xml``;
+    ``from_dmn`` takes DMN XML and returns ``routing`` as JSON text. Nothing is
+    read or saved: an imported table reaches a profile only when the caller
+    saves it, and is validated then. Input the conversion cannot take is refused
+    with a message that names what is wrong.
+    """
+    direction = args.get("direction")
+    content = args.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("BAD_ARGUMENT: content is required")
+    size = len(content.encode("utf-8"))
+    if size > MAX_DMN_BYTES:
+        raise ValueError(
+            f"TOO_LARGE: the content is {size} bytes; the limit is "
+            f"{MAX_DMN_BYTES} bytes"
+        )
+    if direction == _TO_DMN:
+        try:
+            routing = RoutingConfig.model_validate(json.loads(content))
+        except ValidationError as e:
+            raise ValueError(
+                f"INVALID_ROUTING: the content is not a routing section "
+                f"({e.error_count()} problem(s), the first at "
+                f"{'.'.join(str(part) for part in e.errors()[0]['loc']) or 'the top'})"
+            ) from None
+        except ValueError:
+            raise ValueError("INVALID_ROUTING: the content is not valid JSON") from None
+        try:
+            xml = routing_dmn.export_xml(
+                routing, dmn_version=args.get("dmnVersion") or "1.5"
+            )
+        except DecisionTableError as e:
+            raise ValueError(f"INVALID_ROUTING: {e}") from None
+        return {"xml": xml, "routing": None}
+    if direction == _FROM_DMN:
+        try:
+            routing = routing_dmn.import_xml(content)
+        except DecisionTableError as e:
+            raise ValueError(f"INVALID_DMN: {e}") from None
+        return {"routing": json.dumps(routing.model_dump()), "xml": None}
+    raise ValueError(f"BAD_ARGUMENT: direction must be '{_TO_DMN}' or '{_FROM_DMN}'")
 
 
 def handle_get_configuration(manager, version: str):
@@ -850,17 +1087,19 @@ def handle_list_config_library(args):
 
     except ClientError as e:
         logger.error(f"S3 error listing config library: {e}")
+        error_text = caller_error_text(e, operation="handle_list_config_library")
         return {
             "success": False,
             "items": [],
-            "error": f"Failed to list configurations: {str(e)}",
+            "error": f"Failed to list configurations: {error_text}",
         }
     except Exception as e:
         logger.error(f"Error listing config library: {e}")
+        error_text = caller_error_text(e, operation="handle_list_config_library")
         return {
             "success": False,
             "items": [],
-            "error": f"Unexpected error: {str(e)}",
+            "error": f"Unexpected error: {error_text}",
         }
 
 
@@ -926,7 +1165,7 @@ def handle_get_config_library_file(args):
         if e.response["Error"]["Code"] == "NoSuchKey":
             error_msg = f"File not found: {file_name}"
         else:
-            error_msg = f"S3 error: {str(e)}"
+            error_msg = f"S3 error: {caller_error_text(e, operation='handle_get_config_library_file')}"
 
         logger.error(f"Error getting config library file: {error_msg}")
         return {
@@ -937,11 +1176,12 @@ def handle_get_config_library_file(args):
         }
     except Exception as e:
         logger.error(f"Error getting config library file: {e}")
+        error_text = caller_error_text(e, operation="handle_get_config_library_file")
         return {
             "success": False,
             "content": "",
             "contentType": "",
-            "error": f"Unexpected error: {str(e)}",
+            "error": f"Unexpected error: {error_text}",
         }
 
 
@@ -1044,11 +1284,12 @@ def handle_get_pricing(manager):
 
     except Exception as e:
         logger.error(f"Error in getPricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get pricing: {str(e)}",
+                "message": f"Failed to get pricing: {error_text}",
             },
         }
 
@@ -1125,11 +1366,12 @@ def handle_update_pricing(manager, pricing_config_json):
 
     except Exception as e:
         logger.error(f"Error in updatePricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_update_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to update pricing: {str(e)}",
+                "message": f"Failed to update pricing: {error_text}",
             },
         }
 
@@ -1166,11 +1408,12 @@ def handle_restore_default_pricing(manager):
 
     except Exception as e:
         logger.error(f"Error in restoreDefaultPricing: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_restore_default_pricing")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore default pricing: {str(e)}",
+                "message": f"Failed to restore default pricing: {error_text}",
             },
         }
 
@@ -1229,11 +1472,12 @@ def handle_get_model_config_limits(manager):
 
     except Exception as e:
         logger.error(f"Error in getModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_model_config_limits")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get model config limits: {str(e)}",
+                "message": f"Failed to get model config limits: {error_text}",
             },
         }
 
@@ -1313,11 +1557,12 @@ def handle_update_model_config_limits(manager, model_config_limits_json):
 
     except Exception as e:
         logger.error(f"Error in updateModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_update_model_config_limits")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to update model config limits: {str(e)}",
+                "message": f"Failed to update model config limits: {error_text}",
             },
         }
 
@@ -1355,11 +1600,14 @@ def handle_restore_default_model_config_limits(manager):
 
     except Exception as e:
         logger.error(f"Error in restoreDefaultModelConfigLimits: {str(e)}")
+        error_text = caller_error_text(
+            e, operation="handle_restore_default_model_config_limits"
+        )
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore default model config limits: {str(e)}",
+                "message": f"Failed to restore default model config limits: {error_text}",
             },
         }
 
@@ -1387,11 +1635,12 @@ def handle_get_config_versions(manager, allowed_versions=None):
 
     except Exception as e:
         logger.error(f"Error in getConfigVersions: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_get_config_versions")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to get configuration versions: {str(e)}",
+                "message": f"Failed to get configuration versions: {error_text}",
             },
         }
 
@@ -1423,11 +1672,12 @@ def handle_list_profile_revisions(manager, profile):
         }
     except Exception as e:
         logger.error(f"Error listing revisions for '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_list_profile_revisions")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to list revisions: {str(e)}",
+                "message": f"Failed to list revisions: {error_text}",
             },
         }
 
@@ -1461,9 +1711,13 @@ def handle_get_profile_revision(manager, profile, revision):
         return {"success": True, "config": json.dumps(config, default=str)}
     except Exception as e:
         logger.error(f"Error reading r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_get_profile_revision")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to read revision: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to read revision: {error_text}",
+            },
         }
 
 
@@ -1488,6 +1742,11 @@ def handle_restore_profile_revision(
         }
     except PermissionError:
         raise
+    except ConfigurationConflictError as e:
+        return {
+            "success": False,
+            "error": {"type": "Conflict", "message": str(e)},
+        }
     except RevisionNotRecordedError as e:
         # Same refusal, same type as the save path (#1778).
         return {
@@ -1501,11 +1760,12 @@ def handle_restore_profile_revision(
         }
     except Exception as e:
         logger.error(f"Error restoring r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_restore_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to restore revision: {str(e)}",
+                "message": f"Failed to restore revision: {error_text}",
             },
         }
 
@@ -1541,11 +1801,12 @@ def handle_label_profile_revision(manager, profile, revision, label, notes):
         return {"success": True, "message": f"Updated r{revision}"}
     except Exception as e:
         logger.error(f"Error labeling r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_label_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to label revision: {str(e)}",
+                "message": f"Failed to label revision: {error_text}",
             },
         }
 
@@ -1570,11 +1831,12 @@ def handle_delete_profile_revision(manager, profile, revision):
         }
     except Exception as e:
         logger.error(f"Error deleting r{revision} of '{profile}': {e}")
+        error_text = caller_error_text(e, operation="handle_delete_profile_revision")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete revision: {str(e)}",
+                "message": f"Failed to delete revision: {error_text}",
             },
         }
 
@@ -1611,9 +1873,13 @@ def handle_list_prefix_mappings(manager):
         return {"success": True, "mappings": _prefix_mapping_store(manager).list()}
     except Exception as e:
         logger.error(f"Error listing configuration prefix mappings: {e}")
+        error_text = caller_error_text(e, operation="handle_list_prefix_mappings")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to list mappings: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list mappings: {error_text}",
+            },
         }
 
 
@@ -1755,9 +2021,13 @@ def handle_put_prefix_mapping(manager, args, actor):
         }
     except Exception as e:
         logger.error(f"Error saving configuration prefix mapping {prefix!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_put_prefix_mapping")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to save mapping: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save mapping: {error_text}",
+            },
         }
 
 
@@ -1782,11 +2052,12 @@ def handle_delete_prefix_mapping(manager, prefix, actor=None):
         return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
     except Exception as e:
         logger.error(f"Error deleting configuration prefix mapping {prefix!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_delete_prefix_mapping")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete mapping: {str(e)}",
+                "message": f"Failed to delete mapping: {error_text}",
             },
         }
 
@@ -1806,6 +2077,161 @@ def _optional_positive_int(args, name, *, ceiling=None):
         bound = f" no greater than {ceiling}" if ceiling is not None else ""
         raise ValueError(f"{name} must be a positive whole number{bound}")
     return number
+
+
+# ---------------------------------------------------------------------------
+# Configuration attribute mappings (#1851): beside the prefix mappings, Admin-only
+# like them. See idp_common.config.attribute_mappings for how they are weighed.
+# ---------------------------------------------------------------------------
+
+
+def _attribute_value_argument(raw):
+    """The mapping's value from its ``AWSJSON`` argument: a JSON string, number or
+    boolean (``"\"bordereau\""``, ``42``, ``true``)."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise ValueError(
+                "attributeValue must be a JSON string, number or boolean"
+            ) from None
+    return raw
+
+
+def handle_list_attribute_mappings(manager):
+    try:
+        return {
+            "success": True,
+            "mappings": AttributeMappingStore(manager.table).list(),
+        }
+    except Exception as e:
+        logger.error(f"Error listing configuration attribute mappings: {e}")
+        error_text = caller_error_text(e, operation="handle_list_attribute_mappings")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list mappings: {error_text}",
+            },
+        }
+
+
+def handle_put_attribute_mapping(manager, args, actor):
+    """Create or replace one attribute mapping, refusing one that could not resolve.
+
+    An attribute mapping follows its profile's published revision; it does not pin
+    one, so there is no revision to retain or to refuse a revision delete over.
+    """
+    attribute_key = args.get("attributeKey") or ""
+    profile = args.get("configProfile") or ""
+    try:
+        value = _attribute_value_argument(args.get("attributeValue"))
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    rejection = attribute_mapping_rejection_reason(
+        attribute_key, value
+    ) or description_rejection_reason(args.get("description"))
+    if rejection:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": rejection},
+        }
+    if not validate_version_name(profile):
+        return {
+            "success": False,
+            "error": {
+                "type": "ValidationError",
+                "message": "configProfile is required and must be a valid profile name",
+            },
+        }
+    try:
+        if not _profile_head_exists(manager, profile):
+            return {
+                "success": False,
+                "error": {
+                    "type": "NotFound",
+                    "message": f"Configuration Profile '{profile}' does not exist",
+                },
+            }
+        entry = AttributeMappingStore(manager.table).put(
+            attribute_key,
+            value,
+            profile,
+            enabled=bool(True if args.get("enabled") is None else args["enabled"]),
+            description=args.get("description"),
+            actor=actor,
+        )
+        return {"success": True, "mapping": entry}
+    except PrefixMappingConflict as e:
+        return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    except Exception as e:
+        # Names the key, never the value: the value is document data.
+        logger.error(
+            f"Error saving the configuration attribute mapping on {attribute_key!r}: "
+            f"{type(e).__name__}"
+        )
+        error_text = caller_error_text(e, operation="handle_put_attribute_mapping")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save mapping: {error_text}",
+            },
+        }
+
+
+def handle_delete_attribute_mapping(manager, args, actor):
+    attribute_key = args.get("attributeKey") or ""
+    try:
+        value = _attribute_value_argument(args.get("attributeValue"))
+        rejection = attribute_mapping_rejection_reason(attribute_key, value)
+        if rejection:
+            return {
+                "success": False,
+                "error": {"type": "ValidationError", "message": rejection},
+            }
+        if not AttributeMappingStore(manager.table).delete(
+            attribute_key, value, actor=actor
+        ):
+            return {
+                "success": False,
+                "error": {
+                    "type": "NotFound",
+                    "message": (
+                        f"No configuration attribute mapping for that value of "
+                        f"'{attribute_key}'"
+                    ),
+                },
+            }
+        return {"success": True, "message": f"Deleted a mapping on '{attribute_key}'"}
+    except PrefixMappingConflict as e:
+        return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
+    except ValueError as e:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": str(e)},
+        }
+    except Exception as e:
+        logger.error(
+            f"Error deleting a configuration attribute mapping on {attribute_key!r}: "
+            f"{type(e).__name__}"
+        )
+        error_text = caller_error_text(e, operation="handle_delete_attribute_mapping")
+        return {
+            "success": False,
+            "error": {
+                "type": "Error",
+                "message": f"Failed to delete mapping: {error_text}",
+            },
+        }
 
 
 def handle_list_prefix_mapping_history(manager, args):
@@ -1864,9 +2290,13 @@ def handle_list_tenants(manager):
         }
     except Exception as e:
         logger.error(f"Error listing tenants: {e}")
+        error_text = caller_error_text(e, operation="handle_list_tenants")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to list tenants: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to list tenants: {error_text}",
+            },
         }
 
 
@@ -1921,9 +2351,13 @@ def handle_put_tenant(manager, args, actor):
         }
     except Exception as e:
         logger.error(f"Error saving tenant {tenant_id!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_put_tenant")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to save tenant: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to save tenant: {error_text}",
+            },
         }
 
 
@@ -1944,10 +2378,32 @@ def handle_delete_tenant(manager, tenant_id):
         return {"success": False, "error": {"type": "Conflict", "message": str(e)}}
     except Exception as e:
         logger.error(f"Error deleting tenant {tenant_id!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_delete_tenant")
         return {
             "success": False,
-            "error": {"type": "Error", "message": f"Failed to delete tenant: {str(e)}"},
+            "error": {
+                "type": "Error",
+                "message": f"Failed to delete tenant: {error_text}",
+            },
         }
+
+
+def _dry_run_attributes(raw):
+    """``(attributes, None)`` or ``(None, message)`` for the dry run's argument.
+
+    ``attributes`` is ``AWSJSON``: a JSON-encoded object, or the decoded one.
+    """
+    if raw is None or raw == "" or raw == {}:
+        return {}, None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None, "attributes must be a JSON object of key to value"
+    try:
+        return validate_attributes(raw), None
+    except AttributeValidationError as e:
+        return None, str(e)
 
 
 def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
@@ -1972,13 +2428,26 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
             "success": False,
             "error": {"type": "ValidationError", "message": "objectKey is required"},
         }
+    # The attributes the upload will carry (#1851), validated by the shared rules,
+    # so the dry run applies the attribute mappings ingest will apply.
+    attributes, attribute_error = _dry_run_attributes(args.get("attributes"))
+    if attribute_error:
+        return {
+            "success": False,
+            "error": {"type": "ValidationError", "message": attribute_error},
+        }
     try:
         mappings = _prefix_mapping_store(manager).list()
+        attribute_mappings = (
+            AttributeMappingStore(manager.table).list() if attributes else []
+        )
         assignment = resolve_config_assignment(
             key,
             metadata_profile=args.get("metadataProfile"),
             metadata_revision=args.get("metadataRevision"),
             mappings=mappings,
+            attributes=attributes,
+            attribute_mappings=attribute_mappings,
             active_profile=manager.resolve_active_version,
             published_revision=manager.resolve_published_revision,
             # Supplied so this call site injects the same seams as the ingest path
@@ -1988,11 +2457,12 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
         )
     except Exception as e:
         logger.error(f"Error resolving the configuration for {key!r}: {e}")
+        error_text = caller_error_text(e, operation="handle_resolve_prefix_mapping")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to resolve a configuration: {str(e)}",
+                "message": f"Failed to resolve a configuration: {error_text}",
             },
         }
 
@@ -2019,12 +2489,23 @@ def handle_resolve_prefix_mapping(manager, args, allowed_config_versions):
     # omitting it here would have the dry run approve a destination the upload then
     # 403s, which is the one failure mode a dry run must not have.
     matched = find_match(key, mappings)
+    # And every profile an attribute mapping would claim for these attributes, for
+    # the reason the declared profile is here.
+    claimed = (
+        []
+        if args.get("metadataProfile")
+        else [
+            m["configProfile"]
+            for m in find_attribute_matches(attributes, attribute_mappings)
+        ]
+    )
     subjects = [
         p
         for p in (
             assignment.profile,
             matched["configProfile"] if matched else None,
             args.get("metadataProfile"),
+            *claimed,
         )
         if p
     ]
@@ -2171,11 +2652,12 @@ def handle_set_active_version(manager, version):
 
     except Exception as e:
         logger.error(f"Error in setActiveVersion: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_set_active_version")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to set active version: {str(e)}",
+                "message": f"Failed to set active version: {error_text}",
             },
         }
 
@@ -2237,22 +2719,29 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
                 entry["prefix"]
                 for entry in _prefix_mapping_store(manager).list()
                 if entry["configProfile"] == version
+            ] + [
+                # Attribute mappings (#1851) are refused on the same grounds. Named
+                # by key only: the value is document data.
+                f"attribute {entry['attributeKey']!r}"
+                for entry in AttributeMappingStore(manager.table).list()
+                if entry["configProfile"] == version
             ]
         except Exception as e:  # noqa: BLE001
             # Fail CLOSED here, unlike the ingest path: this is an irreversible admin
             # delete, so "cannot tell whether a mapping depends on it" must not read
             # as "nothing does".
             logger.error(
-                f"Could not read the configuration prefix mappings while deleting "
-                f"'{version}': {e}"
+                f"Could not read the configuration prefix or attribute mappings "
+                f"while deleting '{version}': {e}"
             )
             return {
                 "success": False,
                 "error": {
                     "type": "Error",
                     "message": (
-                        "Could not confirm whether a configuration prefix mapping "
-                        "depends on this profile, so it was not deleted. Retry."
+                        "Could not confirm whether a configuration prefix or "
+                        "attribute mapping depends on this profile, so it was not "
+                        "deleted. Retry."
                     ),
                 },
             }
@@ -2263,8 +2752,9 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
                     "type": "ValidationError",
                     "message": (
                         f"Cannot delete profile '{version}': it is assigned by "
-                        f"{len(naming)} configuration prefix mapping(s) "
-                        f"({', '.join(sorted(naming))}). Delete or repoint them first."
+                        f"{len(naming)} configuration mapping(s) "
+                        f"({', '.join(sorted(naming))}). Delete or repoint them first "
+                        "on the Prefix Mappings page, which lists both kinds."
                     ),
                 },
             }
@@ -2307,11 +2797,12 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
 
     except Exception as e:
         logger.error(f"Error in deleteConfigVersion: {str(e)}")
+        error_text = caller_error_text(e, operation="handle_delete_config_version")
         return {
             "success": False,
             "error": {
                 "type": "Error",
-                "message": f"Failed to delete configuration version: {str(e)}",
+                "message": f"Failed to delete configuration version: {error_text}",
             },
         }
 
@@ -2376,10 +2867,11 @@ def handle_generate_rule_json(rule_description: str):
 
     except Exception as e:
         logger.error(f"Error generating RuleJSON: {str(e)}", exc_info=True)
+        error_text = caller_error_text(e, operation="handle_generate_rule_json")
         return {
             "success": False,
             "error": {
                 "type": "TranslationError",
-                "message": f"Failed to generate RuleJSON: {str(e)}",
+                "message": f"Failed to generate RuleJSON: {error_text}",
             },
         }

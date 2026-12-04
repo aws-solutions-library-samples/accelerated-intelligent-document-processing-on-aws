@@ -17,14 +17,18 @@ import {
   listReviewQueueItems as listReviewQueueItemsQuery,
   moveReviewItem as moveReviewItemMutation,
   reassignReviewItem as reassignReviewItemMutation,
+  rejectReviewItem as rejectReviewItemMutation,
   releaseReviewItem as releaseReviewItemMutation,
   removeReviewItem as removeReviewItemMutation,
+  saveReviewAnswers as saveReviewAnswersMutation,
   saveReviewDraft as saveReviewDraftMutation,
+  sendBackReviewItem as sendBackReviewItemMutation,
   takeOverReviewItem as takeOverReviewItemMutation,
 } from '../../graphql/generated';
 import type {
   ClaimNextResult,
   MyReviewQueues,
+  ReviewAnswersDraft,
   ReviewDraft,
   ReviewItem,
   ReviewItemDetail,
@@ -85,9 +89,45 @@ export const saveDraft = async (
   return required(r.data?.saveReviewDraft, 'saveReviewDraft');
 };
 
-export const completeItem = async (item: ItemRef, checklist?: boolean[], note?: string): Promise<ReviewItem> => {
-  const r = await client.graphql({ query: completeReviewItemMutation, variables: { ...ref(item), checklist, note } });
+/** The channel the web UI declares when it finishes a review, recorded in the result's `submitted_by.via`. */
+export const WEB_UI_CHANNEL = 'web_ui';
+
+/** Questionnaire answers by question key, sent as JSON. */
+export type AnswersInput = Record<string, unknown>;
+
+/**
+ * Complete a held item. With a questionnaire, `answers` are checked and saved as its
+ * result (omitted, the saved draft is); a refusal is ANSWERS_INVALID naming the questions.
+ * The channel is declared only with answers: an API from before questionnaires refuses
+ * an argument it does not know, so an item that asks nothing sends what it always sent.
+ */
+export const completeItem = async (
+  item: ItemRef,
+  options: { checklist?: boolean[]; note?: string; answers?: AnswersInput } = {},
+): Promise<ReviewItem> => {
+  const { checklist, note, answers } = options;
+  const r = await client.graphql({
+    query: completeReviewItemMutation,
+    variables: {
+      ...ref(item),
+      checklist,
+      note,
+      ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
+    },
+  });
   return required(r.data?.completeReviewItem, 'completeReviewItem');
+};
+
+/**
+ * Save a held item's questionnaire answers as a draft. `baseRevision` is the revision
+ * they were edited from: a newer one saved meanwhile is refused with STALE_ANSWERS.
+ */
+export const saveAnswers = async (item: ItemRef, answers: AnswersInput, baseRevision: number | null): Promise<ReviewAnswersDraft> => {
+  const r = await client.graphql({
+    query: saveReviewAnswersMutation,
+    variables: { ...ref(item), answers: JSON.stringify(answers), baseRevision },
+  });
+  return required(r.data?.saveReviewAnswers, 'saveReviewAnswers');
 };
 
 /** Claim an open item: it is assigned to the caller (no expiry) and shows in Home › Tasks. */
@@ -109,6 +149,52 @@ export const claimNextItem = async (queueName: string): Promise<ClaimNextResult>
 export const releaseItem = async (item: ItemRef, reason: string, note?: string): Promise<ReviewItem> => {
   const r = await client.graphql({ query: releaseReviewItemMutation, variables: { ...ref(item), reason, note } });
   return required(r.data?.releaseReviewItem, 'releaseReviewItem');
+};
+
+/**
+ * Reject: the review ends and the document is rejected. The item's holder may, and an
+ * Admin on an item someone holds. `reason` comes from the queue's reject list; it and
+ * `note` go into the item's history. With a questionnaire, `answers` are recorded in the
+ * result (outcome rejected) without requiring the required ones, and the channel is
+ * declared with them (see completeItem).
+ */
+export const rejectItem = async (item: ItemRef, reason: string, note?: string, answers?: AnswersInput): Promise<ReviewItem> => {
+  const r = await client.graphql({
+    query: rejectReviewItemMutation,
+    variables: { ...ref(item), reason, note, ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}) },
+  });
+  return required(r.data?.rejectReviewItem, 'rejectReviewItem');
+};
+
+/** The status of a run the server queued (run_plan's QUEUED). */
+const RUN_QUEUED = 'QUEUED';
+
+/**
+ * A send-back the server answered without queueing a run: the run cannot start for
+ * this document, or the review was replaced meanwhile. `code` is the server's reason
+ * (RUN_IN_PROGRESS, CYCLE_CHANGED, ...), and the message is the server's sentence.
+ */
+export class SendBackRefused extends Error {
+  readonly code: string | null;
+
+  constructor(code: string | null, message: string) {
+    super(message);
+    this.name = 'SendBackRefused';
+    this.code = code;
+  }
+}
+
+/**
+ * Send back: withdraw the review and process the document again. The server decides
+ * where the run starts: at classification, or at the beginning in BDA mode. The
+ * corrections and any page regrouping made in the review are discarded. The item's
+ * holder may, and an Admin on an item that is open or held. `note` goes into the item's
+ * history. Throws SendBackRefused when the server queued no run.
+ */
+export const sendBackItem = async (item: ItemRef, note?: string): Promise<void> => {
+  const r = await client.graphql({ query: sendBackReviewItemMutation, variables: { ...ref(item), note } });
+  const result = required(r.data?.sendBackReviewItem, 'sendBackReviewItem');
+  if (result.status !== RUN_QUEUED) throw new SendBackRefused(result.reason ?? null, result.message || result.reason || result.status);
 };
 
 export const forceReleaseItem = async (item: ItemRef): Promise<ReviewItem> => {
@@ -148,20 +234,63 @@ export const MISSING_REQUIRED_KIND = 'missing_required';
  */
 export const EXTRACTION_FAILED_KIND = 'extraction_failed';
 
-const messages = defineMessages<{ extractionFailed: NoMessageValues }>({
+const messages = defineMessages<{
+  extractionFailed: NoMessageValues;
+  missingRequired: NoMessageValues;
+  missingRequiredField: { readonly name: string };
+  lowConfidence: { readonly score: number; readonly threshold: number };
+  lowConfidenceField: { readonly field: string; readonly score: number; readonly threshold: number };
+  blueprintConfidence: { readonly score: number; readonly threshold: number };
+  blueprintConfidenceField: { readonly field: string; readonly score: number; readonly threshold: number };
+}>({
   extractionFailed: {
     id: 'reviewQueues.reasons.extractionFailed',
     defaultMessage: 'Extraction failed',
     description:
       'Chip text of a review reason for a section whose extraction failed and left it with no extracted data (for example, a content filter withheld the model reply). Also the Reason column of a work list.',
   },
+  missingRequired: {
+    id: 'reviewQueues.reasons.missingRequired',
+    defaultMessage: 'Missing required',
+    description:
+      'Chip text of a review reason for a required field that has no extracted value, when the field has no name. Also the Top reason column of a work list.',
+  },
+  missingRequiredField: {
+    id: 'reviewQueues.reasons.missingRequiredField',
+    defaultMessage: 'Missing required: {name}',
+    description:
+      "Chip text of a review reason for a required field that has no extracted value. Also the Top reason column of a work list. {name} is the field's label or name, from the document class schema.",
+  },
+  lowConfidence: {
+    id: 'reviewQueues.reasons.lowConfidence',
+    defaultMessage: 'Low confidence: {score, number, ::.00} < {threshold, number, ::.00}',
+    description:
+      'Chip text of a review reason for an extracted value whose confidence is below its threshold, when the field has no name. Also the Top reason column of a work list. {score} is the confidence and {threshold} the threshold, both from 0 to 1 with two decimals.',
+  },
+  lowConfidenceField: {
+    id: 'reviewQueues.reasons.lowConfidenceField',
+    defaultMessage: 'Low confidence: {field} {score, number, ::.00} < {threshold, number, ::.00}',
+    description:
+      "Chip text of a review reason for an extracted value whose confidence is below its threshold. Also the Top reason column of a work list. {field} is the field's label or name, from the document class schema; {score} is the confidence and {threshold} the threshold, both from 0 to 1 with two decimals.",
+  },
+  blueprintConfidence: {
+    id: 'reviewQueues.reasons.blueprintConfidence',
+    defaultMessage: 'Blueprint confidence: {score, number, ::.00} < {threshold, number, ::.00}',
+    description:
+      "Chip text of a review reason for a section whose matched Bedrock Data Automation blueprint has a confidence below the review threshold. Also the Top reason column of a work list. {score} is the blueprint's confidence and {threshold} the threshold, both from 0 to 1 with two decimals.",
+  },
+  blueprintConfidenceField: {
+    id: 'reviewQueues.reasons.blueprintConfidenceField',
+    defaultMessage: 'Blueprint confidence: {field} {score, number, ::.00} < {threshold, number, ::.00}',
+    description:
+      "Chip text of a review reason for a matched Bedrock Data Automation blueprint whose confidence is below the review threshold, when the reason names a field. Also the Top reason column of a work list. {field} is the field's label or name; {score} is the confidence and {threshold} the threshold, both from 0 to 1 with two decimals.",
+  },
 });
 
 /**
- * One reason's chip text: "Low confidence: Employer name 0.62 < 0.80",
+ * One reason's chip text, in the UI's language: "Low confidence: Employer name 0.62 < 0.80",
  * "Missing required: Employer name" for a required field with no value, or
- * "Extraction failed" for a section with no extracted data. The last is a declared
- * message, formatted with `intl` when the caller has one and its English otherwise.
+ * "Extraction failed" for a section with no extracted data.
  */
 export const reasonText = (
   reason: {
@@ -171,15 +300,23 @@ export const reasonText = (
     score: number;
     threshold: number;
   },
-  intl?: Pick<IntlShape, 'formatMessage'>,
+  intl: Pick<IntlShape, 'formatMessage'>,
 ): string => {
   const name = reason.label || reason.field;
-  if (reason.kind === EXTRACTION_FAILED_KIND) {
-    return intl ? intl.formatMessage(messages.extractionFailed) : String(messages.extractionFailed.defaultMessage);
+  if (reason.kind === EXTRACTION_FAILED_KIND) return intl.formatMessage(messages.extractionFailed);
+  if (reason.kind === MISSING_REQUIRED_KIND) {
+    return name ? intl.formatMessage(messages.missingRequiredField, { name }) : intl.formatMessage(messages.missingRequired);
   }
-  if (reason.kind === MISSING_REQUIRED_KIND) return `Missing required${name ? `: ${name}` : ''}`;
-  const what = reason.kind === 'blueprint_confidence' ? 'Blueprint confidence' : 'Low confidence';
-  return `${what}: ${name ? `${name} ` : ''}${reason.score.toFixed(2)} < ${reason.threshold.toFixed(2)}`;
+  // Pre-rounded with toFixed(2) to keep today's digits: Intl alone rounds 0.615 to 0.62, toFixed to 0.61.
+  const scores = { score: Number(reason.score.toFixed(2)), threshold: Number(reason.threshold.toFixed(2)) };
+  if (reason.kind === 'blueprint_confidence') {
+    return name
+      ? intl.formatMessage(messages.blueprintConfidenceField, { field: name, ...scores })
+      : intl.formatMessage(messages.blueprintConfidence, scores);
+  }
+  return name
+    ? intl.formatMessage(messages.lowConfidenceField, { field: name, ...scores })
+    : intl.formatMessage(messages.lowConfidence, scores);
 };
 
 /** The file name part of an object key, for compact display. */

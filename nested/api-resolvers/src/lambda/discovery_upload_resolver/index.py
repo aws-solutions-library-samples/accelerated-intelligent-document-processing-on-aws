@@ -39,6 +39,9 @@ s3_client = boto3.client("s3", endpoint_url=_s3_endpoint_url, config=s3_config)
 # Which bucket and key this resolver may target. See s3_targets: one allow-list
 # shared with get_file_contents_resolver (read) and upload_resolver (write).
 ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
+# The one bucket a discovery-document upload is for. The allow-list above is wider:
+# this function also names the Configuration bucket, which it reads.
+DISCOVERY_UPLOAD_DESTINATIONS = ("DISCOVERY_BUCKET",)
 sqs_client = boto3.client('sqs')
 dynamodb = boto3.resource('dynamodb')
 
@@ -176,6 +179,35 @@ def _assert_source_in_scope(event, bucket, prefix, is_zip_upload):
             raise refusal
 
 
+def _assert_may_write_profile(event, version):
+    """Refuse a discovery write into a profile only an Admin may write.
+
+    Discovery saves what it finds into the named profile, so the rule is the one
+    ``updateConfiguration`` applies (``ConfigurationManager.profile_write_refusal``):
+    a caller who is not an Admin may not write ``default``, a stack-managed
+    profile, or a profile that does not exist yet. Checked before any upload URL
+    is issued or any schema is cleared. Admins are never looked up.
+    """
+    if _caller_in_groups(event, ("Admin",)):
+        return
+    refusal = _profile_write_refusal(version)
+    if refusal:
+        logger.warning(f"Rejecting discovery into profile '{version}': {refusal}")
+        raise PermissionError(f"ROLE: {refusal}")
+
+
+def _profile_write_refusal(version):
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    return ConfigurationManager().profile_write_refusal(version)
+
+
+def _caller_email(event):
+    """The verified caller's email, recorded on the revisions discovery cuts."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return caller_email_from_claims(claims) or None
+
+
 def _assert_replace_allowed(version):
     """Refuse ``saveMode: replace`` against the profile documents are processed under.
 
@@ -191,7 +223,7 @@ def _assert_replace_allowed(version):
         )
 
 
-def _clear_version_schema(version, discovery_type='classes'):
+def _clear_version_schema(version, discovery_type='classes', created_by=None):
     """Clear the discovered-schema list for a config version before discovery.
 
     Implements the "Replace" save mode: rather than augmenting the version's
@@ -207,27 +239,49 @@ def _clear_version_schema(version, discovery_type='classes'):
     - rules/policy discovery clears ``policy_classes``
 
     A no-op if the version doesn't exist yet or has no config stored.
+
+    The write is conditional on the profile as it was read here, and the profile
+    is read again and the clear retried when a concurrent save wins, so only the
+    one list is cleared and a change saved meanwhile (another section's routing
+    rules, say) is kept. The revision it cuts is recorded as ``created_by``'s.
     """
     if not version:
         return
 
     key = 'policy_classes' if discovery_type == 'rules' else 'classes'
     try:
-        from idp_common.config.configuration_manager import ConfigurationManager
+        from idp_common.config.configuration_manager import (
+            DISCOVERY_SAVE_ATTEMPTS,
+            ConfigurationConflictError,
+            ConfigurationManager,
+            sleep_before_conflict_retry,
+        )
 
         config_manager = ConfigurationManager()
-        existing = config_manager.get_raw_configuration("Config", version=version) or {}
-        current = existing.get(key) or []
-        if not current:
+        for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
+            token = config_manager.read_profile_token(version)
+            existing = config_manager.get_raw_configuration("Config", version=version) or {}
+            current = existing.get(key) or []
+            if not current:
+                logger.info(
+                    f"Replace mode: version '{version}' has no '{key}' to clear — nothing to do"
+                )
+                return
             logger.info(
-                f"Replace mode: version '{version}' has no '{key}' to clear — nothing to do"
+                f"Replace mode: clearing {len(current)} '{key}' entries from version '{version}'"
             )
-            return
-        logger.info(
-            f"Replace mode: clearing {len(current)} '{key}' entries from version '{version}'"
-        )
-        existing[key] = []
-        config_manager.save_raw_configuration("Config", existing, version=version)
+            existing[key] = []
+            try:
+                config_manager.save_raw_configuration(
+                    "Config", existing, version=version,
+                    created_by=created_by, expected_head=token,
+                )
+                return
+            except ConfigurationConflictError:
+                if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                    raise
+                logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
+                sleep_before_conflict_retry(attempt)
     except Exception as e:
         # Surface the failure — silently augmenting when the user asked to
         # replace would be worse than failing the request.
@@ -379,6 +433,9 @@ def handle_upload_discovery_document(event, context):
                 "The 'default' configuration version is read-only. Create a new version to save the discovered schema."
             )
 
+        if not skip_job_creation:
+            _assert_may_write_profile(event, version)
+
         if save_mode == 'replace' and not skip_job_creation:
             _assert_replace_allowed(version)
 
@@ -417,7 +474,9 @@ def handle_upload_discovery_document(event, context):
             # enqueuing any jobs, so a multi-section submission (N jobs) rebuilds
             # the class list from scratch rather than each job clobbering the last.
             if save_mode == 'replace':
-                _clear_version_schema(version, discovery_type=discovery_type)
+                _clear_version_schema(
+                    version, discovery_type=discovery_type, created_by=_caller_email(event)
+                )
             if page_ranges and len(page_ranges) > 0:
                 logger.info(f"Creating {len(page_ranges)} discovery jobs for page ranges: {page_ranges}")
                 for i, page_range in enumerate(page_ranges):
@@ -524,23 +583,43 @@ def _assert_policy_group_change_possible(version, policy_group, mode, superseded
 
 
 def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, prefix):
+    # The name is one key segment and the whole key a canonical relative path, by the
+    # rule every presigned-upload operation shares (s3_targets).
+    s3_targets.assert_object_name(file_name)
     # Sanitize file name to avoid URL encoding issues
     sanitized_file_name = file_name.replace(' ', '_')
     # Build the object key with file type prefix
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    prefix = (prefix or '').strip('/')
     if prefix:
         object_key = f"{prefix}/{file_type}/{timestamp}_{sanitized_file_name}"
     else:
         object_key = f"{file_type}/{timestamp}_{sanitized_file_name}"
+    s3_targets.assert_relative_key(object_key, what="prefix")
+    # Stored and served back to browsers, so it must be one media type.
+    if not content_type:
+        content_type = 'application/octet-stream'
+    if s3_targets.media_type(content_type) is None:
+        raise ValueError("contentType is not a valid media type")
+    # An active type (HTML, XML, SVG, script) is stored as application/octet-stream,
+    # the same rule uploadDocument applies (see s3_targets.safe_content_type).
+    content_type = s3_targets.safe_content_type(content_type)
 
-    # Constrain the target here, at the one choke point every presign path in this
-    # module goes through, rather than at each caller. `bucket` and `prefix` are
-    # request arguments and this function's role holds write on the discovery bucket,
-    # so the request is bounded here or not at all. Same allow-list the read path in
+    # Constrain the target here, at the one choke point every presigned POST in this
+    # module goes through, rather than at each caller. (The multi-document zip's
+    # presigned PUT applies the same rules in handle_upload_multi_doc_discovery_zip.)
+    # `bucket` and `prefix` are request arguments and this function's role holds
+    # write on the discovery bucket, so the request is bounded here or not at all. Same allow-list the read path in
     # get_file_contents_resolver and the write path in upload_resolver use, plus the
     # write-once key rule. Raises PermissionError -> HTTP 403.
     s3_targets.assert_write_target_allowed(
         bucket_name, object_key, ALLOWED_BUCKETS, logger=logger
+    )
+    # Discovery documents go to the Discovery bucket and nowhere else. This function
+    # is wired with the Configuration bucket as well, for reading profiles, and the
+    # allow-list above admits it.
+    s3_targets.assert_destination_bucket(
+        bucket_name, DISCOVERY_UPLOAD_DESTINATIONS, logger=logger
     )
 
     # Generate a presigned POST URL for uploading
@@ -690,6 +769,22 @@ def send_discovery_message(job_id, document_key, ground_truth_key, version, disc
         # Don't fail the upload if message sending fails
 
 
+def _multi_doc_source_buckets():
+    """The buckets a multi-document discovery job may read: the three the UI offers.
+
+    Read from the environment on each call rather than folded into ``ALLOWED_BUCKETS``,
+    which is the upload allow-list and deliberately excludes the Input and Test Set
+    buckets.
+    """
+    return s3_targets.resolve_allowed_buckets(
+        names=(
+            "DISCOVERY_BUCKET",
+            "SCOPED_SOURCE_INPUT_BUCKET",
+            "MULTI_DOC_SOURCE_TEST_SET_BUCKET",
+        )
+    )
+
+
 def handle_start_multi_doc_discovery(event, context):
     """
     Start a multi-document discovery pipeline via Step Functions.
@@ -722,14 +817,33 @@ def handle_start_multi_doc_discovery(event, context):
     if not s3_bucket and not zip_file_name:
         raise ValueError("Either s3Bucket/s3Prefix or zipFileName is required")
 
+    _assert_may_write_profile(event, config_version)
+
+    # The pipeline lists and reads whatever bucket it is given, so a bucket outside
+    # the ones the multi-document panel offers is refused here, before a job is
+    # recorded or an execution started. A zip upload always reads the discovery
+    # bucket and names none.
+    if s3_bucket and not zip_file_name:
+        s3_targets.assert_bucket_allowed(
+            s3_bucket, _multi_doc_source_buckets(), logger=logger
+        )
+
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
+
+    # The zip's key is rebuilt from zipFileName below, so the name gets the same
+    # plain-file-name rule the upload applied. Checked before the replace-mode
+    # clear, so a refused name changes nothing.
+    if zip_file_name:
+        s3_targets.assert_object_name(zip_file_name, what="zipFileName")
 
     # Replace mode: clear the version's classes before the Step Functions
     # pipeline runs, so the Save step (which merges each discovered class via
     # ClassesDiscovery._merge_and_save_class) rebuilds the list from scratch.
     if save_mode == 'replace':
         _assert_replace_allowed(config_version)
-        _clear_version_schema(config_version, discovery_type='classes')
+        _clear_version_schema(
+            config_version, discovery_type='classes', created_by=_caller_email(event)
+        )
 
     job_id = str(uuid.uuid4())
     bucket = s3_bucket or os.environ.get('DISCOVERY_BUCKET', '')
@@ -859,17 +973,25 @@ def handle_upload_multi_doc_discovery_zip(event, context):
     file_size = arguments.get('fileSize', 0)
     config_version = arguments.get('configVersion')
 
-    if not file_name:
-        raise ValueError("fileName is required")
+    # A file name, not a path: the key below is built from it, and
+    # startMultiDocDiscovery rebuilds the same key from the same name.
+    s3_targets.assert_object_name(file_name)
     if not file_name.lower().endswith('.zip'):
         raise ValueError("File must be a .zip file")
     if not config_version:
         raise ValueError("configVersion is required")
 
     _assert_profile_in_scope(event, config_version)
+    # The zip is uploaded only to be discovered into this profile, so it is
+    # refused here, before the upload, rather than only when discovery starts.
+    _assert_may_write_profile(event, config_version)
 
     bucket = os.environ.get('DISCOVERY_BUCKET', '')
     object_key = multi_doc_zip_key(file_name)
+    s3_targets.assert_relative_key(object_key, what="fileName")
+    s3_targets.assert_write_target_allowed(
+        bucket, object_key, ALLOWED_BUCKETS, logger=logger
+    )
 
     logger.info(
         f"Generating presigned PUT URL for multi-doc zip: "

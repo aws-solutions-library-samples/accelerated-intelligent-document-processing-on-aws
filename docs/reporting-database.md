@@ -9,6 +9,8 @@ SPDX-License-Identifier: MIT-0
 
 The GenAI IDP Accelerator includes a comprehensive reporting database that captures detailed metrics about document processing. This database is implemented as AWS Glue tables over Amazon S3 data in Parquet format, making it queryable through Amazon Athena for analytics and reporting purposes.
 
+Every data column of the evaluation, review, metering and rollup tables carries a one-line description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The `date` and `hour` partition keys have none, and the rule validation and `document_sections_*` tables, which the reporting step creates when it first needs them, are not covered by these descriptions. The tables on this page cover the columns most queries use, some in more detail than the catalog's one line.
+
 ## Table of Contents
 
 - [Evaluation Tables](#evaluation-tables)
@@ -18,8 +20,10 @@ The GenAI IDP Accelerator includes a comprehensive reporting database that captu
 - [Rule Validation Tables](#rule-validation-tables)
   - [Rule Validation Summary](#rule-validation-summary)
   - [Rule Validation Details](#rule-validation-details)
+- [Document Reviews Table](#document-reviews-table)
 - [Metering Table](#metering-table)
 - [Document Sections Tables](#document-sections-tables)
+  - [Table and Column Descriptions](#table-and-column-descriptions)
   - [Dynamic Section Tables](#dynamic-section-tables)
   - [Crawler Configuration](#crawler-configuration)
 - [Using the Reporting Database with Athena](#using-the-reporting-database-with-athena)
@@ -38,7 +42,7 @@ The `document_evaluations` table contains document-level evaluation metrics:
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
 | input_key | string | S3 key of the input document |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | accuracy | double | Overall accuracy score (0-1) |
 | precision | double | Precision score (0-1) |
 | recall | double | Recall score (0-1) |
@@ -65,7 +69,7 @@ The `section_evaluations` table contains section-level evaluation metrics:
 | f1_score | double | Section F1 score (0-1) |
 | false_alarm_rate | double | Section false alarm rate (0-1) |
 | false_discovery_rate | double | Section false discovery rate (0-1) |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
@@ -86,9 +90,9 @@ The `attribute_evaluations` table contains attribute-level evaluation metrics:
 | score | double | Match score (0-1) |
 | reason | string | Explanation for the match result |
 | evaluation_method | string | Method used for comparison |
-| confidence | string | Confidence score from extraction |
-| confidence_threshold | string | Confidence threshold used |
-| evaluation_date | timestamp | When the evaluation was performed |
+| confidence | string | Confidence score from assessment for the extracted value |
+| confidence_threshold | string | Confidence threshold configured for the attribute |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
@@ -129,8 +133,54 @@ The `rule_validation_details` table contains individual rule validation results:
 | reasoning | string | Explanation for the recommendation |
 | supporting_pages | string | JSON array of page numbers supporting the validation |
 | validation_date | timestamp | When the validation was performed |
+| rule_id | string | Stable id of the policy rule: `<policy type>.<rule key>`, where the rule key is the rule's key in the Policy Schema. Null in rows written before rule ids existed |
+| verdict | string | The recommendation as one of `pass`, `fail`, `not_found` or `unknown`. Null in rows written before verdicts existed |
 
 This table is partitioned by date (YYYY-MM-DD format).
+
+`recommendation` is the label configured in `rule_validation.recommendation_options`, so it is free text. `verdict` is the same result in four fixed values: `Pass`, `Fail` and `Information Not Found` (ignoring case) become `pass`, `fail` and `not_found`, and any other label is `unknown`. Group and filter on `rule_id` and `verdict`; two policy rules can share a description, and a description can be edited.
+
+In `rule_validation_summary`, `pass_count`, `fail_count` and `information_not_found_count` are counts of the `pass`, `fail` and `not_found` verdicts.
+
+## Document Reviews Table
+
+The `document_reviews` table records the reviews of documents held in a review
+queue (see [Review Queues](./review-queues.md)). The row is written when a document is
+placed in a queue, with `review_status` `in_review`, and written again when its review
+ends, with `complete` or `rejected`. Both writes go to the same object, keyed by the
+document and the date partition, so the second replaces the first and a review has one
+row holding its current state. A document processed again later can land in another
+date partition and so have more than one row; take the latest by `timestamp` for its
+current state.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| document_id | string | Unique identifier for the document |
+| cycle_id | string | The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle |
+| review_status | string | `in_review`, `complete` or `rejected` |
+| disposition | string | How the review ended: `complete`, `rejected`, `removed` or `skipped`. Null while the document is in review |
+| profile | string | The configuration profile the document was processed with |
+| queue | string | The id of the review queue the document was in |
+| reviewer | string | Who ended the review. Null while the document is in review |
+| reviewed_at | timestamp | When the review ended. Null while the document is in review |
+| enqueued_at | timestamp | When the document was placed in the queue |
+| reason_count | int | How many review reasons the document had (confidence alerts, missing required fields, sections whose extraction failed) |
+| top_reason_kind | string | The kind of the first review reason: `low_confidence`, `blueprint_confidence`, `missing_required` or `extraction_failed`. `routing_rule` when a [routing rule](./review-routing.md) placed the document and it had no such reason. Null for a document that was sent to review by hand |
+| reject_reason | string | The reason chosen for a rejected document |
+| escalated | boolean | Whether the item was escalated |
+| machine_run_id | string | The run that produced the machine output |
+| final_run_id | string | The run that followed the review, when it is known |
+| timestamp | timestamp | When the row was written |
+| routing_reason | string | The [reason](./review-routing.md#the-reason) of the routing rule that placed the document, **as written**: its `{placeholders}` are not filled in, so the column holds no value of the document. Null when the outcome that placed the document has no reason of its own, and for a document that was sent to review by hand |
+
+This table is partitioned by date (YYYY-MM-DD format).
+
+`routing_reason` is the last column, so it is an addition for a table that already
+has rows: rows written before the column existed read as null. Group on it to count
+reviews by the reason their routing rule states. The reason a reviewer reads, with
+the document's values in it, is in the document's
+[review status object](./review-queues.md#review-status-for-downstream-consumers),
+not in this table, which is read across configuration profiles.
 
 ## Metering Table
 
@@ -151,9 +201,9 @@ before it stopped, so a sum over the table is actual spend, failed attempts
 included. Usage the failing step itself incurred is generally not recorded there and
 is not included; classification and summarization are the exception, because an
 attempt of either that fails transiently writes the usage of the calls it completed to
-the tracking record (as does a summarization that fails outright). Only the most recent
-failed attempt of a step is there, because each retry starts by replacing that record's
-usage; see [Cost calculator](cost-calculator.md). Rows written before `execution_status` existed hold NULL in it and come
+the tracking record (as does a summarization that fails outright). Every such failed
+attempt is counted once, in the execution that made it, whether that execution then
+fails or a retry succeeds; see [Cost calculator](cost-calculator.md). Rows written before `execution_status` existed hold NULL in it and come
 from executions that succeeded. To break failed attempts out:
 
 ```sql
@@ -377,6 +427,24 @@ When a document is processed and a new section type (classification) is detected
 The table's columns accumulate across documents. A field that one document of a class has and the next does not stays a column, so queries written against it keep working; columns are never removed or renamed by processing. Glue stores column names in lowercase, and the comparison with a document's field names ignores case, so a document whose fields the table already has causes no table update. When a column's type in the table differs from the type the reporting step writes to the Parquet files (for example a `timestamp` column recorded as `string`), the next document of that class corrects the column's type in place. A new table likewise gets one column per name ignoring case, so two field names in one document that differ only by case become a single column. An update keeps the table-level parameters already on the table, such as those the document sections crawler records, and sets only the ones the reporting step manages (the Parquet classification and the partition projection settings).
 
 **Important:** Section type names are normalized to lowercase for consistency with case-sensitive S3 paths. For example, a section classified as "W2" will create a table named `document_sections_w2` with data stored in `document_sections/w2/`.
+
+### Table and Column Descriptions
+
+Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.
+
+- **Table description**: a sentence naming the document class and what a row is, followed by the class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
+- **Attribute columns**: each `inference_result.*` column's comment is the attribute's `description` from the class schema, including attributes inside groups and attributes reached through `$ref`. A list attribute's comment starts with `JSON array.`, because the list is stored as one JSON string. An attribute with no description gets no comment.
+- **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info`, `value` (a section whose result is a single value) and the review columns get fixed descriptions.
+
+Glue holds a comment on one line and up to 255 characters, so line breaks in a description become spaces and a longer description is shortened.
+
+Descriptions are **filled in, never rewritten**. The reporting step sets a column's comment only when the column has none, and replaces a table's description only when it is empty or is the generic text. Each document is reported with the configuration version that processed it, and two versions can describe the same attribute differently; rewriting on every difference would update the table, and archive a table version, every time documents of the two versions alternate. A description written in the catalog by hand is kept for the same reason. So editing a description in the configuration does not change a comment that is already there: remove the comment in Glue, and the next document of that class writes the current one.
+
+A table created by a release that did not write descriptions is backfilled by the next document of its class, in one table update.
+
+A description is configuration text, and a class created by [Discovery](./discovery.md) has descriptions a model wrote from an uploaded document. Treat them like any other document-derived text when an agent reads the catalog.
+
+To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
 

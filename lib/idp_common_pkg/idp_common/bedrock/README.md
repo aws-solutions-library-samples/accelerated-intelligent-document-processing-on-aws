@@ -135,6 +135,13 @@ measured in ca-central-1 (2026-10-12): a 7,530-token system prompt followed by a
 `cachePoint` reported `cacheWriteInputTokens=7530`, and an identical second call
 `cacheReadInputTokens=7530`.
 
+The GovCloud lending preset uses `us-gov.anthropic.claude-sonnet-5-5` for
+classification and `us-gov.anthropic.claude-haiku-5-5` for extraction and the
+other model-backed stages. Both profiles were verified on Converse in
+`us-gov-west-1` on 2026-12-02. A synthetic system prompt with a default
+`cachePoint` wrote 20,802 cache tokens on the first request and read the same
+20,802 tokens on the second request for each profile.
+
 OpenAI GPT-5.x models are deliberately absent: they are served via the
 bedrock-mantle Responses API and handle caching in `openai_responses.py`.
 

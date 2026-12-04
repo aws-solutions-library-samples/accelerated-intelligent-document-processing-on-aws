@@ -20,14 +20,19 @@ from .models import (
     ReviewItemRecord,
     RunRef,
     StatusObject,
+    StatusPolicyFailure,
     StatusReason,
+    StatusRoutedBy,
     StatusTimestamps,
 )
 from .statuses import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "1.0"
+#: A document with no review result in its current processing.
+SCHEMA_VERSION = "1.1"
+#: A document with review results: 1.1 plus ``results``.
+RESULTS_SCHEMA_VERSION = "1.2"
 STATUS_SEGMENT = "review/status.json"
 
 
@@ -48,9 +53,14 @@ def build_status(
     machine_ref: Optional[RunRef],
     final_ref: Optional[RunRef],
     now: datetime,
+    results: Optional[list[dict[str, Any]]] = None,
 ) -> StatusObject:
+    """The status object. With ``results`` (any at all) it is version 1.2."""
     final = status in (ReviewStatus.COMPLETE, ReviewStatus.REJECTED)
+    routed_by = item.routed_by
     return StatusObject(
+        schema_version=RESULTS_SCHEMA_VERSION if results else SCHEMA_VERSION,
+        results=list(results) if results else None,
         document_key=item.doc_key,
         status=status.value,
         sequence=sequence,
@@ -68,6 +78,24 @@ def build_status(
         reviewer=item.disposed_by if final else None,
         reject_reason=item.reject_reason if status == ReviewStatus.REJECTED else None,
         reject_note=item.reject_note if status == ReviewStatus.REJECTED else None,
+        routed_by=(
+            StatusRoutedBy(
+                table_id=routed_by.table_id,
+                rule_id=routed_by.rule_id,
+                rule_label=routed_by.rule_label,
+                placed_queue=routed_by.placed_queue,
+                fallback_reason=routed_by.fallback_reason,
+                reason=routed_by.reason,
+                reason_source=routed_by.reason_source,
+                policy_failures=[
+                    StatusPolicyFailure(**failure.model_dump())
+                    for failure in routed_by.policy_failures
+                ],
+                policy_failure_count=routed_by.policy_failure_count,
+            )
+            if routed_by is not None
+            else None
+        ),
         timestamps=StatusTimestamps(
             enqueued_at=item.enqueued_at,
             disposed_at=item.disposed_at if final else None,
@@ -88,8 +116,12 @@ def publish(
     machine_ref: Optional[RunRef],
     final_ref: Optional[RunRef],
     now: datetime,
+    results: Optional[list[dict[str, Any]]] = None,
 ) -> StatusObject:
     """Take the next ``StatusSequence`` on the item, then write the object.
+
+    ``results`` are the review results of the document's current processing;
+    with any, the object is version 1.2.
 
     The sequence is taken under the item's ``Version`` (the item is written
     whole elsewhere, so an unversioned counter would be overwritten); a race
@@ -122,16 +154,17 @@ def publish(
         machine_ref=machine_ref,
         final_ref=final_ref,
         now=now,
+        results=results,
     )
     s3.write_content(
-        obj.model_dump(mode="json"),
+        obj.dump(),
         bucket,
         status_key(item.doc_key),
         "application/json",
         metadata={
             "review-status": status.value,
             "review-cycle-id": item.cycle_id,
-            "review-schema-version": SCHEMA_VERSION,
+            "review-schema-version": obj.schema_version,
         },
     )
     logger.info(

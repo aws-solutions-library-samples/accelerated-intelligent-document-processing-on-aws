@@ -80,13 +80,20 @@ UI does. The transform removes:
 - The `HITLTableName` parameter, which the pattern stack then receives empty
 
 Confidence scoring itself is retained: extraction and assessment still produce
-per-field confidence, and the configured thresholds are still applied. With
-`HITLTableName` empty, review routing falls back to its legacy mode, which still
-**marks** a document that needs review — the `HITLTriggered` and `HITLStatus`
-attributes are written to the tracking table, which headless keeps. What is absent
-is the queue to hold it and the interface to work it in. So in headless mode those
-flags are a signal to read and act on in your own system, not a handoff the
-deployment can complete.
+per-field confidence, and the configured thresholds are still applied.
+
+**Review Routing stays off on a headless stack.** A stack with review queues turns
+the Review Routing switch (`hitl.enabled`) on in the profiles it creates; a headless
+stack has no review queues, so its profiles are left with the switch off and every
+document runs to completion. The Review Routing step holds nothing there whatever
+the switch says: with `HITLTableName` empty it lets the document continue and logs
+`reason=no_review_store`.
+
+A configuration that sets `hitl.enabled: true` itself still **marks** a document
+that needs review — the `HITLTriggered` and `HITLStatus` attributes are written to
+the tracking table, which headless keeps. What is absent is the queue to hold it
+and the interface to work it in. So in headless mode those flags are a signal to
+read and act on in your own system, not a handoff the deployment can complete.
 
 ### Discovery (Web-UI-dependent)
 
@@ -166,14 +173,16 @@ graph TB
 
 Headless deployment is available through [`idp-cli`](./idp-cli.md) and the [`idp-sdk`](./idp-sdk.md). Two paths are supported:
 
-1. **Pre-built published template** (Commercial regions only) — the CLI downloads the published `idp-main.yaml`, transforms it to headless in-place, uploads it to a temporary S3 location in your account, and deploys. No local build required.
+1. **Pre-built published template** (Commercial regions only) — the CLI downloads the published `idp-main.yaml`, transforms it to headless in-place, uploads it to your account's artifacts bucket, `idp-accelerator-artifacts-<account>-<region>` (created if it does not exist yet), and deploys. No local build required.
 2. **Build from source** (`--from-code .`) — required for **GovCloud** (templates are not published for GovCloud regions), and useful for development / testing in any region.
 
 ### Prerequisites
 
 - AWS CLI with credentials for the target account/region
+- For a pre-built `--headless` or `--govcloud` deploy (no `--from-code`): `sts:GetCallerIdentity`, plus `s3:ListBucket` (the bucket lookup) and `s3:PutObject` on the artifacts bucket. `s3:GetBucketPolicy` and `s3:PutBucketPolicy` are also attempted, to keep the `EnforceSSLOnly` statement in place, and only a warning is printed without them
+- Additionally, on an account where the artifacts bucket does not exist yet: `s3:CreateBucket` and `s3:PutBucketVersioning`, and there the two bucket-policy permissions are required
 - Python 3.12+ with the IDP CLI installed (`make setup-venv && source .venv/bin/activate`)
-- For `--from-code` builds only: AWS SAM CLI, Docker, Node.js >= 22.12, npm >= 10
+- For `--from-code` builds only: AWS SAM CLI, Docker, Node.js >= 26, npm >= 10
 
 ### Deploy in a Commercial Region (no local build)
 

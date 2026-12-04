@@ -9,6 +9,31 @@ SPDX-License-Identifier: MIT-0
 
 This folder contains detailed documentation on various aspects of the GenAI Intelligent Document Processing solution.
 
+## Get Started
+
+- [Get Started](./get-started.md) - From an empty account to processing your own documents in production, step by step
+
+## IDP Fundamentals
+
+- [How Document Processing Works](./idp-fundamentals/index.md) - The five problem sets that take a stack of documents to a database, and how to measure them
+- [Digitization (OCR)](./idp-fundamentals/digitization.md)
+- [Splitting and Section Classification](./idp-fundamentals/splitting-and-classification.md)
+- [Key Information Extraction](./idp-fundamentals/extraction.md)
+- [Confidence Assessment](./idp-fundamentals/confidence-assessment.md)
+- [Rule Validation](./idp-fundamentals/rule-validation.md)
+- [Benchmark Datasets](./idp-fundamentals/benchmark-datasets.md) - The datasets behind the measured results, and what each one measures
+
+## Benchmarks by Problem Set
+
+- [How We Benchmark Configurations](./benchmark-guidance/index.md) - How each configuration choice is measured, and what we recommend
+- [Digitization (OCR) Benchmarks](./benchmark-guidance/digitization.md)
+- [Splitting and Section Classification Benchmarks](./benchmark-guidance/splitting-and-classification.md)
+- [Key Information Extraction Benchmarks](./benchmark-guidance/extraction.md)
+- [Confidence Assessment Benchmarks](./benchmark-guidance/confidence-assessment.md)
+- [Token Use and Cost](./benchmark-guidance/token-use.md)
+- [Marginal Cost of Error](./benchmark-guidance/marginal-cost-of-error.md) - Whether a more accurate configuration is worth its extra cost
+- [Benchmark Datasets](./benchmark-guidance/datasets.md) - The datasets these benchmarks run on, as Test Studio test sets
+
 ## Core
 
 - [Architecture](./architecture.md) - Detailed component architecture and data flow
@@ -49,7 +74,8 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Missing Pages vs. Blank Fields](./missing-page-handling.md) - Telling a legitimately omitted page apart from an empty field on sparsely populated forms
 - [Few-Shot Examples](./few-shot-examples.md) - Implementing few-shot examples for improved accuracy
 - [Human-in-the-Loop Review](./human-review.md) - Human review workflows with built-in review system
-- [Review Queues](./review-queues.md) - System-wide HITL review queues; Admins assign items to Annotators; the review status contract
+- [Review Queues](./review-queues.md) - System-wide review queues: creating queues, assigning work to Annotators, review outcomes, the review status contract
+- [Review Routing](./review-routing.md) - Routing rules that decide whether a processed document is reviewed and in which review queue; testing a table; DMN XML export and import
 - [Document Attributes](./document-attributes.md) - Attach caller-supplied key-value attributes (account id, claim number) at upload and get them back with the results
 - [Document Versions](./document-versions.md) - Each processing run of a document is kept as a version, so reprocessing or re-uploading does not lose prior results
 - [Rule Validation](./rule-validation.md) - Business rule validation and compliance checking
@@ -153,6 +179,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 ## Migration
 
 - [Migration v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) - Classification settings nested by model call (config format 0.9)
+- [Migration v0.6.15 to v0.6.16](./migration-v0615-to-v0616.md) - Review routing and run plans (workflow state names, hooks, the review status object, API and SDK changes, rollback), and the other behaviour changes an upgrade brings
 - [Migration v0.5 to v0.6](./migration-v05-to-v06.md) - The standalone `assessment:` block folded into `extraction.confidence`, `extraction.geometry` and `hitl`
 - [Granular Assessment Retirement](./migration-granular-retirement.md) - What the retirement of granular assessment means for your configuration
 - [AppSync to REST API Migration](./migration-appsync-to-rest.md) - How the REST transport reproduces what the UI previously got from AWS AppSync

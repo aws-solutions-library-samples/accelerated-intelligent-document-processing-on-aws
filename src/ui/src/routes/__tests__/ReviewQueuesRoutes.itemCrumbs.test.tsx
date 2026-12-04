@@ -13,7 +13,7 @@ import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const role = {
@@ -53,7 +53,6 @@ vi.mock('../../components/edit-screen/SectionEditor', () => ({ default: () => nu
 // The real screen, over its I/O adapter: it reports its test set once loaded.
 const testSetName: { value: string | null | undefined } = { value: undefined };
 vi.mock('../../components/edit-screen/test-set-item-edit-adapter', () => ({
-  NOT_ASSIGNED_MESSAGE: 'not assigned',
   useTestSetItemEdit: (testSetId: string, objectKey: string) => {
     const queue =
       testSetName.value === undefined

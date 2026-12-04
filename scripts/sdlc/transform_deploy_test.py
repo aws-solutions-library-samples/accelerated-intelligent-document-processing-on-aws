@@ -73,6 +73,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections import namedtuple
 
@@ -427,8 +428,15 @@ def run_variant(
     keep=False,
     existing_stack=None,
     with_knowledge_base=False,
+    stack_name=None,
+    validate=True,
 ):
     """Deploy (or reuse) a stack for one variant, validate it, always tear down.
+
+    ``stack_name`` presets the name, so a caller can record it before anything
+    is created (the CI ``deploy`` phase writes it to the state file first, so the
+    ``teardown`` phase can reap a half-made stack). ``validate=False`` stops once
+    the stack is COMPLETE; ``success`` then means "deployed", not "works".
 
     Returns a result dict shaped like the probe framework's:
     {"variant", "stack_name", "success", "checks", ["error", "failure_type"]}.
@@ -456,7 +464,7 @@ def run_variant(
             result["failure_type"] = "test"
         return result
 
-    stack_name = f"{cbd.generate_stack_name()}-{variant.key}"
+    stack_name = stack_name or f"{cbd.generate_stack_name()}-{variant.key}"
     result["stack_name"] = stack_name
     role_arn = None
     try:
@@ -511,6 +519,23 @@ def run_variant(
             return result
 
         print(f"✅ [{variant.name}] stack reached {status_text}")
+        # --govcloud keeps the review table, so its new stack has Review Routing
+        # on, and a sample document that needs review would wait for a reviewer
+        # instead of completing. --headless has no review table and stays off.
+        if variant.key == "govcloud":
+            switched = cbd.switch_off_review_routing(stack_name, region)
+            if not switched.get("success"):
+                result["error"] = (
+                    "Could not switch Review Routing off in the default profile: "
+                    f"{switched.get('error')}"
+                )
+                result["failure_type"] = "test"
+                print(f"❌ [{variant.name}] {result['error']}")
+                return result
+        if not validate:
+            result["success"] = True
+            result["checks"] = [f"stack reached {status_text}"]
+            return result
         # Validation runs in its OWN try. Inside the outer one, a throttled
         # list-stack-resources or an exception from run_inference_test would be
         # reported as failure_type="deploy" and trigger a CF-event capture — i.e.
@@ -549,6 +574,121 @@ def run_variant(
             )
         else:
             cbd.cleanup_stack({"stack_name": stack_name})
+
+
+# ---------------------------------------------------------------------------
+# Phased runs: deploy / test / teardown as separate processes
+# ---------------------------------------------------------------------------
+#
+# A GovCloud CI runner vends credentials that last ONE hour, and a whole run is
+# about an hour (measured: 61 min in us-gov-west-1, ~45 of it publish + deploy).
+# So CI runs the three phases as three jobs, each with fresh credentials, and
+# hands the stack name between them in a state file kept as a job artifact.
+
+DEFAULT_STATE_FILE = "transform-deploy-state.json"
+
+#: The only stack names a state file may carry: what cbd.generate_stack_name()
+#: makes, plus a variant suffix. The teardown phase force-deletes whatever the
+#: file names, so a file naming anything else is refused rather than trusted.
+_STATE_STACK_NAME = re.compile(r"^idp-\d{4}-\d{6}-(headless|govcloud)$")
+
+
+def write_state(path, *, variant, stack_name, region):
+    """Record the run's stack BEFORE anything is created, so teardown can reap it."""
+    state = {"variant": variant, "stack_name": stack_name, "region": region}
+    with open(path, "w") as fh:
+        json.dump(state, fh, indent=2)
+    print(f"📝 State written to {path}: {state}")
+    return state
+
+
+def read_state(path, *, variant, region):
+    """The state the deploy phase wrote, checked against this run's arguments.
+
+    Returns None when the file does not exist: the deploy phase never started,
+    so there is nothing to test or tear down. Raises ValueError for a file that
+    exists but does not describe this run.
+    """
+    if not os.path.exists(path):
+        return None
+    with open(path) as fh:
+        state = json.load(fh)
+    name = state.get("stack_name", "")
+    if not isinstance(name, str) or not _STATE_STACK_NAME.match(name):
+        raise ValueError(f"state file {path} names an unexpected stack: {name!r}")
+    if state.get("variant") != variant:
+        raise ValueError(
+            f"state file {path} is for variant {state.get('variant')!r}, "
+            f"not {variant!r}"
+        )
+    if not name.endswith(f"-{variant}"):
+        raise ValueError(f"state file {path}: {name!r} is not a {variant} stack")
+    if state.get("region") != region:
+        raise ValueError(
+            f"state file {path} is for region {state.get('region')!r}, not {region!r}"
+        )
+    return state
+
+
+def run_phase(phase, variant, args):
+    """Run one phase of a split run. Returns a result dict, or None for a no-op."""
+    if phase == "deploy":
+        stack_name = f"{cbd.generate_stack_name()}-{variant.key}"
+        write_state(
+            args.state_file,
+            variant=variant.key,
+            stack_name=stack_name,
+            region=args.region,
+        )
+        # keep=True: the teardown phase owns deletion, success or failure.
+        return run_variant(
+            variant,
+            admin_email=args.admin_email,
+            region=args.region,
+            keep=True,
+            with_knowledge_base=args.with_knowledge_base,
+            stack_name=stack_name,
+            validate=False,
+        )
+
+    state = read_state(args.state_file, variant=variant.key, region=args.region)
+    if state is None:
+        print(f"ℹ️ No state file at {args.state_file}: nothing was deployed.")
+        if phase == "test":
+            return {
+                "variant": variant.key,
+                "name": variant.name,
+                "success": False,
+                "error": f"no state file at {args.state_file}",
+                "failure_type": "test",
+            }
+        return None
+    stack_name = state["stack_name"]
+
+    if phase == "test":
+        return run_variant(
+            variant,
+            admin_email=args.admin_email,
+            region=args.region,
+            sample=args.sample,
+            sample_dir=args.sample_dir,
+            skip_doc_test=args.skip_doc_test,
+            existing_stack=stack_name,
+        )
+
+    # teardown
+    findings = cbd.cleanup_stack({"stack_name": stack_name})
+    result = {
+        "variant": variant.key,
+        "name": variant.name,
+        "stack_name": stack_name,
+        "success": not findings,
+        "checks": [] if findings else ["stack, IAM pre-stack and policies removed"],
+    }
+    if findings:
+        result["error"] = f"teardown left resources behind: {findings}"
+        result["failure_type"] = "teardown"
+    return result
 
 
 def _print_report(results):
@@ -618,6 +758,19 @@ def main(argv=None):
         help="validate this EXISTING stack instead of deploying (no teardown)",
     )
     parser.add_argument("--json-out", help="write the result list to this path")
+    parser.add_argument(
+        "--phase",
+        choices=["all", "deploy", "test", "teardown"],
+        default="all",
+        help="run one phase of a split run (CI): deploy, then test, then "
+        "teardown, sharing --state-file. Default 'all' does all three in one "
+        "process",
+    )
+    parser.add_argument(
+        "--state-file",
+        default=DEFAULT_STATE_FILE,
+        help=f"where a split run records its stack (default: {DEFAULT_STATE_FILE})",
+    )
     args = parser.parse_args(argv)
 
     by_key = _variants_by_key()
@@ -644,6 +797,30 @@ def main(argv=None):
     if args.stack_name and len(selected) > 1:
         print("❌ --stack-name validates ONE stack; pick a single variant.")
         return 2
+
+    if args.phase != "all":
+        if len(selected) > 1:
+            print("❌ --phase runs ONE variant; pick headless or govcloud.")
+            return 2
+        if args.stack_name or args.keep:
+            print(
+                "❌ --phase reads its stack from --state-file; drop --stack-name/--keep."
+            )
+            return 2
+        try:
+            phase_result = run_phase(args.phase, selected[0], args)
+        except ValueError as e:
+            print(f"❌ {e}")
+            return 2
+        if phase_result is None:
+            return 0
+        results = [phase_result]
+        ok = _print_report(results)
+        if args.json_out:
+            with open(args.json_out, "w") as fh:
+                json.dump(results, fh, indent=2)
+            print(f"📝 Results written to {args.json_out}")
+        return 0 if ok else 1
 
     for v in selected:
         if v.caveat and not _is_govcloud_region(args.region):

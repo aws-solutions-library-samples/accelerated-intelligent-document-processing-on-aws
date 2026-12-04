@@ -31,8 +31,9 @@ existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
 Generation runs as a background job; the resulting test set appears in the list
-when it completes. Click a test set's name to preview its generated documents
-without running a test execution. See the
+when it completes. A new set's name whose id is already taken is refused when
+the job is submitted, with the same message Test Studio gives. Click a test set's
+name to preview its generated documents without running a test execution. See the
 [Test Set Generator extension](extensions/idp-data-generator.md) for details and
 installation.
 
@@ -637,7 +638,10 @@ Every source shares three optional fields:
 The **From files already in a bucket** step adds a **Modified after** filter —
 a preset (last hour, 24 hours, 7 days, …) or a custom date and time, read as UTC, which makes
 it easy to pick up only recently reviewed documents — and a **Check matching
-files** button that reports the match count before you commit. Changing the
+files** button that reports the match count before you commit. The
+`addTestSet` and `addDocumentsToTestSet` API operations refuse a **Modified after**
+value that is not an ISO 8601 date-time with a 400 naming the value, before writing
+the set's record or queuing a copy. Changing the
 bucket, the pattern or the time filter clears that count, and a check still
 running when you change one of them is discarded rather than shown. When reading from
 the input bucket, a matching document with no ground truth in the evaluation baseline
@@ -681,6 +685,15 @@ removed, the set is kept, marked `FAILED` with the reason, and the delete report
 an error; delete it again to finish. The record is kept on purpose: a folder with
 no record is picked up as a [direct upload](#creating-test-sets) and would come
 back as a new set.
+
+A delete names registered sets only. An id that is not a single top-level folder
+(such as `my-set/input`) or that has no record is refused, and nothing under it is
+deleted. A folder in the test-set bucket that never became a set (one without an
+`input/` folder, for example) is therefore not deletable from Test Studio; remove it
+in the S3 console. **Remove** on a set's documents likewise removes only documents that are
+in the set: a name that is not one, such as a folder that holds documents, is
+reported as not in the set and removes nothing, and removing a document never
+removes the ground truth of another document stored beneath its name.
 
 When only some of the selected sets go, the Test Sets list reloads at once, so the
 deleted ones disappear, and the error reads **Deleted N of M test sets** followed
@@ -1082,7 +1095,7 @@ that curve it derives:
 | **Residual error** | Expected error remaining after that review |
 | **Effort** | Estimated review time, including the audit sample below |
 | **Audit sample** | Random spot-check of the *high-confidence* documents |
-| **Burndown** | Residual error at every review depth |
+| **Burndown** | Residual error by review depth, charted at up to 500 depths |
 
 On a large set the estimate reads a bounded sample of documents rather than all of
 them, and scales what it finds to the whole set — both the confidences and the
@@ -1091,6 +1104,16 @@ sample is taken in listing order, so a set whose labelled files sort together ca
 be sized off. When a partial sample holds only ground truth, the dialog says how
 much of the set it read rather than reporting the set as fully labelled, and still
 lets you continue to the annotation queue, which lists every document.
+
+The burndown chart shows every review depth while the set holds up to 499
+documents with draft labels. Past that it shows 500 depths: no review, the whole
+set, the recommended depth and every depth where the confidence of the next
+document changes, with the rest spaced evenly. The remaining error falls in a
+straight line between those depths, so the chart draws the curve exactly,
+including a steep drop over a handful of documents, and it stays the same size
+however large the set is. The documents to review, residual error,
+effort and audit sample are always computed over every document, not over the
+charted points.
 
 ### How the curve is measured and refined
 
@@ -1312,6 +1335,11 @@ A **Reviewer** works Production review queues only. Test Studio queues, labellin
 test-set file reads are for Admins, Authors and Annotators: a Reviewer who labels test
 sets also needs the Annotator role, with the sets in their `allowedTestSets`. Admins
 assign documents to Annotators only.
+
+Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who holds
+none of those roles is not shown the documents a test run submits, their evaluation
+reports or their ground truth, in the Document List or anywhere else in the API (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)).
 
 ### Working the queue collaboratively
 
@@ -1664,6 +1692,7 @@ revisions:
 - **Retention**: A revision pinned by a run is exempt from revision pruning, so later saves never push it out of the profile's history, but its body still expires `DataRetentionInDays` after the revision was cut, like every revision's ([Retention](configuration-profiles.md#retention))
 - **Validation**: A run that names a profile that does not exist, or a revision whose body cannot be read (deleted, pruned, expired under the Configuration bucket's `DataRetentionInDays` lifecycle rule, or never cut), is rejected when submitted rather than queued to fail per document
 - **Context Generation**: Test context automatically includes the selected profile and revision
+- **No review queues**: A document processed by a test run is never held in a production review queue, whatever the profile's Review Routing switch and routing rules say, because the run is scored on the machine's output. Test set documents are reviewed in the test set's own queue instead
 
 For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
 
@@ -1688,6 +1717,8 @@ Test runs with status **QUEUED** or **RUNNING** can be aborted:
    - Accurate count of completed vs. total files (e.g., "48/50 files processed")
    - Evaluation metrics for completed documents
    - Cost breakdown for processed documents
+
+A run's metrics and cost breakdown are computed from the documents the run itself submitted, the ones its record lists, and never from other documents stored under the run's folder. Uploads into an existing run's folder are refused. Aborting or deleting a run applies the caller's configuration scope (`allowedConfigVersions`) to the run's profile, as viewing it does.
 
 **Note**: Test runs with status **EVALUATING**, **COMPLETE**, **PARTIAL_COMPLETE**, or **FAILED** cannot be aborted.
 
@@ -1804,8 +1835,8 @@ key's mean (not zero-filled), so an older `results.json` payload without
 graded metrics can't drag the newer docs' scores down.
 
 **When the panel populates.**
-- **Multi-section documents** (lending packages, medical prior-auth packets,
-  DocSplit-Poly-Seq): metrics vary meaningfully per doc and the panel is the
+- **Multi-section documents** (lending packages, DocSplit-Poly-Seq): metrics
+  vary meaningfully per doc and the panel is the
   primary way to see how close-but-not-exact classification is. E.g. a run
   where `split_accuracy_without_order = 0.41` typically shows graded means
   around 0.56–0.69, revealing partial correctness the exact-match view

@@ -964,15 +964,19 @@ def compare_items(
     before: Dict[str, Dict[str, Any]],
     after: Dict[str, Dict[str, Any]],
     restored: Iterable[str] = (),
+    judge: Optional[Callable[..., bool]] = None,
 ) -> Dict[str, Any]:
     """Items present before must be present after, unchanged except as
-    :func:`allowed_item_change` allows. Items added since are counted."""
+    :func:`allowed_item_change` allows (or ``judge``, which takes the same
+    arguments, for a run whose expected changes differ). Items added since are
+    counted."""
+    judge = judge or allowed_item_change
     missing = sorted(k for k in before if k not in after)
     changed, allowed = [], []
     for k, item in before.items():
         if k not in after or after[k] == item:
             continue
-        if allowed_item_change(table_kind, item, after[k], restored):
+        if judge(table_kind, item, after[k], restored):
             allowed.append(k)
         else:
             changed.append(
@@ -1398,8 +1402,13 @@ class Run:
     def boto(self, service: str):
         if service not in self._boto_cache:
             import boto3
+            from botocore.config import Config
 
-            self._boto_cache[service] = boto3.client(service, region_name=self.s.region)
+            self._boto_cache[service] = boto3.client(
+                service,
+                region_name=self.s.region,
+                config=Config(retries={"max_attempts": 10, "mode": "adaptive"}),
+            )
         return self._boto_cache[service]
 
     def env(self) -> Dict[str, str]:
@@ -3476,6 +3485,49 @@ class Run:
 # ---------------------------------------------------------------------------
 
 
+#: Error codes that mean "slow down", not "this is not there". CloudWatch Logs
+#: reports its `DescribeLogGroups` limit as ThrottlingException, and other
+#: services use the rest.
+THROTTLE_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "ThrottledException",
+        "RequestLimitExceeded",
+        "TooManyRequestsException",
+        "RequestThrottled",
+        "SlowDown",
+        "ProvisionedThroughputExceededException",
+    }
+)
+
+
+def is_throttle(error: BaseException) -> bool:
+    code = (getattr(error, "response", None) or {}).get("Error", {}).get("Code")
+    return code in THROTTLE_CODES
+
+
+def retry_throttled(
+    fn: Callable[[], Any],
+    attempts: int = 6,
+    base_delay: float = 2.0,
+    sleep: Optional[Callable[[float], None]] = None,
+) -> Any:
+    """Call ``fn``, retrying with exponential backoff while it is throttled.
+
+    The client's own retries are exhausted by the time this sees an error; this
+    is the second line, so an inventory that is merely rate-limited is not
+    reported as a leftover or as a failed sweep. Any other error, and a throttle
+    that outlasts ``attempts``, is raised."""
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - re-raised unless a throttle
+            if not is_throttle(e) or attempt == attempts - 1:
+                raise
+            (sleep or time.sleep)(min(base_delay * 2**attempt, 60.0))
+
+
 class Sweeper:
     """Find and delete resources this run created that outlived both destroys.
 
@@ -3491,6 +3543,24 @@ class Sweeper:
         self.owner = run
         self.recorded = recorded
         self.old, self.new = run.s.old_name, run.s.new_name
+        # Every listing is retried through a throttle, so the inventory and the
+        # sweep read the same answer a quiet account would give.
+        for name in (
+            "_buckets",
+            "_tables",
+            "_log_groups",
+            "_pools",
+            "_roles",
+            "_keys",
+            "_bda",
+            "_stacks",
+            "_gateways",
+        ):
+            setattr(self, name, self._retrying(getattr(self, name)))
+
+    @staticmethod
+    def _retrying(fn: Callable[[], Any]) -> Callable[[], Any]:
+        return lambda: retry_throttled(fn)
 
     def owned(self, name: str, kind: str) -> bool:
         if name.startswith(f"{self.new}-iam"):
@@ -3557,7 +3627,7 @@ class Sweeper:
                 state = kms.describe_key(KeyId=key)["KeyMetadata"]["KeyState"]
             except Exception:  # noqa: BLE001 - NotFound
                 continue
-            if state not in ("PendingDeletion", "PendingReplicaDeletion"):
+            if state not in KMS_KEY_DELETION_STATES:
                 out.append(key)
         return out
 
@@ -3675,13 +3745,46 @@ class Sweeper:
         for key in self._keys():
             attempt(
                 f"kms key {key} (scheduled)",
-                lambda k=key: kms.schedule_key_deletion(KeyId=k, PendingWindowInDays=7),
+                lambda k=key: schedule_key_deletion(kms, k),
             )
         for role in self._roles():
             attempt(
                 f"role {role}", lambda r=role: delete_role(self.owner.boto("iam"), r)
             )
         return deleted, errors
+
+
+#: KMS key states in which deletion is already under way: a key in one of them
+#: needs nothing more from a sweep.
+KMS_KEY_DELETION_STATES = ("PendingDeletion", "PendingReplicaDeletion")
+
+#: The shortest pending window KMS accepts. A KMS key cannot be deleted at once,
+#: only scheduled for deletion, so this is as close to "deleted" as a sweep gets.
+KMS_MIN_PENDING_WINDOW_DAYS = 7
+
+
+def schedule_key_deletion(kms, key_id: str) -> bool:
+    """Schedule ``key_id`` for deletion with the minimum pending window.
+
+    Returns True when this call scheduled it, and False when there was nothing
+    to do: the key is already pending deletion, or it no longer exists. Any other
+    failure, of the describe or of the schedule, raises. Shared with the
+    nightly's retained-resource sweep (``codebuild_deployment``), so the two
+    teardowns handle a retained key the same way.
+    """
+    try:
+        state = kms.describe_key(KeyId=key_id)["KeyMetadata"]["KeyState"]
+    except Exception as e:
+        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+        if code == "NotFoundException":
+            return False
+        raise
+    if state in KMS_KEY_DELETION_STATES:
+        return False
+    kms.schedule_key_deletion(
+        KeyId=key_id, PendingWindowInDays=KMS_MIN_PENDING_WINDOW_DAYS
+    )
+    return True
 
 
 def delete_gateway(control, gateway_id: str, timeout: int = 300) -> None:

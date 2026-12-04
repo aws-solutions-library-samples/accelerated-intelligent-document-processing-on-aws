@@ -12,13 +12,15 @@ argument but never echoes its value (``summarize_validation_error``).
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from pydantic.alias_generators import to_camel
 
+from idp_common import page_tokens
 from idp_common.notifications.api_models import summarize_validation_error
 from idp_common.review_queues.queue_defs import QUEUE_REF_PATTERN
+from idp_common.run_plan.planned import PlannedRun
 
 __all__ = ["summarize_validation_error"]
 
@@ -27,6 +29,9 @@ MAX_LIMIT = 100
 MAX_NOTE = 1000
 MAX_DRAFT_BYTES = 2_000_000
 MAX_DRAFT_DEPTH = 64
+#: The largest ``answers`` argument, as text: well above a 16 KB result, so the
+#: size refusal comes from the result check, which names it.
+MAX_ANSWERS_BYTES = 256 * 1024
 CYCLE_ID_PATTERN = r"^[0-9a-f]{21}$"
 
 
@@ -63,11 +68,84 @@ class ReviewSendInfoView(_View):
     requested_at: str
 
 
+class ReviewPolicyFailureView(_View):
+    """A policy rule the document failed, with the explanation stored for it."""
+
+    #: ``<policy type>.<rule key>``.
+    rule_id: str = ""
+    policy: str = ""
+    #: The rule's key: the id without its policy type.
+    name: str = ""
+    reason: str = ""
+    #: The page numbers the explanation cites.
+    pages: list[int] = Field(default_factory=list)
+
+
+class ReviewRoutedByView(_View):
+    """The routing rule that placed an item in its queue."""
+
+    table_id: str = ""
+    #: Empty when the table's default outcome applied.
+    rule_id: str = ""
+    rule_label: str = ""
+    placed_queue: str = ""
+    #: Empty, or why the item is in the Default queue instead of the queue the
+    #: rule named: ``queue_missing``, ``queue_disabled``, ``evaluation_error``.
+    fallback_reason: str = ""
+    #: The input values the decision read, as a JSON object.
+    inputs: Optional[str] = None
+    #: What the reviewer reads: the routing rule's reason with the document's
+    #: values. ``None`` on an item placed before routing rules had a reason.
+    reason: Optional[str] = None
+    #: ``admin`` (the routing rule's own reason) or ``fallback`` (generated).
+    reason_source: Optional[str] = None
+    #: The first policy rules the document failed, whichever routing rule
+    #: placed it, and how many it failed in all.
+    policy_failures: list[ReviewPolicyFailureView] = Field(default_factory=list)
+    policy_failure_count: int = 0
+
+
+class RoutingTestResult(_View):
+    """What a routing table decides for a document (``testRoutingTable``).
+
+    The result of an evaluation that places nothing.
+    """
+
+    #: ``hold`` when the outcome is a queue, ``continue`` when it is no review.
+    decision: str
+    #: The rule that matched; ``None`` when the table's default outcome applied.
+    matched_rule_id: Optional[str] = None
+    rule_label: Optional[str] = None
+    #: ``queue`` or ``no_review``.
+    outcome_kind: str
+    #: The queue the outcome names.
+    outcome_queue: Optional[str] = None
+    #: The queue a run would place the document in: the outcome's queue, or the
+    #: Default queue when that one is missing or disabled.
+    placed_queue: Optional[str] = None
+    #: Empty, or why the placed queue is the Default queue: ``queue_missing``,
+    #: ``queue_disabled``, ``evaluation_error``.
+    fallback_reason: str = ""
+    #: The input values the decision read, as a JSON object.
+    inputs: Optional[str] = None
+    #: References that could not be resolved for this document: a class the
+    #: configuration does not have, a section result that could not be read.
+    stale_references: list[str] = Field(default_factory=list)
+    #: What the reviewer would read: the routing rule's reason with this
+    #: document's values. ``None`` when the outcome is no review.
+    reason: Optional[str] = None
+    #: ``admin`` (the routing rule's own reason) or ``fallback`` (generated,
+    #: because the routing rule has none or it could not be rendered).
+    reason_source: Optional[str] = None
+
+
 class ReviewItemView(_View):
     object_key: str
     cycle_id: str
     profile: str
     queue: str
+    #: The queue's name; ``None`` when its definition is gone or was not read.
+    queue_name: Optional[str] = None
     priority: int
     state: str
     review_status: str
@@ -90,6 +168,11 @@ class ReviewItemView(_View):
     reject_reason: Optional[str] = None
     version: int = 0
     sent_to_review: Optional[ReviewSendInfoView] = None
+    #: ``None`` for an item placed before routing rules existed, or by hand.
+    routed_by: Optional[ReviewRoutedByView] = None
+    #: ``pipeline`` or ``bda``: the mode of the run that placed the document, so
+    #: the steps a send-back can start at. ``None`` when it was not recorded.
+    processing_mode: Optional[str] = None
 
 
 class ReviewItemPage(_View):
@@ -131,6 +214,10 @@ class MyReviewQueues(_View):
     default_queue_enabled: bool = False
     #: The bulk Skip All Reviews inline limit in force.
     bulk_skip_sync_limit: int = 50
+    #: Review Routing (``hitl.enabled``) of the active profile: with it off, no
+    #: document is held, whatever the routing rules say. ``None`` when the
+    #: profile could not be read.
+    review_routing_enabled: Optional[bool] = None
 
 
 class ReviewSectionDetail(_View):
@@ -167,6 +254,31 @@ class ReviewItemDetail(_View):
     machine_output_manifest_uri: Optional[str] = None
     can_claim: bool = False
     claim_blocked_reason: Optional[str] = None
+    #: The questionnaire version the item answers (AWSJSON), or ``None``.
+    questionnaire: Optional[str] = None
+    #: What the item shows: ``edit``, ``view_only`` or ``hidden``, and ``shown``
+    #: or ``not_shown``. Display settings, not access control.
+    extracted_data: str = "edit"
+    document_pages: str = "shown"
+    #: The answers saved as a draft (AWSJSON), and their revision.
+    answers: Optional[str] = None
+    answers_revision: Optional[int] = None
+    answers_updated_at: Optional[str] = None
+    answers_updated_by: Optional[str] = None
+    #: The item's submitted result (AWSJSON), once it has one.
+    result: Optional[str] = None
+    #: The results of earlier items of the document's current processing, oldest
+    #: first, each with the notes left on that item (AWSJSON list of
+    #: ``{result, notes}``), or ``None`` when there are none.
+    earlier_results: Optional[str] = None
+
+
+class ReviewAnswersDraftView(_View):
+    revision: int
+    updated_at: str
+    lease_expires_at: Optional[str] = None
+    #: The answers as saved (AWSJSON): checked, with hidden questions cleared.
+    answers: str
 
 
 class ClaimNextResult(_View):
@@ -181,6 +293,15 @@ class ReviewDraftView(_View):
     updated_at: str
     lease_expires_at: Optional[str] = None
     changed_field_count: int = 0
+
+
+class ReviewCompletionPlanView(_View):
+    """What finishing a review runs, for each of the two ways to finish it."""
+
+    #: The run that follows Complete.
+    complete: PlannedRun
+    #: The run that follows Send back.
+    send_back: PlannedRun
 
 
 class ReviewerLoad(_View):
@@ -233,12 +354,16 @@ class ClaimNextArgs(_Args):
 class ListQueueItemsArgs(ClaimNextArgs):
     claimable: bool = False
     limit: Optional[int] = None
-    next_token: Optional[str] = Field(default=None, max_length=4096)
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 class ListMyWorkArgs(_Args):
     limit: Optional[int] = None
-    next_token: Optional[str] = Field(default=None, max_length=4096)
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 class MyQueuesArgs(_Args):
@@ -263,9 +388,48 @@ class SaveDraftArgs(ItemArgs):
         return v
 
 
-class CompleteArgs(ItemArgs):
+def _parse_answers(v: Any) -> Any:
+    """``answers`` as an object: AWSJSON arrives as its text."""
+    if isinstance(v, str):
+        if len(v.encode("utf-8")) > MAX_ANSWERS_BYTES:
+            raise ValueError("answers are too large")
+        try:
+            return json.loads(v)
+        except json.JSONDecodeError as exc:
+            raise ValueError("answers must be JSON") from exc
+    return v
+
+
+class _AnswerArgs(ItemArgs):
+    #: The questionnaire answers by key (AWSJSON); left out, the saved draft.
+    answers: Optional[Any] = None
+    #: The channel the client declares: ``web_ui`` or ``api`` (the default).
+    channel: Optional[Literal["web_ui", "api"]] = None
+
+    @field_validator("answers", mode="before")
+    @classmethod
+    def parse_answers(cls, v: Any) -> Any:
+        return _parse_answers(v)
+
+
+class CompleteArgs(_AnswerArgs):
     checklist: Optional[list[bool]] = Field(default=None, max_length=20)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+
+
+class SaveAnswersArgs(ItemArgs):
+    answers: Any
+    base_revision: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("answers", mode="before")
+    @classmethod
+    def parse_answers(cls, v: Any) -> Any:
+        return _parse_answers(v)
+
+
+class QuestionnaireVersionArgs(_Args):
+    queue_id: str = Field(pattern=QUEUE_REF_PATTERN)
+    version: StrictInt = Field(ge=1)
 
 
 class ReleaseArgs(ItemArgs):
@@ -273,7 +437,7 @@ class ReleaseArgs(ItemArgs):
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
 
-class RejectArgs(ItemArgs):
+class RejectArgs(_AnswerArgs):
     reason: str = Field(min_length=1, max_length=200)
     note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
 
@@ -290,6 +454,87 @@ class ReassignArgs(ItemArgs):
 
 class MoveArgs(ItemArgs):
     target_queue: str = Field(pattern=QUEUE_REF_PATTERN)
+
+
+class SendBackArgs(ItemArgs):
+    """Send a document in review back to be processed again.
+
+    The call names no step: where the run starts is the reprocess service's
+    decision.
+    """
+
+    note: Optional[str] = Field(default=None, max_length=MAX_NOTE)
+
+
+class TestRoutingArgs(ItemKeyArgs):
+    """Evaluate a routing table against a document, placing nothing."""
+
+    # Not a test class: the name is the operation's (``testRoutingTable``).
+    __test__ = False
+
+    #: A routing section to try in place of the configuration's own: a JSON
+    #: object, or its text. Left out, the configuration is tested as it is.
+    routing: Optional[Any] = None
+
+
+class _QueueDefinitionArgs(_Args):
+    """A queue definition as the API takes it (``ReviewQueueDefinitionInput``).
+
+    Every field but ``id`` may be left out. The service fills what is missing:
+    with the defaults for a new queue, and for an update with the stored
+    ``enabled`` and ``skipReasons``.
+    """
+
+    id: str = Field(min_length=1, max_length=64)
+    name: Optional[str] = Field(default=None, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=300)
+    priority: Optional[int] = None
+    checklist: Optional[list[str]] = None
+    reject_reasons: Optional[list[str]] = None
+    skip_reasons: Optional[list[str]] = None
+    time_limit_minutes: Optional[int] = None
+    eligible_annotators: Optional[list[str]] = None
+    enabled: Optional[bool] = None
+    #: The questionnaire (AWSJSON: an object with ``questions``). Left out, an
+    #: update keeps the stored one; a change saves a new version.
+    questionnaire: Optional[Any] = None
+    #: ``edit``, ``view_only`` or ``hidden``; an update keeps the stored value
+    #: when left out.
+    extracted_data: Optional[Literal["edit", "view_only", "hidden"]] = None
+    #: ``shown`` or ``not_shown``; an update keeps the stored value when left out.
+    document_pages: Optional[Literal["shown", "not_shown"]] = None
+    #: The version an update was built from. A create ignores it.
+    version: Optional[StrictInt] = Field(default=None, ge=0)
+
+    @field_validator("questionnaire", mode="before")
+    @classmethod
+    def bound_questionnaire(cls, v: Any) -> Any:
+        """The argument is bounded before it is read; the service checks the rest."""
+        if v is None:
+            return v
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        if len(text.encode("utf-8")) > MAX_ANSWERS_BYTES:
+            raise ValueError("questionnaire is too large")
+        return v
+
+    #: Sent by clients written when a queue had a threshold of its own. Accepted
+    #: and ignored: queues have none.
+    confidence_threshold: Optional[Any] = None
+
+
+class CreateQueueArgs(_QueueDefinitionArgs):
+    """``createReviewQueue``'s input."""
+
+
+class UpdateQueueArgs(_QueueDefinitionArgs):
+    """``updateReviewQueue``'s input."""
+
+
+class ListQueuesArgs(_Args):
+    limit: Optional[int] = None
+    next_token: Optional[str] = Field(
+        default=None, max_length=page_tokens.MAX_TOKEN_LENGTH
+    )
 
 
 def draft_depth(value: Any, depth: int = 0) -> int:

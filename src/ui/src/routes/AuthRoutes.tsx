@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 
 import { Button, useAuthenticator } from '@aws-amplify/ui-react';
 import { Spinner } from '@cloudscape-design/components';
@@ -13,6 +13,7 @@ import { InboxProvider } from '../contexts/inbox';
 import { ReviewWorkProvider } from '../contexts/review-work';
 import useParameterStore from '../hooks/use-parameter-store';
 import useAppContext from '../contexts/app';
+import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
 import useUserRole from '../hooks/use-user-role';
 
 import DocumentEditRoute from './DocumentEditRoute';
@@ -30,6 +31,8 @@ import ReviewQueuesRoutes from './ReviewQueuesRoutes';
 import MyWorkRoutes from './MyWorkRoutes';
 import WelcomePage from '../pages/WelcomePage';
 import { NoRoleAssigned, SessionError } from './SessionStates';
+import TenantSelectionGate from '../components/tenant-selection/TenantSelectionGate';
+import { clearTenantHint, needsTenantChoice } from '../utils/tenant-selection';
 
 import {
   DOCUMENTS_PATH,
@@ -59,8 +62,9 @@ const messages = defineMessages<{ signOut: NoMessageValues }>({
   },
 });
 
-// Who opens Test Studio. A Reviewer works Production review queues only.
-const TEST_STUDIO_ROLES = ['Admin', 'Author', 'Annotator', 'Viewer'] as const;
+// Who opens Test Studio: the groups the API serves Test Studio and its run documents to.
+// A Reviewer works Production review queues only, and a Viewer is not shown Test Studio runs.
+const TEST_STUDIO_ROLES = TEST_STUDIO_GROUPS;
 
 interface AuthRoutesProps {
   redirectParam: string;
@@ -68,7 +72,18 @@ interface AuthRoutesProps {
 
 const AuthRoutes = ({ redirectParam }: AuthRoutesProps): React.JSX.Element => {
   const { currentCredentials } = useAppContext();
-  const { isQueueWorker, isAnnotatorOnly, isReviewerOnly, hasNoRole, sessionError, retrySession, loading: roleLoading } = useUserRole();
+  const {
+    isQueueWorker,
+    isAnnotatorOnly,
+    isReviewerOnly,
+    hasNoRole,
+    sessionError,
+    retrySession,
+    allowedConfigVersions,
+    eligibleTenants,
+    subject,
+    loading: roleLoading,
+  } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
   const settings = useParameterStore(currentCredentials);
   const { signOut } = useAuthenticator();
@@ -149,6 +164,25 @@ const AuthRoutes = ({ redirectParam }: AuthRoutesProps): React.JSX.Element => {
     return (
       <SettingsContext.Provider value={settingsContextValue}>
         <NoRoleAssigned onSignOut={signOut} />
+      </SettingsContext.Provider>
+    );
+  }
+
+  // TenantSelection=UserSelect: the identity provider granted this user several
+  // tenants and none is active yet. The app mounts only once they choose, so no page
+  // requests data under a scope that shows them nothing. An Admin, a user with one
+  // tenant and a user granted none never reach this: there is nothing for them to pick.
+  if (needsTenantChoice(allowedConfigVersions, eligibleTenants)) {
+    return (
+      <SettingsContext.Provider value={settingsContextValue}>
+        <TenantSelectionGate
+          eligibleTenants={eligibleTenants}
+          subject={subject}
+          onSignOut={() => {
+            clearTenantHint();
+            signOut();
+          }}
+        />
       </SettingsContext.Provider>
     );
   }

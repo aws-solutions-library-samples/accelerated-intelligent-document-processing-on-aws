@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from botocore.exceptions import ClientError
 
-from idp_common import bedrock, image, metrics, s3, utils
+from idp_common import bedrock, document_attributes, image, metrics, s3, utils
 from idp_common.bedrock import format_prompt, is_openai_responses_model
 from idp_common.config import without_prompt_comments
 from idp_common.config.models import IDPConfig
@@ -244,6 +244,20 @@ def _escalation_failure_reason(exc: BaseException) -> str:
     return f"{_ESCALATION_FAILED_PREFIX}{type(exc).__name__}: {text[:160]}"
 
 
+#: Wording whose presence in a class's own extraction task prompt shows it asks
+#: the agent to report confidence under ``confidence.mode: integrated``: the
+#: shipped prompt's block tag, and the two tool names that block tells the agent
+#: to call. Used only to decide whether to warn (``_agentic_task_prompt``), and
+#: deliberately loose: it is a substring test on the class prompt (prompt comments
+#: are already stripped by then), so any prose mention of a tool name silences it,
+#: including one telling the agent not to call it.
+_INTEGRATED_CONFIDENCE_MARKERS = (
+    "<confidence-assessment>",
+    "provide_field_assessment",
+    "extraction_with_confidence",
+)
+
+
 class ExtractionService:
     """Service for extracting fields from documents using LLMs."""
 
@@ -348,6 +362,15 @@ class ExtractionService:
         self._assessment_deadline_epoch: float | None = None
         self._integrated_downgrade_reason: str | None = None
         self._integrated_downgrade_checked = False
+        # Short label for why integrated confidence ran as a separate pass, shown
+        # in the Processing Flow box: "list fields" for the Simple list downgrade,
+        # "class prompt" when a class's own prompt asked for no inline confidence.
+        self._integrated_downgrade_label = "list fields"
+        # Set by _agentic_task_prompt when a class prompt under integrated
+        # confidence carries no confidence instruction; turned into a recorded
+        # downgrade by _record_class_prompt_confidence_fallback only if the
+        # section then produced no inline assessment.
+        self._class_prompt_confidence_fallback: str | None = None
         # Memoized model-aware SizingPlan for the current section (item 2).
         self._sizing_plan: Any = None
         # Memoized per-section prompt-overhead estimate (#775); None = not yet
@@ -404,7 +427,7 @@ class ExtractionService:
             for img in self._page_images:
                 content.append(image.prepare_bedrock_image_attachment(img))
 
-        return content
+        return self._with_attribute_block(content)
 
     def _get_class_schema(self, class_label: str) -> dict[str, Any]:
         """
@@ -581,10 +604,46 @@ class ExtractionService:
                     self._build_text_and_image_content(parts[1], image_for_after)
                 )
 
-                return content
+                return self._with_attribute_block(content)
 
         # No FEW_SHOT_EXAMPLES, just handle text and images
-        return self._build_text_and_image_content(prompt_template, image_content)
+        return self._with_attribute_block(
+            self._build_text_and_image_content(prompt_template, image_content)
+        )
+
+    def _attribute_prompt_block(self) -> str | None:
+        """The opted-in document attributes as prompt text (#1851), or None.
+
+        ``extraction.prompt_attributes`` lists the keys; nothing is sent for an
+        empty list (the default) or a document carrying none of them. The text is
+        built by ``idp_common.document_attributes.prompt_block`` and never logged.
+        """
+        keys = getattr(self.config.extraction, "prompt_attributes", None) or []
+        if not keys:
+            return None
+        document = getattr(self, "_document", None)
+        return document_attributes.prompt_block(
+            getattr(document, "attributes", None), keys
+        )
+
+    def _with_attribute_block(
+        self, content: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``content`` with the attribute block as its LAST item, when there is one.
+
+        Last, so it follows every ``<<CACHEPOINT>>`` marker in the template and
+        leaves the cached prefix, which is shared across documents, unchanged. It
+        is its own content item rather than part of the document text, so the
+        table parser, which reads the document text, never sees it. Every
+        extraction path builds its content here (Simple, single-agent Advanced and
+        each shard of a sharded Advanced section), so each gets the block once.
+        """
+        block = self._attribute_prompt_block()
+        if not block:
+            return content
+        if content and content[-1].get("text") == block:
+            return content
+        return [*content, {"text": block}]
 
     def _build_text_and_image_content(
         self,
@@ -1231,6 +1290,10 @@ class ExtractionService:
                     so_config = build_extraction_output_config(wire_schema)[0]
                     if so_config is not None:
                         total += estimate_tokens(_json.dumps(so_config))
+            # The opted-in attribute block (#1851) rides in every shard's request.
+            block = self._attribute_prompt_block()
+            if block:
+                total += estimate_tokens(block)
             self._prompt_overhead_cache = int(total)
             return self._prompt_overhead_cache
         except Exception as e:  # noqa: BLE001 - never break sizing on an estimate
@@ -1453,11 +1516,15 @@ class ExtractionService:
         self._prompt_overhead_cache = None
         self._document = None
         self._agent_table_tool_note = None
-        # Reason a Simple + integrated section was downgraded to a separate
-        # confidence pass (list-bearing class), or None. Set lazily per section by
-        # _simple_integrated_list_downgrade; surfaced in metadata and the flow.
+        # Reason an integrated-confidence section ran a separate confidence pass,
+        # or None: set lazily by _simple_integrated_list_downgrade (Simple, a
+        # list-bearing class) or by _record_class_prompt_confidence_fallback
+        # (Advanced, a class prompt with no confidence instruction); surfaced in
+        # metadata and the flow.
         self._integrated_downgrade_reason = None
         self._integrated_downgrade_checked = False
+        self._integrated_downgrade_label = "list fields"
+        self._class_prompt_confidence_fallback = None
         self._last_simple_input_estimate: dict[str, Any] | None = None
 
     def _validate_and_find_section(
@@ -2319,6 +2386,10 @@ class ExtractionService:
             # Use Lambda results
             system_prompt = lambda_result.get("system_prompt", system_prompt)
             content = lambda_result.get("task_prompt_content", default_content)
+            # The opted-in attributes reach the model on this path too (#1851):
+            # appended after whatever content the Lambda returned, unless it kept
+            # the block already at the end.
+            content = self._with_attribute_block(content)
 
             logger.info("Successfully applied custom prompt from Lambda function")
         else:
@@ -5276,19 +5347,16 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         stages: list[dict[str, Any]] = []
 
         # 1) OCR
-        ocr_info = metadata.get("ocr_analysis") or {}
-        tables_seen = ocr_info.get("tables_detected", 0)
+        ocr_detail = ""
+        if metadata.get("ocr_analysis"):
+            tables_seen = metadata["ocr_analysis"].get("tables_detected", 0)
+            ocr_detail = (
+                f"{tables_seen} markdown table(s) in text"
+                if tables_seen
+                else "no markdown tables"
+            )
         stages.append(
-            {
-                "key": "ocr",
-                "label": "OCR",
-                "detail": (
-                    f"{tables_seen} markdown table(s) in text"
-                    if tables_seen
-                    else "no markdown tables"
-                ),
-                "status": "ok",
-            }
+            {"key": "ocr", "label": "OCR", "detail": ocr_detail, "status": "ok"}
         )
         # 2) Classify
         stages.append(
@@ -5389,13 +5457,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 conf_name = conf_cfg.model or "model"
                 scoring_detail = "1 pass"
             if conf_mode == "integrated" and self._integrated_downgrade_reason:
-                # Configured integrated, ran separately (list-bearing class).
+                # Configured integrated, ran separately (a list-bearing class in
+                # Simple mode, or a class prompt with no confidence instruction).
                 # Report what HAPPENED, not what was configured; the full reason
                 # is in metadata.confidence_mode_downgraded_reason, the box stays
                 # short so the flow graph keeps its shape.
                 c_detail = (
                     f"{conf_cfg.model or 'model'} · separate pass "
-                    "(downgraded: list fields)"
+                    f"(downgraded: {self._integrated_downgrade_label})"
                 )
                 if batch_count and batch_count > 1:
                     c_detail += f" · {batch_count} batches"
@@ -6789,7 +6858,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 message_prompt = content
 
             logger.info("Using Agentic extraction")
-            logger.debug(f"Using input: {str(message_prompt)}")
+            # Redacted: the content can carry opted-in document attributes (#1851).
+            logger.debug(
+                f"Using input: {document_attributes.redact_prompt_text(str(message_prompt))}"
+            )
 
             # Convert checkpoint data for resume-on-timeout
             existing_data_model = None
@@ -6855,16 +6927,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # If the task prompt does not reference {DOCUMENT_IMAGE}, sending
             # page images is wasteful and can cause context-window overflow
             # on large documents.
-            from idp_common.extraction.prompt_assembly import (
-                select_extraction_task_prompt,
-            )
-
-            # No `integrated_ok=` here: this is the agentic branch and the Simple +
-            # integrated downgrade never applies to it (cfg.agentic.enabled
-            # short-circuits _simple_integrated_list_downgrade).
-            prompt_template = (
-                select_extraction_task_prompt(self.config.extraction) or ""
-            )
+            # The class's own task prompt wins, as it does for the request
+            # content itself (_build_extraction_content); see
+            # _agentic_task_prompt.
+            prompt_template = self._agentic_task_prompt()
             prompt_wants_images = "{DOCUMENT_IMAGE}" in prompt_template
             num_pages = len(self._page_images) or len(section_info.sorted_page_ids)
             # Local+live A/B: identical completeness/accuracy (recall 1.0) with
@@ -6991,6 +7057,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 logger.info(
                     f"Using sharded concurrent extraction: {len(shard_payloads)} "
                     f"shard(s), parallelism {num_batches}, for {num_pages} pages"
+                )
+                # The section id is not in scope here; the page range names it.
+                self._warn_custom_prompt_lambda_not_applied_to_shards(
+                    section_info, len(shard_payloads), section_id=None
                 )
                 from idp_common.extraction.runtime import select_runtime
 
@@ -8542,6 +8612,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._grounded_assessment if merged_assessment else None,
         )
 
+        self._record_class_prompt_confidence_fallback(merged_assessment)
+
         # Extraction-completeness issue (BOTH modes): flag empty / suspiciously
         # sparse extractions — e.g. a large list schema field that came back
         # empty (the exact simple-mode failure on large tables). Recommends
@@ -9047,6 +9119,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             f"'{self._class_label}' declares list field(s) {list_fields}, so "
             "confidence for this section is scored in a separate pass instead."
         )
+        # Already the reset value; written beside the reason so every writer of
+        # _integrated_downgrade_reason states its own Processing Flow label.
+        self._integrated_downgrade_label = "list fields"
         logger.warning(
             "Downgrading integrated confidence to a separate pass for section "
             f"class '{self._class_label}': list fields {list_fields}"
@@ -9342,6 +9417,151 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "Single-agent in-shard assessment failed (keeping extraction): %s", e
             )
 
+    def _agentic_task_prompt(self) -> str:
+        """The extraction task prompt for this section on the agentic paths.
+
+        A class's own ``x-aws-idp-extraction-task-prompt`` replaces the configured
+        prompt, exactly as it does on the Simple path and for the single-pass
+        agentic request content (``_build_extraction_content``). Otherwise the
+        prompt is the one ``select_extraction_task_prompt`` chooses, so the
+        integrated-confidence variants (which differ in ``{DOCUMENT_IMAGE}`` slot
+        presence) are honoured, falling back to ``extraction.task_prompt``.
+
+        Every agentic consumer reads the prompt from here: the sharded plans
+        (in-process and Step Functions), which build each shard's content from
+        it, and the single-pass branch, which decides from it whether page
+        images are wanted and whether ``view_image`` gets a page pool. The
+        sharded plans used to read the configured prompt directly, so a class
+        override was ignored on exactly the large sections that shard (#2301) —
+        including a prompt that omits ``{DOCUMENT_IMAGE}`` to keep a class
+        text-only, whose shards still carried page images.
+
+        No ``integrated_ok=``: the Simple + integrated downgrade never applies on
+        the agentic branch (``cfg.agentic.enabled`` short-circuits
+        ``_simple_integrated_list_downgrade``).
+
+        Under ``confidence.mode: integrated`` the instruction to report confidence
+        lives in the configured ``task_prompt_extraction_with_confidence``, and a
+        class prompt replaces that prompt wholesale, as it does in Simple mode
+        (where a user-controlled prompt is never half-applied). A class prompt
+        that carries no confidence-reporting instruction therefore asks the agent
+        for no inline confidence. Unless the agent calls the offered
+        ``provide_field_assessment`` on its own, the section has no
+        ``explainability_info`` and the standalone Assessment step runs as the
+        fallback, as it does for a flat 1S-TopK response. What is
+        lost is integrated mode's single inference, so that case is logged as a
+        warning naming the class.
+        """
+        from idp_common.extraction.prompt_assembly import (
+            select_extraction_task_prompt,
+        )
+
+        class_prompt = (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if (
+            class_prompt
+            and self._integrated_assessment_enabled()
+            # Under single_shot / topk the primary tool's own schema carries the
+            # confidence fields, so the class is scored inline whatever the
+            # prompt says; only two_step depends on the prompt's instruction.
+            and self.config.extraction.agentic.integrated_confidence_strategy
+            == "two_step"
+            and not any(m in class_prompt for m in _INTEGRATED_CONFIDENCE_MARKERS)
+        ):
+            self._class_prompt_confidence_fallback = (
+                f"Class '{self._class_label}' sets its own extraction task prompt, "
+                "which replaces the integrated-confidence prompt and carries no "
+                "instruction to report confidence, so confidence for this section "
+                "is scored by the standalone Assessment step instead."
+            )
+            logger.warning(
+                "Class '%s' sets its own extraction task prompt under "
+                "confidence.mode: integrated, and that prompt carries no "
+                "confidence-reporting instruction (none of %s), so the agent is "
+                "not asked to report confidence inline; unless it calls "
+                "provide_field_assessment on its own, the standalone Assessment "
+                "step scores this class instead, at the cost of a second "
+                "inference. To keep the single inference, add the "
+                "<confidence-assessment> block from "
+                "extraction.task_prompt_extraction_with_confidence to the class "
+                "prompt.",
+                self._class_label,
+                ", ".join(_INTEGRATED_CONFIDENCE_MARKERS),
+            )
+        return (
+            class_prompt
+            or select_extraction_task_prompt(self.config.extraction)
+            or self.config.extraction.task_prompt
+            or ""
+        )
+
+    def _record_class_prompt_confidence_fallback(self, merged_assessment: Any) -> None:
+        """Record the class-prompt confidence fallback when it actually happened.
+
+        ``_agentic_task_prompt`` notes when a class prompt under integrated
+        confidence asks for no inline confidence; the agent may still call the
+        offered ``provide_field_assessment`` tool on its own. Only a section that
+        then produced no inline assessment falls back to the standalone
+        Assessment step, so only then is the downgrade recorded, through the same
+        ``_integrated_downgrade_reason`` the Simple list downgrade uses: that is
+        what makes ``metadata.confidence_mode_effective`` and the Processing Flow
+        report a separate pass rather than "integrated (inline with extraction)".
+
+        ⚠️ Call it only after the section's last ``_integrated_assessment_enabled()``
+        read. ``_simple_integrated_list_downgrade`` memoizes, and returns the reason
+        written here, so from this point on ``_integrated_assessment_enabled()``
+        answers False for the rest of the section.
+        """
+        if (
+            self._class_prompt_confidence_fallback
+            and merged_assessment is None
+            and not self._integrated_downgrade_reason
+        ):
+            self._integrated_downgrade_reason = self._class_prompt_confidence_fallback
+            self._integrated_downgrade_label = "class prompt"
+
+    def _warn_custom_prompt_lambda_not_applied_to_shards(
+        self, section_info: SectionInfo, num_shards: int, section_id: str | None
+    ) -> None:
+        """Warn that ``custom_prompt_lambda_arn`` does not shape a sharded section.
+
+        The custom prompt Lambda's contract returns the content for the whole
+        section (``_build_extraction_content``). A sharded Advanced section sends
+        each shard its own content, built from ``_agentic_task_prompt`` and that
+        shard's pages, so neither the content nor the system prompt the Lambda
+        returned reaches any shard. There is no per-shard Lambda contract, by design,
+        so the section runs with the class or configured prompt instead, and this
+        says so once per section naming it.
+
+        Called by the in-process sharded branch, which runs once per section, and
+        by ``plan_section_shards`` on the Step Functions route rather than by
+        ``_build_agentic_shard_plan``, which every shard Lambda and the merge step
+        rebuild and would repeat the warning once per shard.
+        """
+        arn = self.config.extraction.custom_prompt_lambda_arn
+        if not (arn and arn.strip()):
+            return
+        section = (
+            f"section {section_id} (pages {section_info.start_page}-"
+            f"{section_info.end_page})"
+            if section_id is not None
+            else f"the section covering pages {section_info.start_page}-"
+            f"{section_info.end_page}"
+        )
+        logger.warning(
+            "extraction.custom_prompt_lambda_arn is configured, but %s "
+            "(class '%s') is extracted in %d shards, and the custom prompt Lambda "
+            "is not applied to sharded Advanced sections: each shard is built from "
+            "the class's x-aws-idp-extraction-task-prompt or the configured "
+            "extraction prompt. The Lambda is still invoked while the section is "
+            "prepared, and the content and system prompt it returns are "
+            "discarded. To apply the Lambda to every section, run "
+            "Advanced sections single-pass (extraction.agentic."
+            "max_concurrent_batches: 1) or use Simple extraction.",
+            section,
+            section_info.class_label,
+            num_shards,
+        )
+
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo
     ) -> tuple[str, type, list[dict[str, Any]], str | None]:
@@ -9399,24 +9619,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             scope_note=self._SHARD_SCOPE_NOTE,
         )
 
-        # Same prompt-selection as the single-pass agentic path — use
-        # ``select_extraction_task_prompt`` so integrated-confidence variants
-        # (which have different ``{DOCUMENT_IMAGE}`` slot presence) are
-        # honoured here too. Reading ``self.config.extraction.task_prompt``
-        # directly missed those variants, so a stack running with
-        # ``confidence.mode == 'integrated'`` would see the sharded path's
-        # send-images decision disagree with the single-pass path's for the
-        # same document. Falling back to ``self.config.extraction.task_prompt``
-        # matches the historical default when no selector rule fires.
-        from idp_common.extraction.prompt_assembly import (
-            select_extraction_task_prompt,
-        )
-
-        prompt_template = (
-            select_extraction_task_prompt(self.config.extraction)
-            or self.config.extraction.task_prompt
-            or ""
-        )
+        # Same prompt as the single-pass agentic path, class override included;
+        # see _agentic_task_prompt.
+        prompt_template = self._agentic_task_prompt()
         # Same lazy_images decision as the single-pass agentic path. This path is
         # the DEFAULT for multi-page table documents, and it used to skip the
         # check entirely: every shard carried its page images on every agent
@@ -9621,6 +9826,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "shards": [],
             }
 
+        self._warn_custom_prompt_lambda_not_applied_to_shards(
+            section_info, len(shard_payloads), section_id
+        )
         shards = [
             {
                 "shard_index": i,

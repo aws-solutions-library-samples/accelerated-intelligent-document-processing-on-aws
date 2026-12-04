@@ -71,13 +71,46 @@ ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
 CONFIGURATION_BUCKET = (os.environ.get("CONFIGURATION_BUCKET") or "").strip()
 TEST_SET_BUCKET = (os.environ.get("TEST_SET_BUCKET") or "").strip()
 
-# The two DOCUMENT buckets, by name, read the same way. `key_scope` has nothing to
+# The Input and Output DOCUMENT buckets, by name, read the same way (the third,
+# the Evaluation Baseline bucket, is resolved just below). `key_scope` has nothing to
 # say about either — `scope_subject` returns None for every bucket but the two above,
 # so `assert_key_in_scope` is a no-op on an Input- or Output-bucket key — which is
 # why `document_scope` exists and why it is applied here rather than inside
 # `key_scope`: it answers a different question (which DOCUMENT owns this key) using a
 # different store (the tracking table).
 INPUT_BUCKET, OUTPUT_BUCKET = document_scope.resolve_bucket_names()
+
+# The Evaluation Baseline bucket is a document bucket too: each object in it is the
+# ground truth for one document and is written under that document's key, so a read
+# there is answered by the same owner walk as an Output-bucket read.
+EVALUATION_BASELINE_BUCKET = document_scope.resolve_baseline_bucket_name()
+
+# How reads in each allow-listed bucket are scoped, by the environment variable that
+# names it. Every name in `s3_targets.BUCKET_ENV_NAMES` must have an entry, and a
+# bucket whose name has none is refused rather than read unscoped — so a bucket added
+# to the allow-list later is closed until somebody decides its rule here.
+#
+#   document       the owning document's profile against `allowedConfigVersions`
+#                  (`document_scope`)
+#   profile-or-library  `config_revisions/<profile>/` keys against
+#                  `allowedConfigVersions`; `config_library/` and `samples/` are
+#                  bundled content with no per-user partition (`key_scope`)
+#   test-set       `<test_set_id>/` against `allowedTestSets` (`key_scope`)
+#   unpartitioned  no per-user partition exists in the bucket's keys; the group
+#                  floor and the allow-list are the whole control
+READ_SCOPE_RULES = {
+    "INPUT_BUCKET": "document",
+    "OUTPUT_BUCKET": "document",
+    "EVALUATION_BASELINE_BUCKET": "document",
+    "CONFIGURATION_BUCKET": "profile-or-library",
+    "TEST_SET_BUCKET": "test-set",
+    "REPORTING_BUCKET": "unpartitioned",
+    "DISCOVERY_BUCKET": "unpartitioned",
+    "WORKING_BUCKET": "unpartitioned",
+}
+
+# The buckets that have a declared rule, by bucket name.
+_SCOPED_BUCKETS = s3_targets.resolve_allowed_buckets(names=READ_SCOPE_RULES)
 
 # The tracking table, which records a document's `ConfigVersion`. An unset name is a
 # wiring regression rather than a deployment without RBAC, and it denies: with no
@@ -163,6 +196,10 @@ class _DocumentScope:
         self._resolved = False
         self._allowed = None
         self._resolver = None
+        # A caller without Test Studio (a Viewer or Reviewer holding none of Admin,
+        # Author and Annotator) is refused the objects of a test-run document, so
+        # for them the owning document is looked up even when they are unscoped.
+        self._hides_test_runs = not document_scope.may_read_test_run_documents(event)
 
     def _resolve(self):
         if not self._resolved:
@@ -216,13 +253,17 @@ class _DocumentScope:
         lists = []
         for bucket, key in targets:
             candidates = document_scope.document_key_candidates(
-                bucket, key, input_bucket=INPUT_BUCKET, output_bucket=OUTPUT_BUCKET
+                bucket,
+                key,
+                input_bucket=INPUT_BUCKET,
+                output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
             )
             if candidates:
                 lists.append(candidates)
         if not lists:
             return
-        if self._resolve() is None:
+        if self._resolve() is None and not self._hides_test_runs:
             # Unrestricted caller: no document is looked up at all, so there is
             # nothing to prime. Decided here as well as in `assert_allowed` so that
             # priming cannot become the thing that makes an unscoped request read the
@@ -242,7 +283,10 @@ class _DocumentScope:
         and does not close.
         """
         if not document_scope.is_document_bucket(
-            bucket, input_bucket=INPUT_BUCKET, output_bucket=OUTPUT_BUCKET
+            bucket,
+            input_bucket=INPUT_BUCKET,
+            output_bucket=OUTPUT_BUCKET,
+            baseline_bucket=EVALUATION_BASELINE_BUCKET,
         ):
             return
         allowed = self._resolve()
@@ -254,7 +298,17 @@ class _DocumentScope:
                 self._document_resolver() if allowed is not None else None,
                 input_bucket=INPUT_BUCKET,
                 output_bucket=OUTPUT_BUCKET,
+                baseline_bucket=EVALUATION_BASELINE_BUCKET,
             )
+            if self._hides_test_runs:
+                document_scope.assert_not_test_run_document(
+                    bucket,
+                    key,
+                    self._document_resolver(),
+                    input_bucket=INPUT_BUCKET,
+                    output_bucket=OUTPUT_BUCKET,
+                    baseline_bucket=EVALUATION_BASELINE_BUCKET,
+                )
 
 
 def _validate_bucket(bucket: str) -> None:
@@ -265,6 +319,19 @@ def _validate_bucket(bucket: str) -> None:
     fails closed.
     """
     s3_targets.assert_bucket_allowed(bucket, ALLOWED_BUCKETS, logger=logger)
+    if bucket not in _SCOPED_BUCKETS:
+        # Allow-listed but with no read rule declared in READ_SCOPE_RULES. While
+        # `test_the_rules_cover_exactly_the_allow_list_names` holds this branch is
+        # unreachable; it is what a bucket name added to the allow-list without a
+        # rule meets. Same refusal as a bucket outside the allow-list: the caller
+        # learns nothing about why, and the operator finds the reason in this log.
+        logger.warning(
+            "Rejecting a read in bucket %r: no read scope rule is declared for it.",
+            bucket,
+        )
+        raise s3_targets.ResourceAccessDenied(
+            "Unauthorized: requested bucket is not accessible from this deployment."
+        )
 
 
 def _validate_key_scope(bucket: str, key: str, event) -> None:
@@ -396,8 +463,9 @@ def _parse_and_validate_one(s3_uri, version_id, event, scope):
     # request, so a denial never reaches S3 and cannot be timed against one that does.
     _validate_key_scope(bucket, key, event)
 
-    # Then enforce per-DOCUMENT scope, for the Input and Output buckets. `key_scope`
-    # has nothing to say about either — `scope_subject` returns None for every bucket
+    # Then enforce per-DOCUMENT scope, for the Input, Output and Evaluation Baseline
+    # buckets. `key_scope` has nothing to say about any of them — `scope_subject`
+    # returns None for every bucket
     # but the Configuration and Test Set ones, so the call above is a no-op on a
     # document key — which is why this is a separate control rather than another
     # branch in there: it answers "which document owns this key" from the tracking
@@ -409,43 +477,21 @@ def _parse_and_validate_one(s3_uri, version_id, event, scope):
     return bucket, key, version_id
 
 
-# Content types a browser renders natively; anything else is left to download.
-_INLINE_RENDERABLE_TYPES = ("application/pdf",)
-_INLINE_RENDERABLE_PREFIXES = ("image/", "text/")
+def _response_headers(content_type):
+    """The presign overrides for an object of ``content_type``.
 
-# Types a browser renders by EXECUTING them. Served inline from the bucket origin,
-# an uploaded evil.html or evil.svg would run script there instead of downloading —
-# so these are forced to download even though their prefixes are renderable. The
-# bucket is a separate origin from the app and an authenticated uploader is
-# required, which is why this is defence in depth rather than a live hole.
-_NEVER_INLINE_TYPES = frozenset(
-    {
-        "text/html",
-        "text/xml",
-        "application/xhtml+xml",
-        "image/svg+xml",
-        "text/javascript",
+    The Content-Type and Content-Disposition a presigned GET is told to send back,
+    both from ``s3_targets``: ``inline`` only for a type on its inline-safe
+    allow-list, ``attachment`` for everything else, and an active type such as XML,
+    SVG or HTML served as ``application/octet-stream``. An allow-list rather than a
+    list of dangerous types, so a spelling nobody listed is downloaded, not rendered.
+    """
+    return {
+        "ResponseContentType": s3_targets.safe_content_type(content_type),
+        "ResponseContentDisposition": s3_targets.response_content_disposition(
+            content_type
+        ),
     }
-)
-
-
-def _is_executable_type(content_type):
-    """True when a browser would run script while rendering this type."""
-    if not content_type:
-        return False
-    return content_type.split(";")[0].strip().lower() in _NEVER_INLINE_TYPES
-
-
-def _is_inline_renderable(content_type):
-    """True when a browser can display this type in-page without executing it."""
-    if not content_type:
-        return False
-    if _is_executable_type(content_type):
-        return False
-    lowered = content_type.split(";")[0].strip().lower()
-    return lowered in _INLINE_RENDERABLE_TYPES or lowered.startswith(
-        _INLINE_RENDERABLE_PREFIXES
-    )
 
 
 def _handle_presigned_url(event):
@@ -478,14 +524,7 @@ def _handle_presigned_url(event):
     # uploaded without a ContentType are binary/octet-stream, which a browser
     # downloads rather than renders. Overriding here also repairs objects already
     # stored with the wrong type.
-    presign_params["ResponseContentType"] = content_type
-    if _is_inline_renderable(content_type):
-        presign_params["ResponseContentDisposition"] = "inline"
-    elif _is_executable_type(content_type):
-        # Must be explicit: with no disposition the browser decides from the
-        # Content-Type alone, so text/html would still render — merely declining to
-        # say "inline" is not the same as saying "attachment".
-        presign_params["ResponseContentDisposition"] = "attachment"
+    presign_params.update(_response_headers(content_type))
 
     presigned_url = s3_client.generate_presigned_url(
         "get_object",
@@ -497,7 +536,7 @@ def _handle_presigned_url(event):
                 f"contentType={content_type})")
     return {
         'presignedUrl': presigned_url,
-        'contentType': content_type,
+        'contentType': presign_params["ResponseContentType"],
         'size': head['ContentLength'],
     }
 
@@ -634,14 +673,8 @@ def _handle_presigned_urls(event):
         presign_params = {"Bucket": bucket, "Key": key}
         if version_id:
             presign_params["VersionId"] = version_id
-        presign_params["ResponseContentType"] = content_type
-        if _is_inline_renderable(content_type):
-            presign_params["ResponseContentDisposition"] = "inline"
-        elif _is_executable_type(content_type):
-            # Same explicit `attachment` the single form sets, and for the same
-            # reason: declining to say "inline" is not the same as saying
-            # "attachment", and a `.svg` or `.html` key reaches this branch.
-            presign_params["ResponseContentDisposition"] = "attachment"
+        # The same overrides the single form sets.
+        presign_params.update(_response_headers(content_type))
         results.append(
             {
                 's3Uri': s3_uri,
@@ -650,7 +683,7 @@ def _handle_presigned_urls(event):
                     Params=presign_params,
                     ExpiresIn=_PRESIGNED_URL_EXPIRY_SECONDS,
                 ),
-                'contentType': content_type,
+                'contentType': presign_params["ResponseContentType"],
             }
         )
     return {'results': results}

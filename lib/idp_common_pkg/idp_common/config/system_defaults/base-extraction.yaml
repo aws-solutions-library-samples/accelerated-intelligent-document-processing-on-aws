@@ -17,6 +17,12 @@ extraction:
   # Below the model's minimum cacheable prefix (512-4,096 tokens, model-dependent)
   # a cachePoint silently does nothing; `idp-cli config validate` warns per class.
   prompt_cache: auto
+  # Document attribute keys whose values are added to every extraction prompt
+  # (#1851), for example [account_id] so extraction can confirm the document
+  # belongs to that account. Off by default ([]). The values go inside
+  # <document-attributes> data tags after the cache point, escaped so they cannot
+  # close the tag, with a sentence saying they are data, not instructions.
+  prompt_attributes: []
   # Agentic extraction with table parsing (the "advanced" engine).
   agentic:
     enabled: false

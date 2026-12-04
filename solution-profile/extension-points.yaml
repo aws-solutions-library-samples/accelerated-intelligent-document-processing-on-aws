@@ -218,6 +218,9 @@ extension_points:
         (fail-fast).
       - >-
         Read only on the LLM extraction path, so it has no effect in BDA mode.
+      - >-
+        Not applied to sharded Advanced sections, whose shards are built from the
+        class or configured extraction prompt; each such section logs a warning.
       - Image bytes are never sent, only S3 URIs.
     effort: M
     upgrade_risk: medium
@@ -379,7 +382,7 @@ extension_points:
       results.
     evidence:
       - docs/feature-platform.md#pipeline-hooks
-      - docs/feature-platform.md#two-reference-samples
+      - docs/feature-platform.md#bundled-extensions
       - lib/idp_common_pkg/idp_common/config/hook_point_reachability.py
     when_to_use: >-
       Turn rule-validation results into a business decision, such as an approve or

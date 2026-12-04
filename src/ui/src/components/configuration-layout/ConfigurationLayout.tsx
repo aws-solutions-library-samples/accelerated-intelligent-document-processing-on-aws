@@ -25,7 +25,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import SafeMarkdown from '../common/SafeMarkdown';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
@@ -33,9 +33,11 @@ import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
+import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import ConfigBuilder from './ConfigBuilder';
+import { routingRefusal } from '../config-routing/routing-types';
 import PromptPreview from './PromptPreview';
 import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
@@ -68,7 +70,15 @@ const messages = defineMessages<{
   previewPrompts: NoMessageValues;
   previewPromptsDisabledReason: NoMessageValues;
   previewPromptsClose: NoMessageValues;
+  policySchemaError: { readonly path: string; readonly message: string };
+  unsavedChanges: NoMessageValues;
 }>({
+  unsavedChanges: {
+    id: 'configuration.layout.unsavedChanges',
+    defaultMessage: 'You have unsaved configuration changes. Are you sure you want to leave?',
+    description:
+      'Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes.',
+  },
   previewPrompts: {
     id: 'configuration.layout.previewPrompts',
     defaultMessage: 'Preview prompts',
@@ -85,6 +95,12 @@ const messages = defineMessages<{
     id: 'configuration.layout.previewPromptsClose',
     defaultMessage: 'Close',
     description: 'Button that closes the "Preview prompts" dialog of the Configuration page.',
+  },
+  policySchemaError: {
+    id: 'configuration.layout.policySchemaError',
+    defaultMessage: 'Policy Schema: {path} - {message}',
+    description:
+      'Configuration page: one validation error of the Policy Schema tab. {path} is where in the schema the error is and {message} what is wrong there.',
   },
 });
 
@@ -486,7 +502,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
     }
 
     // Check if BDA-enabled pattern and show confirmation for auto-sync to BDA (unless skipping)
-    if ((isPattern1 || targetHasBda) && !skipSyncConfirmation) {
+    if (targetHasBda && !skipSyncConfirmation) {
       setActivateVersionTarget(versionName);
       setShowActivateVersionConfirmModal(true);
       return;
@@ -678,34 +694,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
     return formChanged || descriptionChanged;
   }, [formValues, mergedConfig, versionDescription, currentVersion?.description]);
 
-  // Warn user before leaving page with unsaved changes
-  // Both beforeunload (browser close/refresh) and hashchange (SPA navigation)
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
-      if (hasUnsavedChanges) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-    const handleHashChange = (e: HashChangeEvent): void => {
-      // For SPA hash-based routing, intercept navigation when there are unsaved changes
-      if (hasUnsavedChanges) {
-        const confirmed = window.confirm('You have unsaved configuration changes. Are you sure you want to leave?');
-        if (!confirmed) {
-          // Restore the exact URL the user was on (e.oldURL preserves ?version= / ?tab=
-          // deep-link params) rather than bouncing them to the base config route.
-          // pushState does not re-fire hashchange, so this won't loop.
-          window.history.pushState(null, '', e.oldURL);
-        }
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    window.addEventListener('hashchange', handleHashChange);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      window.removeEventListener('hashchange', handleHashChange);
-    };
-  }, [hasUnsavedChanges]);
+  // Ask before tab close, an in-app link, or browser Back or Forward would lose the
+  // unsaved changes, on every attempt until they are saved or discarded. A
+  // `hashchange` listener could not: it fires after the router has already rendered
+  // the next page, so declining put the old URL back over a page that had gone.
+  useUnsavedChangesGuard(hasUnsavedChanges, intl.formatMessage(messages.unsavedChanges));
 
   // Discard unsaved changes by re-loading the current config from server
   const handleDiscardChanges = useCallback(async () => {
@@ -726,7 +719,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       return 'unified';
     }
 
-    // Extract pattern number from string like "Pattern1 - Description" or "Pattern2 - Description"
+    // Extract the pattern number from a string like "Pattern2 - Description"
     const match = idpPattern.match(/Pattern(\d+)/i);
     if (match) {
       return `pattern-${match[1]}`;
@@ -745,14 +738,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
     return firstClass.attributes && Array.isArray(firstClass.attributes);
   };
 
-  // Helper function to check if Pattern-1 is selected
-  const isPattern1 = (settings?.IDPPattern as string | undefined)?.includes('Pattern1');
+  // BDA sync actions are only relevant when this is a BDA mode configuration.
+  const isBdaConfigActive = Boolean(mergedConfig?.use_bda || formValues?.use_bda);
 
-  // Rule Schema/Validation is available in all modes (Unified, Pattern2, etc.) - only excluded for Pattern1-only
-  const showRuleSchema = !isPattern1;
-
-  // BDA sync actions are only relevant when this is a BDA/Pattern-1 configuration.
-  const isBdaConfigActive = Boolean(isPattern1 || mergedConfig?.use_bda || formValues?.use_bda);
+  // What the server refused about the routing table on the last save, for the Routing tab.
+  const routingServerError = routingRefusal(saveError);
 
   // Explains, on hover, why the primary Save changes button is disabled for
   // stack-managed / default versions (mirrors the button's disabled condition).
@@ -2151,6 +2141,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       {historyProfile && (
         <ConfigRevisionHistoryPanel
           profileName={historyProfile}
+          adminOnly={historyProfile === 'default' || versions.find((v) => v.versionName === historyProfile)?.managed === true}
           visible={historyProfile !== null}
           onDismiss={() => setHistoryProfile(null)}
           onRestored={() => {
@@ -2754,7 +2745,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
           )}
 
           {/* BDA Project Status Banner */}
-          {Boolean(isPattern1 || mergedConfig?.use_bda || formValues?.use_bda) && currentVersion && (
+          {isBdaConfigActive && currentVersion && (
             <>
               {bdaProjectCreating ? (
                 <Alert type="info" header="BDA Project Creation In Progress">
@@ -2844,7 +2835,23 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   currentVersionName={currentVersionName}
                   activeTabId={configBuilderActiveTab}
                   onTabChange={setConfigBuilderActiveTab}
-                  showRuleSchema={showRuleSchema}
+                  showRuleSchema
+                  showRoutingTab
+                  routing={formValues.routing}
+                  routingReadOnly={!isAdmin}
+                  classes={formValues.classes}
+                  policyClasses={formValues.policy_classes}
+                  routingServerError={routingServerError}
+                  onRoutingChange={(routing) => {
+                    const updatedConfig = { ...formValues, routing };
+                    setFormValues(updatedConfig);
+                    setJsonContent(JSON.stringify(updatedConfig, null, 2));
+                    try {
+                      setYamlContent(yaml.dump(updatedConfig));
+                    } catch (e) {
+                      console.error('Error converting to YAML:', e);
+                    }
+                  }}
                   versionDescription={versionDescription}
                   onDescriptionChange={setVersionDescription}
                   onSchemaChange={(schemaData: unknown, isDirty: boolean) => {
@@ -2905,7 +2912,10 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     if (!valid) {
                       setValidationErrors(
                         errors.map((e) => ({
-                          message: `Rule Schema: ${(e as Record<string, string>).path} - ${(e as Record<string, string>).message}`,
+                          message: intl.formatMessage(messages.policySchemaError, {
+                            path: (e as Record<string, string>).path,
+                            message: (e as Record<string, string>).message,
+                          }),
                         })),
                       );
                     } else {

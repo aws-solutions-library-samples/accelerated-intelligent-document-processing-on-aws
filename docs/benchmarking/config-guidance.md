@@ -6,78 +6,81 @@ Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 SPDX-License-Identifier: MIT-0
 
 > **This is the evergreen "which configuration should I pick?" paper** — a cross-config
-> comparison at the current release. For **release-over-release** comparisons (is the
-> upgrade safe / cheaper / faster?), see the [Release Benchmark Audit Trail](releases/).
+> comparison measured on the release named below. Releases after that one were not
+> re-measured for this paper, so its figures describe that release. For
+> **release-over-release** comparisons (is the upgrade safe / cheaper / faster?), see
+> the [Release Benchmark Audit Trail](releases/).
 
 # GenAIIDP Configuration Guidance — Empirical Guidance for Document Extraction at Scale
 
-**Release:** v0.6.14 · **Region:** us-west-2 · **Stack:** `IDPUpg0613to0614` (created from the
-published `idp-main_0.6.13.yaml` and upgraded in place to the published `idp-main_0.6.14.yaml`;
-the v0.6.14 record in [release-validation](../release-validation/) carries the stack's
-provenance)
+**Release:** v0.6.16 edition · **Region:** us-west-2 · **Stack:** `IDPUpg0615to0616`, created
+from the published `idp-main_0.6.15.yaml` and upgraded in place to the published
+`idp-main_0.6.16.yaml` (the v0.6.16 record in [release-validation](../release-validation/)
+carries its provenance); every pipeline result set records the `v0.6.16` tag's commit ·
 **Models:** extraction Claude Sonnet 4.6 — **the cross-version control, not the shipped
 default** — in §2–§4 and §7; the extraction, classification and confidence models are
 *varied* in §5 · classification Nova 2 Lite (the shipped default) · confidence Nova Lite
 (the shipped default) · summarization disabled (unscored)
-**Pricing:** `config_library/pricing.yaml` (sha256 `44a79aa06c15…`, unchanged since the
-v0.6.12 edition; rates as of 2026-10; intro pricing may apply), except that **every Claude
-Sonnet 5 dollar figure measured on v0.6.14 is re-priced at Sonnet 5's published rates** — see
-the header note below
-**Measured:** 2026-11-07 and 2026-11-09/10 (run launch times), on one stack at one build —
-**3,338 scored rows across 31 result sets** (2,578 synthetic runs and 760 reference-corpus
-documents, $1,970.57 by the rows' own cost as recorded, $1,854.45 with the Sonnet 5 share
-re-priced) plus a classification-variant benchmark on a
-20-packet labelled corpus. A host restart on 2026-11-07 killed six suites mid-run; their
-partial runs were discarded and the suites re-run in full (Appendix A).
+**Pricing:** `config_library/pricing.yaml` sha256 `7a617cea2aa5…`, which carries Claude
+Sonnet 5's published rates. The few v0.6.14 figures this page quotes for comparison were
+measured with sha256 `44a79aa06c15…`, whose Sonnet 5 rows were 1.5× the published price on
+every token type; each of those is re-priced by dividing the run's Sonnet 5 spend (its
+`cost_by_key` entry for `bedrock/us.anthropic.claude-sonnet-5`) by 1.5, which is exact for
+any token mix. Figures carried over from the v0.6.8 edition are as priced then.
+**Measured:** 2026-11-25 22:55 UTC to 2026-11-26 07:00 UTC — **3,368 scored rows across 31
+pipeline result sets** (2,608 synthetic runs and 760 reference-corpus documents, $1,571.67 by
+the rows' own cost), on one stack at one build, up to six suites at a time — plus the
+classification-variant benchmark (140 document runs on a 20-packet labelled corpus) on
+2026-11-28.
 
-⚠️ **Two models' cost figures are lower bounds, and every Sonnet 5 figure is re-priced.**
-`pricing.yaml` holds one flat rate per model, and that is wrong for two of the swept models:
+⚠️ **Two models' cost figures are lower bounds.** `pricing.yaml` holds one flat rate per
+model, and that is wrong for two of the swept models:
 
 - **Claude Haiku 5.5** is billed 5× on every token type above 100,000 input tokens, and
   that threshold is crossed in practice here. Its figures are **lower bounds**.
 - **GPT-6 Astra** moves to a long-context band above 272,000 input tokens. Its figures are
   **lower bounds**.
 
-**Claude Sonnet 5 and Sonnet 5 `:1m`**, the shipped default and its 1M twin, ran with
-`pricing.yaml` rows that carried Sonnet 4.6's rates, exactly **1.5× the published Sonnet 5
-price on every token type** ($3.30/$16.50 per MTok against $2.20/$11.00, `us.`/`eu.`). Those
-rows now carry the published rates
-([#1830](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1830)),
-and every Sonnet 5 dollar figure measured on v0.6.14 is re-priced to match: each run's Sonnet 5
-spend (its `cost_by_key` entry for `bedrock/us.anthropic.claude-sonnet-5`) is divided by 1.5
-and the rest of its cost is unchanged. Because the old rows were 1.5× high on all four token
-types, that division is exact for any token mix. The `summary.json` files under
-`benchmarks/results/v0.6.14/` still record the cost as it was priced at run time. Sonnet 5
-and **Claude Sonnet 5.5** are priced identically on input and output ($2.20/$11.00) and
-Sonnet 5.5 is half the price on cache reads, so the two now compare directly. Figures this
-page carries over from earlier editions (the v0.6.8 blocks, and v0.6.13 figures quoted for
-comparison) are as priced when they were measured and are not re-priced here.
-
 Where this page compares Haiku 5.5 or Astra on cost it states two dollar figures from
 the same grid and a **one-sided bound** over them ("at least X% less") in the direction the
 bias allows, which is what a bound supports and a ratio is not. Every other arm has a single
-flat rate and its cost figure is a true measurement. See each model's row in
-[Benchmarking](index.md#which-models-are-actually-measured).
+flat rate and its cost figure is a true measurement. Claude Sonnet 5 and **Claude Sonnet
+5.5** are priced identically on input and output ($2.20/$11.00 per MTok, `us.`/`eu.`) and
+Sonnet 5.5 is half the price on cache reads, so the two compare directly. See each model's
+row in [Benchmarking](index.md#which-models-are-actually-measured).
+
+⚠️ **Advanced-mode costs on this release are not comparable with earlier editions'.** The
+agentic table tool now parses the section's own OCR text instead of a copy the agent writes
+out (see the v0.6.16 `CHANGELOG.md`), and on the table-heavy synthetic documents the agent's
+extraction output fell from about 15,600 to about 960 tokens per 400-row run at the shipped
+default (§4). Advanced-mode cells cost roughly half what they did on v0.6.14 with identical
+configurations, simple-mode cells did not move, and several orderings between the two modes
+inverted. The table tool's change is the documented cause and the token counts are
+consistent with it; the run itself does not record which tool calls the agent made. Cost
+reporting also meters more usage than it did (the v0.6.16 `CHANGELOG.md` lists it), so a
+cross-release dollar difference mixes the two effects. The
+[v0.6.16 release entry](releases/v0.6.16.md#other-tier-f-results) compares every result set
+with its v0.6.14 counterpart.
 
 ### Scope of this edition
 
-Every number below is either re-measured on v0.6.14 or explicitly marked as carried over. Read
-this table before citing a figure.
+Every number in the sections below is either measured on v0.6.16 or explicitly marked as
+carried over from an earlier edition.
 
-| Section | On v0.6.14? | Data |
+| Section | On v0.6.16? | Data |
 |---|---|---|
 | §2 configuration matrix (19 cells × 7 synthetic docs) | ✅ re-measured | `core` synthetic slice (133 runs, 0 failures, exact ground truth), at the **control** model — that suite carries no model override, so §2 is a cross-*configuration* result and the shipped default's own grid is §5.1's |
 | §2c real-corpus accuracy | ✅ **re-measured, ONE arm** | `core` reference slice — **760 scored rows over 760 documents** across both corpora, at the **control** model. ⚠️ The *two-model* comparison the v0.6.8 edition published is **not** refreshed: only the control arm ran, so a Sonnet-5 side would be a cross-release figure. Treat §2c as a cross-configuration result on this release, not a model comparison |
-| §2.1 integrated + simple hazard | ✅ **re-measured, one model per mode** | `intconf` (8 runs, **control** model) — **closed**, 8/8 complete — and `advverify__extraction-model-sonnet5` (8 runs, shipped default) for the advanced-mode counterpart. ⚠️ No Sonnet 5 `intconf` arm ran, so the simple-mode half is a **one-model** result |
-| §3 scaling | ✅ **re-measured, 1 repeat, control only** | `scaling` (14 runs, 25 → 3,200 rows, **one draw** per mode per size — the suite default, where the v0.6.13 edition ran three), at the **control** model. Sonnet 5 at the 3,200-row point is §5.2's `astracap` |
+| §2.1 integrated + simple hazard | ✅ **re-measured, one model per mode** | `intconf` (6 runs, **control** model) — **closed**, 6/6 complete — and `advverify__extraction-model-sonnet5` (6 runs, shipped default) for the advanced-mode counterpart. ⚠️ No Sonnet 5 `intconf` arm ran, so the simple-mode half is a **one-model** result |
+| §3 scaling | ✅ **re-measured, 3 repeats, control only** | `scaling` (42 runs, 25 → 3,200 rows, three draws per mode per size), at the **control** model. Sonnet 5 at the 3,200-row point is §5.2's `astracap` |
 | §4 cost level and variance | ✅ re-measured | `cost` (control) and `cost__extraction-model-sonnet5`, n=5 each, 25 runs each, all 50 complete at recall 1.000 |
 | §5.1 extraction-model sweep | ✅ **all 9 models** | `coresynth__extraction-model-*` for `sonnet5`, `sonnet5-1m`, `opus5`, `opus55`, `astra`, `haiku55`, `sonnet55` (133 runs each); `simplegrid__extraction-model-*` for `nova-lite` and `nova-pro` (63 each — neither finishes the agentic path, #895), with `simplegrid` as their comparable control |
-| §5.2 premium head-to-head | ✅ **all three pairs** | `opus55value` (40 runs), `astravalue` (100), `astracap` (12 — **2 repeats** per cell, the suite default, against 3 in the v0.6.13 edition) |
+| §5.2 premium head-to-head | ✅ **all three pairs** | `opus55value` (40 runs), `astravalue` (100), `astracap` (18 — **3 repeats** per cell) |
 | §5.3 classification model | ✅ **all 3** | `nova_2_lite` (default), `sonnet5`, `haiku55`, 133 runs each |
 | §5.4 confidence model | ✅ **all 3** | `nova_lite` (default), `nova_2_lite`, `sonnet5`, 133 runs each |
-| §5.6 classification granularity, modality and strategy | ✅ re-measured — second measurement | `clsvariants`: 7 variants × 20 DocSplit packets, Nova 2 Lite, `topk` class confidence. **n = 20 documents**; 19 scored by every variant |
-| §6 standing hazards | ✅ re-measured | `intconf`, `advverify__extraction-model-sonnet5` — **both closed**, 8/8 each |
-| §7 knob A/Bs | ⚠️ **5 of the set** | `enforcement`, `enforcecost`, `forcing`, `boundaryab` and `boundary`, plus the restatement arms inside `core`, were re-measured — on bank statements only, so the `kv_form` rows are **not** refreshed. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**, so those subsections carry figures from earlier editions and say so in place |
+| §5.6 classification granularity, modality and strategy | ✅ re-measured — third measurement | `clsvariants`: 7 variants × 20 DocSplit packets, Nova 2 Lite, `topk` class confidence. **n = 20 documents**, all 20 scored by every variant |
+| §6 standing hazards | ✅ re-measured | `intconf`, `advverify__extraction-model-sonnet5` — **both closed**, 6/6 each |
+| §7 knob A/Bs | ⚠️ **5 of the set** | `enforcement`, `enforcecost`, `forcing`, `boundaryab` and `boundary`, plus the restatement arms inside `core`, were re-measured — on bank statements only, so the `kv_form` rows are **not** refreshed. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**: the `multiinstance` and `sizerab` subsections carry figures from earlier editions and say so in place, and `splitcost` and `advsplitcost` have no subsection on this page |
 
 ⚠️ **`typed_accuracy` is absent from every table in this edition, and that is a gap rather
 than a choice.** It is defined only for a document whose truth declares typed scalar
@@ -91,24 +94,22 @@ Appendix A lists the exact directory behind every section.
 > Reproducible via the `benchmarks/` harness (run the `run-benchmarks` skill). Every number
 > here is produced from live runs by `benchmarks/harness/aggregate.py` (and, for §5.6,
 > `benchmarks/harness/run_classification_bench.py`); none are recalled from memory. The data
-> for every section is in the working tree under `benchmarks/results/v0.6.14/` — see
+> for every section is in the working tree under `benchmarks/results/v0.6.16/` — see
 > Appendix A for the exact directory per section. The one exception is the
 > `restate_schema_in_system_prompt` axis in §7, which was also re-measured on its own grid
 > at v0.6.10 (`benchmarks/results/v0.6.10/restate710*/`, Sonnet 4.6, 25 runs per arm) and is
 > written up in [studies/schema-restatement-tokens.md](studies/schema-restatement-tokens.md);
 > its rows carry that date. Per
 > [`benchmarks/results/RETENTION.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/benchmarks/results/RETENTION.md)
-> only one complete set is retained per release, so the v0.6.8 slices the carried-over blocks
-> cite are in git history (`git checkout <sha> -- benchmarks/results/v0.6.8/`).
+> only one complete set is retained per release; the v0.6.14 set this page compares against
+> is beside it under `benchmarks/results/v0.6.14/`, and the v0.6.8 slices the carried-over
+> blocks cite are in git history (`git checkout <sha> -- benchmarks/results/v0.6.8/`).
 >
-> **What changed in the measurement itself since the v0.6.13 edition.** The scorer did not
-> change. `run_matrix.py --native-upload` now uploads a generated configuration unchanged when
-> the release it validates against reads the nested classification blocks
-> ([#1674](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1674)),
-> so every suite here was validated against v0.6.13 itself rather than an older release. And
-> four suites ran at their committed default repeats rather than the `--repeats 3` override the
-> v0.6.13 edition used — `scaling` 1, `astracap` 2, `intconf` and `advverify` 4 — which the
-> sections that use them say in place.
+> **How the measurement differs from the v0.6.14 edition.** The scorer did not change. Every
+> suite ran with an explicit `--repeats`, which raised two of them above their committed
+> defaults — `scaling` and `astracap` to 3 (v0.6.14: 1 and 2) — and lowered `intconf` and
+> `advverify` below theirs, to 3 (v0.6.14: 4); the sections that use them say so in place. Every suite was
+> validated against v0.6.15, the release the stack was created from.
 
 ## Abstract
 
@@ -120,80 +121,85 @@ classification **granularity, modality and strategy**) and **document types and 
 seven dimensions per configuration: success/failure, list completeness, per-row field
 accuracy, confidence calibration, latency, token use, and cost.
 
-Headline results at v0.6.14:
+Headline results at v0.6.16:
 
-1. **Both Opus models are at ceiling on the whole extraction grid for the second edition
-   running, and Opus 5.5 is still the cheaper of the two.** On the 19-cell × 7-document grid
-   Claude Opus 5.5 and Claude Opus 5 each completed **133 of 133 runs at recall 1.0000 and cell
-   accuracy 1.0000 over 83,790 `cells_compared`**, the grid's full denominator — for **$105.95
-   against $127.08, 17% less** for the same result, a ratio that can be quoted because both are
-   flat-rate. GPT-6 Astra, the most expensive arm, is at recall 0.9924 and the lowest cell
-   accuracy of the grid, 0.9810 over 82,184 cells, for $191.85, which is a lower bound — so Opus
-   5.5 is **at least 45% less** than Astra and more accurate (§5.1, §5.5).
-2. **The shipped default still truncates the 17-page document in simple mode, and still reports
-   success.** Sonnet 5's grid recall is **0.9463 over 72,364 cells**, and all of the shortfall is
-   one document: on the 800-row `large_narrow` in simple mode it returned all 800 rows on **5 of
-   13 runs** and 43 to 190 rows on the other 8, each `COMPLETED` and each flagged
-   `extraction_rows_below_ocr_estimate`. In advanced mode the same model returned 800 of 800 on 6
-   of 6. The rule from the last three editions holds: **use advanced mode above ~400 rows** (§5.5,
-   §3).
-3. **The confidence pass now covers most of a large simple-mode list.** In the scaling study the
-   1,200- and 1,600-row simple-mode documents complete with every row at cell accuracy 1.000 and
-   **95% and 80% of rows confidence-scored**, against 33–38% and 19–23% in the v0.6.13 edition —
-   one draw per size here, so read it as a direction. The same movement shows at the 3,200-row
-   ceiling, where Sonnet 5's wide-shard confidence coverage went from 22–78% to 97–99% (§5.2),
-   and **every one of the 931 runs of the seven-arm extraction grid completed**, against two
-   `AssessmentStep` memory kills there at v0.6.13
-   ([#1678](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1678)).
-   Advanced mode holds recall 1.000 **and** full confidence coverage at every size from 25 to
-   3,200 rows (§3).
-4. **Both classification-variant failure modes are closed, and packet granularity's boundary
-   advantage is smaller than first measured.** Every image-bearing packet variant now classifies
-   the 18–20-page DocSplit packets it failed at v0.6.13
-   ([#1676](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1676)),
-   and text-only page granularity no longer fails a page with no text
-   ([#1677](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1677)).
-   Over the 19 packets every variant scored, the packet-level variants place section boundaries
-   at **0.600–0.710** against the page-level default's **0.509**, at 29–59% of its
-   classification cost per page; the v0.6.13 edition measured 0.711–0.821 against 0.446. Twenty
-   documents, one run each, so read this as direction rather than ranking (§5.6).
-5. **On a real labelled corpus simple mode is still at least as accurate as advanced at half the
-   cost, by a margin now inside the noise.** On RealKIE-FCC-Verified (20 documents, all 19 cells,
-   scored by the product's own evaluation) the matched pair scores **0.798 simple against 0.774
-   advanced** weighted accuracy, at **$0.1428 against $0.2825** per document — but four cells
-   running the identical simple configuration span **0.771–0.799**, so the accuracy gap is one
-   draw's noise and the cost gap is the finding. `sectionSplitting: disabled` is the best cell
-   for the third edition running, at 0.836 (§2c).
-6. **🚨 Claude Sonnet 5.5 still loses most of a 400-row list**
+1. **Advanced (agentic) extraction is now the cheaper mode on table-heavy documents.** On the
+   19-cell × 7-document grid at the control model, Textract TABLES with advanced extraction
+   costs **$0.3020 per document against simple mode's $0.5592**, and BDA **$0.3022 against
+   $0.5561**, both at recall 1.000 and cell accuracy 1.000 over 4,410 `cells_compared`, and
+   the advanced cells are also the faster ones. At the shipped default on one 400-row
+   document the TABLES and BDA advanced cells cost **$0.252 and $0.246 against simple's
+   $0.536**, means of five repeats each. The exceptions are Textract LAYOUT, which produces no Markdown tables for the
+   tool to parse and where advanced mode is still **1.9×** simple's cost, and
+   `integrated` confidence on the agentic path (§2, §3, §4).
+2. **Claude Opus 5.5 is the cheapest arm at ceiling cell accuracy on an essentially full
+   denominator.** It completed 133 of 133 runs at **cell accuracy 1.0000 over 83,718
+   `cells_compared`** and recall 0.9973 for **$87.51**, against Claude Opus 5's 1.0000 / 1.0000
+   over the full 83,790 for $107.68 — **19% less**, a ratio both flat rates support. (Claude
+   Sonnet 5.5 is also at cell accuracy 1.0000, but only over the 72,930 cells of the rows it
+   returned, finding 4.) Opus 5.5's one short run is a Bedrock-LLM OCR run on the 100-row
+   `longdesc_100` that split into two sections, one of which had its extraction reply withheld
+   by Bedrock's content filter, leaving 64 of 100 rows. GPT-6 Astra's $141.45 is a lower bound,
+   so Opus 5.5 is **at least 38% less** than Astra (§5.1, §5.5).
+3. **The shipped default still truncates the 17-page document in simple mode, and still reports
+   success.** Sonnet 5's grid recall is **0.9531 over 73,820 cells**, and all of the shortfall
+   is one document: on the 800-row `large_narrow` in simple mode it returned all 800 rows on
+   **6 of 13 runs** and 43 to 201 rows on the other 7, each `COMPLETED` and each flagged
+   `extraction_rows_below_ocr_estimate`. In advanced mode every one of the seven `coresynth`
+   arms returned 800 of 800 on 6 of 6. The rule from the last four editions holds: **use
+   advanced mode above ~400 rows** (§5.5, §3).
+4. **🚨 Claude Sonnet 5.5 still loses most of a 400-row list**
    ([#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)).
-   15 of its 133 grid runs return between 2 and 20 rows of 400, every one in simple mode on a
-   400-row document. Per-document recall is **0.7413 on `med_narrow`, 0.8974 on `wide_400` and
-   0.5947 on `manylists_400`**, against 1.0000 on every other document. 13 of the 15 now carry a
-   completeness issue; the two that do not are 10-row runs on the 8-column `wide_400`, where there
-   is no exact-width OCR table to check a row count against (§5.1).
+   14 of its 133 grid runs return between 2 and 20 rows of 400, every one in simple mode, on
+   `med_narrow` (9) and `manylists_400` (5). Per-document recall is **0.5395 on `med_narrow`
+   and 0.7463 on `manylists_400`**, against 1.0000 on every other document. 13 of the 14 carry
+   a completeness issue; the one that does not is a 10-row Textract LAYOUT run, where there is
+   no OCR table to check a row count against (§5.1).
+5. **Simple mode still leaves part of a very large list without confidence.** In the scaling
+   study, three runs per size, simple mode returns every row at 1,200 and 1,600 rows at cell
+   accuracy 1.000, with **88–92% and 23–78% of rows confidence-scored**; the 3,200-row
+   document is refused before extraction, as on every earlier release. Advanced mode holds
+   recall 1.000 **and** full confidence coverage at every size from 25 to 3,200 rows, on 21 of
+   21 runs (§3).
+6. **On a real labelled corpus simple mode is as accurate as advanced at less than half the
+   cost.** On RealKIE-FCC-Verified (20 documents, all 19 cells, scored by the product's own
+   evaluation) the matched pair scores **0.787 simple against 0.771 advanced** weighted
+   accuracy, at **$0.1445 against $0.3233** per document — the agentic cost reduction of
+   finding 1 does not appear on these forms. Four cells running the identical simple
+   configuration span **0.775–0.787**, so the accuracy gap is about one draw's noise and the
+   cost gap is the finding. `sectionSplitting: disabled` is the best cell for the fourth
+   edition running, at 0.814 (§2c).
 7. **Neither premium knob on the other two model axes earns its price.** Upgrading the
-   **classification** model buys nothing measurable: every arm produces downstream recall 1.0000
-   over the same 83,790 cells, and each arm gets 132–133 of 133 boundaries right; the grid bill
-   rises from **$89.93 to $106.11** under Sonnet 5. Sonnet 5 as the **confidence** model is **a
-   far more conservative scorer, not a more accurate one**: about **638 of 119,960** confidence
-   leaves below 0.9 against the default's **0 of 119,937**, for **$160.70 against $90.33**, with
-   identical cell accuracy (0.9997 over 83,790 cells in all three arms) (§5.3, §5.4).
-8. **Both standing list-loss hazards stay closed, and every §2 run produced one section.**
-   `integrated` confidence with simple extraction is recall 1.000 and cell accuracy 1.000 on **4
-   of 4 repeats**, at the same cost to the cent as `separate`, and the advanced-mode tool-decline
-   list loss is **0 of 8** at the shipped default (§2.1). **All 133 grid runs produced exactly one
-   section** (§2).
-9. **Bedrock-LLM OCR is still the one backend that gets values wrong.** It returns every row —
-   recall 1.000 over 4,410 cells — at **cell accuracy 0.990**, the only cell of the nineteen below
-   1.000, with **10 of 14 scalar fields right** where every other cell gets 12 to 14, and the
-   grid's only validation error. It is also the cheapest cell, at $0.3821 per document. Do not
-   use it where identifiers or amounts matter (§2, finding 4).
-10. **The cheap end completes everything and returns half the rows.** Neither Nova model can
+   **classification** model buys nothing measurable: every arm produces downstream recall
+   1.0000 over the same 83,790 cells and gets 131–133 of 133 boundaries right, and the grid
+   bill rises from **$78.05 to $95.33** under Sonnet 5. Sonnet 5 as the **confidence** model is
+   **a far more conservative scorer, not a more accurate one**: about **631 of 119,969**
+   confidence leaves below 0.9 against the default's **6 of 119,951**, for **$147.51 against
+   $77.08**, with cell accuracy 0.9997–0.9998 over 83,790 cells in all three arms (§5.3, §5.4).
+8. **On the classification-variant corpus, page-level `split_then_classify` beat the shipped
+   default on every accuracy column on this run.** Over 20 DocSplit packets it scored page class
+   accuracy **0.869**, boundary accuracy **0.711** and label accuracy **0.979**, against the
+   default's 0.839, 0.501 and 0.936, at the same classification cost per page; it had the best
+   label accuracy of the seven variants, was level with `packet-images` on class accuracy
+   (0.869 against 0.870) and second to `packet-both` on boundaries (0.711 against 0.736) — but its confidence
+   barely separates right from wrong (0.015). Packet-level variants place boundaries at
+   **0.557–0.736** at 27–74% of the default's cost per page. One run per packet, so read this
+   as direction rather than ranking (§5.6).
+9. **Both standing list-loss hazards stay closed.** `integrated` confidence with simple
+   extraction is recall 1.000 and cell accuracy 1.000 on **3 of 3 repeats**, at the same cost
+   to the cent as `separate`, and the advanced-mode tool-decline list loss is **0 of 6** at the
+   shipped default (§2.1). **131 of the 133 §2 grid runs produced exactly one section**; the
+   other two split a 400-row document in two and returned every row (§2).
+10. **Bedrock-LLM OCR is still the one backend that gets values wrong.** It returns every row —
+    recall 1.000 over 4,410 cells — at **cell accuracy 0.9956**, the only cell of the nineteen
+    below 1.000, with **10 of 14 scalar fields right** where every other cell gets 13 or 14
+    (§2, finding 4). Do not use it where identifiers or amounts matter.
+11. **The cheap end completes everything and returns half the rows.** Neither Nova model can
     finish the agentic path
     ([#895](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/895)),
     so both ran the smaller `simplegrid` matrix, where they completed **63 of 63 runs** at mean
-    recall **0.5035** (Nova Pro) and **0.4980** (Nova Lite). Nova Pro's 0.9225 cell accuracy is
-    over **7,858 cells** against the same matrix's Sonnet 4.6 control at **39,690** (§5.1).
+    recall **0.4959** (Nova Pro) and **0.5089** (Nova Lite). Nova Pro's 0.9508 cell accuracy is
+    over **7,286 cells** against the same matrix's Sonnet 4.6 control at **39,690** (§5.1).
 
 > **What changed between releases** is tracked separately in the
 > [Release Audit Trail](releases/) — this paper focuses on *choosing a configuration at the
@@ -259,8 +265,9 @@ ground-truth rows recovered ÷ total (exact, via SEQ tags); `cell acc` = per-row
 match, keyed by SEQ tag, reported beside the `cells_compared` it was computed over.
 Extraction model **Sonnet 4.6, the cross-version control** — the `core` suite carries no
 model override, so §2 is a cross-*configuration* result at one model, and the shipped
-default's own grid is §5.1's. **133 runs, 0 failures, and all 133 produced exactly one
-section** — the two-section split of `wide_400` that two v0.6.13 cells drew did not recur.
+default's own grid is §5.1's. **133 runs, 0 failures, and 131 of the 133 produced exactly one
+section**: `enforce-escalate` split the 8-column `wide_400` in two (141 + 259 rows) and the
+LAYOUT advanced cell split `manylists_400` in two, each returning every row.
 
 **All nineteen cells are at recall 1.000 over 4,410 `cells_compared` each, on all 7
 documents — including the 800-row, 17-page one — and eighteen are also at cell accuracy
@@ -275,28 +282,22 @@ small enough that a percentage reads as zero almost everywhere.
 
 | OCR / mode / assessment | recall | cell acc | `cells_compared` | cost/doc | mean conf | leaves < 0.9 | conf leaves | valid rate | wall_s | fails |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Textract TABLES / simple / separate | 1.000 | 1.000 | 4,410 | $0.5238 | 0.9927 | 0 | 6,658 | 1.000 | 257 | 0 |
-| Textract TABLES / simple / off | 1.000 | 1.000 | 4,410 | **$0.4006** | n/a | n/a | 0 | 1.000 | **80** | 0 |
-| Textract TABLES / simple / integrated | 1.000 | 1.000 | 4,410 | $0.5554 | 0.9934 | 0 | 6,664 | 1.000 | 204 | 0 |
-| Textract TABLES / advanced / separate | 1.000 | 1.000 | 4,410 | $0.6103 | 0.9892 | 0 | 6,664 | 1.000 | **92** | 0 |
-| ⚠️ Textract TABLES / advanced / integrated | 1.000 | 1.000 | 4,410 | **$2.9081** | 0.9874 | 64 | 6,664 | 1.000 | **451** | 0 |
-| Textract LAYOUT / simple / separate | 1.000 | 1.000 | 4,410 | $0.4341 | 0.9931 | 0 | 6,655 | 1.000 | 217 | 0 |
-| Textract LAYOUT / advanced / separate | 1.000 | 1.000 | 4,410 | $0.9750 | 0.9877 | 0 | 6,664 | 1.000 | 168 | 0 |
-| BDA / simple / separate | 1.000 | 1.000 | 4,410 | $0.5556 | 0.9936 | 0 | 6,664 | 1.000 | 196 | 0 |
-| BDA / advanced / separate | 1.000 | 1.000 | 4,410 | $0.6136 | 0.9883 | 0 | 6,664 | 1.000 | **94** | 0 |
-| **⚠️ Bedrock-LLM / simple / separate** | 1.000 | **0.990** | 4,410 | **$0.3821** | 0.9983 | 0 | 6,664 | **0.857** | 204 | 0 |
+| Textract TABLES / simple / separate | 1.000 | 1.000 | 4,410 | $0.5592 | 0.9937 | 0 | 6,664 | 1.000 | 245 | 0 |
+| Textract TABLES / simple / off | 1.000 | 1.000 | 4,410 | $0.3998 | n/a | n/a | 0 | 1.000 | 67 | 0 |
+| Textract TABLES / simple / integrated | 1.000 | 1.000 | 4,410 | $0.5546 | 0.9936 | 0 | 6,664 | 1.000 | 188 | 0 |
+| **Textract TABLES / advanced / separate** | 1.000 | 1.000 | 4,410 | **$0.3020** | 0.9871 | 0 | 6,664 | 1.000 | **63** | 0 |
+| ⚠️ Textract TABLES / advanced / integrated | 1.000 | 1.000 | 4,410 | **$2.5889** | 0.9915 | 0 | 6,664 | 1.000 | **392** | 0 |
+| Textract LAYOUT / simple / separate | 1.000 | 1.000 | 4,410 | $0.4311 | 0.9933 | 0 | 6,661 | 1.000 | 227 | 0 |
+| Textract LAYOUT / advanced / separate | 1.000 | 1.000 | 4,410 | $0.8227 | 0.9863 | 7 | 6,671 | 0.929 | 135 | 0 |
+| BDA / simple / separate | 1.000 | 1.000 | 4,410 | $0.5561 | 0.9938 | 0 | 6,664 | 1.000 | 199 | 0 |
+| **BDA / advanced / separate** | 1.000 | 1.000 | 4,410 | **$0.3022** | 0.9875 | 0 | 6,664 | 1.000 | 78 | 0 |
+| **⚠️ Bedrock-LLM / simple / separate** | 1.000 | **0.9956** | 4,410 | $0.3465 | 0.9973 | 0 | 6,664 | 1.000 | 171 | 0 |
 
 `cells_compared` is the **total** over the 7 documents (2 scored values per row, so
 2 × 2,205 truth rows), while the cost, confidence and wall columns are means. Cost CV within
 a cell is large because the 7 documents differ 160× in row count; that is *between-document*
 spread and tells you nothing about reproducibility. §4 measures cost variance properly, with
 repeats on one document.
-
-⚠️ **Mean confidence on the simple-mode cells is about 0.006 lower than in the v0.6.13
-edition** (for example 0.9990 → 0.9927 on `core-tt-simple-sep`, lower on every one of its
-7 documents), with the same confidence model, the same documents and cell accuracy unchanged
-at 1.000. It is measured and not attributed: the run does not record why the confidence model
-scored the same correct values lower. It moves no cell across the 0.9 alert threshold.
 
 ### 2b. Feature-option arms: enforcement, forcing, schema restatement, section splitting
 
@@ -307,101 +308,103 @@ columns that discriminate are cost and the validation pair.
 
 | cell | recall | cell acc | `cells_compared` | cost/doc | sections (truth 7) | valid rate | val errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `enforce-off` | 1.000 | 1.000 | 4,410 | $0.5600 | 7 | not measured (validation off) | — |
-| `enforce-warn` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5577 | 7 | 1.000 | 0 |
-| `enforce-escalate` | 1.000 | 1.000 | 4,410 | $0.5550 | 7 | 1.000 | 0 |
-| `force-off` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5220 | 7 | 1.000 | 0 |
-| `force-on` | 1.000 | 1.000 | 4,410 | $0.5137 | 7 | 1.000 | 0 |
-| `restate-on` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.6136 | 7 | 1.000 | 0 |
-| `restate-off` | 1.000 | 1.000 | 4,410 | $0.6343 | 7 | 1.000 | 0 |
-| `split-llm` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5562 | 7 | 1.000 | 0 |
-| `split-disabled` | 1.000 | 1.000 | 4,410 | $0.5505 | 7 | 1.000 | 0 |
+| `enforce-off` | 1.000 | 1.000 | 4,410 | $0.5624 | 7 | not measured (validation off) | — |
+| `enforce-warn` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5605 | 7 | 1.000 | 0 |
+| `enforce-escalate` | 1.000 | 1.000 | 4,410 | $0.5308 | **8** | 0.929 | 1 |
+| `force-off` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5631 | 7 | 1.000 | 0 |
+| `force-on` | 1.000 | 1.000 | 4,410 | $0.5485 | 7 | 1.000 | 0 |
+| `restate-on` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.3055 | 7 | 1.000 | 0 |
+| `restate-off` | 1.000 | 1.000 | 4,410 | $0.3599 | 7 | 1.000 | 0 |
+| `split-llm` *(shipped default)* | 1.000 | 1.000 | 4,410 | $0.5622 | 7 | 1.000 | 0 |
+| `split-disabled` | 1.000 | 1.000 | 4,410 | $0.5516 | 7 | 1.000 | 0 |
 
 ⚠️ **Four rows of this table run the identical configuration, so read the spread between them
 as the noise floor.** `enforce-warn`, `force-off` and `split-llm` each resolve to exactly the
 same settings as §2a's `core-tt-simple-sep` — every one is the shipped default on the axis it
-names. Those four cost **$0.5220–0.5577 per document** on one draw each. A difference smaller
+names. Those four cost **$0.5592–0.5631 per document** on one draw each. A difference smaller
 than that band between two cells of this table is not a measured effect.
 
 **Findings**
 
 1. **Completeness is solved across the whole decision space, up to and including the 800-row
-   / 17-page document.** All ten decision cells — every OCR backend, both modes, all three
-   assessment settings — are at recall 1.000 over 4,410 `cells_compared` each, on all 7
-   documents. Mode is therefore a **cost and latency** decision at these sizes rather than a
-   completeness one. On matched OCR backends with `separate` assessment, simple → advanced is
-   **$0.5238 → $0.6103 for TABLES (1.17×)**, **$0.4341 → $0.9750 for LAYOUT (2.25×)** and
-   **$0.5556 → $0.6136 for BDA (1.10×)**. Advanced mode is also the **faster** of the two on
-   all three matched pairs — 92 s against 257 s on TABLES, 168 s against 217 s on LAYOUT,
-   94 s against 196 s on BDA — because simple mode's single long response, and its
-   confidence pass over the whole list, dominate the wall-clock on the larger documents.
+   / 17-page document, and on table-bearing OCR advanced mode is now the cheaper mode.** All
+   ten decision cells — every OCR backend, both modes, all three assessment settings — are at
+   recall 1.000 over 4,410 `cells_compared` each, on all 7 documents. On matched OCR backends
+   with `separate` assessment, simple → advanced is **$0.5592 → $0.3020 for TABLES (0.54×)**,
+   **$0.5561 → $0.3022 for BDA (0.54×)** and **$0.4311 → $0.8227 for LAYOUT (1.91×)**.
+   Advanced mode is also the **faster** of the two on all three matched pairs — 63 s against
+   245 s on TABLES, 78 s against 199 s on BDA, 135 s against 227 s on LAYOUT — because simple
+   mode's single long response, and its confidence pass over the whole list, dominate the
+   wall-clock on the larger documents. On v0.6.14 the same advanced TABLES and BDA cells cost
+   $0.6103 and $0.6136, above their simple counterparts; the header explains the change.
 2. **There is no completeness cliff in this grid at the control model.** All nineteen cells
    returned **800 of 800 rows on `large_narrow`**, one draw each. What this does *not*
-   establish is that 800 rows is comfortable in simple mode: §3's size series and §5.1's
-   per-model grid both show the same request landing on either side of a single-response
-   limit, and §5.1's Sonnet 5 grid still truncates that document in simple mode. Read §2 as
-   "the control model clears this corpus" and §3 and §5.1 as where the limit actually is.
-   Three simple-mode cells (`core-tt-simple-sep`, `force-off`, `force-on`) report
-   `assessment_incomplete` on `large_narrow` with **798 of 800** rows scored, and the LAYOUT
-   simple cell 797 of 800: the time-bounded confidence pass (#1488) stopping a few rows short,
-   not a row loss.
+   establish is that 800 rows is comfortable in simple mode: §5.1's per-model grid shows the
+   same request landing on either side of a single-response limit, and §5.1's Sonnet 5 grid
+   still truncates that document in simple mode. Read §2 as "the control model clears this
+   corpus" and §3 and §5.1 as where the limit actually is. One simple-mode cell (LAYOUT)
+   reports `assessment_incomplete` on `large_narrow` with **799 of 800** rows scored: the
+   time-bounded confidence pass (#1488) stopping a row short, not a row loss.
 3. **`integrated` + simple costs the same as `separate`, because it *is* `separate`.**
    Recall 1.000 and cell accuracy 1.000 over 4,410 cells on all 7 documents, **0 of 6,664
-   confidence leaves below 0.9**, at $0.5554 against `separate`'s $0.5238 — inside the
-   identical-default band above — because a simple-mode section whose class declares a list
+   confidence leaves below 0.9**, at $0.5546 against `separate`'s $0.5592 — just below the
+   identical-default band above, so no dearer than the default on this draw — because a simple-mode section whose class declares a list
    is routed to the separate confidence pass automatically (#795). §2.1 has the
    repeated-measures confirmation. Choosing `integrated` in simple mode costs you nothing and
    changes nothing for list-bearing classes.
 
    ⚠️ **On the *agentic* path `integrated` is the most expensive cell in the grid by a wide
-   margin: $2.9081 against `advanced`/`separate`'s $0.6103, 4.8×, at 451 s against 92 s.**
+   margin: $2.5889 against `advanced`/`separate`'s $0.3020, 8.6×, at 392 s against 63 s.**
    Completeness is unaffected, so this is a cost and latency finding, and it is concentrated
-   on the four documents of 400 rows or more, which cost **$2.98–8.08** each against
-   $0.11–0.43 for the three smaller ones. Every one of those four runs carries
-   `extraction_output_truncated`, with extraction output of **147,492–413,307 tokens**: the
-   agent is emitting inline assessment, overrunning its output budget and retrying. It is
-   also the only cell with confidence leaves below 0.9, all 64 of them on `longdesc_100`. §4
-   reproduces the cost shape with five repeats on one document. **Use `separate` on the
-   agentic path.**
+   on the four documents of 400 rows or more, which cost **$2.63–7.42** each against
+   $0.11–0.25 for the three smaller ones. Every one of those four runs carries
+   `extraction_output_truncated`, with extraction output of **134,149–388,298 tokens**: the
+   agent is emitting inline assessment, overrunning its output budget and retrying. The
+   table-tool change that halved the `separate` cell did not reach this one, so the ratio
+   between the two widened. §4 reproduces the cost shape with five repeats on one document.
+   **Use `separate` on the agentic path.**
 4. **⚠️ Bedrock-LLM OCR is the only backend that gets *values* wrong.** It returns every
-   row — recall 1.000 over 4,410 cells — at **cell accuracy 0.990**, the only one of the
-   nineteen cells below 1.000: 0.955 on `manylists_400`, 0.986–0.995 on the other three
-   documents of 400 rows or more and 1.000 on the three smaller ones. Its scalar fields,
-   which compare the document's `Account Number` and `Statement Period` by label, are right
-   **10 times in 14**, where every other cell gets 12 to 14 of 14; `Account Number` is
-   exactly the fixed-width identifier this backend perturbs — the digit insertion root-caused
-   in the [v0.6.6 audit](releases/v0.6.6.md). It is also the only cell with a validation
-   error (`manylists_400`, `extraction_validation_failed`, valid rate 0.857). The scorer
-   repaired **42 perturbed row identifiers** on each of `med_narrow`, `large_narrow` and
-   `wide_400` before joining (`rows_id_repaired`, #1500), which is what makes those accuracy
-   figures a comparison of values rather than an artefact of the join. It is the cheapest
-   cell in the grid ($0.3821). **Do not use it where identifiers or amounts matter.**
+   row — recall 1.000 over 4,410 cells — at **cell accuracy 0.9956**, the only one of the
+   nineteen cells below 1.000: 0.987–0.999 on the four documents of 400 rows or more and
+   1.000 on the three smaller ones. Its scalar fields, which compare the document's `Account
+   Number` and `Statement Period` by label, are right **10 times in 14**, where every other
+   cell gets 13 or 14 of 14 (both wrong on `wide_400`, one of two on `large_narrow` and
+   `manylists_400`); `Account Number` is exactly the fixed-width identifier this backend
+   perturbs — the digit insertion root-caused in the [v0.6.6 audit](releases/v0.6.6.md). The
+   scorer repaired **42 perturbed row identifiers** on each of `med_narrow`, `large_narrow`
+   and `wide_400` before joining (`rows_id_repaired`, #1500), which is what makes those
+   accuracy figures a comparison of values rather than an artefact of the join. It is the
+   cheapest simple-mode cell in the grid ($0.3465). **Do not use it where identifiers or
+   amounts matter.**
 5. **LAYOUT-only is the cheapest complete option in simple mode and the dearest in advanced**
-   ($0.4341 simple, $0.9750 advanced) with confidence indistinguishable from TABLES (0.9931 /
-   0.9877). In simple mode TABLES costs 21% more and bought no completeness here. In advanced
-   mode the ordering inverts: LAYOUT is **60% more than TABLES** ($0.9750 against $0.6103)
-   and 59% more than BDA, which §4 reproduces with repeats on one document. The LAYOUT text
-   is cheaper to produce and more expensive for the agent to extract from. Every LAYOUT run
-   of 100 rows or more also carries `extraction_row_count_unverified` (#1489), and correctly:
-   LAYOUT emits no Markdown tables, so there is nothing to check a row count against. That
-   issue is `info` and reports the absence of evidence, not a shortfall.
-6. **Validation is clean everywhere except the Bedrock-LLM cell.** Every other cell with
-   validation on reports `valid rate` 1.000 with 0 errors. In the v0.6.13 edition
-   `enforce-warn` and `force-off` each split `wide_400` into two sections (288 + 112 rows)
-   and raised one validation error each; on this release neither split, and no cell of the
-   133 runs did.
+   ($0.4311 simple, $0.8227 advanced), with confidence indistinguishable from TABLES (0.9933
+   / 0.9863). In simple mode TABLES costs 30% more and bought no completeness here. In
+   advanced mode LAYOUT is **2.7× TABLES** ($0.8227 against $0.3020) and 2.7× BDA, which §4
+   reproduces with repeats on one document: LAYOUT emits no Markdown tables, so the table tool
+   has nothing to parse and the agent writes the rows out itself. Every LAYOUT run of 100 rows
+   or more also carries `extraction_row_count_unverified` (#1489), and correctly: there is no
+   table to check a row count against. That issue is `info` and reports the absence of
+   evidence, not a shortfall. The LAYOUT advanced cell is also the one whose `manylists_400`
+   run split into two sections, with one validation error and the grid's only 7 confidence
+   leaves below 0.9.
+6. **Validation is clean except on the two runs that split a document.** Every cell with
+   validation on reports `valid rate` 1.000 with 0 errors except `enforce-escalate` and the
+   LAYOUT advanced cell, each 0.929 with one error, on the run that split a 400-row document
+   into two sections (an `Account Number` schema violation on one of the halves).
+   `enforce-escalate`'s re-extraction did not resolve its error. The Bedrock-LLM cell, which
+   had the grid's only validation error on v0.6.14, has none on this run.
 7. **`force-on` (forced tool use) is schema-valid, honoured, and complete.** Valid rate
    1.000, **attempted and honoured on 7 of 7 documents with no skips** (76 of 76 attempts
    across `core`, reference corpora included), recall 1.000 and cell accuracy 1.000 over
-   4,410 cells, at $0.5137 — below the identical-default band ($0.5220–0.5577), so not
+   4,410 cells, at $0.5485 — below the identical-default band ($0.5592–0.5631), so not
    measurably more expensive. §7 has the dedicated A/B.
-8. **`enforce-escalate` costs nothing on clean documents** ($0.5550, inside the
-   identical-default band) because there is nothing to escalate: 0 validation errors in that
-   cell means 0 re-extractions. Its price is paid only when validation actually fails.
-9. **Schema restatement off is neutral** ($0.6343 against $0.6136, n=7, well inside the
-   agentic spread §4 measures).
-10. **`split-disabled` is a no-op on this corpus** (7 sections either way, $0.5505 against
-    $0.5562), because every document is a single statement. It is wrong by construction on
+8. **`enforce-escalate` costs nothing on clean documents** ($0.5308, below the
+   identical-default band) because there is little to escalate: one validation error in the
+   cell means one re-extraction. Its price is paid only when validation actually fails.
+9. **Schema restatement off costs more on this draw** ($0.3599 against $0.3055, +18%, n=7,
+   one draw per document). §7 explains why the release grids do not settle that sign.
+10. **`split-disabled` is a no-op on this corpus** (7 sections either way, $0.5516 against
+    $0.5622), because every document is a single statement. It is wrong by construction on
     packets, where it also **loses rows** (§7).
 
 ### 2c. Real-corpus accuracy (RealKIE-FCC-Verified, OmniAI-OCR-Benchmark)
@@ -414,22 +417,22 @@ rather than in `corpus/docs/`, so `cells_compared`, `cell_accuracy`, `scalar_acc
 `completeness_recall` are absent on these rows — absent, not zero. Each row says which
 scorer produced it in `scored_against`).
 
-v0.6.14 ran both corpora at the **control only** — **760 scored rows over 760 (cell,
-corpus, document) triples**, 0 parse failures and 0 scoring refusals — and reproduces the
-control picture: RealKIE **0.761–0.836** weighted accuracy across the 19 cells, OCR-Benchmark
-**0.975–0.998**, class accuracy **1.000 in every cell of both corpora**. Render the
-per-cell tables from the committed artifact with
+v0.6.16 ran both corpora at the **control only** — **760 scored rows over 760 (cell,
+corpus, document) triples**, 0 parse failures and 0 scoring refusals: RealKIE
+**0.759–0.814** weighted accuracy across the 19 cells (corpus mean 0.7776), OCR-Benchmark
+**0.968–0.998** (mean 0.9945), class accuracy **1.000 in every cell of both corpora**. Render
+the per-cell tables from the committed artifact with
 
 ```bash
 python3 benchmarks/harness/aggregate.py \
-    --reference-tables benchmarks/results/v0.6.14/core/summary.json
+    --reference-tables benchmarks/results/v0.6.16/core/summary.json
 ```
 
 **The four tables further down are the v0.6.8 pair** — one grid at the shipped default and
 one at the control, on one stack, which is what makes the model comparison in their
 finding 2 a comparison of models rather than of releases. **1,520 documents, 1,520
-completed, 0 parse failures.** They are not re-measured: no Sonnet 5 arm ran on these
-corpora in this edition.
+completed, 0 parse failures.** They are not re-measured: no Sonnet 5 arm has run on these
+corpora since.
 
 #### ⚠️ On real documents simple mode is at least as accurate as advanced mode, at about half the cost — but the gap is now inside the noise floor
 
@@ -440,54 +443,66 @@ ranks them:
 
 | RealKIE cell | mode | weighted accuracy | cost/doc | wall |
 |---|---|---|---|---|
-| `split-disabled` | simple | **0.836** | $0.1256 | 50 s |
-| `core-tt-simple-off` | simple | 0.800 | $0.1388 | 26 s |
-| `core-tt-simple-sep` | simple | 0.798 | $0.1428 | 41 s |
-| `force-off` *(same configuration as the row above)* | simple | 0.771 | $0.1424 | 44 s |
-| `core-tl-adv-sep` | advanced | 0.792 | $0.2191 | 48 s |
-| `restate-off` | advanced | 0.794 | $0.3023 | 62 s |
-| `core-tt-adv-sep` | advanced | **0.774** | $0.2825 | 57 s |
-| `core-bda-adv-sep` | advanced | 0.764 | $0.2927 | 57 s |
-| `core-tt-adv-int` | advanced | 0.761 | $0.4179 | 52 s |
-| `restate-on` | advanced | 0.761 | $0.3196 | 60 s |
+| `split-disabled` | simple | **0.814** | $0.1256 | 45 s |
+| `core-tt-simple-sep` | simple | 0.787 | $0.1445 | 56 s |
+| `core-tt-simple-off` | simple | 0.786 | $0.1400 | 26 s |
+| `force-off` *(same configuration as `core-tt-simple-sep`)* | simple | 0.776 | $0.1439 | 49 s |
+| `core-tl-adv-sep` | advanced | 0.794 | $0.2371 | 49 s |
+| `core-tt-adv-sep` | advanced | **0.771** | $0.3233 | 59 s |
+| `restate-on` | advanced | 0.764 | $0.3290 | 49 s |
+| `restate-off` | advanced | 0.762 | $0.2925 | 48 s |
+| `core-tt-adv-int` | advanced | 0.760 | $0.4283 | 52 s |
+| `core-bda-adv-sep` | advanced | 0.759 | $0.2932 | 52 s |
 
-**The matched pair still favours simple mode**: `core-tt-simple-sep` at 0.798 for $0.1428
-against `core-tt-adv-sep` at 0.774 for $0.2825 — 2.0× the cost for 2.4 points less. The
-thirteen simple-mode cells span **0.771–0.836** and the six advanced cells **0.761–0.794**,
-so the best advanced cell sits inside the simple band rather than below all of it, which is
-weaker than the v0.6.13 edition's result (five of six advanced cells below every simple
-cell). ⚠️ **Four simple cells here run the identical configuration** — `core-tt-simple-sep`,
-`enforce-warn`, `force-off` and `split-llm` — and they score **0.771–0.799**, so a 2.8-point
-spread on this corpus is one draw's noise. The matched-pair gap is smaller than that. What
-three consecutive editions agree on is the **cost**: advanced mode is 2.0–2.3× the price on
-these documents and has not once been measurably more accurate. The two readings this does
-*not* support: it says nothing about completeness at scale, which is §3's territory and
-where advanced mode is unambiguously better; and RealKIE's documents are not long lists, so
-this is a statement about labelled real-world forms rather than about tabular extraction
-generally.
+**The matched pair still favours simple mode on cost and is level on accuracy**:
+`core-tt-simple-sep` at 0.787 for $0.1445 against `core-tt-adv-sep` at 0.771 for $0.3233 —
+2.2× the cost for 1.6 points less. The thirteen simple-mode cells span **0.763–0.814** and the
+six advanced cells **0.759–0.794**; the best advanced cell (LAYOUT, 0.794) is above twelve of
+the thirteen simple cells, so on this corpus neither mode is uniformly ahead. ⚠️ **Four
+simple cells here run the identical configuration** — `core-tt-simple-sep`, `enforce-warn`,
+`force-off` and `split-llm` — and they score **0.775–0.787**, so a 1.2-point spread on this
+corpus is one draw's noise, and the matched-pair gap is about that size. What four
+consecutive editions agree on is the **cost**: on the matched OCR backends advanced mode is
+**2.1–2.5×** the price on these documents (TABLES 2.2×, BDA 2.1×, LAYOUT 2.5×) and has not once
+been measurably more accurate. The agentic cost reduction §2a measures on the synthetic
+statements does not show here — the advanced TABLES cell cost $0.2825 per document on v0.6.14
+and $0.3233 now — which is consistent with these forms carrying few long tables for the table
+tool to parse; the run does not break the cost down by tool call, so that is an inference. The
+two readings this does *not* support: it says nothing about completeness at scale, which is
+§3's territory and where advanced mode is unambiguously better; and RealKIE's documents are
+not long lists, so this is a statement about labelled real-world forms rather than about
+tabular extraction generally.
 
-**`split-disabled` is the best RealKIE cell again**, at 0.836 — 3.7 points above the next
-cell, outside the identical-configuration spread — and the cheapest simple cell. It was the
-best cell at v0.6.13 (0.811) and in the v0.6.8 control grid (0.842), so three editions agree
-on it: on a single-class corpus of single-section documents the classifier's boundary pass
-can only introduce error. It remains wrong for packets (§7).
+**`split-disabled` is the best RealKIE cell again**, at 0.814 — 2.0 points above the next
+cell, outside the identical-configuration spread — and the cheapest simple cell bar the
+LAYOUT and Bedrock-LLM ones. It was the best cell at v0.6.14 (0.836), v0.6.13 (0.811) and in
+the v0.6.8 control grid (0.842), so four editions agree on it: on a single-class corpus of
+single-section documents the classifier's boundary pass can only introduce error. It remains
+wrong for packets (§7).
 
-OCR-Benchmark does not discriminate the same way — every cell lands between 0.995 and
-0.998, with `core-llm-simple-sep` the only one below 0.99 (0.975). These reference-corpus
+**The corpus mean fell from 0.7871 on v0.6.14 to 0.7776, and the fall is one document.**
+`3aac2d4d…pdf` scores in distinct modes across cells: on v0.6.14 it scored 0.957 on 8 of the
+19 cells and 0.511–0.702 on most of the rest; on v0.6.16 it scored 0.532 on 11 of 19 and
+never 0.957. Without it the corpus mean is 0.7888 on v0.6.14 and 0.7883 on v0.6.16. Every
+cell is one draw, so this cannot be separated from that document's own variation, and which
+fields moved was not examined.
+
+OCR-Benchmark does not discriminate the same way — every cell but one lands between
+0.995 and 0.998, and `core-llm-simple-sep` is the only one below 0.99 (0.968). These reference-corpus
 figures are scored by the product's own evaluation against labels rather than by a row
 identifier, so they were never affected by the identifier defect described in §2 finding 4.
 
 ⚠️ **This is one arm, so it is not a model comparison.** Only the control ran, so the
 v0.6.8 two-model pair below is still the only like-for-like comparison of the shipped
-default against the control on these corpora. Comparing a v0.6.14 control figure with a
+default against the control on these corpora. Comparing a v0.6.16 control figure with a
 v0.6.8 default figure would be a cross-release difference wearing a model label.
 
-**All 760 triples produced a score.** The v0.6.13 edition lost four OCR-Benchmark rows to
-`SCORE_ERROR`, each a grader leaf that answered on a 0–100 scale where the scale is 0.0–1.0
-and that the harness refuses rather than averages
-([#1395](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1395)).
-None occurred in this run. Which documents trip that refusal has varied from run to run, so
-its absence here is one draw rather than a fix.
+**All 760 triples produced a score.** A grader leaf that answers on a 0–100 scale where the
+scale is 0.0–1.0 is refused by the harness rather than averaged
+([#1395](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1395));
+the v0.6.13 edition lost four OCR-Benchmark rows to that refusal, and neither v0.6.14 nor this
+run lost any. Which documents trip it has varied from run to run, so its absence is two draws
+rather than a fix.
 
 ### RealKIE-FCC-Verified (20 docs, 1 class) — extraction Sonnet 5 (shipped default), v0.6.8
 | cell | docs | completed | weighted accuracy | class accuracy | parse failures | cost/doc | wall |
@@ -658,17 +673,17 @@ python3 benchmarks/harness/aggregate.py \
 
 ## 2.1 Integrated confidence with simple mode: list truncation fixed in v0.6.8
 
-**What v0.6.14 measures.** On the 7-document grid, `simple/integrated` recall is **1.000 on
+**What v0.6.16 measures.** On the 7-document grid, `simple/integrated` recall is **1.000 on
 every document** at cell accuracy 1.000 over 4,410 `cells_compared`, including
 `manylists_400` (0.552 at v0.6.7) and the 800-row `large_narrow`. The repeated-measures
 suite that established the hazard (`intconf`: the integrated cell and a `separate` control
-on the same 100-row document, `longdesc_100`, at its suite default of 4× each this edition,
-against 3× in the v0.6.13 edition) reads, at the control model — the only arm that ran:
+on the same 100-row document, `longdesc_100`, 3× each this edition, against 4× in the
+v0.6.14 edition) reads, at the control model — the only arm that ran:
 
 | extraction model | cell | recall per repeat | cell acc (`cells_compared`) | cost/doc | min–max | mean conf |
 |---|---|---|---|---|---|---|
-| Sonnet 4.6 (control) | simple / **integrated** | **1.000 ×4** | 1.000 (200 ×4) | $0.2053 | $0.2050–0.2057 | 0.9973–0.9984 |
-| Sonnet 4.6 (control) | simple / separate | 1.000 ×4 | 1.000 (200 ×4) | $0.2054 | $0.2051–0.2056 | 0.9977–0.9983 |
+| Sonnet 4.6 (control) | simple / **integrated** | **1.000 ×3** | 1.000 (200 ×3) | $0.2048 | $0.2045–0.2050 | 0.9976–0.9987 |
+| Sonnet 4.6 (control) | simple / separate | 1.000 ×3 | 1.000 (200 ×3) | $0.2049 | $0.2049–0.2049 | 0.9969–0.9984 |
 
 At v0.6.5 the first row read **0.000 ×4** (1–10 rows returned, none matching). The reason
 the two cells cost the same to within $0.0001 is that they *are* the same mechanism: a
@@ -676,17 +691,17 @@ simple-mode section whose class declares a list field is routed to the separate 
 pass regardless of the `integrated` setting (#795; `metadata.confidence_mode_effective`
 records it). A class can opt back into true inline scoring with
 `x-aws-idp-allow-integrated-lists: true`, and these numbers do not cover that path. Both
-arms produced one section per run and **0 of 2,456 confidence leaves below 0.9**.
+arms produced one section per run and **0 of 1,842 confidence leaves below 0.9**.
 
 **The advanced-mode counterpart is closed too, and it is the arm measured at the shipped
 default.** `advverify__extraction-model-sonnet5` (the agentic cell with `integrated` and
-`separate` confidence on `longdesc_100`, 4× each, Sonnet 5): **8 of 8 runs complete**,
+`separate` confidence on `longdesc_100`, 3× each, Sonnet 5): **6 of 6 runs complete**,
 recall 1.000 and cell accuracy 1.000 over 200 `cells_compared` per run, one section each.
-Cost is `integrated` **$0.3528** mean ($0.2636–0.5329) against `separate` **$0.2477**
-($0.2344–0.2863), so integrated is about 42% dearer on the agentic path at this size, with
-the widest single-run spread of the suite. At v0.6.5 the agent declined the table tool over
-one bad column and returned the whole 100-row list as `null` — the tool-decline hazard the
-v0.6.6/v0.6.7 editions tracked (#666/#668) — and it did not recur.
+Cost is `integrated` **$0.1391** mean ($0.1203–0.1744) against `separate` **$0.1250**
+($0.1069–0.1602), so integrated is about 11% dearer on the agentic path at this size, with
+overlapping ranges. At v0.6.5 the agent declined the table tool over one bad column and
+returned the whole 100-row list as `null` — the tool-decline hazard the v0.6.6/v0.6.7
+editions tracked (#666/#668) — and it did not recur.
 
 > These are repeated measures on the one document each hazard fired on. The grid adds
 > single draws on six more; none fired. The v0.6.5 evidence tables that documented the
@@ -698,13 +713,12 @@ v0.6.6/v0.6.7 editions tracked (#666/#668) — and it did not recur.
 ## 3. Scaling limits by document size
 
 Simple vs advanced, Textract TABLES + separate confidence, one transaction list of N rows
-(~48 rows/page), and exactly one section in every run that produced one at all — 13 of the
-14, the exception being the 3,200-row simple run, which produced none. Extraction model
-**Sonnet 4.6, the cross-version control**: the `scaling` suite carries no model override.
-⚠️ **One draw per mode per size this edition** — the suite's committed default — where the
-v0.6.13 edition ran three, so no figure below has a range and a single draw on either side of
-a limit is not distinguishable from a shift in the limit. For the shipped default at the top
-of this range, §5.2's `astracap` suite is the measurement.
+(~48 rows/page), and exactly one section in every run that produced one at all — 39 of the
+42, the exception being the three 3,200-row simple runs, which produced none. Extraction
+model **Sonnet 4.6, the cross-version control**: the `scaling` suite carries no model
+override. **Three draws per mode per size**; the cost and wall columns are means of three,
+and the coverage column gives the range where the draws differ. For the shipped default at
+the top of this range, §5.2's `astracap` suite is the measurement.
 
 ⚠️ **Read the `conf coverage` column beside the recall column.** At 1,200 and 1,600 rows
 simple mode returns every row and reports `COMPLETED`, and some of those rows carry no
@@ -712,20 +726,22 @@ confidence score.
 
 | rows | pages | SIMPLE status | simple recall | simple cell acc (`cells_compared`) | conf coverage | simple $ | wall | ADVANCED status | adv recall | adv cell acc (`cells_compared`) | adv $ | wall |
 |-----:|------:|---|---:|---|---:|---:|-----:|---|---:|---|------:|-----:|
-| 25 | 1 | COMPLETED | 1.000 | 1.000 (50) | 1.000 | $0.0431 | 26 s | COMPLETED | 1.000 | 1.000 (50) | $0.0958 | 37 s |
-| 100 | 3 | COMPLETED | 1.000 | 1.000 (200) | 1.000 | $0.1440 | 52 s | COMPLETED | 1.000 | 1.000 (200) | $0.1759 | 59 s |
-| 400 | 9 | COMPLETED | 1.000 | 1.000 (800) | 1.000 | $0.5255 | 209 s | COMPLETED | 1.000 | 1.000 (800) | $0.6694 | 140 s |
-| 800 | 17 | COMPLETED | 1.000 | 1.000 (1,600) | 1.000 | $1.6192 | 555 s | COMPLETED | 1.000 | 1.000 (1,600) | $1.3260 | 126 s |
-| 1,200 | 25 | **COMPLETED ⚠️** | 1.000 | 1.000 (2,400) | **0.948** | $2.2882 | 1,002 s | COMPLETED | 1.000 | 1.000 (2,400) | $1.9050 | 147 s |
-| 1,600 | 33 | **COMPLETED ⚠️** | 1.000 | 1.000 (3,200) | **0.798** | $3.2134 | 1,079 s | COMPLETED | 1.000 | 1.000 (3,200) | $2.5529 | 221 s |
-| 3,200 | 66 | **FAILED** | 0.000 | — (0 rows) | — | $1.0543 ‡ | 47 s | COMPLETED | 1.000 | 1.000 (6,400) | **$5.0135** | **374 s** |
+| 25 | 1 | COMPLETED ×3 | 1.000 | 1.000 (50) | 1.000 | $0.0431 | 25 s | COMPLETED ×3 | 1.000 | 1.000 (50) | $0.0746 | 51 s |
+| 100 | 3 | COMPLETED ×3 | 1.000 | 1.000 (200) | 1.000 | $0.1454 | 69 s | COMPLETED ×3 | 1.000 | 1.000 (200) | $0.1011 | 54 s |
+| 400 | 9 | COMPLETED ×3 | 1.000 | 1.000 (800) | 1.000 | $0.5278 | 243 s | COMPLETED ×3 | 1.000 | 1.000 (800) | $0.2939 | 436 s |
+| 800 | 17 | COMPLETED ×3 | 1.000 | 1.000 (1,600) | 1.000 | $1.6249 | 675 s | COMPLETED ×3 | 1.000 | 1.000 (1,600) | $0.5289 | 220 s |
+| 1,200 | 25 | **COMPLETED ×3 ⚠️** | 1.000 | 1.000 (2,400) | **0.884–0.915** | $2.2383 | 963 s | COMPLETED ×3 | 1.000 | 1.000 (2,400) | $0.7529 | 138 s |
+| 1,600 | 33 | **COMPLETED ×3 ⚠️** | 1.000 | 1.000 (3,200) | **0.233–0.776** | $3.1095 | 1,065 s | COMPLETED ×3 | 1.000 | 1.000 (3,200) | $1.0098 | 143 s |
+| 3,200 | 66 | **FAILED ×3** | 0.000 | — (0 rows) | — | $1.0543 ‡ | 46 s | COMPLETED ×3 | 1.000 | 1.000 (6,400) | **$1.9256** | **252 s** |
 
 `cells_compared` is per run. ‡ A refused document bills no extraction or assessment phase,
 so this figure is **OCR plus classification only** and is not the cost of the work
-attempted. Advanced-mode confidence coverage is 1.000 at every size.
+attempted. Advanced-mode confidence coverage is 1.000 at every size. The suite ran beside
+other lanes on one stack, so wall-clock carries their load: the advanced 400-row draws ranged
+292–639 s, longer than the 800-row ones, which is load rather than a property of the size.
 
 **Advanced mode is at recall 1.000, cell accuracy 1.000 and full confidence coverage at every
-size from 25 to 3,200 rows, on 7 of 7 runs**, one section per document throughout. Sharding
+size from 25 to 3,200 rows, on 21 of 21 runs**, one section per document throughout. Sharding
 keeps each call small, so neither the single-response truncation nor an input-context limit
 nor the confidence pass's time budget is reached.
 
@@ -738,48 +754,44 @@ The simple-mode column above is not a gradient. It is three distinct behaviours 
 sharp boundaries, and they want different responses from a deployment:
 
 1. **25 → 800 rows / 1 → 17 pages: it completes, with everything.** `COMPLETED`, recall
-   1.000, cell accuracy 1.000, every row confidence-scored. At 800 rows the confidence pass
-   is already the larger part of the bill — **$0.67 of $1.62 per document**, against $0.04
-   for the same pass in advanced mode — and of the wall-clock: 555 s against 209 s at 400
-   rows. The batch-shrinking ladder converges there (`assessment_recovered_with_retries`).
+   1.000, cell accuracy 1.000, every row confidence-scored, on all three draws at every size.
+   At 800 rows the confidence pass is already a large part of the bill — **$0.67–0.69 of
+   $1.62 per document**, against $0.04 for the same pass in advanced mode — and of the
+   wall-clock: 675 s against 243 s at 400 rows. The batch-shrinking ladder converges there
+   (`assessment_recovered_with_retries` on 3 of 3).
 2. ⚠️ **1,200 and 1,600 rows / 25 and 33 pages: every row is extracted and returned, and
-   some of them have no confidence.** Both runs report `COMPLETED`, recall 1.000 and cell
-   accuracy 1.000 over 2,400 and 3,200 `cells_compared`, validated clean. And both carry
-   `assessment_incomplete`: the confidence pass scored **1,138 of 1,200 rows and 1,276 of
-   1,600**, then stopped to stay inside the Lambda's time budget, so the remaining **62 and
-   324 rows come back with `confidence: null`** and a per-row reason naming the time budget
-   ([#1488](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1488)).
-   That is a large move from the v0.6.13 edition, where the same pass scored only 33–38% of
-   the rows at 1,200 and 19–23% at 1,600 over three draws each: **95% and 80% coverage on
-   this release**. One draw per size here, so read it as a direction until it is repeated.
-   It is consistent with §5.2, where Sonnet 5's agentic `adv-wide` cell on 3,200 rows moved
-   from 22–78% confidence coverage to 97–99% between the two releases, and with this
-   release's confidence-step memory fix
-   ([#1678](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1678)),
-   but the run records no per-batch timings, so that attribution is an inference. A consumer
-   that gates review on confidence still has to handle the unscored rows, because an
-   unscored row raises no confidence alert.
+   some of them have no confidence.** All six runs report `COMPLETED`, recall 1.000 and cell
+   accuracy 1.000 over 2,400 and 3,200 `cells_compared`, validated clean. And all six carry
+   `assessment_incomplete`: the confidence pass scored **1,061–1,098 of 1,200 rows and
+   372–1,242 of 1,600**, then stopped to stay inside the Lambda's time budget, so the
+   remaining rows come back with `confidence: null` and a per-row reason naming the time
+   budget ([#1488](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1488)).
+   The v0.6.14 edition's single draws read 95% and 80%, at or above the top of these ranges,
+   so a single draw overstated what a run can expect; the 1,600-row point in particular
+   varies by more than 3× between runs of the same document. A consumer that gates review on
+   confidence has to handle the unscored rows, because an unscored row raises no confidence
+   alert.
 3. **3,200 rows / 66 pages: refused before extraction inference, which is correct.**
-   `FAILED` in about 47 s having returned **0 rows and 0 sections**, with no extraction
-   tokens billed at all — the spend is the OCR and classification that had already run. The
-   request is too long for one call; `benchmarks/matrices/config_matrix.yaml` records this
-   size as an expected rejection rather than a regression, and §5.2's `astracap` reproduces
-   it 4 times over, twice on Sonnet 5 and twice on GPT-6 Astra. Refusing is the right
-   outcome: nothing is attempted and nothing wrong is returned.
+   `FAILED` in about 46 s having returned **0 rows and 0 sections**, on 3 of 3, with no
+   extraction tokens billed at all — the spend is the OCR and classification that had already
+   run. The request is too long for one call; `benchmarks/matrices/config_matrix.yaml` records
+   this size as an expected rejection rather than a regression, and §5.2's `astracap`
+   reproduces it six times over, three times on Sonnet 5 and three on GPT-6 Astra. Refusing is
+   the right outcome: nothing is attempted and nothing wrong is returned.
 
 ⚠️ **So in regime 2 neither `status` nor `completeness_recall` tells you what is missing —
 `conf_coverage` and the `assessment_incomplete` issue do.** A reader who ranks by recall or
 by completion rate concludes simple mode is flawless at 1,600 rows, and on the extraction it
-is. What is missing is the confidence on one row in five at 1,600.
+is. What is missing is the confidence on 22–77% of the rows at 1,600.
 
 > ⚠️ **No per-page input-token budget is published for the refused size.** A refused document
 > bills **no extraction tokens**, so there is no record of the request. What the suite does
 > measure is the simple-mode extraction input on the six sizes that completed — **2,552,
 > 7,958, 26,616, 51,433, 76,482 and 101,733 tokens at 1, 3, 9, 17, 25 and 33 pages**,
-> identical to the v0.6.13 edition to the token and about **3,100 tokens per page** over the
-> 3–33-page span, with the 1-page point below that line because fixed overhead dominates it.
-> Extrapolating it to 66 pages would produce a number this suite does not support, so none is
-> given.
+> identical on every draw and to the v0.6.14 edition to the token, and about **3,100 tokens
+> per page** over the 3–33-page span, with the 1-page point below that line because fixed
+> overhead dominates it. Extrapolating it to 66 pages would produce a number this suite does
+> not support, so none is given.
 >
 > The product mechanism behind regime 3 is unchanged and is documented rather than measured
 > here. Simple mode's pre-flight estimate logs and sends; what refuses an oversized request
@@ -797,7 +809,7 @@ is. What is missing is the confidence on one row in five at 1,600.
 
 `extraction.row_shortfall_action` is the knob that lets an observed row shortfall decide the
 outcome, added at 0.6.10 for the truncated-but-`COMPLETED` shape — a run that returns a
-fraction of a list and reports success, which §5.1 measures on four extraction models at
+fraction of a list and reports success, which §5.1 measures on three extraction models at
 17 pages and on Sonnet 5.5 at 9. **Nothing in this suite exercises it**: no run here lost a
 row, so `extraction_rows_below_ocr_estimate` never fired. The knob is described here because
 it is the control a reader reaches for after reading about truncation, not because this table
@@ -812,8 +824,8 @@ too: when the matched evidence is under 30 rows while 30 or more rows came back,
 carries `extraction_row_count_unverified` (`info`) instead of silence (#1489). It reports
 the absence of evidence and never a shortfall. ⚠️ **Its floor cuts both ways**: a list
 truncated to *fewer* than 30 rows on a document without exact-width tables is reported by
-neither issue, which is exactly the shape of two of Sonnet 5.5's 10-row runs on `wide_400`
-in §5.1.
+neither issue, which is exactly the shape of Sonnet 5.5's 10-row Textract LAYOUT run on
+`manylists_400` in §5.1.
 
 **The default is `warn`.** The reason is the check's evidence, not caution: matched tables
 are summed over the whole section
@@ -827,15 +839,16 @@ lists the shapes to check before turning it on.
 
 Two notes on the threshold. It is **not a new number**: the failure fires exactly where the
 warning already fired, so no second threshold was chosen to make these cells come out right.
-And across the 3,631 recorded benchmark runs that reach the check's population, non-zero
-recall is strongly bimodal — 65 runs below 0.5, 3,368 at ~1.000, and **one single run**
-anywhere in [0.3, 0.5) — so the outcome is insensitive to the ratio's exact value within that
-band. Of those 65, three are Advanced-mode runs (of 1,231 Advanced runs in the population) and
-all three lost real rows, though only one lost them as a clean stop-early cut: the other two
-have `truncation_prefix = 0`, meaning the loss is scattered through the list rather than a
-prefix. What none of this establishes is the **false-failure** rate against real corpora: the
-65 are all runs that genuinely lost more than half their rows, and the group-shaped-array
-problem above was found by reading the shipped schemas, **not measured** on a document set.
+And when the setting was added at 0.6.10, across the 3,631 benchmark runs then recorded that
+reach the check's population, non-zero recall was strongly bimodal — 65 runs below 0.5, 3,368
+at ~1.000, and **one single run** anywhere in [0.3, 0.5) — so the outcome is insensitive to
+the ratio's exact value within that band. Of those 65, three were Advanced-mode runs (of 1,231
+Advanced runs in the population) and all three lost real rows, though only one lost them as a
+clean stop-early cut: the other two have `truncation_prefix = 0`, meaning the loss is
+scattered through the list rather than a prefix. What none of this establishes is the
+**false-failure** rate against real corpora: the 65 are all runs that genuinely lost more than
+half their rows, and the group-shaped-array problem above was found by reading the shipped
+schemas, **not measured** on a document set.
 
 ### Simple-mode size limit, and what to do beyond it
 
@@ -846,21 +859,21 @@ every document is one section and that scaffolding is gone. Three things follow:
 
 1. **The simple-mode envelope for a complete result on this corpus is 800 rows / 17 pages,
    and the 800-row point is the one to hold loosely.** At the control model it completes
-   with all 800 rows and full confidence here and on all 19 of §2's cells — but §5.1
-   measures the *same* 17-page document in simple mode returning between 0 and 190 of 800
-   rows on some runs of four of the seven extraction models while reporting `COMPLETED`, the
-   shipped default among them (8 of its 13 runs). The single long response is what varies,
-   and which side of the limit a run lands on moves with the model and with the input text.
-   **Treat ~400 rows / ~9 pages as the comfortable simple-mode envelope and 800 as the edge
-   of it**; use advanced mode above that.
+   with all 800 rows and full confidence on three of three draws here and on all 19 of §2's
+   cells — but §5.1 measures the *same* 17-page document in simple mode returning between 0
+   and 201 of 800 rows on some runs of three of the seven extraction models while reporting
+   `COMPLETED`, the shipped default among them (7 of its 13 runs). The single long response
+   is what varies, and which side of the limit a run lands on moves with the model and with
+   the input text. **Treat ~400 rows / ~9 pages as the comfortable simple-mode envelope and
+   800 as the edge of it**; use advanced mode above that.
 2. **Above the envelope, simple mode returns the rows without all of the confidence, then
-   stops being available.** At 1,200 and 1,600 rows the extraction is complete and 5% and 20%
-   of the rows are unscored on this release's single draw (regime 2); at 3,200 rows the
-   request is refused outright (regime 3). Neither is improved by tuning the extraction: the
-   remedy at every size above the envelope is advanced mode, which returns every row with
-   confidence at all seven sizes. The `assessment_incomplete` message names two other
-   remedies — more Lambda time, or less work per section — and on this evidence they treat
-   the confidence half only.
+   stops being available.** At 1,200 and 1,600 rows the extraction is complete and 8–12% and
+   22–77% of the rows are unscored across three draws (regime 2); at 3,200 rows the request is
+   refused outright (regime 3). Neither is improved by tuning the extraction: the remedy at
+   every size above the envelope is advanced mode, which returns every row with confidence at
+   all seven sizes. The `assessment_incomplete` message names two other remedies — more
+   Lambda time, or less work per section — and on this evidence they treat the confidence
+   half only.
 3. ⚠️ **No single column summarises a simple-mode run at size.** `COMPLETED` is not evidence
    of completeness — §5.1's truncated-but-completed runs are the proof — and recall 1.000 is
    not evidence that the document is review-ready, because at 1,200 and 1,600 rows some rows
@@ -870,111 +883,118 @@ every document is one section and that scaffolding is gone. Three things follow:
 ### Advanced mode: cost and processing time as documents grow
 
 Advanced (agentic sharding) holds **recall 1.000, cell accuracy 1.000 and full confidence
-coverage from 25 through 3,200 rows / 66 pages** at the control model, on 7 of 7 runs, on
+coverage from 25 through 3,200 rows / 66 pages** at the control model, on 21 of 21 runs, on
 denominators from 50 to 6,400 `cells_compared` per run — and, in the premium study (§5.2), at
 Sonnet 5 and GPT-6 Astra too.
 
 The practical limits are **cost and wall-clock**, and at the control model both stay modest:
-**$5.0135 and 374 s at 3,200 rows** (one draw; the v0.6.13 edition's three draws ranged
-$4.39–4.99 and 465–747 s), against $0.0958 and 37 s at 25 rows. Cost is close to **linear
-in rows from 400 upward** — $0.00167, $0.00166, $0.00159, $0.00160 and $0.00157 per row at
-400, 800, 1,200, 1,600 and 3,200 rows — so there is no cost cliff at the top of this series;
-the 25-row point is the outlier, at $0.00383 per row, because the fixed per-document overhead
-dominates a one-page document.
+**$1.9256 and 252 s at 3,200 rows** (mean of three, $1.73–2.31), against $0.0746 and 51 s at
+25 rows. Cost is close to **linear in rows from 400 upward** — $0.00073, $0.00066, $0.00063,
+$0.00063 and $0.00060 per row at 400, 800, 1,200, 1,600 and 3,200 rows — so there is no cost
+cliff at the top of this series; the 25-row point is the outlier, at $0.00298 per row,
+because the fixed per-document overhead dominates a one-page document.
 
-**From 800 rows upward advanced mode is the cheaper mode as well as the complete one**:
-$1.3260 against simple's $1.6192 at 800 rows, $1.9050 against $2.2882 at 1,200 and $2.5529
-against $3.2134 at 1,600 — and simple mode at those two sizes still leaves rows unscored that
-advanced mode scores in full. The difference is almost all the confidence pass, which costs
-$0.04–0.08 per document in advanced mode across that range and $0.67–1.34 in simple mode.
-For the shipped default at the 3,200-row size, §5.2's `astracap` measures Sonnet 5 at
-**$3.76 and $4.20 over two repeats, 434 s mean**.
+**From 100 rows upward advanced mode is the cheaper mode as well as the complete one**:
+$0.1011 against simple's $0.1454 at 100 rows, $0.2939 against $0.5278 at 400, $0.5289 against
+$1.6249 at 800, and at 1,600 rows **$1.0098 against $3.1095, about a third** — and simple mode
+at 1,200 and 1,600 rows still leaves rows unscored that advanced mode scores in full. Only the
+one-page document is cheaper in simple mode ($0.0431 against $0.0746). Above 400 rows most of
+the difference is the confidence pass, which costs $0.04–0.09 per document in advanced mode
+from 800 to 1,600 rows and $0.67–1.29 in simple mode. On v0.6.14 the same series crossed over
+only at 800 rows; the header explains the change. For the shipped default at the 3,200-row
+size, §5.2's `astracap` measures Sonnet 5 at **$1.67–2.15 over three repeats, 268 s mean**.
 
 ---
 
 ## 4. Cost and its run-to-run variation (5 repeats of one 400-row document)
 
-Agentic-advanced cost is **non-deterministic run-to-run** (the agent's turn count varies),
-so a single sample cannot resolve a cost difference between configs. The suite measures cost
-with repeats and reports mean ± stdev + coefficient of variation (CV); a cost difference is
-only trustworthy when it exceeds the sampling spread.
+Agentic-advanced cost is **non-deterministic run-to-run** (the agent's turn count varies,
+and so does how much of the prompt the cache already holds), so a single sample cannot
+resolve a cost difference between configs. The suite measures cost with repeats and reports
+mean ± stdev + coefficient of variation (CV); a cost difference is only trustworthy when it
+exceeds the sampling spread.
 
 Same document (`med_narrow`, 400 rows / 9 pages), 5 repeats per cell, 25 runs per model —
 one suite at the shipped default and one at the control. In **both** suites all 25 runs
 returned `COMPLETED` at **recall 1.000**, **cell accuracy 1.000 over 800 `cells_compared`
 per run** and **one section**, so every figure below is a cost comparison between
-configurations that all did the job, with no completeness difference confounding it.
+configurations that all did the job, with no completeness difference confounding it. The
+one accuracy difference, a scalar field on the shipped default's simple cell, is in the
+findings.
 
-Extraction model **Sonnet 5**, the shipped default (`cost__extraction-model-sonnet5`),
-re-priced at Sonnet 5's published rates (see the header):
+Extraction model **Sonnet 5**, the shipped default (`cost__extraction-model-sonnet5`):
 
 | config (OCR / mode / assessment) | cost mean ± stdev | CV | min–max | sections/run |
 |----------------------------------|-------------------|---:|---------|---|
-| BDA / advanced / separate | **$0.501 ± $0.032** | 6.5% | $0.485–0.559 | 1 ×5 |
-| Textract TABLES / advanced / separate | $0.508 ± $0.046 | 9.0% | $0.485–0.589 | 1 ×5 |
-| Textract TABLES / **simple** / separate | $0.534 ± $0.003 | **0.5%** | $0.533–0.539 | 1 ×5 |
-| Textract TABLES / advanced / integrated | $0.684 ± $0.094 | 13.7% | $0.549–0.780 | 1 ×5 |
-| Textract LAYOUT / advanced / separate | $0.861 ± $0.197 | **22.9%** | $0.624–**1.092** | 1 ×5 |
+| BDA / advanced / separate | **$0.246 ± $0.030** | 12.2% | $0.229–0.299 | 1 ×5 |
+| Textract TABLES / advanced / separate | $0.252 ± $0.046 | 18.2% | $0.228–0.334 | 1 ×5 |
+| Textract TABLES / advanced / integrated | $0.386 ± $0.139 | **36.1%** | $0.263–**0.615** | 1 ×5 |
+| Textract TABLES / **simple** / separate | $0.536 ± $0.004 | **0.8%** | $0.533–0.543 | 1 ×5 |
+| Textract LAYOUT / advanced / separate | $0.659 ± $0.097 | 14.7% | $0.552–0.758 | 1 ×5 |
 
 The same five cells at the **control model, Sonnet 4.6** (`cost`, also 5 repeats, all
 complete, one section each):
 
 | config | cost mean ± stdev | CV | min–max |
 |---|---|---:|---|
-| Textract TABLES / simple / separate | $0.527 ± $0.000 | **0.1%** | $0.527–0.527 |
-| Textract TABLES / advanced / separate | $0.574 ± $0.003 | **0.5%** | $0.572–0.577 |
-| BDA / advanced / separate | $0.575 ± $0.003 | **0.5%** | $0.572–0.578 |
-| Textract LAYOUT / advanced / separate | $1.135 ± $0.225 | **19.9%** | $0.973–1.468 |
-| ⚠️ Textract TABLES / advanced / integrated | **$3.256 ± $0.870** | **26.7%** | $2.849–**4.812** |
+| Textract TABLES / advanced / separate | **$0.244 ± $0.003** | **1.2%** | $0.242–0.248 |
+| BDA / advanced / separate | $0.264 ± $0.037 | 14.1% | $0.242–0.331 |
+| Textract TABLES / simple / separate | $0.525 ± $0.000 | **0.0%** | $0.525–0.525 |
+| Textract LAYOUT / advanced / separate | $0.917 ± $0.160 | 17.5% | $0.670–1.100 |
+| ⚠️ Textract TABLES / advanced / integrated | **$2.517 ± $0.022** | 0.9% | $2.506–2.557 |
 
 **Findings**
 
-- **At 400 rows mode is not a price decision.** On the matched Textract TABLES pair, advanced
-  costs **$0.508 against simple's $0.534** at Sonnet 5 — advanced is the cheaper one, inside
-  its own spread — and **$0.574 against $0.527, 1.09×** at the control. **BDA / advanced at
-  $0.501 is the cheapest cell at the shipped default.** §3's size series shows the advanced
-  premium *shrinking* with size at the control — 2.22× at 25 rows, 1.22× at 100, 1.27× at
-  400 on that single draw — and **inverting at 800**, where advanced costs $1.3260 against
-  simple's $1.6192. Advanced mode is the expensive option on short documents, not on long
-  lists.
+- **At 400 rows advanced mode is the cheaper one, by about half.** On the matched Textract
+  TABLES pair, advanced costs **$0.252 against simple's $0.536** at Sonnet 5 and **$0.244
+  against $0.525** at the control, and BDA / advanced is within a cent of it at both models.
+  The ranges do not overlap: the dearest TABLES advanced run at Sonnet 5 ($0.334) is below
+  the cheapest simple run ($0.533). On v0.6.14 the same cells cost $0.508 and $0.574, at or
+  above simple mode. The extraction phase is where it moved: at Sonnet 5 the TABLES advanced
+  cell's extraction output averaged **962 tokens per run, against 15,587 on v0.6.14** for the
+  same configuration on the same document, while the simple cell's stayed at about 19,300.
+- **Most of the advanced-mode spread is the first run of each cell paying for the prompt
+  cache.** In five of the six advanced `separate` cells across the two suites the
+  dearest of the five runs is the first one, and it is the run that writes the cache (41,581
+  cache-write tokens on the first TABLES advanced run at Sonnet 5, 0 on the next four, whose
+  costs are $0.228–0.234). The five repeats of a cell run back to back on one document, so
+  later repeats read what the first wrote. A deployment processing many similar documents
+  sees the warm figure; a one-off document sees the cold one.
 - **Simple mode is the predictable one at both models.** The control's simple cell is flat to
-  the cent across five runs (CV 0.1%), and at Sonnet 5 the same cell is at CV 0.5%. In the
-  v0.6.13 edition the Sonnet 5 simple cell ran at CV 4.4% because two of its five runs needed
-  the confidence pass's batch-shrinking ladder; none did here.
-- **The run-to-run spread is a property of the agentic path, and it is wider at the shipped
-  default.** Advanced cells run at CV **6.5–22.9%** at Sonnet 5, and at the control **0.5%**
-  on TABLES and BDA but **19.9%** on LAYOUT and **26.7%** on the integrated cell. The widest
-  single cell at the shipped default is LAYOUT / advanced, which ranged **$0.624 → $1.092**
-  across five identical runs of the same document, a **1.75×** swing with no configuration
-  difference behind it. Every run in both suites is one section, so what is left is the
-  agent's own turn count.
+  the cent across five runs (CV 0.0%), and at Sonnet 5 the same cell is at CV 0.8%; three of
+  its five runs carry `assessment_incomplete` with 388 of 400 rows scored, and the same three
+  get one of the document's two scalar fields wrong (`scalar_accuracy` 0.5), while every row's
+  values are right. Every advanced cell, and every cell of the control suite, has both scalar
+  fields right on every run, so at the shipped default the simple cell is not quite level with
+  the advanced ones it is compared with on cost.
 - **Budget the maximum, not the mean.** The largest gap between a cell's mean and its own
-  worst run is the control's agentic + `integrated` cell, **$4.812 against a $3.256 mean, 48%
-  above it**; at the shipped default it is LAYOUT / advanced, $1.092 against $0.861, **27%
-  above**. ⚠️ **One cell exceeds the harness's CV > 0.25 unreliable-at-current-n flag** — the
-  control's agentic + `integrated` cell at 0.267, as in the v0.6.13 edition — so its mean is
-  not resolved at n=5. The other nine are.
+  worst run is Sonnet 5's agentic + `integrated` cell, **$0.615 against a $0.386 mean, 59%
+  above it**; among `separate` cells it is Sonnet 5's TABLES advanced cell, $0.334 against
+  $0.252, 32% above, and the control's BDA advanced cell, 25% above. ⚠️ **One cell exceeds
+  the harness's CV > 0.25 unreliable-at-current-n flag** — Sonnet 5's agentic + `integrated`
+  cell at 0.361 — so its mean is not resolved at n=5. The other nine are.
 - ⚠️ **The agentic + `integrated` cell is not a clean configuration cost at either model.** At
-  Sonnet 4.6 it is **$3.256 against the `separate` cell's $0.574 — 5.7× —** and all five runs
-  carry `extraction_output_truncated`, with extraction output averaging **171,835 tokens
-  against the `separate` cell's 13,524**: the agent is emitting inline assessment, overrunning
+  Sonnet 4.6 it is **$2.517 against the `separate` cell's $0.244 — 10.3× —** and all five runs
+  carry `extraction_output_truncated`, with extraction output averaging **135,036 tokens
+  against the `separate` cell's 914**: the agent is emitting inline assessment, overrunning
   its output budget and retrying, and the dollar figure is mostly that retry. At Sonnet 5 the
-  same cell reads $0.684 but carries `assessment_incomplete` on 5 of 5 runs and **no
-  assessment spend at all** ($0.0000 in the Assessment phase), so the confidence work it is
-  priced for did not land — the same shape as the v0.6.13 edition. Both arms reach recall
-  1.000 and cell accuracy 1.000 over 800 cells, by different routes. Use `separate` on the
-  agentic path; §2a measures the same contrast across seven document sizes.
-- **BDA / advanced is the cheapest advanced option at the shipped default** ($0.501, CV 6.5%)
-  and within a tenth of a cent of the cheapest at the control ($0.575 against TABLES'
-  $0.574).
+  same cell reads $0.386 but carries `assessment_incomplete` on 5 of 5 runs (2–6 rows of 400
+  unscored) and **no assessment spend at all** ($0.0000 in the Assessment phase), so the
+  confidence work it is priced for did not land as a separate pass — the same shape as the
+  v0.6.13 and v0.6.14 editions. Both arms reach recall 1.000 and cell accuracy 1.000 over 800
+  cells, by different routes. Use `separate` on the agentic path; §2a measures the same
+  contrast across seven document sizes.
 - **LAYOUT / advanced is the dearest advanced option at both models, not the cheapest.** Its
-  *minimum* run ($0.624 at Sonnet 5, $0.973 at the control) sits above the TABLES advanced
-  cell's *maximum* ($0.589, $0.577), so the ordering holds run-to-run rather than only on the
-  mean. Extraction is where it goes: $0.795 of its $0.861 at Sonnet 5, against $0.343 of
-  $0.508 for TABLES.
-- **Why advanced costs anything extra at all, given the deterministic table tool:** it is a
-  multi-turn agent loop, and each turn re-sends the growing conversation as *input* tokens.
-  With one section per document that loop now runs once.
+  *minimum* run ($0.552 at Sonnet 5, $0.670 at the control) sits above the TABLES advanced
+  cell's *maximum* ($0.334, $0.248), so the ordering holds run-to-run rather than only on the
+  mean. Extraction is where it goes: $0.594 of its $0.659 at Sonnet 5, against $0.086 of
+  $0.252 for TABLES, with extraction output of about 26,600 tokens per run against 962 —
+  LAYOUT text carries no Markdown table for the tool to parse, so the agent writes the rows
+  out itself.
+- **Why advanced costs anything at all, given the deterministic table tool:** it is a
+  multi-turn agent loop, and each turn re-sends the growing conversation as *input* tokens,
+  most of them cache reads. With one section per document that loop now runs once, and on a
+  table the tool parses the agent's own output is small.
 
 > **Model note.** §4's Sonnet 5 table is the only Sonnet 5 measurement in §2–§4; §2 and §3
 > are at the control, so compare §4's control table with those and read the Sonnet 5 table
@@ -1000,93 +1020,100 @@ scorer on the same documents; rows are directly comparable.
 Models: Amazon Nova Lite and Nova Pro (the cheap end), Claude Sonnet 4.6 (the study's
 cross-version control), **Claude Sonnet 5 (the shipped default)**, Sonnet 5 `:1m` (the
 1M-token-context variant), Claude Opus 5, Claude Opus 5.5, Claude Haiku 5.5, Claude Sonnet
-5.5, and OpenAI GPT-6 Astra (`us.` and `global.`). No selectable model was added in v0.6.14,
-so the axis is the same as the v0.6.13 edition's. Nova 2 Lite classification and Nova Lite
-confidence are held at their defaults except where they are the axis.
+5.5, and OpenAI GPT-6 Astra (`us.` and `global.`). The axis is the same as the v0.6.14
+edition's. Nova 2 Lite classification and Nova Lite confidence are held at their defaults
+except where they are the axis.
 
 ### 5.1 Extraction model — the full grid
 
-**All nine swept models were measured on v0.6.14.** Seven ran the 19-cell × 7-document
+**All nine swept models were measured on v0.6.16.** Seven ran the 19-cell × 7-document
 `coresynth` grid; the two Nova models cannot complete the agentic path
 ([#895](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/895))
 and ran `simplegrid` instead, so they are reported separately below and never averaged in.
 The grid's documents run to **800 rows**; the larger sizes are §3's and §5.2's territory.
-**All 931 runs of the seven-arm grid completed** — the v0.6.13 edition had two
-non-completions, an Astra and a Haiku 5.5 run that failed in the confidence pass (#1678).
+**All 931 runs of the seven-arm grid completed.**
 
 | extraction model | runs | completed | mean recall | mean cell accuracy | `cells_compared` | grid cost | wall/doc | % conf leaves < 0.9 |
 |---|---:|---:|---|---|---:|---|---:|---|
-| **Claude Opus 5.5** | 133 | **133** | **1.0000** | **1.0000** | **83,790** | **$105.95** | 228 s | 0.000% |
-| Claude Opus 5 | 133 | **133** | **1.0000** | **1.0000** | **83,790** | $127.08 | 284 s | 0.018% |
-| GPT-6 Astra | 133 | 133 | 0.9924 | 0.9810 | 82,184 | $191.85 ◊ | 211 s | 0.000% |
-| Claude Sonnet 5 `:1m` | 133 | 133 | 0.9524 | 0.9995 | 74,188 | $67.62 § | 212 s | 0.016% |
-| Claude Haiku 5.5 | 133 | 133 | 0.9502 | 0.9998 | 73,906 | $25.76 † | 171 s | 0.002% |
-| Claude Sonnet 5 *(shipped default)* | 133 | 133 | 0.9463 | 0.9998 | 72,364 | $65.00 § | 200 s | 0.003% |
-| **Claude Sonnet 5.5** | 133 | 133 | **0.8905** ※ | 1.0000 ※ | 72,130 | $62.21 ‡ | 170 s | 0.000% |
+| **Claude Opus 5.5** | 133 | **133** | 0.9973 | **1.0000** | 83,718 | **$87.51** | 234 s | 0.000% |
+| Claude Opus 5 | 133 | **133** | **1.0000** | **1.0000** | **83,790** | $107.68 | 269 s | 0.007% |
+| GPT-6 Astra | 133 | 133 | 0.9999 | 0.9737 | 83,780 | $141.45 ◊ | 211 s | 0.000% |
+| Claude Haiku 5.5 | 133 | 133 | 0.9665 | 0.9997 | 78,056 | $27.05 † | 181 s | 0.008% |
+| Claude Sonnet 5 *(shipped default)* | 133 | 133 | 0.9531 | 0.9997 | 73,820 | $53.39 | 216 s | 0.016% |
+| Claude Sonnet 5 `:1m` | 133 | 133 | 0.9520 | 0.9998 | 73,584 | $54.77 | 210 s | 0.003% |
+| **Claude Sonnet 5.5** | 133 | 133 | **0.8980** ※ | 1.0000 ※ | 72,930 | $55.51 | 190 s | 0.003% |
 
 ⚠️ **Read `cells_compared` alongside the accuracy columns, not after them.** A cell the arm
 never returned is a cell it is not scored on, so an arm that returns fewer rows is graded on
-a smaller denominator — the range here is 72,130 to 83,790, a 16% spread. That is why the
+a smaller denominator — the range here is 72,930 to 83,790, a 15% spread. That is why the
 recall column is the one to rank on and the accuracy column is a statement about the rows an
-arm *did* return. The shipped default's 0.9998 over 72,364 cells and Opus 5.5's 1.0000 over
-83,790 are not the same achievement.
+arm *did* return. The shipped default's 0.9997 over 73,820 cells and Opus 5.5's 1.0000 over
+83,718 are not the same achievement.
 
-**Two arms are at the ceiling of this grid, and the cheaper one is the newer — for the second
-edition running.** Claude Opus 5.5 and Claude Opus 5 both completed **133 of 133** runs and
-both scored **recall 1.0000 and cell accuracy 1.0000 over the full 83,790 cells**. Opus 5.5
-did it for **$105.95 against $127.08 — 17% less** — and both are flat-rate, so that one is a
-true ratio. It is also the faster of the two, 228 s against 284 s per document (median 161 s
-against 171 s). The v0.6.13 edition measured the same pair at $107.67 against $128.52, so
-the ratio has held across two releases.
+**Two arms are at ceiling cell accuracy on an essentially full denominator, and the cheaper
+one is the newer — for the third edition running.** Claude Opus 5 completed **133 of 133**
+runs at **recall 1.0000 and cell accuracy 1.0000 over the full 83,790 cells**. Claude Opus 5.5
+completed 133 of 133 at cell accuracy 1.0000 over 83,718 cells and recall 0.9973: one run,
+Bedrock-LLM OCR on the 100-row `longdesc_100`, split the document into two sections and
+returned 64 of 100 rows because **Bedrock's content filter withheld the extraction reply for
+the other section** (`extraction_failed`, severity `error`, status `COMPLETED`). Every other
+Opus 5.5 run is complete. Opus 5.5 did this for **$87.51 against $107.68 — 19% less** — and
+both are flat-rate, so that one is a true ratio. It is also the faster of the two, 234 s
+against 269 s per document (median 126 s against 136 s). The v0.6.14 edition measured the
+pair at 17% less, so the ratio has held across three releases while both arms got cheaper.
 
-**GPT-6 Astra is the most expensive arm and the least accurate on values.** Its 0.9810 cell
-accuracy over 82,184 cells is the lowest in the table on an essentially full denominator, so
-it is not a denominator artefact: on five of the seven documents it is 0.974, against 1.0000
-for both Opus arms. That is up from 0.9735 in the v0.6.13 edition, inside the draw-to-draw
-spread of a one-draw-per-cell grid. Its recall is 0.9924 because of one simple-mode run on
-the 17-page document that came back empty (`extraction_incomplete`, 0 rows, `COMPLETED`) —
-the v0.6.8 edition's empty-response shape, on one of 13 draws again — and one that returned
-799 of 800. Its $191.85 is a **lower bound** (◊), so Opus 5.5 is **at least 45% less** than
-Astra for a better result.
+**GPT-6 Astra's whole value-accuracy shortfall is one configuration cell.** Its 0.9737 cell
+accuracy over 83,780 cells is the lowest in the table, and it is exactly one cell's worth: in
+`enforce-off` — validation and coercion off — Astra scores **0.5000 on all seven documents**,
+and in each of the other eighteen cells it scores 1.0000. With validation off it emits the
+amounts as strings, which the typed match rejects; the v0.6.8 edition (finding 6 below)
+recorded the same behaviour. **Keep `extraction.validation` and `coercion` at their defaults
+with this model.** Its recall is 0.9999 because three runs came back one or two rows short
+(798, 399 and 798); the empty response on the 17-page document that the v0.6.8 and v0.6.14
+editions recorded did not recur on any of its 13 simple-mode draws. Its $141.45 is a **lower
+bound** (◊), so Opus 5.5 is **at least 38% less** than Astra for a better result.
 
 **The shipped default's whole shortfall is still one document in one mode.** Sonnet 5 is at
 recall 1.0000 on every document of 400 rows or fewer (19 of 19 runs each), and on
 `large_narrow` in advanced mode (6 of 6). In **simple** mode on `large_narrow` it returned all
-800 rows on **5 of 13** runs, and 43 to 190 rows on the other 8, each `COMPLETED` and each
+800 rows on **6 of 13** runs, and 43 to 201 rows on the other 7, each `COMPLETED` and each
 carrying `extraction_rows_below_ocr_estimate` — so the truncation is flagged, not silent. That
-is per-document recall 0.624 on `large_narrow`, against 3 of 13 complete in the v0.6.13
-edition; one draw per cell, so read the difference as the variability of a bimodal behaviour
-rather than as a release effect. Sonnet 5 `:1m` and Haiku 5.5 show the same shape at a
-similar rate (6 short runs of 13 each, per-document recall 0.701 and 0.698), and each also
-lost rows on one or two `wide_400` runs.
+is per-document recall 0.672 on `large_narrow`, against 5 of 13 complete on v0.6.14 and 3 of 13
+on v0.6.13; one draw per cell, so read the difference as the variability of a bimodal
+behaviour rather than as a release effect. Sonnet 5 `:1m` shows the same shape at the same
+rate (7 short runs of 13, 43–141 rows, per-document recall 0.664), and Claude Haiku 5.5 a
+milder one (3 short of 13 on `large_narrow`, per-document recall 0.857, plus one short run each
+on `wide_400` and `manylists_400`). Two of Haiku 5.5's short runs, both `force-on`, returned
+**0 rows**, flagged as `extraction_incomplete`.
 
 ※ ⚠️ **Do not read Sonnet 5.5's row as "cheap and perfectly accurate". Its mean recall hides
-a bimodal failure, and its cell accuracy is computed on the rows it chose to return.** 15 of
+a bimodal failure, and its cell accuracy is computed on the rows it chose to return.** 14 of
 its 133 runs lose most of the list, every one of them on a 400-row document and every one in
 simple mode
 ([#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)):
 
 | rows returned of 400 | runs | documents | cells compared per run | what the run reports |
 |---|---:|---|---:|---|
-| **2** | 2 | `med_narrow` | 0 | `extraction_list_field_not_a_list` and `extraction_validation_failed` |
-| **10** | 9 | `manylists_400` (4), `med_narrow` (3), `wide_400` (2) | 20 | `extraction_rows_below_ocr_estimate` on 7; **nothing** on the 2 `wide_400` runs |
-| **20** | 4 | `manylists_400` | 40 | `extraction_rows_below_ocr_estimate` |
+| **2** | 1 | `med_narrow` | 0 | `extraction_list_field_not_a_list` and `extraction_validation_failed` |
+| **10** | 5 | `med_narrow` (3), `manylists_400` (2) | 20 | `extraction_rows_below_ocr_estimate` on 4; **nothing** on the Textract LAYOUT run on `manylists_400` |
+| **12** | 5 | `med_narrow` (4), `manylists_400` (1) | 24 | `extraction_rows_below_ocr_estimate` |
+| **20** | 3 | `manylists_400` (2), `med_narrow` (1) | 40 | `extraction_rows_below_ocr_estimate` |
 
-So "cell accuracy 1.0000" on those runs means **100% correct on the 10 or 20 rows it returned
-out of 400**. Per-document recall is **0.7413 on `med_narrow` (11,260 cells), 0.8974 on
-`wide_400` (13,640) and 0.5947 on `manylists_400` (9,040)**, against 1.0000 on every smaller
-document and on the 800-row one (19 of 19 runs complete there). On a 400-row list this model
-is the **worst** arm in the table. Against the v0.6.13 edition (16 short runs of 133, 0.6900 /
-0.7108 / 0.7947) the count is the same and the documents it falls on moved, which is what a
-bimodal behaviour measured one draw per cell looks like.
+So "cell accuracy 1.0000" on those runs means **100% correct on the 10 to 20 rows it returned
+out of 400**. Per-document recall is **0.5395 on `med_narrow` (8,196 cells) and 0.7463 on
+`manylists_400` (11,344)**, against 1.0000 on every other document, including `wide_400` and
+the 800-row one (19 of 19 runs complete on each). On a 400-row list this model is the
+**worst** arm in the table. Against the v0.6.14 edition (15 short runs of 133; 0.7413 /
+0.8974 / 0.5947 on `med_narrow` / `wide_400` / `manylists_400`) the count is about the same and
+the documents it falls on moved again, which is what a bimodal behaviour measured one draw
+per cell looks like.
 
-**Detection is better than in the v0.6.13 edition and still has the structural gap.** 13 of
-the 15 short runs carry an `error`- or `warning`-severity completeness issue, against 8 of 16
-before. What stays silent are **two 10-row runs on `wide_400`**, whose OCR tables are 8
-columns wide against a 3-property item schema: there is no exact-width table to check a row
-count against, and 10 returned rows is under the 30-row floor below which even
-`extraction_row_count_unverified` does not fire. A short list on a document without matching
-tables is reported by nothing.
+**Detection still has the structural gap.** 13 of the 14 short runs carry an `error`- or
+`warning`-severity completeness issue. What stays silent is **one 10-row run on
+`manylists_400` under Textract LAYOUT**, which emits no Markdown tables: there is no
+exact-width table to check a row count against, and 10 returned rows is under the 30-row
+floor below which even `extraction_row_count_unverified` does not fire. A short list on a
+document without matching tables is reported by nothing.
 
 **Recommendation: do not select Claude Sonnet 5.5 for list extraction on documents of a few
 hundred rows until #1494 is understood.** It is sound on the smaller documents and on the
@@ -1094,8 +1121,8 @@ hundred rows until #1494 is understood.** It is sound on the smaller documents a
 independent of the above:
 
 - It **rejects a forced `toolChoice`**, so Schema Enforcement falls back to the prose schema and
-  `extraction.forced_tool` is recorded as skipped (0 of 7 attempts on this grid). Any `forcing`
-  or `enforcement` comparison involving this model measures the prose path whatever the knob
+  `extraction.forced_tool` is recorded as skipped (0 attempts on this grid). Any `forcing` or
+  `enforcement` comparison involving this model measures the prose path whatever the knob
   says.
 - It rejects `temperature`/`top_p`/`top_k`; the accelerator strips them for this model id, so
   this is invisible here but will fail a call made by any other route.
@@ -1106,78 +1133,75 @@ independent of the above:
 
 † No cost *ratio* is published for Haiku 5.5 — two-band pricing, see the header. Its dollar
 figure is a lower bound.
-‡ Sonnet 5.5's $62.21 and Sonnet 5's $65.00 are both at published rates, which are identical on
-input and output; Sonnet 5.5 is 4% cheaper over the grid, which is consistent with its
-half-price cache reads, and it returns fewer cells (※).
-§ Re-priced at Sonnet 5's published rates (see the header). As priced at run time these were
-$89.71 and $86.38.
-◊ GPT-6 Astra's $191.85 is a lower bound — it moves to a long-context band above 272,000 input
+◊ GPT-6 Astra's $141.45 is a lower bound — it moves to a long-context band above 272,000 input
 tokens that `pricing.yaml` cannot express — so the one cost comparison drawn against it above
 is a one-sided bound.
+Sonnet 5 and Sonnet 5.5 are priced identically on input and output, so their $53.39 and
+$55.51 compare directly: Sonnet 5.5 is 4% dearer over the grid and returns fewer cells (※).
 `wall/doc` is the mean of each run's end-to-end `wall_s` (OCR, classification, extraction and
 the confidence pass together), populated on all 133 rows of every arm. The arms ran in
-parallel lanes on one stack, so wall-clock carries load from the other lanes; compare it within
-this table rather than with other sections. ⚠️ Four of the seven arms (Opus 5, Opus 5.5,
-Sonnet 5 `:1m`, Astra) ran on 2026-11-07 and three (Sonnet 5, Haiku 5.5, Sonnet 5.5) on
-2026-11-09, with different lanes beside them, so their wall columns carry different load.
+parallel lanes on one stack within the same eight hours, with different lanes beside them, so
+wall-clock carries their load; compare it within this table rather than with other sections.
 
 **The cheap end does not fail, it silently under-returns**, which is the more dangerous shape:
 
 | extraction model (`simplegrid`) | runs | completed | mean recall | mean cell accuracy | `cells_compared` | grid cost | % confidence leaves < 0.9 |
 |---|---:|---:|---|---|---:|---|---|
-| `simplegrid` control (Sonnet 4.6) | 63 | 63 | 1.0000 | 0.9993 | 39,690 | $31.13 | 0.006% |
-| Amazon Nova Pro | 63 | **63** | **0.5035** | 0.9225 | 7,858 | $10.81 | 0.025% |
-| Amazon Nova Lite | 63 | **63** | **0.4980** | 0.7334 | 9,404 | $8.41 | 0.549% |
+| `simplegrid` control (Sonnet 4.6) | 63 | 63 | 1.0000 | 0.9996 | 39,690 | $31.47 | 0.010% |
+| Amazon Nova Pro | 63 | **63** | **0.4959** | 0.9508 | 7,286 | $10.74 | 0.000% |
+| Amazon Nova Lite | 63 | **63** | **0.5089** | 0.7546 | 9,346 | $8.30 | 0.356% |
 
 Both Nova arms completed **every run with no error** and returned **about half the rows**.
-Nova Pro's 0.9225 cell accuracy is computed over 7,858 cells against the control's 39,690 — it
-is "92% accurate on the rows it chose to return", not 92% accurate. On the three documents of
-100 rows or fewer Nova Pro returns every row but not every value (cell accuracy 0.881 on
-`small_narrow`, 0.987 on `longdesc_100`), and Nova Lite returns 89% of `small_narrow`'s rows
-at 0.828 accuracy and 0.847 on `longdesc_100`. Above 100 rows both return about half of the
-list at best — per-document mean recall from 0.000 to 0.445, and no single run above recall
-0.5025 (201 of 400 rows, Nova Pro on `wide_400`) — `COMPLETED` every time.
+Nova Pro's 0.9508 cell accuracy is computed over 7,286 cells against the control's 39,690 — it
+is "95% accurate on the rows it chose to return", not 95% accurate. On the three documents of
+100 rows or fewer both return every row but not every value: Nova Pro is at cell accuracy
+0.941 on `small_narrow` and 1.000 on `longdesc_100`, Nova Lite at 0.876 on both. Above 100 rows
+both return a fraction of the list — per-document mean recall from 0.000 to 0.444, and no
+single run above recall 0.5 (200 of 400 rows, Nova Pro on `wide_400`; Nova Lite's best is 201
+of 800) — `COMPLETED` every time. Nova Pro returned no row at all on any run of `med_narrow` or
+`manylists_400`.
 
-⚠️ **And the confidence signal does not catch it.** Nova Lite flags **0.549%** of its
-confidence leaves and Nova Pro **0.025%**, on arms that returned about half the rows. There is
+⚠️ **And the confidence signal does not catch it.** Nova Lite flags **0.356%** of its
+confidence leaves and Nova Pro **none**, on arms that returned about half the rows. There is
 no safety net in the model's own confidence here; the completeness signals in `extraction_*`
 are what catch it. **Neither model is viable for list extraction above 100 rows, and neither is
 accurate on values at 100**; their dollar figures can be priced only against this matrix's own
-Sonnet 4.6 control ($31.13 over 39,690 cells), never against the seven-arm grid.
+Sonnet 4.6 control ($31.47 over 39,690 cells), never against the seven-arm grid.
 
 Two value statements follow from the seven-arm grid, both anchored to its own numbers and their
 denominators.
 
-**Claude Opus 5 is dominated by Opus 5.5 on this corpus.** Same completeness, same accuracy,
-same denominator — and 20% dearer ($127.08 against $105.95) and slower. There is no profile in
-this grid where Opus 5 is the better pick.
+**Claude Opus 5 is dominated by Opus 5.5 on this corpus.** The same completeness bar one
+content-filter refusal, the same accuracy, essentially the same denominator — and 23% dearer
+($107.68 against $87.51) and slower. There is no profile in this grid where Opus 5 is the better
+pick.
 
 **Claude Haiku 5.5 matches the default's per-cell accuracy and recall, and its cost cannot be
-quoted.** At 0.9998 cell accuracy over 73,906 cells it is indistinguishable from Sonnet 5's
-0.9998 over 72,364, and its recall is within a point (0.9502 against 0.9463) — both short of
-the Opus arms for the same reason, simple-mode truncation on the 17-page document, and Haiku
-5.5 also drops to 0.953 on `wide_400`. Its $25.76 is the cheapest figure in the table and a
-**lower bound** (†), so no cost ratio for it appears in this paper. Choose it for accuracy
-parity on the rows it does return, never on a quoted saving.
+quoted.** At 0.9997 cell accuracy over 78,056 cells it is indistinguishable from Sonnet 5's
+0.9997 over 73,820, and its recall is about a point higher (0.9665 against 0.9531) — both short
+of the Opus arms for the same reason, simple-mode truncation on the 17-page document — but it
+is the one Claude arm here that returned **no rows at all** on two runs. Its $27.05 is the
+cheapest figure in the table and a **lower bound** (†), so no cost ratio for it appears in this
+paper. Choose it for accuracy parity on the rows it does return, never on a quoted saving.
 
 > ⚠️ **The v0.6.8 block below is superseded for the model *ranking*, and is retained only for
-> its per-document-size detail.** Every swept model has a v0.6.14 row in the tables above, so
+> its per-document-size detail.** Every swept model has a v0.6.16 row in the tables above, so
 > for *which model to pick* read those, and §5.5 for the per-document breakdown on this release.
 > What the v0.6.8 grid still carries is its separate simple-mode and advanced-mode tables per
 > document.
 >
 > **Do not mix rows across the two generations.** They were produced on different releases and
 > with a different evaluation comparator (`stickler-eval` 0.5.0 → 1.0.0 infers comparators per
-> field), so a v0.6.8 accuracy is not like-for-like with a v0.6.14 one, and the dollars are from
-> a different `pricing.yaml`. Claude Opus 5.5, Claude Haiku 5.5 and Claude Sonnet 5.5 have no row
-> below at all.
+> field), so a v0.6.8 accuracy is not like-for-like with a v0.6.16 one, and the dollars are from
+> a different `pricing.yaml` and from before the table-tool change. Claude Opus 5.5, Claude Haiku
+> 5.5 and Claude Sonnet 5.5 have no row below at all.
 >
-> ⚠️ **Where a per-document claim below disagrees with the v0.6.14 grid, the grid is the current
+> ⚠️ **Where a per-document claim below disagrees with the v0.6.16 grid, the grid is the current
 > result.** Finding 6 and the simple-mode table record GPT-6 Astra returning an **empty
-> response** on the 800-row `large_narrow` document in every simple-mode cell. On v0.6.14, as
-> on v0.6.13, it returned all 800 rows on 11 of its 13 simple-mode runs there and 799 on a
-> twelfth, with one empty response — so the shape still occurs, on one draw in 13 rather than
-> every time.
+> response** on the 800-row `large_narrow` document in every simple-mode cell. On v0.6.16 it
+> returned all 800 rows on 11 of its 13 simple-mode runs there and 798 on the other two, with no
+> empty response. Finding 6's other observation — amounts emitted as strings with enforcement
+> off — is what the v0.6.16 grid still measures.
 
 #### Seven-model grid from v0.6.8
 
@@ -1297,37 +1321,42 @@ The two core cells, which are what a customer actually chooses between:
 Three premium questions, one method: hold everything but `extraction.model` fixed, choose the
 documents by **page count** — page images, not OCR text, are what fill a request (~11,000
 tokens per page at 300 DPI against ~600 of text) — and repeat every cell, so that "no" is a
-reportable answer. All three suites ran on v0.6.14, on 2026-11-07.
+reportable answer. All three suites ran on v0.6.16, on 2026-11-26.
 
 | suite | the pair, and what it asks | runs | completed | mean recall | mean cell accuracy | `cells_compared` | suite cost |
 |---|---|---:|---:|---|---|---:|---|
-| `opus55value` | Opus 5.5 against Opus 5 — is the newer model cheaper for the same result? | 40 | **40** | **1.0000** | **1.0000** | 20,000 | $22.86 |
-| `astravalue` | Sonnet 5 against GPT-6 Astra — does a larger window buy data? | 100 | **100** | 0.8905 | 0.9999 | 70,986 | $127.29 ◊ |
-| `astracap` | both models at the 66-page / 3,200-row ceiling, 2 repeats | 12 | **8** | 0.6667 | 1.0000 | 51,200 | $82.68 ◊ |
+| `opus55value` | Opus 5.5 against Opus 5 — is the newer model cheaper for the same result? | 40 | **40** | **1.0000** | **1.0000** | 20,000 | $15.78 |
+| `astravalue` | Sonnet 5 against GPT-6 Astra — does a larger window buy data? | 100 | **100** | 0.8728 | 0.9999 | 68,152 | $94.83 ◊ |
+| `astracap` | both models at the 66-page / 3,200-row ceiling, 3 repeats | 18 | **12** | 0.6667 | 1.0000 | 76,800 | $33.33 ◊ |
 
-⚠️ `astracap` ran at its committed default of **2 repeats** per cell this edition; the v0.6.13
-edition overrode it to 3. Its run count and refusal count are therefore 12 and 4 here against
-18 and 6 there — the same refusal on every simple-mode draw at both releases, not two runs that
-now complete.
+⚠️ `astracap` ran at **3 repeats** per cell this edition, against its committed default of 2,
+which the v0.6.14 edition used. Its run count and refusal count are therefore 18 and 6 here
+against 12 and 4 there — the same refusal on every simple-mode draw at both releases.
 
-Mean confidence over the premium study is 0.9900 on `opus55value`, 0.9880 on `astravalue` and
-0.9814 on `astracap`, and almost nothing is scored low anywhere in it: **0 of 30,280**
-confidence leaves fall below 0.9 on `opus55value`, **60 of 114,359** on `astravalue` and **0 of
-76,239** on `astracap`. A review queue fed by a 0.9 threshold would see essentially nothing
+Mean confidence over the premium study is 0.9905 on `opus55value`, 0.9882 on `astravalue` and
+0.9811 on `astracap`, and almost nothing is scored low anywhere in it: **0 of 30,280**
+confidence leaves fall below 0.9 on `opus55value`, **53 of 109,529** on `astravalue` and **0 of
+115,107** on `astracap`. A review queue fed by a 0.9 threshold would see essentially nothing
 from any of these arms — including, as the Astra columns below show, from the runs that
 returned no usable row at all.
 
 ◊ Both Astra-bearing suite totals are **lower bounds** and carry no cost *ratio*, for the reason
-given in the header; the Sonnet 5 arms inside them are re-priced at published rates. Where this
-section compares the two on cost it states two dollar figures from the same suite and a
-**one-sided bound** over them; Astra's bias makes "Sonnet 5 is at least X% less" safe.
+given in the header. Where this section compares the two on cost it states two dollar figures
+from the same suite and a **one-sided bound** over them; Astra's bias makes "Sonnet 5 is at
+least X% less" safe.
 
-⚠️ **`astracap`'s four incomplete runs are the measured outcome, not a failure of the run.** All
-four are the 66-page `scale_3200.pdf` in a **simple-mode** cell — two repeats of Sonnet 5 and
-two of Astra — refused as too long for one request, nothing attempted and nothing wrong
-returned. Read the suite's 0.6667 mean recall with that in front of it: it is four deliberate
-refusals averaged in with eight runs that did execute, every one of which returned 3,200 of
+⚠️ **`astracap`'s six incomplete runs are the measured outcome, not a failure of the run.** All
+six are the 66-page `scale_3200.pdf` in a **simple-mode** cell — three repeats of Sonnet 5 and
+three of Astra — refused as too long for one request, nothing attempted and nothing wrong
+returned. Read the suite's 0.6667 mean recall with that in front of it: it is six deliberate
+refusals averaged in with twelve runs that did execute, every one of which returned 3,200 of
 3,200 rows.
+
+⚠️ **The first repeat of a cell pays for the prompt cache, and in these suites that is often
+visible.** Each cell's five (or three) repeats run back to back on one document; the first
+writes the cache and the rest read it, so the first is frequently the dearest run — Astra's
+first `astracap` advanced run cost $4.26 against $2.10–2.11 for the next two. Means below
+include the first run; where a comparison depends on it, the warm repeats are stated too.
 
 #### Opus 5.5 compared with Opus 5
 
@@ -1341,10 +1370,10 @@ sizing budget, so in simple mode both arms would be refused on both documents.
 
 | arm | 3 pp / 100 rows | 9 pp / 400 rows | `cells_compared` | arm cost |
 |---|---|---|---:|---|
-| Opus 5 · simple | 1.0000 · 1.0000 · $0.26 | 1.0000 · 1.0000 · $0.96 | 5,000 | $6.09 |
-| **Opus 5.5 · simple** | 1.0000 · 1.0000 · **$0.22** | 1.0000 · 1.0000 · **$0.81** | 5,000 | **$5.17** |
-| Opus 5 · advanced | 1.0000 · 1.0000 · $0.29 | 1.0000 · 1.0000 · $0.94 | 5,000 | $6.13 |
-| **Opus 5.5 · advanced** | 1.0000 · 1.0000 · **$0.25** | 1.0000 · 1.0000 · **$0.84** | 5,000 | **$5.47** |
+| Opus 5 · simple | 1.0000 · 1.0000 · $0.26 | 1.0000 · 1.0000 · $0.96 | 5,000 | $6.08 |
+| **Opus 5.5 · simple** | 1.0000 · 1.0000 · **$0.23** | 1.0000 · 1.0000 · **$0.82** | 5,000 | **$5.23** |
+| Opus 5 · advanced | 1.0000 · 1.0000 · $0.14 | 1.0000 · 1.0000 · $0.35 | 5,000 | $2.48 |
+| **Opus 5.5 · advanced** | 1.0000 · 1.0000 · **$0.11** | 1.0000 · 1.0000 · **$0.29** | 5,000 | **$1.99** |
 
 (each document column: `recall · cell accuracy · cost/doc`, means of 5. `cells_compared` and
 `arm cost` are totals over that arm's 10 runs)
@@ -1352,22 +1381,22 @@ sizing budget, so in simple mode both arms would be refused on both documents.
 **Quality is a tie at the ceiling, on identical denominators.** All 40 runs reached `COMPLETED`,
 every one returned every row, and every returned value was right: recall 1.0000 and cell
 accuracy 1.0000 over **10,000 cells compared per model**. So the pair reduces to price, and both
-models are flat-rate: **$10.64 against $12.22 over the same 10,000 cells — 13% less** (v0.6.13:
-6% less; v0.6.12: 10% less).
+models are flat-rate: **$7.22 against $8.56 over the same 10,000 cells — 16% less** (v0.6.14: 13%
+less; v0.6.13: 6%; v0.6.12: 10%). On the warm repeats alone (the second to fifth of each cell)
+it is $5.59 against $6.56, 15% less, so the first-run cache write does not drive the result.
 
-**The saving lands in both modes on this release.** Simple mode is $5.17 against $6.09, **15%
-less**; advanced mode is $5.47 against $6.13, **11% less**. In the v0.6.13 edition the
-advanced-mode saving was under 1% ($6.14 against $6.18), so the claim that the 0.05× cache read
-does not compound on the agentic path does not survive a second measurement: across the two
-editions advanced mode has measured 1% and 11% less, which says the advanced figure is noisy
-at n=5 rather than that it is zero. The predicted −20% remains the optimistic end. The
-whole-grid figure in §5.1 (17% less) is larger because that grid includes the 17-page
-document, where simple mode dominates the bill.
+**The saving lands in both modes, and in advanced mode it reaches the rate card's prediction.**
+Simple mode is $5.23 against $6.08, **14% less**; advanced mode is $1.99 against $2.48, **20%
+less**. Across the last three editions advanced mode has measured under 1%, 11% and 20% less, so
+the advanced figure is noisy at n=5 and has not settled. Both arms' advanced cells now cost well
+under half their simple cells on these table documents, for the reason the header gives. The
+whole-grid figure in §5.1 (19% less) includes the 17-page document, where simple mode dominates
+the bill.
 
-On wall-clock the 9-page document is a near tie in simple mode (277 s against 289 s, Opus 5.5
-the faster) and Opus 5.5 is the slower in advanced (170 s against 150 s), means of 5. The suite
-ran in a parallel lane, so wall-clock here carries load and does not settle which is faster; the
-cost and accuracy figures are unaffected by load.
+On wall-clock the 9-page document favours Opus 5 in simple mode (361 s against 414 s) and Opus
+5.5 in advanced (88 s against 143 s), means of 5. The suite ran in a parallel lane, so wall-clock
+here carries load and does not settle which is faster; the cost and accuracy figures are
+unaffected by load.
 
 Both arms ran at the same `reasoning_effort`, `low`: no cell names the axis, so all four inherit
 `default_cell`'s value, and `rows[].resolved.reasoning_effort` is `low` on all 40 rows of
@@ -1386,11 +1415,11 @@ cell, 100 runs, **100 completed**.
 
 | cell | 3 pp / 100 rows | 9 pp / 400 rows | **17 pp / 800 rows** | **26 pp / 250 rows, dense** |
 |---|---|---|---|---|
-| Sonnet 5 · simple | 1.0000 · 1.0000 · $0.15 (1,000) | 1.0000 · 1.0000 · $0.54 (4,000) | **0.8107** · 1.0000 · $1.28 (6,486) | 1.0000 · 1.0000 · $1.11 (2,500) |
-| Astra · simple | 1.0000 · 1.0000 · $0.27 (1,000) | 1.0000 · 1.0000 · $0.96 (4,000) | **1.0000** · 0.9999 · $2.10 (8,000) | **0.0000** · *not scored* · $1.30 (0) |
-| `global.` Astra · simple | 1.0000 · 1.0000 · $0.25 (1,000) | 1.0000 · 1.0000 · $0.90 (4,000) | **1.0000** · 0.9999 · $1.98 (8,000) | **0.0000** · *not scored* · $0.99 (0) |
-| **Sonnet 5 · advanced** | 1.0000 · 1.0000 · $0.15 (1,000) | 1.0000 · 1.0000 · $0.51 (4,000) | **1.0000 · 1.0000 · $1.01** (8,000) | **1.0000 · 0.9992 · $1.22** (2,500) |
-| Astra · advanced | 1.0000 · 1.0000 · $0.43 (1,000) | 1.0000 · 1.0000 · $2.56 (4,000) | 1.0000 · 1.0000 · $3.32 (8,000) | 1.0000 · 0.9980 · $4.42 (2,500) |
+| Sonnet 5 · simple | 1.0000 · 1.0000 · $0.15 (1,000) | 1.0000 · 1.0000 · $0.53 (4,000) | **0.4567** · 1.0000 · $0.92 (3,654) | 1.0000 · 1.0000 · $1.12 (2,500) |
+| Astra · simple | 1.0000 · 1.0000 · $0.35 (1,000) | 1.0000 · 1.0000 · $1.14 (4,000) | **1.0000** · 1.0000 · $2.53 (8,000) | **0.0000** · *not scored* · $1.32 (0) |
+| `global.` Astra · simple | 1.0000 · 1.0000 · $0.25 (1,000) | 1.0000 · 1.0000 · $0.86 (4,000) | **0.9998** · 1.0000 · $2.00 (7,998) | **0.0000** · *not scored* · $1.02 (0) |
+| **Sonnet 5 · advanced** | 1.0000 · 1.0000 · $0.09 (1,000) | 1.0000 · 1.0000 · $0.25 (4,000) | **1.0000 · 1.0000 · $0.47** (8,000) | **1.0000 · 0.9988 · $1.18** (2,500) |
+| Astra · advanced | 1.0000 · 1.0000 · $0.14 (1,000) | 1.0000 · 1.0000 · $0.37 (4,000) | 1.0000 · 1.0000 · $0.72 (8,000) | 1.0000 · 0.9996 · $3.55 (2,500) |
 
 (each cell: `recall · cell accuracy · cost/doc`, means of 5, with that cell's `cells_compared` in
 parentheses. *not scored* means no row matched a truth key, so there was no cell to grade)
@@ -1400,102 +1429,104 @@ parentheses. *not scored* means no row matched a truth key, so there was no cell
 - **Where both models fit (3 and 9 pages)** both are at ceiling, and Astra costs more in every
   cell.
 - **On the 17-page document the window buys data in simple mode.** Astra returns all 800 rows
-  on **10 of its 10** simple runs across the two endpoints (v0.6.13: 8 of 10, and 798 on the
-  other two). Sonnet 5 returned all 800 rows on **4 of 5** runs and 43 on the fifth (v0.6.13:
-  4 of 5, 92 on the fifth), and the short run carries `extraction_rows_below_ocr_estimate`, so
-  it is flagged rather than silent. Three of Sonnet 5's four complete runs carry
-  `assessment_incomplete`.
+  on **9 of its 10** simple runs across the two endpoints and 799 on the tenth (v0.6.14: 10 of
+  10). Sonnet 5 returned all 800 rows on **2 of 5** runs and 43, 43 and 141 on the other three
+  (v0.6.14: 4 of 5), and each short run carries `extraction_rows_below_ocr_estimate`, so it is
+  flagged rather than silent. In advanced mode Sonnet 5 returns all 800 on 5 of 5 for $0.47, under
+  a fifth of Astra's simple-mode price.
 - **On the 26-page document the window buys nothing, and it fails without a usable signal.**
   Sonnet 5 in simple mode returns all 250 rows in 5 of 5 at cell accuracy 1.0000 over 2,500
-  cells. Astra returns **no row that matches a truth key** — 0 of 250, all 250 truth ids recorded
-  as gaps, no cell scored, status `COMPLETED` — on both the `us.` and the `global.` endpoint, 5 of
-  5 each, as in the v0.6.13 edition. The run carries **757 confidence leaves, exactly the count
-  the complete runs carry**, mean confidence 0.99 and coverage 1.000. Its one processing issue
-  is `extraction_row_count_unverified`, and ⚠️ **that is not a detection**: the same `info` issue
+  cells. Astra returns **no row that matches a truth key** — 0 of 250, no cell scored, status
+  `COMPLETED` — on both the `us.` and the `global.` endpoint, 5 of 5 each, as in the v0.6.13
+  and v0.6.14 editions. The run carries **757 confidence leaves, exactly the count the complete
+  runs carry**, mean confidence 0.99 and coverage 1.000. Its one processing issue is
+  `extraction_row_count_unverified`, and ⚠️ **that is not a detection**: the same `info` issue
   appears on all ten Sonnet 5 `dense_250` runs, which returned every row, because this
   document's 8-column tables do not match the item schema's width. Nothing distinguishes the
   empty Astra result from a complete one.
 - **Advanced Sonnet 5 does the job on all four documents** — recall 1.0000 everywhere, cell
-  accuracy 1.0000 on three and 0.9992 on `dense_250` (Astra advanced 0.9980 there) — and it is
+  accuracy 1.0000 on three and 0.9988 on `dense_250` (Astra advanced 0.9996 there) — and it is
   the cheapest arm that does. Over the two advanced arms' identical **15,500 cells** it is
-  **$14.42 against Astra's $53.63, at least 73% less**. The accuracy gained per extra dollar is
-  zero or negative in every cell.
+  **$9.97 against Astra's $23.90, at least 58% less**. The accuracy gained per extra dollar is
+  zero in every cell but `dense_250`, where Astra's advanced arm is 0.0008 more accurate for
+  three times the price.
 
 **What Astra is measurably good at here:** a complete 800-row list in *simple* mode more often
-than Sonnet 5, a `global.` endpoint that cost less than `us.` on the same documents ($20.62
-against $23.19 over the same 13,000 cells), and implicit prompt caching with no
-`<<CACHEPOINT>>` markers. What it is not, on this evidence, is a reason to pay for extraction
-that advanced mode already gets right at a fraction of the price.
+than Sonnet 5, a `global.` endpoint that cost less than `us.` on the same documents ($20.65
+against $26.69 over about 13,000 cells, most of it the `us.` arm's first repeats; $16.51
+against $17.57 on the warm repeats), and implicit prompt caching with no `<<CACHEPOINT>>`
+markers. What it is not, on this evidence, is a reason to pay for extraction that advanced mode
+already gets right at a fraction of the price.
 
 #### Largest document tested: 66 pages, 3,200 rows
 
-| cell | repeats 0 · 1 (`recall · cell accuracy`) | conf coverage | `cells_compared` (total) | $/doc |
+| cell | repeats 0 · 1 · 2 (`recall · cell accuracy`) | conf coverage | `cells_compared` (total) | $/doc |
 |---|---|---|---:|---|
-| Sonnet 5 · simple | **FAILED** · **FAILED** (too long) | — | 0 | $1.05 |
-| Astra · simple | **FAILED** · **FAILED** (too long) | — | 0 | $1.05 |
-| **Sonnet 5 · advanced, default shards** | **1.0000 · 1.0000** ×2 | **0.999 · 1.000** | 12,800 | **$3.76 · $4.20** |
-| Astra · advanced, default shards | 1.0000 · 1.0000 ×2 | 1.000 ×2 | 12,800 | $21.89 · $15.14 |
-| Sonnet 5 · advanced, 25-page "wide" shards | 1.0000 · 1.0000 ×2 | **0.971 · 0.992** | 12,800 | $5.14 · $6.32 |
-| Astra · advanced, 25-page "wide" shards | 1.0000 · 1.0000 ×2 | 0.999 · 0.978 | 12,800 | $9.28 · $12.74 |
+| Sonnet 5 · simple | **FAILED** ×3 (too long) | — | 0 | $1.06 |
+| Astra · simple | **FAILED** ×3 (too long) | — | 0 | $1.05 |
+| **Sonnet 5 · advanced, default shards** | **1.0000 · 1.0000** ×3 | **0.9997 · 1.000 · 1.000** | 19,200 | **$2.15 · $1.68 · $1.67** |
+| Astra · advanced, default shards | 1.0000 · 1.0000 ×3 | 1.000 ×3 | 19,200 | $4.26 · $2.11 · $2.10 |
+| Sonnet 5 · advanced, 25-page "wide" shards | 1.0000 · 1.0000 ×3 | **0.995 ×3** | 19,200 | $2.11 · $1.70 · $1.70 |
+| Astra · advanced, 25-page "wide" shards | 1.0000 · 1.0000 ×3 | 0.9994 ×3 | 19,200 | $3.45 · $2.03 · $2.03 |
 
 Three results, in the order they matter.
 
-**Simple mode refuses at this size, and refusing is the right behaviour.** All four simple-mode
+**Simple mode refuses at this size, and refusing is the right behaviour.** All six simple-mode
 runs are turned away up front as too long for one request — on Astra as on Sonnet 5, although
 Astra's nominal window is 1,050,000 tokens, so the nominal figure is not the usable one once page
-images are in the request. Nothing is attempted and nothing wrong is returned: the whole $1.05 is
-the OCR and classification that preceded the refusal.
+images are in the request. Nothing is attempted and nothing wrong is returned: the whole $1.05
+is the OCR and classification that preceded the refusal.
 
 **Both models hold the ceiling on the agentic path at default shards:** 3,200 of 3,200 rows at
-cell accuracy 1.0000 with essentially every row confidence-scored, on all four runs. Sonnet 5
-costs **$3.76–4.20** against Astra's **$15.14–21.89** on the same document, so Sonnet 5 is **at
-least 72% less** — a bound, not a ratio. At the ceiling the premium model buys nothing and
-costs several times as much.
+cell accuracy 1.0000 with essentially every row confidence-scored, on all six runs. Sonnet 5
+costs **$1.67–2.15** against Astra's **$2.10–4.26** on the same document; on the means ($1.83
+against $2.83) Sonnet 5 is **at least 35% less**, and on the two warm repeats of each at least
+20% less — bounds, not ratios. At the ceiling the premium model buys nothing and costs more.
+Both advanced arms cost about half what they did on v0.6.14 ($3.76–4.20 for Sonnet 5 there,
+re-priced), which is the table-tool change in the header.
 
-**The 25-page "wide" shard now keeps both the rows and the confidence on Sonnet 5.** At v0.6.12
-three of its four runs came back with 1,982–2,416 of 3,200 rows; at v0.6.13 all six returned
-every row but Sonnet 5's confidence pass scored only 22%, 78% and 65% of them. On v0.6.14 both
-Sonnet 5 wide-shard runs return 3,200 of 3,200 with **97% and 99%** of rows scored, at $5.14 and
-$6.32 (the v0.6.13 edition's $11.37–18.12 is as priced then, not re-priced). Two draws, so read
-it as a direction; it is the same movement §3 measures at 1,200 and 1,600 rows in simple mode. It is still dearer than
-default-shard Sonnet 5 on both runs, so **leave `shard_pages` at its default on Sonnet 5**. On
-Astra the wide shard remains the cheaper Astra configuration ($9.28 and $12.74 against $15.14
-and $21.89), and is still dearer than default-shard Sonnet 5 on every run.
+**The 25-page "wide" shard buys nothing on Sonnet 5.** It costs the same as the default shard
+($1.70–2.11 against $1.67–2.15) and leaves 0.5% of the rows without confidence on 3 of 3 runs
+(`assessment_incomplete`), where the default shard scores 99.97–100%. **Leave `shard_pages` at
+its default on Sonnet 5.** On Astra the wide shard remains the cheaper Astra configuration
+($2.03–3.45 against $2.10–4.26) at 99.94% coverage, and on the means is dearer than default-shard
+Sonnet 5 ($2.51 against $1.83).
 
 ### 5.3 Classification model
 
 At v0.6.7 Nova 2 Lite over-split every document 2–3×, which made Claude Haiku 4.5 the
 better classifier on that release. That was a prompt defect, fixed in #817, and the axis has
-been measured with the fixed prompt ever since. On v0.6.14 the axis is **Nova 2 Lite · Claude Haiku
-5.5 · Claude Sonnet 5**, each over the full 19-cell × 7-document `coresynth` grid at the control
-extraction model (Sonnet 4.6), 133 runs per arm, with one section the truth for every document.
+been measured with the fixed prompt ever since. On v0.6.16 the axis is **Nova 2 Lite · Claude
+Haiku 5.5 · Claude Sonnet 5**, each over the full 19-cell × 7-document `coresynth` grid at the
+control extraction model (Sonnet 4.6), 133 runs per arm, with one section the truth for every
+document.
 
 | classification model | runs | completed | sections correct | mean recall | mean cell accuracy | `cells_compared` | classification $/doc | total $/doc | grid cost |
 |---|---:|---:|---:|---|---|---:|---|---|---|
-| **Nova 2 Lite** *(shipped default)* | 133 | **133** | 132 / 133 | **1.0000** | 0.9998 | 83,790 | **$0.0069** | **$0.676** | **$89.93** |
-| Claude Haiku 5.5 | 133 | **133** | **133 / 133** | **1.0000** | 0.9997 | 83,790 | $0.0086 † | $0.681 † | $90.59 † |
-| Claude Sonnet 5 | 133 | **133** | **133 / 133** | **1.0000** | 0.9997 | 83,790 | $0.1263 § | $0.798 § | $106.11 § |
+| **Nova 2 Lite** *(shipped default)* | 133 | **133** | 131 / 133 | **1.0000** | 0.9998 | 83,790 | **$0.0069** | **$0.587** | **$78.05** |
+| Claude Haiku 5.5 | 133 | **133** | **133 / 133** | **1.0000** | 0.9997 | 83,790 | $0.0083 † | $0.587 † | $78.08 † |
+| Claude Sonnet 5 | 133 | **133** | **133 / 133** | **1.0000** | 0.9997 | 83,790 | $0.1268 | $0.717 | $95.33 |
 
-† Haiku 5.5's dollar figures are **lower bounds** — banded pricing, see the header. § Sonnet 5's
-are re-priced at its published rates (see the header).
+† Haiku 5.5's dollar figures are **lower bounds** — banded pricing, see the header.
 
 **All three arms are graded on the identical 83,790 cells and complete every run**, so these rows
 need no denominator caveat and the differences between them are as small as they look.
 
 **Guidance: keep Nova 2 Lite. Upgrading the classification model buys nothing measurable.** The
 classifier is at its ceiling on this corpus: the boundary is right on 133 of 133 runs under
-Haiku 5.5 and Sonnet 5, and on **132 of 133 under the default**, which split the 8-column
-`wide_400` in two on one cell (`core-tt-simple-off`). In the v0.6.13 edition it was Sonnet 5
-that missed two boundaries and the default that missed none, so across two editions each arm
-has missed 0–2 boundaries in 133 — one classifier draw in about a hundred, with no arm
-consistently better. Downstream recall is 1.0000 in all three and cell accuracy differs in the
-fourth decimal.
+Haiku 5.5 and Sonnet 5, and on **131 of 133 under the default**, which split `manylists_400` in
+two on two cells (`split-llm` and the LAYOUT simple cell). Across the three editions that
+measured this axis each arm has missed 0–2 boundaries in 133 per edition — the default 0, 1
+and 2, Sonnet 5 2, 0 and 0 — which is one classifier draw in about a hundred, and the default's
+two misses here returned every row. Downstream recall is 1.0000 in all three and cell accuracy
+differs in the fourth decimal.
 
-What the upgrade does change is the bill. Sonnet 5's classification phase costs **$0.1263 per
-document against the default's $0.0069 — 18×** — which lifts the whole-grid cost from **$89.93 to
-$106.11, 18% more**: classification is about a sixth of the Sonnet 5 arm's per-document bill
-against about 1% of the default's. Haiku 5.5's grid is $0.66 above the
-default's, of which its classification phase accounts for about $0.23.
+What the upgrade does change is the bill. Sonnet 5's classification phase costs **$0.1268 per
+document against the default's $0.0069 — 18×** — which lifts the whole-grid cost from **$78.05 to
+$95.33, 22% more**: classification is about a sixth of the Sonnet 5 arm's per-document bill
+against about 1% of the default's. Haiku 5.5's grid is within $0.03 of the default's, although
+its classification phase is about $0.19 higher over the grid; the rest is draw-to-draw variation
+in the other phases.
 
 The one boundary shape the default still gets wrong — a reprinted running header, §7 — is not a
 model problem either (§7's boundary table is Nova 2 Lite; the v0.6.7 probe measured Haiku 4.5 and
@@ -1508,69 +1539,68 @@ classification confidence, read that study. Haiku 4.5 itself is not in the sweep
 
 ### 5.4 Confidence model
 
-Re-measured in full on v0.6.14 — the whole 19-cell × 7-document `coresynth` grid, 133 runs per
+Re-measured in full on v0.6.16 — the whole 19-cell × 7-document `coresynth` grid, 133 runs per
 model, extraction held at the control (Sonnet 4.6):
 
 | confidence model | runs | completed | mean recall | mean cell accuracy | `cells_compared` | mean confidence | leaves below 0.9 | coverage | assessment $/doc | total $/doc | grid cost | wall |
 |---|---:|---:|---|---|---:|---|---|---|---|---|---|---|
-| **Nova Lite** *(shipped default)* | 133 | **133** | 1.0000 | 0.9997 | 83,790 | 0.9921 | **0** of 119,937 | **1.0000** | **$0.094** | **$0.679** | **$90.33** | 188 s |
-| Nova 2 Lite | 133 | **133** | 1.0000 | 0.9997 | 83,790 | 0.9954 | ~**2** of 119,952 | **1.0000** | $0.152 | $0.736 | $97.91 | **157 s** |
-| Claude Sonnet 5 | 133 | **133** | 1.0000 | 0.9997 | 83,790 | 0.9724 | ~**638** of 119,960 | **1.0000** | $0.633 § | $1.208 § | **$160.70** § | 159 s |
+| **Nova Lite** *(shipped default)* | 133 | **133** | 1.0000 | 0.9997 | 83,790 | 0.9918 | **~6** of 119,951 | **1.0000** | **$0.098** | **$0.580** | **$77.08** | 165 s |
+| Nova 2 Lite | 133 | **133** | 1.0000 | 0.9998 | 83,790 | 0.9952 | ~**6** of 118,479 | 0.9954 | $0.210 | $0.699 | $92.97 | 264 s |
+| Claude Sonnet 5 | 133 | **133** | 1.0000 | 0.9998 | 83,790 | 0.9729 | ~**631** of 119,969 | **1.0000** | $0.630 | $1.109 | **$147.51** | **133 s** |
 
-§ re-priced at Sonnet 5's published rates (see the header).
-
-**All three arms completed every run on the identical 83,790 cells at identical recall and cell
-accuracy**, so on this corpus the confidence model changes nothing about what is extracted; the
-columns that differ are the score itself, its cost and its wall-clock. The low-confidence column
-is given as a **count of leaves** rather than a share, because the counts are what decides
-whether a review queue is worth having.
+**All three arms completed every run on the identical 83,790 cells at identical recall and
+essentially identical cell accuracy**, so on this corpus the confidence model changes nothing
+about what is extracted; the columns that differ are the score itself, its coverage, its cost
+and its wall-clock. The low-confidence column is given as a **count of leaves** rather than a
+share, because the counts are what decides whether a review queue is worth having.
 
 ⚠️ **Confidence *discrimination* cannot be measured on this corpus, so no AUROC column is
-published.** The extraction is too accurate for it: across ~79,400 calibration observations per
-arm there are only **37 to 41 errors — an error rate of about 0.05%**, every one of them on the
-Bedrock-LLM OCR cell — and `calibration_reliable` is **true on only 18 of 126 scored runs** in
-both Nova arms and 41 of 126 in the Sonnet 5 arm. On every reliable Nova run the AUROC is
-undefined, because the run has no error to rank; Sonnet 5 reports one on three runs, at 0.90,
-0.90 and 0.98 (v0.6.13: four runs, 0.58–1.00). Three runs do not support a conclusion about
-confidence quality. **On this corpus the choice rests on cost, coverage and threshold
-behaviour.**
+published.** The extraction is too accurate for it: across ~78,400–79,400 calibration
+observations per arm there are only **33 to 38 errors — an error rate of about 0.05%**, every
+one of them on the Bedrock-LLM OCR cell — and `calibration_reliable` is **true on only 18 of
+126 scored runs** in both Nova arms and 36 of 126 in the Sonnet 5 arm. On every reliable Nova
+run the AUROC is undefined, because the run has no error to rank; Sonnet 5 reports one on three
+runs, at unbinned AUROC 0.80, 1.00 and 0.79, over 6, 21 and 6 errors. Three runs and 33 errors
+do not support a conclusion about confidence quality. **On this corpus the choice rests on
+cost, coverage and threshold behaviour.**
 
-**Guidance: keep Nova Lite, and read the low-confidence column before changing it.** The default
-is the cheapest at **$0.679 per document**, its coverage is now 1.0000 like the alternatives', and
-nothing measurable here distinguishes its confidence *quality* from theirs. **Nova 2 Lite is
-+8.4%** ($97.91 against $90.33 over the same grid) for a faster wall (157 s against 188 s). Take
-it if that matters.
+**Guidance: keep Nova Lite.** The default is the cheapest at **$0.580 per document**, its
+coverage is full (two runs left one row of 800 unscored), and nothing measurable here
+distinguishes its confidence *quality* from the alternatives'. **Nova 2 Lite is worse on the three
+columns the choice turns on this edition**, with cell accuracy level: +21% over the grid ($92.97 against $77.08), slower (264 s
+against 165 s), and it left **6–36% of the rows unscored on five simple-mode `large_narrow`
+runs** (`assessment_incomplete`), where the default left at most one. On v0.6.14 it was the
+faster arm, so its wall-clock is not stable enough to choose it on.
 
 **Sonnet 5 as the confidence model is not an accuracy upgrade. It is a far more conservative
-scorer, and that is the whole of what it buys.** It scores about **638 of 119,960** leaves below
-0.9, against the default's **0** and Nova 2 Lite's **~2**, for **$160.70 against $90.33** over the
-same grid, 1.78×, almost all of it in the assessment phase ($0.633 per document against $0.094). That
-is more than twice the 285 it flagged in the v0.6.13 edition on the same grid, with the same
-cell accuracy; the run does not record why. The assessment phase is several times the
-default's. Choose the confidence model and the review threshold together: on either Nova arm a
-0.9 threshold is close to inert on this corpus, and on Sonnet 5 it is the one setting that
-actually populates the confidence-alerts filter.
+scorer, and that is the whole of what it buys.** It scores about **631 of 119,969** leaves below
+0.9, against about 6 for either Nova arm, for **$147.51 against $77.08** over the same grid,
+1.91×, almost all of it in the assessment phase ($0.630 per document against $0.098). That is
+about the 638 it flagged in the v0.6.14 edition on the same grid. Choose the confidence model and
+the review threshold together: on either Nova arm a 0.9 threshold is close to inert on this
+corpus, and on Sonnet 5 it is the one setting that actually populates the confidence-alerts
+filter.
 
 **Whether that conservatism is worth paying for depends on whether your corpus has anything wrong
 in it**, and the one grid cell that does is Bedrock-LLM OCR (`core-llm-simple-sep`, 7 runs per
-arm), where about 0.5% of cells are wrong:
+arm), where about 0.4% of cells are wrong:
 
 | confidence model | cell accuracy on that cell | `cells_compared` | mean confidence on that cell | leaves below 0.9 |
 |---|---|---:|---|---|
-| Nova Lite *(default)* | 0.9952 | 4,410 | 0.9980 | **0** of 6,664 |
-| Nova 2 Lite | 0.9945 | 4,410 | 1.0000 | **0** of 6,664 |
-| **Claude Sonnet 5** | 0.9950 | 4,410 | **0.9469** | **173** of 6,668 |
+| Nova Lite *(default)* | 0.9952 | 4,410 | 0.9960 | **~3** of 6,667 |
+| Nova 2 Lite | 0.9960 | 4,410 | 0.9986 | **~3** of 6,667 |
+| **Claude Sonnet 5** | 0.9958 | 4,410 | **0.9575** | **~132** of 6,669 |
 
 Two things follow, and they point in opposite directions. **The two cheap confidence models are
-blind here**: with about 0.5% of cells wrong they score everything at 0.998–1.000 and flag
-nothing, so a review queue fed by them would have caught none of the corrupted identifiers.
-**Sonnet 5 does see them** — 173 of 6,668 leaves on that cell, about 3% of its leaves there
-against about 0.4% on the rest of the grid. That is the right direction, the same as in the
-v0.6.13 edition (155 of 6,664 there), and it is the only positive evidence in this edition that
-any of the three scores wrongness rather than just scoring low. It does not establish that the
-173 flagged leaves are the wrong ones; that needs a per-leaf join this cell's sample is too
-small to carry. On this release most of what Sonnet 5 flags (about 465 of 638 leaves) is on
-cells with no wrong value at all.
+nearly blind here**: with about 0.4% of cells wrong they score that cell at 0.996–0.999 and flag
+about 3 leaves, so a review queue fed by them would have caught almost none of the corrupted
+identifiers. **Sonnet 5 does see them** — about 132 of 6,669 leaves on that cell, about 2% of
+its leaves there against about 0.4% on the rest of the grid. That is the right direction, the
+same as in the v0.6.13 and v0.6.14 editions (155 and 173 leaves there), and it is the only
+positive evidence in this edition that any of the three scores wrongness rather than just
+scoring low. It does not establish that the flagged leaves are the wrong ones; that needs a
+per-leaf join this cell's sample is too small to carry. Most of what Sonnet 5 flags (about 498
+of 631 leaves) is on cells with no wrong value at all.
 
 So: **Nova Lite is right where the extraction is trustworthy and the score is for after-the-fact
 triage.** If the score gates human review *and* the corpus produces wrong values, Sonnet 5 is the
@@ -1579,33 +1609,35 @@ the assessment cost. Measure the separation on your own error-bearing sample bef
 
 ### 5.5 Recommendations by document profile
 
-**The headline of this edition's model axis is the same as the last two: on a large document the
-*mode* matters more than the model.** Measured on `large_narrow` (800 rows of ground truth, 17
-pages), **all seven `coresynth` arms return 800 of 800 rows in advanced mode** — 6 of 6 runs each,
-recall 1.0000 and cell accuracy 1.0000 over 9,600 cells per arm. In the thirteen simple-mode cells
-the same seven split into two groups, and the shipped default is in the wrong one:
+**The headline of this edition's model axis is the same as the last three: on a large document
+the *mode* matters more than the model.** Measured on `large_narrow` (800 rows of ground truth,
+17 pages), **all seven `coresynth` arms return 800 of 800 rows in advanced mode** — 6 of 6 runs
+each, recall 1.0000 and cell accuracy 1.0000 over 9,600 cells per arm. In the thirteen
+simple-mode cells the same seven split into two groups, and the shipped default is in the wrong
+one:
 
 | arm | simple mode (13 cells) | advanced mode (6 cells) |
 |---|---|---|
-| **Claude Opus 5.5** | 13/13 completed, **800 / 800 (1.0000)**, 20,800 cells, acc 1.0000, 686 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 257 s |
-| Claude Opus 5 | 13/13 completed, **800 / 800 (1.0000)**, 20,800 cells, acc 1.0000, 1,216 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 214 s |
-| Claude Sonnet 5.5 | 13/13 completed, **800 / 800 (1.0000)**, 20,800 cells, acc 1.0000, 570 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 215 s |
-| GPT-6 Astra | 13/13 "succeeded", ~738 / 800 (0.9230), 19,198 cells, acc 0.9997 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
-| Claude Sonnet 5 `:1m` | 13/13 "succeeded", ~451 / 800 (0.5632), 11,716 cells, acc 1.0000 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
-| Claude Haiku 5.5 | 13/13 "succeeded", ~447 / 800 (0.5591), 11,630 cells, acc 0.9992 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
-| **Claude Sonnet 5** *(shipped default)* | 13/13 "succeeded", **~361 / 800 (0.4507)**, 9,374 cells, acc 0.9990 | 6/6, 800/800, 9,600 cells, acc 1.0000, 293 s |
+| **Claude Opus 5.5** | 13/13 completed, **800 / 800 on all 13 (1.0000)**, 20,800 cells, acc 1.0000, 741 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 203 s |
+| Claude Opus 5 | 13/13 completed, **800 / 800 on all 13 (1.0000)**, 20,800 cells, acc 1.0000, 1,095 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 144 s |
+| Claude Sonnet 5.5 | 13/13 completed, **800 / 800 on all 13 (1.0000)**, 20,800 cells, acc 1.0000, 646 s | 6/6, 800/800, 9,600 cells, acc 1.0000, 205 s |
+| GPT-6 Astra | 13/13 completed, 800 on 11 and 798 on 2 (0.9996), 20,792 cells, acc 0.9614 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
+| Claude Haiku 5.5 | 13/13 "succeeded", 800 on 10, 0–141 on 3 (0.7916), 16,466 cells, acc 0.9988 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
+| **Claude Sonnet 5** *(shipped default)* | 13/13 "succeeded", **800 on 6, 43–201 on 7 (0.5207)**, 10,830 cells, acc 0.9990 | 6/6, 800/800, 9,600 cells, acc 1.0000, 287 s |
+| Claude Sonnet 5 `:1m` | 13/13 "succeeded", 800 on 6, 43–141 on 7 (0.5093), 10,594 cells, acc 0.9988 | 6/6, 800/800, 9,600 cells, acc 1.0000 |
 
 (the two Nova arms are not in this table: they ran the smaller `simplegrid` matrix and neither
-finishes the agentic path, #895 — see §5.1. Wall-clock is given where it informs a choice.)
+finishes the agentic path, #895 — see §5.1. Wall-clock is given where it informs a choice.
+Astra's simple-mode accuracy of 0.9614 is its `enforce-off` cell, §5.1)
 
 ⚠️ **The arms at the bottom do not fail on this document — they truncate, and report success.**
-Sonnet 5 returns 43 to 190 rows on 8 of its 13 simple-mode runs, `:1m` and Haiku 5.5 on 6 of 13
-each (Haiku 5.5's lowest at 0 rows), and Astra on 2 of 13 (0 and 799), each `COMPLETED`, and the
-`cell_accuracy` column stays at 0.999–1.000 **because it is computed on the rows they did
-return** — the denominators are 9,374 to 19,198 cells against the complete arms' 20,800. The
-truncated runs do carry `extraction_rows_below_ocr_estimate`, so a deployment reading processing
-issues sees them; one reading status does not. **Rank by completeness, never by completion
-rate, and never by an accuracy figure without its denominator.**
+Sonnet 5 and `:1m` return 43 to 201 rows on 7 of their 13 simple-mode runs each and Haiku 5.5 0
+to 141 on 3, each `COMPLETED`, and the `cell_accuracy` column stays at 0.999 **because it is
+computed on the rows they did return** — the denominators are 10,594 to 16,466 cells against the
+complete arms' 20,800. The truncated runs do carry `extraction_rows_below_ocr_estimate` (or, for
+Haiku 5.5's empty run, `extraction_incomplete`), so a deployment reading processing issues sees
+them; one reading status does not. **Rank by completeness, never by completion rate, and never by
+an accuracy figure without its denominator.**
 
 With that in front of it, the per-profile answer. "Cheapest arm at ceiling" means the cheapest arm
 that reaches recall 1.0000 *and* cell accuracy 1.0000 on that profile's documents, on a
@@ -1613,45 +1645,46 @@ denominator stated in the same cell, among arms whose cost can be quoted.
 
 | Document profile | Cheapest arm at ceiling | Mode | Measured basis | Notes |
 |---|---|---|---|---|
-| Small forms, ≤ 1 page, few fields | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, cell accuracy 1.0000 over 190 cells (Astra 0.9737); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | Genuinely free. Nova Lite at $0.013/doc and the default at $0.045/doc produce the same result; pick on price |
-| Statements ≤ ~100 rows / ≤ 4 pages | **the shipped default** (Sonnet 5) | simple | `small_narrow` and `longdesc_100`: Sonnet 5 at recall 1.0000, cell accuracy 1.0000 over **3,800 cells each**, $0.16 and $0.26/doc. Every Claude arm and Astra's recall are at 1.0000 here | **Not** the cheap end: Nova Lite and Nova Pro return most or all rows and get 1–17% of values wrong (§5.1). Haiku 5.5 and Sonnet 5.5 are also at 1.0000 / 1.0000 over 3,800 cells each; Haiku 5.5's cost cannot be quoted as a saving, and Sonnet 5.5 is unsafe one size up |
-| Statements ~400 rows / ~9 pages | **the shipped default** | simple, or advanced | `med_narrow`, `wide_400`, `manylists_400`: Sonnet 5 19/19 each at recall 1.0000 over 15,200 cells, cell accuracy 0.9994–0.9999, $0.55–0.84/doc. Opus 5.5 is 1.0000 / 1.0000 over the same 15,200 at $0.84–1.15/doc | ⚠️ **Do not use Claude Sonnet 5.5 here** — recall 0.59–0.90, two of its short runs unreported (§5.1, [#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)). Haiku 5.5 and Sonnet 5 `:1m` dip to 0.95–0.97 on `wide_400` |
-| **Statements ~800 rows / ~17 pages** | **any model — but in `advanced` mode** | **advanced** | `large_narrow`: all seven arms 6/6 at 800/800 rows, 9,600 cells, accuracy 1.0000 in advanced; four of the seven fall short in simple | **This is the configuration decision, not a model decision.** In simple mode the default returned the whole list on 5 of 13 runs |
-| 1,000+ rows / 25–66 pages | **the shipped default, advanced, at `shard_pages: default`** | **advanced** | `astracap` on 3,200 rows / 66 pages: Sonnet 5 2/2 at recall 1.0000, cell accuracy 1.0000 over 12,800 cells and full confidence coverage, for **$3.76–4.20 against Astra's $15.14–21.89** per document. §3's `scaling` series holds 1.000 / 1.000 with full coverage through the same ceiling at the control model | Simple mode **refuses** at 66 pages, and at 25–33 pages returns every row with **5–20% unscored** on this release's single draw (§3). The 25-page wide shard on Sonnet 5 now keeps 97–99% of the confidence but still costs more than the default shard (§5.2) |
+| Small forms, ≤ 1 page, few fields | **any model, Nova Lite included** | simple | `tiny_form`: all seven `coresynth` arms 19/19 at recall 1.0000, and cell accuracy 1.0000 over 190 cells for every arm but Astra (0.9737, its `enforce-off` cell); both Nova arms 9/9 at 1.0000 / 1.0000 over 90 cells on the `simplegrid` matrix | Genuinely free. Nova Lite at $0.013/doc and the default at $0.035/doc produce the same result; pick on price |
+| Statements ≤ ~100 rows / ≤ 4 pages | **the shipped default** (Sonnet 5) | simple | `small_narrow` and `longdesc_100`: Sonnet 5 at recall 1.0000, cell accuracy 1.0000 over **3,800 cells each**, $0.13 and $0.21/doc. Every Claude arm and Astra are at recall 1.0000 here bar Opus 5.5's one content-filter refusal (§5.1) | **Not** the cheap end: Nova Lite and Nova Pro return every row and get up to 12% of values wrong (§5.1). Haiku 5.5 and Sonnet 5.5 are also at 1.0000 / 1.0000 over 3,800 cells each; Haiku 5.5's cost cannot be quoted as a saving, and Sonnet 5.5 is unsafe one size up |
+| Statements ~400 rows / ~9 pages | **the shipped default** | simple, or advanced | `med_narrow`, `wide_400`, `manylists_400`: Sonnet 5 19/19 each at recall 1.0000 over 15,200 cells, cell accuracy 0.9994–0.9998, $0.47–0.67/doc. Opus 5.5 is 1.0000 / 1.0000 over the same 15,200 at $0.70–0.93/doc | ⚠️ **Do not use Claude Sonnet 5.5 here** — recall 0.54–0.75 on two of the three documents, one short run unreported (§5.1, [#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)). Haiku 5.5 dips to 0.95–0.96 on `wide_400` and `manylists_400`. Advanced mode costs about half of simple mode here (§4) |
+| **Statements ~800 rows / ~17 pages** | **any model — but in `advanced` mode** | **advanced** | `large_narrow`: all seven arms 6/6 at 800/800 rows, 9,600 cells, accuracy 1.0000 in advanced; three of the seven fall well short in simple | **This is the configuration decision, not a model decision.** In simple mode the default returned the whole list on 6 of 13 runs |
+| 1,000+ rows / 25–66 pages | **the shipped default, advanced, at `shard_pages: default`** | **advanced** | `astracap` on 3,200 rows / 66 pages: Sonnet 5 3/3 at recall 1.0000, cell accuracy 1.0000 over 19,200 cells and ≥ 99.97% confidence coverage, for **$1.67–2.15 against Astra's $2.10–4.26** per document. §3's `scaling` series holds 1.000 / 1.000 with full coverage through the same ceiling at the control model | Simple mode **refuses** at 66 pages, and at 25–33 pages returns every row with **8–77% unscored** across three draws (§3). The 25-page wide shard on Sonnet 5 costs the same as the default shard and leaves 0.5% unscored (§5.2) |
 
 **Where a premium model is actually required: nowhere in this corpus, once advanced mode is set.**
 The one thing the premium end buys is a complete 800-row list in *simple* mode, where Opus 5.5,
 Opus 5 and Sonnet 5.5 reach 1.0000 on 13 of 13 — and advanced mode gets all seven arms there at
-9,600 cells and accuracy 1.0000. If simple mode is a hard constraint on a document that size,
-**Opus 5.5 is the arm to pick**: complete and exact on every document in the grid, cheaper and
-faster than Opus 5 on that document (686 s against 1,216 s), where Sonnet 5.5 is complete at 800
-rows but unusable at 400.
+9,600 cells and accuracy 1.0000, for less than simple mode costs. If simple mode is a hard
+constraint on a document that size, **Opus 5.5 is the arm to pick**: complete and exact on every
+document in the grid but for one content-filter refusal, cheaper and faster than Opus 5 on that
+document (741 s against 1,095 s), where Sonnet 5.5 is complete at 800 rows but unusable at 400.
 
-**Over the grid as a whole the answers are two, and they differ by 63%.** **Claude Opus
-5.5 is complete and exact on every document of the grid in both modes** — recall 1.0000 and cell
-accuracy 1.0000 over **83,790 cells** — for **$105.95**, which is **at least 45% below GPT-6
-Astra's $191.85** (a bound, because Astra's figure is a lower bound) and **63% above the shipped
-default's $65.00**. The default over the
-same grid reaches recall 0.9463 over 72,364 cells, all of the gap being simple mode on the 17-page
-document.
+**Over the grid as a whole the answers are two, and they differ by 64%.** **Claude Opus 5.5 is
+exact on every row it returned and complete on 132 of 133 runs** — cell accuracy 1.0000 over
+**83,718 cells**, recall 0.9973 — for **$87.51**, which is **at least 38% below GPT-6 Astra's
+$141.45** (a bound, because Astra's figure is a lower bound) and **64% above the shipped default's
+$53.39**. Claude Opus 5 is complete and exact on all 133, over 83,790 cells, for $107.68. The
+default over the same grid reaches recall 0.9531 over 73,820 cells, all of the gap being simple
+mode on the 17-page document.
 
 So, plainly. **Keep the shipped default and turn on advanced mode for documents above ~400 rows**
-is right on cost, and it is what the per-profile table recommends everywhere. **Pay 63%
-more for Opus 5.5** where a complete, exactly-correct list in either mode is worth it — it is the
-cheapest of the two arms in this edition that delivers one on every document in the grid, and the
-other (Opus 5) costs 20% more for the same result. Nothing above those two is worth buying: the
-most expensive arm in the sweep is beaten on completeness and on cell accuracy by one costing at
-least 45% less.
+is right on cost — on table documents it is now the cheaper mode as well as the complete one —
+and it is what the per-profile table recommends everywhere. **Pay 64% more for Opus 5.5** where a
+complete, exactly-correct list in either mode is worth it — it is the cheaper of the two arms in
+this edition that deliver one, and the other (Opus 5) costs 23% more. Nothing above those two is
+worth buying: the most expensive arm in the sweep is beaten on cell accuracy by one costing at
+least 38% less.
 
 ### 5.6 Classification granularity, modality and strategy
 
-**This is the second measurement of these settings**, the first being the v0.6.13 edition's.
+**This is the third measurement of these settings**, after the v0.6.13 and v0.6.14 editions'.
 `benchmarks/harness/run_classification_bench.py --variants` ran seven named combinations on the
 first 20 packets of `DocSplit-Poly-Seq` (RVL-CDIP-derived, 13 classes, 298 pages, 5–20 pages per
 packet), with Nova 2 Lite — the shipped classification default — on every call and `topk` class
-confidence (3 candidates). One run per variant per packet, 140 document runs, on 2026-11-10.
-The scores are classification scores; the pipeline runs on to extraction, which matters only
-where an extraction failure takes a document out of the scored set (below).
+confidence (3 candidates). One run per variant per packet, 140 document runs, on 2026-11-28, on
+the same v0.6.16 stack. The scores are classification scores; the pipeline runs on to
+extraction, which matters only where an extraction failure takes a document out of the scored
+set.
 
 | variant | granularity | sees | strategy |
 |---|---|---|---|
@@ -1670,80 +1703,83 @@ sections that got the right class; the product `split_accuracy_without_order` is
 `boundary × label`. `label_accuracy` is undefined on a packet where no boundary matched, so its
 document count can be lower than the other two.
 
-**Both failure modes the v0.6.13 edition reported are gone.** There, every packet variant that
-sends page images failed the same three 18–20-page packets with `Input is too long for requested
-model` ([#1676](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1676)),
-and `page-text` failed two packets on a page with no OCR text
-([#1677](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1677)).
-On v0.6.14 `packet-images` and `split-then-classify-packet` score all 20 packets, `packet-both`
-scores those three long packets, and `page-text` scores both of its previous failures. That is
-what this release's packet-window recovery and its `unclassified` label for a page with no text
-were for.
-
-⚠️ **One packet goes unscored on four variants, for a reason outside classification.**
-`packet_0018` (12 pages) is missing from `page-both`, `page-text`, `packet-both` and
-`split-then-classify-page`: on those four the document **failed in extraction**, on its first
-section (a one-page `news_article`), with Bedrock answering `Output blocked by content filtering
-policy`. Classification had completed, but the harness scores only documents that finish. The
-three variants that drew a different first section scored it. This did not happen in the
-v0.6.13 edition, where `page-both` scored all 20; the run does not establish why the filter
-fired now.
-
-So the comparison below is over the **19 packets every variant scored**; the all-documents
-figures each variant scored are in the committed summary.
+**Every variant scored all 20 packets.** The content-filter refusal that took `packet_0018` out
+of four variants' scored sets on v0.6.14 did not recur, and the two failure modes the v0.6.13
+edition reported (image-bearing packet variants failing 18–20-page packets,
+[#1676](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1676),
+and `page-text` failing on a page with no OCR text,
+[#1677](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1677))
+stay closed. The comparison below is therefore over all 20 packets.
 
 | variant | packets unscored (of 20) | class accuracy | boundary accuracy | label accuracy | calibration separation | classification $/page | $/document |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `page-both` *(default)* | 1 | 0.815 | **0.509** | **0.926** | 0.034 | $0.00097 | $0.0145 |
-| `page-text` | 1 | 0.784 | 0.463 | 0.902 | **0.055** | $0.00095 | $0.0141 |
-| `packet-both` | 1 | 0.747 | **0.710** | 0.869 | 0.032 | $0.00057 | $0.0085 |
-| `packet-text` | 0 | 0.744 | 0.605 | 0.896 | 0.051 | $0.00036 | $0.0054 |
-| `packet-images` | 0 | **0.846** | 0.600 | 0.853 | 0.039 | **$0.00028** | **$0.0042** |
-| `split-then-classify-packet` | 0 | 0.723 | 0.688 | 0.854 | 0.013 | $0.00070 | $0.0105 |
-| `split-then-classify-page` | 1 | 0.782 | 0.684 | 0.921 | 0.007 | $0.00097 | $0.0145 |
+| `page-both` *(default)* | 0 | 0.839 | 0.501 | 0.936 | 0.039 | $0.00096 | $0.0143 |
+| `page-text` | 0 | 0.763 | 0.512 | 0.902 | **0.075** | $0.00093 | $0.0138 |
+| `packet-both` | 0 | 0.785 | **0.736** | 0.817 | 0.062 | $0.00052 | $0.0077 |
+| `packet-text` | 0 | 0.704 | 0.557 | 0.870 | 0.062 | $0.00035 | $0.0052 |
+| `packet-images` | 0 | **0.870** | 0.590 | 0.898 | 0.037 | **$0.00026** | **$0.0039** |
+| `split-then-classify-packet` | 0 | 0.773 | 0.675 | 0.926 | 0.036 | $0.00072 | $0.0106 |
+| `split-then-classify-page` | 0 | **0.869** | 0.711 | **0.979** | 0.015 | $0.00097 | $0.0144 |
 
-(accuracy columns: means over the 19 common packets. Calibration separation is
-`mean(conf | right) − mean(conf | wrong)` over all pages the variant scored, and the cost columns
-are over the documents whose metering read)
+(`packet-images` scored 297 of the 298 pages; every other variant scored all 298. Label
+accuracy is over the 16–19 packets per variant on which at least one boundary matched. Accuracy
+columns: means of the per-packet figures over the 20 packets, the same reading the
+v0.6.14 edition used over its 19. Calibration separation is `mean(conf | right) − mean(conf |
+wrong)` over all pages the variant scored, and the cost columns are over the documents whose
+metering read — all 20 on every variant)
 
 **What this measures, with n = 20.**
 
-1. **Packet granularity still places boundaries better than the default, by less.** The four
-   packet-level variants reproduce **0.600–0.710** of true section boundaries against **0.509**
-   for `page-both`, and `split-then-classify-page` sits at 0.684. In the v0.6.13 edition the gap
-   was 0.711–0.821 against 0.446. On the **14 packets both editions scored on every variant**, the
-   default moved 0.421 → 0.477 and the packet variants fell — `packet-both` 0.836 → 0.757,
-   `packet-text` 0.756 → 0.612, `packet-images` 0.705 → 0.565. With one run per packet a single
-   packet moves a 14-packet mean by up to 0.071, and the two `packet-*` falls are about twice
-   that. This release changed how packet classification forms windows (an oversized window is
-   now split and retried, and a page returned twice is de-duplicated), which is a plausible cause
-   for a packet-only movement; the run does not record per-window boundaries, so that is an
-   inference. The direction — packet granularity bounds sections better — holds in both editions.
-2. **The boundary gain is not free on labels.** Every packet variant gives the right class to
-   fewer of the sections it bounds correctly (0.853–0.896, against the default's 0.926), and only
-   `packet-images` matches the default on page class accuracy (0.846 against 0.815). In the
-   v0.6.13 edition `packet-images` led every accuracy column; here it leads only class accuracy,
-   and on the 14 shared packets its label accuracy fell from 0.971 to 0.889.
-3. **Packet granularity is cheaper per page**, as the token arithmetic said: `packet-images` costs
-   29% of the default's classification spend per page, `packet-text` 37% and `packet-both` 59%
-   (41% in the v0.6.13 edition — the long packets it now completes are in this figure).
-   `split-then-classify-packet` costs 72% of it, because it makes a splitting call and then one
-   classification call per section. Classification is a small share of a document's total bill
-   on the default model (the v0.6.7 study measured about 3%), so this is a saving on a small line.
-4. **`split_then_classify` reports a confidence that barely separates right from wrong.** Its
-   calibration separation is **0.007–0.013** at the two granularities, against 0.032–0.055 for
-   every `combined` variant. A score that is nearly the same for right and wrong pages gives a
-   review queue little to act on. Every figure here is small next to the 0.207 the v0.6.7 study
+1. **Page-level `split_then_classify` beat the default on every accuracy column on this run, at
+   the default's price.** It had the best label accuracy of the seven variants, was level with
+   `packet-images` on class accuracy (0.869 against 0.870, a fiftieth of a packet apart,
+   over 297 scored pages for `packet-images` and 298 for every other variant) and
+   second to `packet-both` on boundaries (0.711 against 0.736). It reproduced 0.711 of true section boundaries against the default's 0.501, gave
+   the right class to 0.979 of the sections it bounded against 0.936, and to 0.869 of pages
+   against 0.839, for the same classification spend per page. On v0.6.14 the same variant had
+   the third-best boundary accuracy (0.684, behind `packet-both` and
+   `split-then-classify-packet`) but trailed the default on class accuracy (0.782 against
+   0.815) and tied it on labels (0.921 against 0.926). On the **19 packets both editions
+   scored on every variant** its class accuracy moved 0.782 → 0.862 and its label accuracy
+   0.921 → 0.978, while its boundary accuracy moved only 0.684 → 0.696. One packet moves a
+   19-packet mean by up to 0.053, so its boundary lead over the default is consistent across
+   two editions and its label and class gains are about one to one-and-a-half packets' worth.
+2. **Packet granularity still places boundaries better than the default, by a variable
+   margin.** The four packet-level variants reproduce **0.557–0.736** of true section boundaries
+   against **0.501** for `page-both`. On the 19 shared packets their boundary accuracy moved by
+   −0.018 to +0.043 between v0.6.14 and this run (`packet-both` 0.710 → 0.753, `packet-text`
+   0.605 → 0.587, `packet-images` 0.600 → 0.589), each inside one packet's worth, so the fall
+   the v0.6.14 edition recorded from v0.6.13 neither reversed nor continued. The direction —
+   packet granularity bounds sections better than page granularity under `combined` — holds in
+   all three editions.
+3. **The packet boundary gain is not free on labels.** Every `combined` packet variant gives the
+   right class to fewer of the sections it bounds correctly (0.817–0.898, against the default's
+   0.936), and only `packet-images` beats the default on page class accuracy (0.870 against
+   0.839).
+4. **Packet granularity is cheaper per page**, as the token arithmetic said: `packet-images`
+   costs 27% of the default's classification spend per page, `packet-text` 36% and
+   `packet-both` 54%. `split-then-classify-packet` costs 74% of it, because it makes a
+   splitting call and then one classification call per section; `split-then-classify-page`
+   costs the same as the default. Classification is a small share of a document's total bill
+   on the default model (the v0.6.7 study measured about 3%), so this is a saving on a small
+   line.
+5. **Page-level `split_then_classify` reports a confidence that barely separates right from
+   wrong.** Its calibration separation is **0.015** (v0.6.14: 0.007), against 0.037–0.075 for
+   every `combined` variant; the packet-level `split_then_classify` variant reads 0.036 here
+   (v0.6.14: 0.013). A score that is nearly the same for right and wrong pages gives a review
+   queue little to act on. Every figure here is small next to the 0.207 the v0.6.7 study
    measured for Haiku 4.5.
 
-**Guidance, and its limits.** On this corpus packet granularity is the better boundary detector
-and the cheaper call, and on this release the image-bearing packet variants complete packets of
-18–20 pages, so packet length is no longer a reason to avoid them on Nova 2 Lite. **Keep the shipped `page-both` default if section labels
-matter more than boundaries** — it has the best label accuracy in both editions. Treat every
-number in this table as **direction, not ranking**: 19 packets, one run each, one model, and two
-editions that disagree on the order among the packet variants by more than one packet's worth. A
-second model, repeats, and a corpus with longer packets are what would turn this into a
-recommendation to change the shipped default.
+**Guidance, and its limits.** On this corpus packet granularity is the cheaper call and the
+better boundary detector under `combined`, and page-level `split_then_classify` beat the default on all three
+accuracy columns at the default's price, with the best label accuracy of the seven variants, though with a confidence that
+barely separates right from wrong. **Keep the shipped `page-both` default for now**: the leader
+changed between the two editions that scored all seven variants on the same packets, and a
+change of default needs more than one run per packet on one model. Treat every number in this
+table as **direction, not ranking**: 20 packets, one run each, one model. If section boundaries
+and labels matter more to you than a usable classification confidence, `split-then-classify-page`
+is the variant to trial on your own documents first. A second model, repeats, and a corpus with
+longer packets are what would turn this into a recommendation to change the shipped default.
 
 ---
 
@@ -1754,70 +1790,73 @@ data they can cost a customer. Each says whether this edition re-measured it.
 
 1. **🚨 Simple mode still reports `COMPLETED` on a truncated list, and one shape of it is
    reported by nothing (P0, re-measured).** #843 made the common case *visible*:
-   `extraction_rows_below_ocr_estimate` is on all eight of the shipped default's truncated
-   simple-mode runs on the 17-page document (§5.5), and `extraction_list_field_not_a_list`
-   catches the prose-refusal shape (§5.1). Neither makes it *terminal* by default — that is
+   `extraction_rows_below_ocr_estimate` is on all seven of the shipped default's truncated
+   simple-mode runs on the 17-page document (§5.5), `extraction_incomplete` on the runs that
+   return no rows at all, and `extraction_list_field_not_a_list` catches the prose-refusal
+   shape (§5.1). Neither makes it *terminal* by default — that is
    `extraction.row_shortfall_action: fail`, which §3 explains is opt-in for a reason. What is
    still **silent** is a list truncated below 30 rows on a document with no exact-width OCR
-   table — two of Sonnet 5.5's 10-row runs on `wide_400` (§5.1) — because both row checks and
-   the `extraction_row_count_unverified` report sit behind the same 30-row floor. A floor on the
-   *expected* rows rather than the *returned* rows would close it.
+   table — Sonnet 5.5's 10-row Textract LAYOUT run on `manylists_400` (§5.1) — because both row
+   checks and the `extraction_row_count_unverified` report sit behind the same 30-row floor. A
+   floor on the *expected* rows rather than the *returned* rows would close it.
 2. **In simple mode at 25–33 pages the confidence pass still leaves rows unscored (P1,
-   re-measured, much smaller).** §3 measures **5% unscored at 1,200 rows and 20% at 1,600** on
-   one draw each, against 62–81% in the v0.6.13 edition, reported as `assessment_incomplete`. An
-   unscored row raises no confidence alert, so a review queue fed by confidence alerts sees none
-   of them. Advanced mode has no such gap at any size measured, and its confidence pass costs
-   $0.04–0.08 where the simple-mode one costs $0.67–1.34 at those sizes; routing a simple-mode
-   section of that size to advanced mode would close it.
+   re-measured over three draws).** §3 measures **8–12% unscored at 1,200 rows and 22–77% at
+   1,600**, reported as `assessment_incomplete`; the v0.6.14 edition's single draws (5% and 20%)
+   sat at the favourable end of that range. An unscored row raises no confidence alert, so a
+   review queue fed by confidence alerts sees none of them. Advanced mode has no such gap at
+   any size measured, and its confidence pass costs $0.06–0.09 where the simple-mode one costs
+   $0.82–1.29 at those sizes; routing a simple-mode section of that size to advanced mode would
+   close it.
 3. ~~**The `AssessmentStep` memory failure on large documents (#1678).**~~ **Not observed on
-   this release**: every run of the seven-arm extraction grid completed, including all 91
-   simple-mode runs on the 17-page document, against 2 `Runtime.OutOfMemory` failures there in
-   the v0.6.13 edition. This release's changelog carries the fix; one edition of zero is a
-   measurement of absence, not a proof.
+   this release either**: every run of the seven-arm extraction grid completed, including all
+   91 simple-mode runs on the 17-page document. Two editions of zero is a measurement of
+   absence, not a proof.
 4. ~~**Packet-level classification with images fails 18–20-page packets on Nova 2 Lite
-   (#1676).**~~ **Closed and measured**: all three image-bearing packet variants score those
-   packets on this release (§5.6).
+   (#1676).**~~ **Closed and measured**: every image-bearing packet variant scores those
+   packets on this release too (§5.6).
 5. ~~**Text-only page classification fails the whole document on a page with no OCR text
-   (#1677).**~~ **Closed and measured**: `page-text` scores both packets it failed before
-   (§5.6).
-6. **Packet-level boundary accuracy fell between the two editions that measured it (P2, new,
-   unconfirmed).** On the 14 DocSplit packets both editions scored, `packet-text` fell from 0.756
-   to 0.612 and `packet-images` from 0.705 to 0.565, about twice what one packet can move a
-   mean, while the page-level default rose (§5.6). One run per packet in each edition; repeats
-   would settle whether this is the packet-window change in this release or draw-to-draw
-   variation.
-7. **A document can fail in extraction on a content-filter refusal (P2, new).** One DocSplit
-   packet failed on four of seven classification variants because the extraction model's
-   response to its one-page news-article section was `Output blocked by content filtering
-   policy` (§5.6). The section is marked `extraction_failed`, so it is not silent; whether such
-   a refusal should fail the whole document is the product question.
+   (#1677).**~~ **Closed and measured**: `page-text` scores every packet (§5.6).
+6. **Packet-level boundary accuracy fell between the v0.6.13 and v0.6.14 measurements (P3,
+   re-measured, not confirmed).** On the 19 DocSplit packets the v0.6.14 and v0.6.16 runs both
+   scored, every packet variant's boundary accuracy moved by less than one packet's worth
+   (§5.6), so the earlier fall did not reverse and did not continue. Repeats would settle
+   whether the v0.6.13 figures were the outlier.
+7. **A section can fail in extraction on a content-filter refusal (P2, re-measured).** It did
+   not recur on the DocSplit packet that triggered it on v0.6.14 (§5.6), and it did occur once
+   on a synthetic bank statement: one Claude Opus 5.5 grid run, Bedrock-LLM OCR on
+   `longdesc_100`, had one of its two sections' extraction reply withheld by Bedrock's content
+   filter, leaving 64 of 100 rows (§5.1). The section is marked `extraction_failed` at `error`
+   severity and the document reports `COMPLETED`, so it is not silent; whether such a refusal
+   should fail the whole document is the product question.
 8. **`sectionSplitting: disabled` on a packet loses the second document's rows, not just its
    boundary (P2, re-measured).** Merging two statements into one section is the known,
    by-construction cost of `disabled`; the extraction of that merged section also returns only
-   the first statement's 20 rows of 40 on 7 of 10 runs on v0.6.14, 8 of 10 on v0.6.13, and on
-   4 of 5 in the committed v0.6.8 grid of the same suite, so this is a standing behaviour rather
-   than a regression (§7). Every merged run carries `extraction_multi_instance_suspected`, and
-   the short ones `extraction_rows_below_ocr_estimate` as well, so it is reported — but as a
-   warning on a run that completes.
+   the first statement's 20 rows of 40 on 8 of 10 runs on v0.6.16, 7 of 10 on v0.6.14, 8 of 10
+   on v0.6.13, and on 4 of 5 in the committed v0.6.8 grid of the same suite, so this is a
+   standing behaviour rather than a regression (§7). Every merged run carries
+   `extraction_multi_instance_suspected`, and the short ones `extraction_rows_below_ocr_estimate`
+   as well, so it is reported — but as a warning on a run that completes.
 9. **GPT-6 Astra returns a full-looking result whose every row key is unusable on a 26-page
    document (P2, re-measured).** 10 of 10 simple-mode runs on `dense_250` across both endpoints,
-   in both editions: 0 of 250 rows match a truth key, while the run carries 757 confidence
-   leaves, coverage 1.000 and mean confidence 0.99. Its one processing issue,
+   in three editions running: 0 of 250 rows match a truth key, while the run carries 757
+   confidence leaves, coverage 1.000 and mean confidence 0.99. Its one processing issue,
    `extraction_row_count_unverified`, also appears on every complete Sonnet 5 run of the same
    document, so it does not distinguish the two (§5.2). Whether the keys are a response-format
    mismatch or a model behaviour on long inputs is not established; what is clear is that the
    failure needs to be *detectable*.
-10. **The 25-page "wide" agentic shard costs more than the default shard on Sonnet 5 (P3,
-    re-measured, smaller).** On v0.6.14 it returns every row and scores 97–99% of them, against
-    22–78% in the v0.6.13 edition, at $5.14–6.32 against the default shard's $3.76–4.20 (§5.2).
-    On Astra the same setting is the cheaper Astra configuration, so the `max_pages_per_shard`
-    guidance should be per model.
+10. **The 25-page "wide" agentic shard is not worth setting on Sonnet 5 (P3, re-measured).** On
+    v0.6.16 it costs the same as the default shard ($1.70–2.11 against $1.67–2.15) and leaves
+    0.5% of rows unscored on 3 of 3 runs (§5.2). On Astra the same setting is the cheaper Astra
+    configuration, so the `max_pages_per_shard` guidance should be per model.
 11. **The agent's turn count is not visible in the metering, so agentic cost is a range a
-    customer cannot explain (P2, re-measured).** Advanced cells run at CV **6.5–22.9%** at the
-    shipped default and up to **26.7%** at the control, against simple mode's 0.1% and 0.5% on
-    the same document (§4). The widest single cell at the shipped default ranged **$0.624 →
-    $1.092 across five identical runs** of one 400-row, one-section document. Bounding it, or
-    surfacing it, would make an agentic budget explainable instead of empirical.
+    customer cannot fully explain (P2, re-measured).** Advanced `separate` cells run at CV
+    **12.2–18.2%** at the shipped default and **1.2–17.5%** at the control, against simple
+    mode's 0.0% and 0.8% on the same document (§4). On the TABLES and BDA cells most of that is
+    the first run's prompt-cache write, which the token counts show; on LAYOUT, where the agent
+    writes the rows out itself, the control's cell ranged **$0.670 → $1.100 across five
+    identical runs** of one 400-row, one-section document, and its four warm runs alone still
+    ranged $0.670–0.988, which the cache does not account for.
+    Bounding it, or surfacing it, would make an agentic budget explainable instead of empirical.
 12. **Nova Lite cannot run the agentic path —
     [#895](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/895)
     (not re-measured).** The issue is closed; both Nova models ran only the simple-mode
@@ -1830,18 +1869,19 @@ data they can cost a customer. Each says whether this edition re-measured it.
 14. ~~**The TestRunner rejected any compressed configuration carrying a float (#892).**~~
     **Closed by #893** (`parse_float=Decimal`).
 15. ~~**`sectionSplitting: llm_determined` over-split single documents (#726).**~~ **Closed by
-    #817**: 133 of 133 single-section documents in §2 at one section, 1 of 1 at every size in
-    §3, 5/5 on the unpaginated statement in §7's boundary A/B. The reprinted running-header shape
-    is still split by the generic prompt (0/5 at both prompts, §7); #750 was closed by a
-    per-class `BOUNDARY:` description in the one configuration it was reported on, not by a
-    prompt change.
+    #817**: 131 of 133 single-section documents in §2 at one section (the other two split a
+    400-row document in two and returned every row), 1 of 1 at every size in §3 on all three
+    draws, 5/5 on the unpaginated statement in §7's boundary A/B under the current prompt. The
+    reprinted running-header shape is still split by the generic prompt (0/5 at both prompts,
+    §7); #750 was closed by a per-class `BOUNDARY:` description in the one configuration it was
+    reported on, not by a prompt change.
 16. ~~**Forced tool use serialised group attributes to JSON strings on Sonnet 5 (#783).**~~
     **Closed by #794**: valid rate 1.000 on every forced section in §2 and §7.
 17. ~~**Integrated confidence + simple extraction returned partial lists.**~~ **Closed by #795**:
-    1.000 on 7 of 7 documents and 4 of 4 repeats (§2.1).
+    1.000 on 7 of 7 documents and 3 of 3 repeats (§2.1).
 18. ~~**The bedrock_llm backend appeared to lose rows (#1500).**~~ **Closed** as a scorer defect:
     with identifiers repaired that cell is at recall 1.000 (§2, finding 4). Its real defect — wrong
-    values, 0.990 cell accuracy and 10 of 14 scalar fields — is unchanged.
+    values, 0.9956 cell accuracy and 10 of 14 scalar fields — is unchanged.
 19. **Reference-corpus cells in the standard release run.** This edition ran them (§2c) at the
     control model only. A sampled variant (5 documents per corpus) at the shipped default would
     restore the two-model comparison in every release audit at a fraction of the price.
@@ -1853,69 +1893,72 @@ data they can cost a customer. Each says whether this edition re-measured it.
 Each pair below differs on exactly one config key, on the same deployed stack with identical
 code, `repeats: 3` or more. Extraction model Sonnet 4.6 (the matrix's control) unless stated;
 the point of each is the *delta*, not the absolute. Each subsection says whether it was
-re-measured on v0.6.14 (2026-11-09 and 2026-11-10) or carries an earlier edition's figures.
+re-measured on v0.6.16 (2026-11-26) or carries an earlier edition's figures.
 
 ### `extraction.validation` and `extraction.coercion`
 
-**Re-measured on v0.6.14 for bank statements; the `kv_form` rows are carried from v0.6.8**,
+**Re-measured on v0.6.16 for bank statements; the `kv_form` rows are carried from v0.6.8**,
 because no `kv_form` document has run since.
 
 | arm | corpus | n | recall | cell acc | typed acc | coercions | validation errors | valid rate | cost/doc |
 |---|---|---|---|---|---|---|---|---|---|
-| `enforce-off` | bank statements (`small_narrow`, `valuenoise_100`) | 6 | 1.000 | 1.000 | — | not recorded | n/a (off) | n/a | $0.1450 |
-| `enforce-warn` *(default)* | same | 6 | 1.000 | 1.000 | — | not recorded | **0** | **1.000** | $0.1450 |
-| `enforce-warn` | `valuenoise_100` (`enforcecost` suite) | 5 | 1.000 | 1.000 | — | not recorded | 0 | 1.000 | $0.1453 |
-| `enforce-escalate` | same | 5 | 1.000 | 1.000 | — | not recorded | 0 | 1.000 | $0.1454 |
+| `enforce-off` | bank statements (`small_narrow`, `valuenoise_100`) | 6 | 1.000 | 1.000 | — | not recorded | n/a (off) | n/a | $0.1443 |
+| `enforce-warn` *(default)* | same | 6 | 1.000 | 1.000 | — | not recorded | **0** | **1.000** | $0.1445 |
+| `enforce-warn` | `valuenoise_100` (`enforcecost` suite) | 5 | 1.000 | 1.000 | — | not recorded | 0 | 1.000 | $0.1446 |
+| `enforce-escalate` | same | 5 | 1.000 | 1.000 | — | not recorded | 0 | 1.000 | $0.1447 |
 | `enforce-off` | `kv_form` (v0.6.8) | 3 | — | — | 1.000 | 0 | n/a | n/a | $0.030 |
 | `enforce-warn` | `kv_form` (v0.6.8) | 3 | — | — | 1.000 | 0 | 0 | 1.000 | $0.028 |
 
-**Guidance: leave `warn` on.** It costs nothing ($0.1450 against $0.1450) and, with one section
+**Guidance: leave `warn` on.** It costs nothing ($0.1445 against $0.1443) and, with one section
 per document, produces **zero** spurious errors. `escalate` costs nothing either on this corpus
-($0.1454 against $0.1453), because on a clean document validation never fails and nothing is
+($0.1447 against $0.1446), because on a clean document validation never fails and nothing is
 re-extracted; its price is paid only when validation fails, which RealKIE (§2c, v0.6.8) shows
 real forms do. The coercion count is not recorded on the bank-statement rows, so this table
 says nothing about how often coercion repairs a value on that corpus; the v0.6.8 `kv_form`
-measurement recorded 0 at either setting.
+measurement recorded 0 at either setting. The one model on which validation measurably matters
+is GPT-6 Astra, whose amounts fail the typed match with validation off (§5.1).
 
 ### `extraction.forced_tool.enabled`
 
-**Re-measured on v0.6.14** (`forcing`, bank statements; the `kv_form` rows are not re-run).
+**Re-measured on v0.6.16** (`forcing`, bank statements; the `kv_form` rows are not re-run).
 
 ⚠️ **Claude Opus 5.5 and Claude Sonnet 5.5 reject a forced `toolChoice`, so this axis has no
 measurement for either.** Bedrock refuses `tool_choice` of type `tool` or `any` for both models.
 Their `force-on` cells still reach `COMPLETED` — they run with `toolChoice: auto` — so the
 completion count is not a result on this axis; the harness records `forced_tool_attempted = 0`
-and the refusal in `forced_tool_skips` (0 of 7 attempts on each model's grid).
+and the refusal in `forced_tool_skips`.
 
 Every other arm **honoured forcing at rate 1.00**: `core` at 76 of 76 attempts, synthetic and
-reference documents together, and every other sweep arm at 7 of 7. That is what makes the
-neutrality finding below a measurement rather than an absence — without a confirmed honour
-rate, "no effect" and "never applied" produce the same numbers.
+reference documents together, and every other sweep arm on every attempt (7 or 8 per grid, one
+per forced section). That is what makes the neutrality finding below a measurement rather than
+an absence — without a confirmed honour rate, "no effect" and "never applied" produce the same
+numbers.
 
 | arm | corpus | n | honoured | recall | cell acc | valid rate | cost/doc |
 |---|---|---|---|---|---|---|---|
-| `force-off` *(default)* | bank statements (`longdesc_100`, `valuenoise_100`) | 6 | — | 1.000 | 1.000 | 1.000 | $0.1756 |
-| `force-on` | same | 6 | **6/6** | 1.000 | 1.000 | **1.000** | $0.1770 |
+| `force-off` *(default)* | bank statements (`longdesc_100`, `valuenoise_100`) | 6 | — | 1.000 | 1.000 | 1.000 | $0.1747 |
+| `force-on` | same | 6 | **6/6** | 1.000 | 1.000 | **1.000** | $0.1774 |
 
-**Guidance: accuracy-neutral and cost-neutral (+0.8%), honoured on every call, and
+**Guidance: accuracy-neutral and cost-neutral (+1.5%), honoured on every call, and
 schema-valid.** Enable it for the structural guarantee (a malformed-JSON parse failure becomes
 impossible for declared fields) if your corpus produces parse failures; do not enable it for
-accuracy. One caution, the same as the last two editions': on the 800-row, 17-page document in
-the **Sonnet 5** grid (§5.1) *both* arms truncate, and the forced one truncates less —
-`force-on` returned **190 of 800** against `force-off`'s **92 of 800**, each `COMPLETED` and each
-carrying `extraction_rows_below_ocr_estimate`. At the **control** model (§2) both arms return
-all 800 rows. Neither arm is safe at that size in simple mode.
+accuracy. One caution, standing across editions: on the 800-row, 17-page document in the
+**Sonnet 5** grid (§5.1) *both* arms can truncate in simple mode, and which one truncates more
+changes from draw to draw — on v0.6.16 `force-on` returned **43 of 800** against `force-off`'s
+**201 of 800**, the reverse of v0.6.14's order, each `COMPLETED` and each carrying
+`extraction_rows_below_ocr_estimate`. At the **control** model (§2) both arms return all 800
+rows. Neither arm is safe at that size in simple mode.
 
 ### `classification.document_shape.sectionSplitting` and the boundary prompt
 
-**Re-measured on v0.6.14** (`boundaryab`, 60 runs, and `boundary`, 30 runs, which repeats three
+**Re-measured on v0.6.16** (`boundaryab`, 60 runs, and `boundary`, 30 runs, which repeats three
 of its cells). Boundary detection judged on `sections_correct` (1.0/0.0 per run; the mean over
 5 repeats is the pass rate). Classification model Nova 2 Lite (the shipped default).
 
 | cell | one 3-page statement (unpaginated) | same, paginated | reprinted running header | two statements in one file |
 |---|---|---|---|---|
 | `split-llm` *(current prompt, default)* | **1.00** (1,1,1,1,1) | 1.00 | **0.00** (3,3,3,3,3) | **1.00** (2,2,2,2,2) |
-| `split-llm-v067prompt` *(control: the v0.6.7 prompt)* | **1.00** (1,1,1,1,1) | 1.00 | 0.00 (3,3,3,3,3) | 1.00 |
+| `split-llm-v067prompt` *(control: the v0.6.7 prompt)* | **0.60** (2,1,1,1,2) | 1.00 | 0.00 (3,3,3,3,3) | 1.00 |
 | `split-disabled` | 1.00 | 1.00 | 1.00 | **0.00** (1,1,1,1,1 — merged), **recall 0.60** |
 
 The `boundary` suite's repeat of `split-llm` and `split-disabled` on three of these documents
@@ -1924,27 +1967,26 @@ agrees on every boundary: 5 of 5 correct for `split-llm` on each, and 5 of 5 mer
 
 Three results:
 
-- ⚠️ **The prompt A/B did not discriminate on this draw.** The unpaginated statement went from
-  2/5 correct under the v0.6.7 prompt to 5/5 under the current one in the v0.6.13 edition; on
-  v0.6.14 both prompts get it right 5 of 5. Same stack, same model, prompt text the only
-  difference, so the control arm's 2/5 there and 5/5 here are two draws of the same
-  configuration. What both editions agree on is that the **current** prompt keeps the
-  unpaginated statement whole (10 of 10 runs), which is the shape #817 targeted and the reason
-  §2 produces one section on every run.
+- **The current prompt keeps the unpaginated statement whole on every run, and the v0.6.7
+  prompt does not.** Under the control prompt the statement was split in two on 2 of 5 runs,
+  both carrying `extraction_validation_failed`; under the current prompt it is whole on 5 of 5.
+  Across the three editions that ran this A/B the current prompt is 15 of 15 and the control 10
+  of 15 (2/5, 5/5 and 3/5), on the same stack, same model and the prompt text the only
+  difference. That is the shape #817 targeted and the reason §2 produces one section on almost
+  every run.
 - **The reprinted running header is still split into three, under both prompts.** A document
   whose every page re-prints the title-and-account block is split into three sections, 5 of 5.
   This is the remaining over-split shape of the generic prompt, and `sectionSplitting: disabled`
   is not the answer to it (next point).
 - ⚠️ **`disabled` is wrong by construction on a packet, and it loses rows there, not only the
   boundary.** Two statements in one file become one section on 10 of 10 runs across the two
-  suites — and on **7 of the 10** only the first statement's 20 rows of 40 come back (recall
-  0.500; 4 of 5 in `boundaryab`, 3 of 5 in `boundary`). Every merged run carries
-  `extraction_multi_instance_suspected`, and the seven short ones also
-  `extraction_rows_below_ocr_estimate`, so the loss is reported as a warning on a run that
-  completes. That is not new in this release: the v0.6.13 edition measured 8 of 10 and the
-  committed v0.6.8 `boundaryab` grid 4 of 5. `split-llm` splits the file correctly and returns
-  all 40 on 10 of 10. On a single-class corpus of single documents `disabled` is harmless and
-  buys nothing (§2b: $0.5505 against $0.5562).
+  suites — and on **8 of the 10** only the first statement's 20 rows of 40 come back (recall
+  0.500; 4 of 5 in each suite). Every merged run carries `extraction_multi_instance_suspected`,
+  and the eight short ones also `extraction_rows_below_ocr_estimate`, so the loss is reported
+  as a warning on a run that completes. That is not new in this release: v0.6.14 measured 7 of
+  10, v0.6.13 8 of 10 and the committed v0.6.8 `boundaryab` grid 4 of 5. `split-llm` splits the
+  file correctly and returns all 40 on 10 of 10. On a single-class corpus of single documents
+  `disabled` is harmless and buys nothing (§2b: $0.5516 against $0.5622).
 
 **Guidance: keep `llm_determined` and the shipped prompt.** If your corpus has a reprinted running
 header on every page, expect 3 sections per document from the generic prompt; a class-level
@@ -1956,14 +1998,15 @@ splitting off on a corpus that can contain more than one document per file.
 asserts one document per page; it is not in this matrix. Like `disabled` it is an assertion
 rather than a preference, and it is the right answer only for a corpus of single-page documents.
 Granularity is a separate axis from this cell and is measured in §5.6 on a labelled packet
-corpus, where `packet` granularity placed boundaries correctly more often than `page`; see
+corpus, where `packet` granularity under the `combined` strategy placed boundaries correctly
+more often than `page`; see
 also [Classification](../classification.md#page-versus-packet-granularity-opposite-failure-modes).
 
 ### `x-aws-idp-multi-instance` and `extraction.multi_instance_detection`
 
-**Not re-measured on v0.6.14** — the `multiinstance` and `midetect` suites did not run, so the
-table and guidance below are the v0.6.8 measurement. #894, the 🚨 row, has since been closed and
-has no benchmark measurement of the fix yet.
+**Not re-measured on v0.6.16** — the `multiinstance` and `midetect` suites did not run in this
+edition or the last, so the table and guidance below are the v0.6.8 measurement. #894, the 🚨
+row, has since been closed and has no benchmark measurement of the fix yet.
 
 Same design as the v0.6.7 study: `twodocs_2x20` is two complete 20-row statements in one
 forced section with globally unique `SEQ` tags; `small_narrow` is one 100-row statement.
@@ -2002,9 +2045,10 @@ fix on this shape. Use
 
 ### `extraction.confidence.list_batch_size`
 
-**Not re-measured on v0.6.14** — the `sizerab` suite did not run, so the figures below are the
-v0.6.8 measurement. v0.6.13 changed how list batches are sized (leaf by leaf rather than by
-top-level column count), so treat the table as the before picture for that change.
+**Not re-measured on v0.6.16** — the `sizerab` suite did not run in this edition or the last, so
+the figures below are the v0.6.8 measurement. v0.6.13 changed how list batches are sized (leaf
+by leaf rather than by top-level column count), so treat the table as the before picture for
+that change.
 
 At v0.6.8-dev2 the shipped sizing paid one truncated Nova Lite call per 100-row section and a
 pinned batch of 8 removed it (−29% assessment cost). #861 shipped a ceiling of 12 and a
@@ -2024,13 +2068,19 @@ before picture.
 
 ### `extraction.agentic.restate_schema_in_system_prompt`
 
-From the §2 grid (advanced, Sonnet 4.6 control, 7 documents, re-measured on v0.6.14):
-`restate-on` $0.6136, `restate-off` $0.6343, recall and cell accuracy 1.000 both.
+From the §2 grid (advanced, Sonnet 4.6 control, 7 documents, one draw each, re-measured on
+v0.6.16): `restate-on` $0.3055, `restate-off` $0.3599, recall and cell accuracy 1.000 both. The
++18% comes from two documents: on `wide_400` and `manylists_400` the `restate-off` run
+emitted about 16,000 extraction output tokens against about 950 for `restate-on`, the size of the
+agent writing the rows out itself rather than the table tool parsing them; on the other five
+documents the two arms are within five cents of each other. The run does not record which tool calls the
+agent made, so that reading of the output-token gap is an inference.
 
 A dedicated 50-run A/B on Sonnet 4.6 at v0.6.10 measured what the difference is. Details and the
 full tables are in [studies/schema-restatement-tokens.md](studies/schema-restatement-tokens.md);
 the decision-relevant numbers, measured 2026-09-20 on v0.6.10 with 25 runs per arm across three
-synthetic documents (not re-measured on v0.6.14):
+synthetic documents (not re-measured since, and measured before the table-tool change described
+in the header):
 
 | | Result | Significance |
 |---|---|---|
@@ -2041,17 +2091,19 @@ synthetic documents (not re-measured on v0.6.14):
 | Extraction cost | **+7.5%** on `manylists_400`; +8.2% and +2.6% on the others | **not significant** on any document (*p* ≥ 0.13) |
 | Total cost | **+5.3%**, +6.6%, +1.8% | **not significant** |
 
-**Turn it off for shard headroom, not for dollars.** The input saving is genuine but cheap: it is
-almost entirely **cache reads**, so 9,181 fewer input-side tokens is worth about **$0.007** —
-while 2,347 more output tokens cost about **$0.039**. Those two figures reconcile the measured
-extraction-cost difference (+$0.0319/doc) to the cent. ⚠️ **The release grids do not settle
-the sign.** At one draw per document they put `restate-off` *above* `restate-on` on this release
-($0.6343 against $0.6136, +3.4%) and *below* it in the two before — $0.6164 against $0.6188 at
-v0.6.13, $0.6142 against $0.6292 at v0.6.12 — three differences of 0.4–3.4% in alternating
-directions, all inside the agentic spread §4 measures. So the cost claim rests on the dedicated
-A/B alone, which itself does not reach significance on cost. Since #775 the reclaimed tokens are
-real shard budget, so headroom is the reason to use this knob; whether it moves a shard count
-still depends on the document sitting near a boundary.
+**Turn it off for shard headroom, not for dollars.** The input saving the dedicated A/B measured
+is genuine but cheap: it is almost entirely **cache reads**, so 9,181 fewer input-side tokens is
+worth about **$0.007** — while 2,347 more output tokens cost about **$0.039**. Those two figures
+reconcile its measured extraction-cost difference (+$0.0319/doc) to the cent. ⚠️ **The release
+grids do not settle the sign on their own.** At one draw per document they put `restate-off`
+*above* `restate-on` on this release ($0.3599 against $0.3055, +18%) and on v0.6.14 ($0.6343
+against $0.6136, +3.4%), and *below* it on v0.6.13 ($0.6164 against $0.6188) and v0.6.12 ($0.6142
+against $0.6292). This release's +18% is the largest of the four and in the direction the
+dedicated A/B's output-token finding predicts, but it rests on two documents at one draw each,
+and since the table-tool change an agent that writes rows out costs far more relative to one
+that does not, which magnifies a single bimodal draw. Since #775 the reclaimed tokens are real
+shard budget, so headroom is the reason to use this knob; whether it moves a shard count still
+depends on the document sitting near a boundary.
 
 ⚠️ **The output-token increase is the part to watch, and it is bimodal rather than
 uniform.** On `manylists_400` every `restate-on` run emitted 13,406–13,590 output
@@ -2079,30 +2131,31 @@ score on them — at several times the assessment cost.
 ## Appendix A — Data & reproduction
 
 Every number re-measured in this edition is in the working tree under
-**`benchmarks/results/v0.6.14/`** — 32 result sets, named `<suite>` or
+**`benchmarks/results/v0.6.16/`** — 32 result sets, named `<suite>` or
 `<suite>__<axis>-model-<value>`, where the suffix is the `--set` override the suite ran with,
 spelled the way `make_configs.py`'s `override_slug` spells it (hyphens for underscores, so
 `sonnet5_1m` becomes `sonnet5-1m`). Sections marked *carried over* in the scope table at the top
 of this page cite an earlier release's directory instead, which is in git history. Each
 pipeline set holds `summary.json` (per-run rows plus a `meta` block recording the stack, commit
 and `pricing.yaml` hash), `summary.csv` and `cell_stats.csv`; `clsvariants/` holds the
-classification driver's `summary.json`, keyed by variant with a `per_doc` list.
+classification driver's `summary.json`, keyed by variant with a `per_doc` list. The v0.6.14
+sets this page compares against are under `benchmarks/results/v0.6.14/`, with the same names.
 
-| Section | Directory (under `benchmarks/results/v0.6.14/`) | Suite / overrides |
+| Section | Directory (under `benchmarks/results/v0.6.16/`) | Suite / overrides |
 |---|---|---|
 | §2, §2b | `core/` — synthetic slice | `core` at the control model, 133 synthetic runs with exact ground truth. The feature-option arms of §2b are cells of this same grid (`enforce-*`, `force-*`, `restate-*`, `split-*`) |
 | §2c | `core/` — reference slice | the same run's two reference corpora, 760 documents, all scored. **ONE arm only:** the control model |
-| §2.1, §6 | `intconf/`, `advverify__extraction-model-sonnet5/` | 8 runs each (suite default, 4 repeats per arm); both standing hazards closed, 8/8 |
-| §3 | `scaling/` | 14 runs, 25 → 3,200 rows, **1 repeat** (suite default), at the control model |
+| §2.1, §6 | `intconf/`, `advverify__extraction-model-sonnet5/` | 6 runs each (3 repeats per arm); both standing hazards closed, 6/6 |
+| §3 | `scaling/` | 42 runs, 25 → 3,200 rows, **3 repeats**, at the control model |
 | §4 | `cost/`, `cost__extraction-model-sonnet5/` | 5 repeats × 5 cells at the control and at the shipped default |
 | §5.1 — the seven-arm grid | `coresynth__extraction-model-sonnet5/`, `…-sonnet5-1m/`, `…-sonnet55/`, `…-haiku55/`, `…-opus5/`, `…-opus55/`, `…-astra/` | `coresynth --set extraction_model=<m>`, 133 runs each |
 | §5.1 — the two Nova arms | `simplegrid/`, `simplegrid__extraction-model-nova-lite/`, `simplegrid__extraction-model-nova-pro/` | 63 runs each; `simplegrid/` is their Sonnet 4.6 control |
-| §5.2 | `opus55value/`, `astravalue/`, `astracap/` | 40 + 100 + 12 runs (`astracap` at its default 2 repeats) |
+| §5.2 | `opus55value/`, `astravalue/`, `astracap/` | 40 + 100 + 18 runs (`astracap` at 3 repeats) |
 | §5.3 | `coresynth__classification-model-nova-2-lite/`, `…-haiku55/`, `…-sonnet5/` | `coresynth --set classification_model=<m>`, 133 runs each, default included as an explicit arm |
 | §5.4 | `coresynth__confidence-model-nova-lite/`, `…-nova-2-lite/`, `…-sonnet5/` | `coresynth --set confidence_model=<m>`, 133 runs each, default included as an explicit arm |
-| §5.6 | `clsvariants/` | `run_classification_bench.py --testset docsplit --n 20 --models nova2lite --mode topk --variants <all seven>`, 140 document runs |
-| §7 | `enforcement/`, `enforcecost/`, `forcing/`, `boundaryab/`, `boundary/`, and the `restate-on`/`restate-off` cells of `core/` | the knobs re-measured on v0.6.14. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run**, so those subsections carry earlier editions' figures, say so in place, and have **no** v0.6.14 directory |
-| release A/B | `corefast/`, and `benchmarks/results/v0.6.13-rvprev/corefast/` | the two sides of [releases/v0.6.14.md](releases/v0.6.14.md); no section of this page cites them |
+| §5.6 | `clsvariants/` | `run_classification_bench.py --testset docsplit --models nova2lite --mode topk --variants <all seven>` (20 packets, the driver's default), 140 document runs |
+| §7 | `enforcement/`, `enforcecost/`, `forcing/`, `boundaryab/`, `boundary/`, and the `restate-on`/`restate-off` cells of `core/` | the knobs re-measured on v0.6.16. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run** and have **no** v0.6.16 directory; the `multiinstance` and `sizerab` subsections carry earlier editions' figures and say so in place |
+| release A/B | `corefast/`, and `benchmarks/results/v0.6.15-rvprev/corefast/` | the two sides of [releases/v0.6.16.md](releases/v0.6.16.md); no section of this page cites them |
 
 - The restatement axis of §7 has a second, dedicated source: it was re-measured on its own grid
   at v0.6.10 (`benchmarks/results/v0.6.10/restate710*/`, Sonnet 4.6, 25 runs per arm) and written
@@ -2113,53 +2166,53 @@ classification driver's `summary.json`, keyed by variant with a `per_doc` list.
   `git checkout <pre-v0.6.9-audit sha> -- benchmarks/results/v0.6.8/`.
 - Corpus manifest + generators: `benchmarks/corpus/` (regenerable; PDFs/configs gitignored).
   Matrices + methodology: `benchmarks/matrices/`.
-- **Scale of this edition:** **3,338 scored rows across 31 pipeline result sets** — 2,578
-  synthetic runs and 760 reference-corpus documents, $1,970.57 by the rows' own cost — plus
-  `clsvariants/`. 5 rows did not complete (0.15%), all of them the expected simple-mode refusal
-  on the 66-page document (one in `scaling`, four in `astracap`). The v0.6.13 edition had 15 of
-  3,368 (0.45%), of which nine were the same refusal at three repeats instead of one and two,
-  four were reference-corpus `SCORE_ERROR`s and two were #1678 memory kills.
-- One stack: `IDPUpg0613to0614` at v0.6.14, created from the published 0.6.13 template and
-  upgraded in place to the published `idp-main_0.6.14.yaml`; every pipeline set's `meta` records
-  the same commit (the `v0.6.14` tag) and the same `pricing.yaml` hash. **Two sessions.** The
-  release A/B and nine suites ran on 2026-11-07 (`corefast`, `core`, `astravalue`, `astracap`,
-  `opus55value`, and the `sonnet5-1m`, `opus5`, `opus55`, `astra` extraction arms and
-  `simplegrid__extraction-model-nova-lite`); a host restart at 06:03 UTC killed the six lanes then
-  in flight, whose partial runs were discarded, not scored. Those six and the fifteen suites not
-  yet started ran in full from 2026-11-09 20:56 UTC, and `clsvariants` on 2026-11-10. Up to six
-  suites ran concurrently on the stack (`--max-inflight 4` each), so wall-clock figures carry
-  load from the other lanes; cost and accuracy do not.
-- Every pipeline suite ran with `--native-upload --validate-against-release v0.6.13`. Both sides
-  of the release A/B are config format 0.9 or later, so no flat classification keys were written.
+- **Scale of this edition:** **3,368 scored rows across 31 pipeline result sets** — 2,608
+  synthetic runs and 760 reference-corpus documents, $1,571.67 by the rows' own cost — plus
+  `clsvariants/`. 9 rows did not complete (0.27%), all of them the expected simple-mode refusal
+  on the 66-page document (three in `scaling`, six in `astracap`). The v0.6.14 edition had 5 of
+  3,338 (0.15%), the same refusal at one and two repeats instead of three.
+- One stack: `IDPUpg0615to0616` at v0.6.16, created from the published 0.6.15 template and
+  upgraded in place to the published `idp-main_0.6.16.yaml`; every pipeline set's `meta` records
+  the same commit (the `v0.6.16` tag) and the same `pricing.yaml` hash. The pipeline suites ran
+  between 2026-11-25 22:55 UTC and 2026-11-26 07:00 UTC, up to six at a time on the stack
+  (`--max-inflight 4` each), so wall-clock figures carry load from the other lanes; cost and
+  accuracy do not. `clsvariants` ran on 2026-11-28.
+- Every pipeline suite ran with `--native-upload --validate-against-release v0.6.15` and an
+  explicit `--repeats`. Both sides of the release A/B are config format 0.9 or later, so no flat
+  classification keys were written.
 
 ```bash
 source .venv/bin/activate && export PYTHONPATH=$PWD/lib/idp_common_pkg
 python3 benchmarks/harness/gen_corpus.py
 M=benchmarks/harness/make_configs.py
-R="python3 benchmarks/harness/run_matrix.py --stack <S> --native-upload --validate-against-release v0.6.13 --max-inflight 4"
+R="python3 benchmarks/harness/run_matrix.py --stack <S> --native-upload --validate-against-release v0.6.15 --max-inflight 4"
 
 # §2 grid, §2b feature arms, §2c real corpora, §7 restatement arms — at the CONTROL model,
 # one suite: the three classes are the synthetic corpus and the two reference test sets
-for c in bank_statement realkie ocr_bench; do python3 $M --suite core --class $c; done; $R --suite core
-# §3 scaling, §4 cost, §2.1 + §6 hazards — every suite at its committed default repeats in this edition
-python3 $M --suite cost --class bank_statement; $R --suite cost
-for s in scaling intconf; do python3 $M --suite $s --class bank_statement; $R --suite $s; done
-python3 $M --suite cost --class bank_statement --set extraction_model=sonnet5; $R --suite cost --set extraction_model=sonnet5
-python3 $M --suite advverify --class bank_statement --set extraction_model=sonnet5; $R --suite advverify --set extraction_model=sonnet5
+for c in bank_statement realkie ocr_bench; do python3 $M --suite core --class $c; done; $R --suite core --repeats 1
+# §3 scaling, §4 cost, §2.1 + §6 hazards
+python3 $M --suite cost --class bank_statement; $R --suite cost --repeats 5
+python3 $M --suite scaling --class bank_statement; $R --suite scaling --repeats 3
+python3 $M --suite intconf --class bank_statement; $R --suite intconf --repeats 3
+python3 $M --suite cost --class bank_statement --set extraction_model=sonnet5; $R --suite cost --set extraction_model=sonnet5 --repeats 5
+python3 $M --suite advverify --class bank_statement --set extraction_model=sonnet5; $R --suite advverify --set extraction_model=sonnet5 --repeats 3
 # §5.1 extraction sweep — seven arms on coresynth, two Nova arms plus their control on simplegrid
-for m in sonnet5 sonnet5_1m sonnet55 haiku55 opus5 opus55 astra; do python3 $M --suite coresynth --class bank_statement --set extraction_model=$m; $R --suite coresynth --set extraction_model=$m; done
-python3 $M --suite simplegrid --class bank_statement; $R --suite simplegrid
-for m in nova_lite nova_pro; do python3 $M --suite simplegrid --class bank_statement --set extraction_model=$m; $R --suite simplegrid --set extraction_model=$m; done
+for m in sonnet5 sonnet5_1m sonnet55 haiku55 opus5 opus55 astra; do python3 $M --suite coresynth --class bank_statement --set extraction_model=$m; $R --suite coresynth --set extraction_model=$m --repeats 1; done
+python3 $M --suite simplegrid --class bank_statement; $R --suite simplegrid --repeats 1
+for m in nova_lite nova_pro; do python3 $M --suite simplegrid --class bank_statement --set extraction_model=$m; $R --suite simplegrid --set extraction_model=$m --repeats 1; done
 # §5.3 classification sweep, §5.4 confidence sweep — default is an explicit arm in both
-for m in nova_2_lite haiku55 sonnet5; do python3 $M --suite coresynth --class bank_statement --set classification_model=$m; $R --suite coresynth --set classification_model=$m; done
-for m in nova_lite nova_2_lite sonnet5; do python3 $M --suite coresynth --class bank_statement --set confidence_model=$m; $R --suite coresynth --set confidence_model=$m; done
+for m in nova_2_lite haiku55 sonnet5; do python3 $M --suite coresynth --class bank_statement --set classification_model=$m; $R --suite coresynth --set classification_model=$m --repeats 1; done
+for m in nova_lite nova_2_lite sonnet5; do python3 $M --suite coresynth --class bank_statement --set confidence_model=$m; $R --suite coresynth --set confidence_model=$m --repeats 1; done
 # §5.2 premium studies
-for s in opus55value astravalue astracap; do python3 $M --suite $s --class bank_statement; $R --suite $s; done
+python3 $M --suite opus55value --class bank_statement; $R --suite opus55value --repeats 5
+python3 $M --suite astravalue --class bank_statement; $R --suite astravalue --repeats 5
+python3 $M --suite astracap --class bank_statement; $R --suite astracap --repeats 3
 # §5.6 classification variants (a different driver, a labelled packet corpus)
-python3 benchmarks/harness/run_classification_bench.py --stack <S> --testset docsplit --n 20 \
+python3 benchmarks/harness/run_classification_bench.py --stack <S> --testset docsplit \
     --models nova2lite --mode topk \
     --variants page-both,page-text,packet-both,packet-text,packet-images,split-then-classify-packet,split-then-classify-page
 # §7 feature A/Bs
-for s in enforcement forcing enforcecost boundaryab boundary; do python3 $M --suite $s --class bank_statement; $R --suite $s; done
-# score: python3 benchmarks/harness/aggregate.py --run benchmarks/results/run-<stamp> --out benchmarks/results/v0.6.14/<suite>[__<slug>]
+for s in enforcement forcing; do python3 $M --suite $s --class bank_statement; $R --suite $s --repeats 3; done
+for s in enforcecost boundaryab boundary; do python3 $M --suite $s --class bank_statement; $R --suite $s --repeats 5; done
+# score: python3 benchmarks/harness/aggregate.py --run benchmarks/results/run-<stamp> --out benchmarks/results/v0.6.16/<suite>[__<slug>]
 ```

@@ -30,6 +30,13 @@ from idp_common.models import (  # noqa: E402
     serialize_issue_list,
 )
 
+# The run plan and the one sender of the document queue, kept REAL (imported here,
+# so they stay in ``sys.modules`` when the parent package is stubbed below). The
+# message this Lambda queues is built by ``send_run``; a stub would let every
+# assertion on that message pass whatever the handler sends.
+from idp_common.run_plan import models as real_run_plan_models  # noqa: E402
+from idp_common.run_plan import sender as real_run_plan_sender  # noqa: E402
+
 # idp_common and aws_xray_sdk are heavy/AWS-dependent; mock them before import.
 sys.modules["idp_common"] = MagicMock()
 mock_models_module = MagicMock()
@@ -64,6 +71,12 @@ mock_prefix_mappings = MagicMock()
 mock_prefix_mappings.is_internal_producer = real_prefix_mappings.is_internal_producer
 mock_prefix_mappings.SOURCE_REJECTED = real_prefix_mappings.SOURCE_REJECTED
 sys.modules["idp_common.config.prefix_mappings"] = mock_prefix_mappings
+# The attribute-mapping RULES are tested in
+# lib/idp_common_pkg/tests/unit/config/test_attribute_mappings.py. HERE: whether this
+# Lambda reads them, and what it hands the resolver.
+mock_attribute_mappings = MagicMock()
+mock_attribute_mappings.AttributeMappingStore.return_value.list.return_value = []
+sys.modules["idp_common.config.attribute_mappings"] = mock_attribute_mappings
 # The tenant RULE (`ingest_rejection_reason`) and the mode switch
 # (`is_strict_isolation`, read from TENANT_ISOLATION_MODE) are the real ones; only
 # the store is stubbed. The rule's own matrix is in
@@ -82,6 +95,12 @@ sys.modules["idp_common.testrun_status"] = real_testrun_status
 # Kept REAL: which keys are sidecars, and the code the verdict path carries over,
 # are the behaviour the attribute tests below pin (#1851).
 sys.modules["idp_common.document_attributes"] = real_document_attributes
+# The attribute index's lookup items are tested against moto in
+# lib/idp_common_pkg/tests/unit/test_attribute_lookup.py. HERE: which indexed keys
+# this Lambda reads and hands to create_document. Nothing is indexed by default.
+mock_attribute_lookup = MagicMock()
+mock_attribute_lookup.IndexedKeysStore.return_value.get.return_value = []
+sys.modules["idp_common.attribute_lookup"] = mock_attribute_lookup
 
 mock_xray_core = MagicMock()
 # capture() is used as a decorator; make it a pass-through.
@@ -128,6 +147,7 @@ class FakeAssignment:
     unresolvable: bool = False
     reason: str = "because"
     scope_denied: bool = False
+    mapping_attribute: object = None
 
 
 @pytest.fixture(autouse=True)
@@ -209,6 +229,45 @@ class TestFolderPseudoObject:
         mock_doc_service.create_document.assert_called_once()
         mock_sqs.send_message.assert_called_once()
 
+    def test_the_message_carries_a_run_plan_for_a_new_upload(self):
+        """Every message on the document queue carries a plan; a new upload's
+        says the run starts at the beginning. The body is the document's JSON,
+        and the other two attributes are what they were before run plans."""
+        import index
+
+        mock_document = MagicMock()
+        mock_document.config_version = "v1"
+        mock_document.id = "doc.pdf"
+        mock_document.input_key = "doc.pdf"
+        mock_document.to_json.return_value = '{"id": "doc.pdf"}'
+
+        with (
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "document_service"),
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=mock_document),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_sqs.send_message.return_value = {"MessageId": "mid"}
+            index.handler(make_event("doc.pdf"), None)
+
+        assert index.send_run is real_run_plan_sender.send_run
+        sent = mock_sqs.send_message.call_args.kwargs
+        assert sent["QueueUrl"] == index.queue_url
+        assert sent["MessageBody"] == '{"id": "doc.pdf"}'
+        attributes = {
+            name: value["StringValue"]
+            for name, value in sent["MessageAttributes"].items()
+        }
+        assert set(attributes) == {"EventType", "ObjectKey", "RunPlan"}
+        assert attributes["EventType"] == "DocumentQueued"
+        assert attributes["ObjectKey"] == "doc.pdf"
+        plan = real_run_plan_models.decode(attributes["RunPlan"])
+        assert plan == real_run_plan_models.RunPlan(
+            kind=real_run_plan_models.RunKind.NEW_UPLOAD, start="beginning"
+        )
+        mock_document.serialize_document.assert_not_called()
+
 
 @pytest.mark.unit
 class TestReuploadCleanup:
@@ -238,13 +297,18 @@ class TestReuploadCleanup:
             return mock_purge, mock_s3
 
     def test_purges_stale_output_for_object_key(self):
-        """The purge is invoked with the S3 output bucket, object key, and is
-        SCOPED to ``pages/`` — that's the only subprefix OCR's retry-safe
-        recovery reads, and scoping there makes it impossible for an upload
-        of ``foo`` to nuke a nested document at ``foo/bar.pdf/*``."""
+        """The purge is invoked with the S3 output bucket and object key, SCOPED
+        to ``pages/`` (what OCR's retry-safe recovery reads) and ``summary/``
+        (the previous document's summary and the chat text cache), and given
+        the input bucket so a document nested beneath the key keeps its
+        outputs. ``TestReuploadPurgeAgainstS3`` runs the same call for real."""
         mock_purge, mock_s3 = self._run_handler("test1.pdf")
         mock_purge.assert_called_once_with(
-            mock_s3, "test-output-bucket", "test1.pdf", subprefixes=("pages/",)
+            mock_s3,
+            "test-output-bucket",
+            "test1.pdf",
+            subprefixes=("pages/", "summary/"),
+            input_bucket="test-input-bucket",
         )
 
     def test_purge_failure_does_not_block_processing(self):
@@ -636,7 +700,11 @@ class TestGateHoldsTheUpload:
             index.handler(make_event("doc.pdf"), None)
 
         mock_purge.assert_called_once_with(
-            mock_s3, "test-output-bucket", "doc.pdf", subprefixes=("pages/",)
+            mock_s3,
+            "test-output-bucket",
+            "doc.pdf",
+            subprefixes=("pages/", "summary/"),
+            input_bucket="test-input-bucket",
         )
 
 
@@ -2599,6 +2667,35 @@ class TestPrefixMappingLookupFailureIsRecordedOnTheDocument:
         assert exists("present") is True
         assert exists("absent") is False
 
+    @pytest.mark.parametrize("attributes", [{}, {"document_type": "bordereau"}])
+    def test_attribute_mappings_are_read_only_for_a_document_with_attributes(
+        self, attributes
+    ):
+        """#1851: a document without attributes costs the reads it always did."""
+        import index
+
+        document = _issue_document("acme/x.pdf")
+        document.attributes = attributes
+        with (
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "PrefixMappingStore") as mock_store,
+            patch.object(index, "AttributeMappingStore") as mock_attr_store,
+            patch.object(index, "ConfigurationManager"),
+            patch.object(
+                index, "resolve_config_assignment", return_value=FakeAssignment()
+            ) as mock_resolve,
+        ):
+            mock_store.return_value.list.return_value = []
+            mock_attr_store.return_value.list.return_value = ["a mapping"]
+            index.resolve_configuration(document, "acme/x.pdf")
+        kwargs = mock_resolve.call_args.kwargs
+        assert kwargs["attributes"] == attributes
+        if attributes:
+            assert kwargs["attribute_mappings"] == ["a mapping"]
+        else:
+            mock_attr_store.assert_not_called()
+            assert kwargs["attribute_mappings"] == []
+
     def test_a_successful_read_records_nothing(self):
         document = _issue_document()
         metrics, _, _ = self._run(document)
@@ -2804,6 +2901,39 @@ class TestConfigPrefixMappings:
             FakeAssignment(source="prefix-mapping", mapping_prefix="acme/invoices/")
         )
         assert "PrefixMappingApplied" in result["metrics"]
+
+    def test_an_attribute_mapping_claim_emits_its_own_metric(self):
+        """#1851: the ingest counterpart of the reprocess path's emit, so the
+        metric counts both intake paths."""
+        result = self._run(
+            FakeAssignment(
+                profile="bordereaux",
+                source="attribute-mapping",
+                mapping_attribute="document_type",
+            )
+        )
+        assert result["metrics"].count("AttributeMappingApplied") == 1
+        assert "PrefixMappingApplied" not in result["metrics"]
+        assert result["enqueued"] is True
+
+    def test_no_attribute_mapping_claim_emits_no_attribute_metric(self):
+        result = self._run(
+            FakeAssignment(source="prefix-mapping", mapping_prefix="acme/invoices/")
+        )
+        assert "AttributeMappingApplied" not in result["metrics"]
+
+    def test_a_refused_attribute_claim_is_not_counted_as_applied(self):
+        result = self._run(
+            FakeAssignment(
+                profile=None,
+                source="rejected",
+                rejected=True,
+                conflict=True,
+                mapping_attribute="document_type",
+            )
+        )
+        assert "AttributeMappingApplied" not in result["metrics"]
+        assert result["enqueued"] is False
 
     def test_a_conflict_is_emitted_and_the_document_still_processes(self):
         result = self._run(
@@ -3677,6 +3807,62 @@ class TestReusedKeyVerdictOrdering:
 class TestDocumentAttributes:
     """Caller-supplied attributes at ingest (#1851)."""
 
+    def _ingest(self, indexed):
+        import index
+
+        doc = _mock_document("batch/doc.pdf")
+        store = MagicMock()
+        store.get.return_value = indexed
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "sqs"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=doc),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+        ):
+            index.handler(make_event("batch/doc.pdf"), None)
+        (call,) = mock_doc_service.create_document.call_args_list
+        return call.kwargs
+
+    def test_intake_hands_the_indexed_keys_to_create_document(self):
+        assert self._ingest(["account_id"])["indexed_attribute_keys"] == ["account_id"]
+
+    def test_with_nothing_indexed_intake_hands_over_no_keys(self):
+        assert self._ingest([])["indexed_attribute_keys"] == []
+
+    def test_an_unreadable_index_setting_does_not_stop_intake(self):
+        import index
+
+        store = MagicMock()
+        store.get.side_effect = RuntimeError("throttled")
+        with (
+            patch.dict(os.environ, {"CONFIG_TABLE": "cfg"}),
+            patch.object(index, "_config_table", return_value=MagicMock()),
+            patch.object(index, "IndexedKeysStore", return_value=store),
+            patch.object(index, "cloudwatch") as mock_cw,
+        ):
+            assert index._indexed_attribute_keys() == []
+        (call,) = mock_cw.put_metric_data.call_args_list
+        assert [d["MetricName"] for d in call.kwargs["MetricData"]] == [
+            "AttributeIndexSettingsLookupFailed"
+        ]
+
+    def test_intake_hands_create_document_the_lookup_sync_failure_metric(self):
+        """#1851: a failed lookup-item write is reported by the document service
+        through this callback, which publishes `AttributeLookupSyncFailed`."""
+        import index
+
+        callback = self._ingest(["account_id"])["on_lookup_sync_failure"]
+        with patch.object(index, "cloudwatch") as mock_cw:
+            callback()
+        (call,) = mock_cw.put_metric_data.call_args_list
+        assert [d["MetricName"] for d in call.kwargs["MetricData"]] == [
+            "AttributeLookupSyncFailed"
+        ]
+
     def test_an_attributes_sidecar_is_not_processed_as_a_document(self):
         import index
 
@@ -3787,4 +3973,301 @@ class TestDocumentAttributes:
         ]["ProcessingIssues"]
         assert [i["code"] for i in written] == [
             real_document_attributes.ISSUE_ATTRIBUTES_DROPPED
+        ]
+
+
+@pytest.mark.unit
+class TestAVerdictForADocumentAbortedAtTheGate:
+    """A document can be aborted while it waits for its verdict.
+
+    The abort writes ABORTED over MALWARE_SCANNING, so the verdict's own
+    compare-and-set fails and the re-read finds an ABORTED row with no recorded
+    verdict. A clean verdict must not undo the abort -- nothing is queued, the
+    status stays ABORTED, nothing raises -- and a refusing one must still be
+    applied with all of its handling, because an abort must never let a file
+    GuardDuty found a threat in read as anything but quarantined.
+    """
+
+    def _deliver(self, result_status="NO_THREATS_FOUND", threats=None, key=None):
+        import index
+
+        key = key or "report.pdf"
+
+        def aborted_row():
+            d = _mock_document(key)
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            return d
+
+        writes = []
+
+        def update(*args, **kwargs):
+            writes.append((args, kwargs))
+            if len(writes) == 1:
+                # The admission's compare-and-set: the row is not MALWARE_SCANNING.
+                raise ConditionalCheckFailed()
+
+        mock_job_completion.finalize_job_file.reset_mock()
+        mock_job_completion.finalize_job_file.return_value = {
+            "found": True,
+            "files": {},
+            "job_complete": False,
+        }
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "ALERTS_TOPIC_ARN", "arn:aws:sns:us-east-1:1:alerts"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns") as mock_sns,
+            patch.object(index, "cloudwatch") as mock_cw,
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(index, "job_service", MagicMock()),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: aborted_row()
+            mock_doc_service.update_document_status.side_effect = update
+            response = index.handler(
+                make_scan_result_event(
+                    key=key, result_status=result_status, threats=threats
+                ),
+                None,
+            )
+        return {
+            "response": response,
+            "writes": writes,
+            "sqs": mock_sqs,
+            "sns": mock_sns,
+            "metrics": str(mock_cw.put_metric_data.call_args_list),
+        }
+
+    def test_a_clean_verdict_does_not_admit_an_aborted_document(self):
+        run = self._deliver()
+
+        assert run["response"]["aborted_before_verdict"] is True
+        assert run["response"]["queued"] is False
+        run["sqs"].send_message.assert_not_called()
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.ABORTED
+        # Recorded on the row, without moving it: the condition pins the abort.
+        condition = second[1]["condition_expression"]
+        assert "#ObjectStatus = :aborted" in condition
+        assert "attribute_not_exists(#MalwareScanTime)" in condition
+        attrs = second[1]["extra_attributes"]
+        assert attrs[":aborted"] == "ABORTED"
+        assert attrs["MalwareScanResult"] == "NO_THREATS_FOUND"
+        assert attrs["MalwareScanTime"]
+
+    def test_a_clean_verdict_after_an_abort_raises_no_alarm(self):
+        run = self._deliver()
+
+        run["sns"].publish.assert_not_called()
+        # Counted as applied, so the no-verdicts alarm does not read an aborted
+        # document's verdict as GuardDuty having stopped answering...
+        assert "MalwareScanVerdictApplied" in run["metrics"]
+        # ...and not as an unapplied refusal or a duplicate.
+        assert "MalwareScanVerdictUnappliedRefusal" not in run["metrics"]
+        assert "MalwareScanVerdictDuplicate" not in run["metrics"]
+
+    def test_a_threat_verdict_after_an_abort_still_quarantines(self):
+        run = self._deliver(
+            result_status="THREATS_FOUND",
+            threats=[{"name": "EICAR-Test-File (not a virus)"}],
+        )
+
+        assert run["response"]["queued"] is False
+        run["sqs"].send_message.assert_not_called()
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.QUARANTINED
+        assert "#ObjectStatus = :aborted" in second[1]["condition_expression"]
+        attrs = second[1]["extra_attributes"]
+        assert attrs["MalwareScanThreat"] == "EICAR-Test-File (not a virus)"
+        # The security handling is the gate's ordinary refusal handling.
+        run["sns"].publish.assert_called_once()
+        assert "malware detected" in run["sns"].publish.call_args.kwargs["Subject"]
+        assert "MalwareScanThreatsFound" in run["metrics"]
+        assert "MalwareScanVerdictApplied" in run["metrics"]
+        # Not the alarm that says a document was processed unscanned: it was not.
+        assert "MalwareScanVerdictUnappliedRefusal" not in run["metrics"]
+
+    def test_an_unscannable_verdict_after_an_abort_is_still_refused(self):
+        run = self._deliver(result_status="", threats=None)
+
+        (_, second) = run["writes"]
+        assert second[0][1] == Status.MALWARE_SCAN_FAILED
+        run["sns"].publish.assert_called_once()
+
+    def test_an_aborted_jobs_document_is_marked_terminal(self):
+        run = self._deliver(key="jobs/job-1/a.pdf")
+
+        assert run["response"]["aborted_before_verdict"] is True
+        mock_job_completion.finalize_job_file.assert_called_once()
+
+    def test_an_aborted_row_that_moves_again_is_handled_from_the_top(self):
+        """The aborted compare-and-set lost too: re-run once, then re-deliver."""
+        import index
+
+        def aborted_row():
+            d = _mock_document("report.pdf")
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            return d
+
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns"),
+            patch.object(index, "cloudwatch"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: aborted_row()
+            mock_doc_service.update_document_status.side_effect = (
+                ConditionalCheckFailed()
+            )
+            with pytest.raises(index.ScanVerdictBeforeIngestError):
+                index.handler(make_scan_result_event(key="report.pdf"), None)
+
+        mock_sqs.send_message.assert_not_called()
+        # admission, aborted write; then the one re-run: admission, aborted write.
+        assert mock_doc_service.update_document_status.call_count == 4
+
+    def test_a_document_aborted_after_admission_is_still_a_duplicate(self):
+        """An ABORTED row that carries a verdict was admitted before the abort, so
+        a redelivered verdict for it is the ordinary duplicate."""
+        import index
+
+        def admitted_then_aborted():
+            d = _mock_document("report.pdf")
+            d.status = Status.ABORTED
+            d.malware_scan_version_id = "v:vid"
+            d.malware_scan_time = "2026-10-11T00:00:00Z"
+            return d
+
+        with (
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "sns"),
+            patch.object(index, "cloudwatch"),
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "s3"),
+            patch.object(
+                index,
+                "malware_policy_for",
+                return_value={"allow_unscannable": False, "alert_on_block": True},
+            ),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            mock_doc_service.get_document.side_effect = lambda *_a, **_k: (
+                admitted_then_aborted()
+            )
+            mock_doc_service.update_document_status.side_effect = (
+                ConditionalCheckFailed()
+            )
+            response = index.handler(make_scan_result_event(key="report.pdf"), None)
+
+        assert response["duplicate"] is True
+        mock_sqs.send_message.assert_not_called()
+        assert mock_doc_service.update_document_status.call_count == 1
+
+
+@pytest.mark.unit
+class TestReuploadPurgeAgainstS3:
+    """The re-upload purge, run against a moto bucket with the real helper.
+
+    ``idp_common`` is a ``MagicMock`` in this suite, so the handler's
+    ``delete_current_output_objects`` is replaced here with the real function,
+    loaded by path (``document_versions`` is standard-library only). The other
+    purge tests assert the call; these assert what is left in the bucket.
+    """
+
+    INPUT = "test-input-bucket"
+    OUTPUT = "test-output-bucket"
+    KEY = "statement.pdf"
+
+    @pytest.fixture(autouse=True)
+    def buckets(self):
+        import importlib.util
+        from pathlib import Path
+
+        import boto3
+        from moto import mock_aws
+
+        root = next(
+            p
+            for p in Path(__file__).resolve().parents
+            if (p / "lib" / "idp_common_pkg").is_dir()
+        )
+        path = root / "lib/idp_common_pkg/idp_common/document_versions.py"
+        spec = importlib.util.spec_from_file_location("_real_document_versions", path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.delete = module.delete_current_output_objects
+
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket=self.INPUT)
+            client.create_bucket(Bucket=self.OUTPUT)
+            self.s3 = client
+            yield
+
+    def _put(self, bucket, key, body=b"x"):
+        self.s3.put_object(Bucket=bucket, Key=key, Body=body)
+
+    def _keys(self):
+        listed = self.s3.list_objects_v2(Bucket=self.OUTPUT).get("Contents", [])
+        return sorted(obj["Key"] for obj in listed)
+
+    def _purge(self):
+        import index
+
+        with (
+            patch.object(index, "s3", self.s3),
+            patch.object(index, "delete_current_output_objects", self.delete),
+            patch.object(index, "_put_metric") as metric,
+        ):
+            index._purge_stale_outputs(self.OUTPUT, self.KEY, self.INPUT)
+        metric.assert_not_called()
+
+    def test_the_previous_documents_summary_and_pages_are_removed(self):
+        """An old ``summary/fulltext.txt`` would otherwise be served by the chat
+        processor as the new document's text."""
+        for name in ("summary.json", "summary.md", "fulltext.txt"):
+            self._put(self.OUTPUT, f"{self.KEY}/summary/{name}", b"old document")
+        self._put(self.OUTPUT, f"{self.KEY}/pages/1/rawText.json")
+        self._put(self.OUTPUT, f"{self.KEY}/runs/r1/manifest.json")
+
+        self._purge()
+
+        assert self._keys() == [f"{self.KEY}/runs/r1/manifest.json"]
+
+    def test_a_document_nested_beneath_the_key_keeps_its_outputs(self):
+        """An upload at ``statement.pdf/summary/notes.pdf`` writes its outputs
+        under ``statement.pdf/summary/notes.pdf/``, inside the prefix this purge
+        scans. The input bucket says it is another document."""
+        nested = f"{self.KEY}/summary/notes.pdf"
+        self._put(self.INPUT, nested)
+        self._put(self.OUTPUT, f"{nested}/pages/1/rawText.json")
+        self._put(self.OUTPUT, f"{nested}/summary/fulltext.txt")
+        self._put(self.OUTPUT, f"{self.KEY}/summary/fulltext.txt")
+
+        self._purge()
+
+        assert self._keys() == [
+            f"{nested}/pages/1/rawText.json",
+            f"{nested}/summary/fulltext.txt",
         ]

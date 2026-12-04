@@ -64,6 +64,17 @@ def itd():
     return module
 
 
+REAL_ROLE_LOOKUP: list = []
+
+
+@pytest.fixture(autouse=True)
+def _role_lookup_stays_offline(cbd, monkeypatch):
+    """The reap reads whether the deploy role still exists; keep that off the
+    network. Tests that depend on the answer set their own."""
+    REAL_ROLE_LOOKUP.append(cbd._deploy_role_is_gone)
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+
+
 @pytest.fixture
 def run(cbd, tmp_path):
     return cbd.TerraformRun(
@@ -597,7 +608,9 @@ def test_a_failed_destroy_is_a_finding(cbd, faked_cleanup, run):
     faked_cleanup["delete_rc"] = 1
     findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
     assert any("idp-cli delete --terraform exited 1" in f for f in findings)
-    assert findings[-1] == "iam finding"
+    # The pre-stack's role is what a later reap of the state runs as.
+    assert "iam finding" not in findings
+    assert any("stk-iam" in f and "kept" in f for f in findings)
 
 
 def test_an_unread_state_is_a_finding_not_a_skipped_sweep(cbd, faked_cleanup, run):
@@ -609,10 +622,153 @@ def test_an_unread_state_is_a_finding_not_a_skipped_sweep(cbd, faked_cleanup, ru
 
 def test_a_retained_resource_of_another_kind_is_a_finding(cbd, faked_cleanup, run):
     faked_cleanup["retained"] = {
-        "other": [{"type": "aws_kms_key", "physical_id": "k-1", "logical_id": "x"}]
+        "other": [
+            {"type": "aws_kms_alias", "physical_id": "alias/k-1", "logical_id": "x"}
+        ]
     }
     findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
-    assert any("aws_kms_key k-1" in f for f in findings)
+    assert any("aws_kms_alias alias/k-1" in f for f in findings)
+
+
+# The retained set a Terraform nightly reported (#2230), in the shape the SDK's
+# retained_report returns: the template's CustomerManagedEncryptionKey, which
+# the sweep did not delete, beside a bucket it does.
+NIGHTLY_KEY_ID = "e97cf58a-7231-4e1e-974e-8d06f234ad5f"
+RECORDED_NIGHTLY_RETAINED = {
+    "dynamodb_tables": [],
+    "log_groups": [],
+    "s3_buckets": [
+        {
+            "logical_id": "module.idp.aws_s3_bucket.input_bucket",
+            "physical_id": "stk-inputbucket-1a2b3c",
+            "type": "aws_s3_bucket",
+        }
+    ],
+    "other": [
+        {
+            "logical_id": "module.idp.awscc_kms_key.customer_managed_encryption_key",
+            "physical_id": NIGHTLY_KEY_ID,
+            "type": "awscc_kms_key",
+            "status": "RETAINED",
+            "display_name": f"KMS key {NIGHTLY_KEY_ID}, which encrypts the "
+            "retained buckets",
+        }
+    ],
+    "service_log_groups": [],
+}
+
+
+class _KmsError(Exception):
+    def __init__(self, code):
+        super().__init__(f"An error occurred ({code})")
+        self.response = {"Error": {"Code": code}}
+
+
+class _FakeKms:
+    """describe_key / schedule_key_deletion over a {key_id: KeyState} map."""
+
+    def __init__(self, states, schedule_error=None):
+        self.states = dict(states)
+        self.schedule_error = schedule_error
+        self.scheduled = []
+
+    def describe_key(self, KeyId):
+        if KeyId not in self.states:
+            raise _KmsError("NotFoundException")
+        return {"KeyMetadata": {"KeyId": KeyId, "KeyState": self.states[KeyId]}}
+
+    def schedule_key_deletion(self, KeyId, PendingWindowInDays):
+        if self.schedule_error:
+            raise _KmsError(self.schedule_error)
+        self.scheduled.append((KeyId, PendingWindowInDays))
+        self.states[KeyId] = "PendingDeletion"
+
+
+@pytest.fixture
+def unpatched_sweep(cbd):
+    """The real _sweep_terraform_retained, read before faked_cleanup replaces it
+    (requested ahead of faked_cleanup, so pytest sets it up first)."""
+    return cbd._sweep_terraform_retained
+
+
+@pytest.fixture
+def real_sweep(cbd, unpatched_sweep, faked_cleanup, monkeypatch):
+    """faked_cleanup with the real _sweep_terraform_retained: StackDeployer's
+    deleters stubbed, and boto3's KMS client replaced by the _FakeKms in
+    ``real_sweep["kms"]``. No network."""
+    deployer = SimpleNamespace(
+        _delete_dynamodb_table=lambda n: None,
+        _discover_auto_created_log_groups=lambda s: [],
+        _delete_log_group=lambda n: None,
+        _empty_and_delete_bucket=lambda n: None,
+    )
+    monkeypatch.setattr(
+        cbd,
+        "_sweep_terraform_retained",
+        lambda s, r: unpatched_sweep(s, r, deployer),
+    )
+    state = {"kms": _FakeKms({})}
+
+    def _client(service, **_kw):
+        assert service == "kms", service
+        return state["kms"]
+
+    monkeypatch.setattr(cbd.boto3, "client", _client)
+    faked_cleanup["retained"] = RECORDED_NIGHTLY_RETAINED
+    return state
+
+
+def test_a_retained_kms_key_is_scheduled_for_deletion_and_not_a_finding(
+    cbd, real_sweep, run
+):
+    real_sweep["kms"] = _FakeKms({NIGHTLY_KEY_ID: "Enabled"})
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert findings == ["iam finding"]
+    assert real_sweep["kms"].scheduled == [(NIGHTLY_KEY_ID, 7)]
+
+
+def test_a_kms_key_already_pending_deletion_counts_as_swept(cbd, real_sweep, run):
+    # A key a previous attempt scheduled, and one that is gone altogether.
+    for states in ({NIGHTLY_KEY_ID: "PendingDeletion"}, {}):
+        real_sweep["kms"] = _FakeKms(states)
+        findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+        assert findings == ["iam finding"], states
+        assert real_sweep["kms"].scheduled == [], states
+
+
+def test_a_kms_key_that_cannot_be_scheduled_is_a_finding(cbd, real_sweep, run):
+    real_sweep["kms"] = _FakeKms(
+        {NIGHTLY_KEY_ID: "Enabled"}, schedule_error="AccessDeniedException"
+    )
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert findings == [
+        f"retained resource not deleted: KMS key {NIGHTLY_KEY_ID}: "
+        "An error occurred (AccessDeniedException)",
+        "iam finding",
+    ]
+
+
+def test_an_unknown_kind_beside_a_swept_key_is_still_a_finding(
+    cbd, real_sweep, faked_cleanup, run
+):
+    account = {
+        "logical_id": "module.idp.module.apiresolverstack."
+        "awscc_apigateway_account.api_gateway_account",
+        "physical_id": "us-east-1",
+        "type": "awscc_apigateway_account",
+    }
+    faked_cleanup["retained"] = {
+        **RECORDED_NIGHTLY_RETAINED,
+        "other": [*RECORDED_NIGHTLY_RETAINED["other"], account],
+    }
+    real_sweep["kms"] = _FakeKms({NIGHTLY_KEY_ID: "Enabled"})
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert findings == [
+        "retained resource of a kind the sweep does not delete: "
+        "awscc_apigateway_account us-east-1",
+        "iam finding",
+    ]
+    assert real_sweep["kms"].scheduled == [(NIGHTLY_KEY_ID, 7)]
 
 
 def test_the_state_is_removed_only_after_a_clean_destroy(
@@ -629,6 +785,84 @@ def test_the_state_is_removed_only_after_a_clean_destroy(
     findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
     assert removed == ["stk"]
     assert any("cleanup_stale_terraform_deployments" in f for f in findings)
+
+
+def test_the_iam_prestack_is_deleted_only_once_the_state_is_confirmed_empty(
+    cbd, faked_cleanup, run, monkeypatch
+):
+    """The -iam pre-stack holds the deploy role a later reap assumes, so a run
+    whose state still stands keeps it: after a failed destroy, and after a
+    destroy whose state prefix could not be removed."""
+    cleaned = []
+    monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda s: cleaned.append(s) or [])
+    removal = {"result": None}
+    monkeypatch.setattr(cbd, "remove_terraform_state", lambda s, t: removal["result"])
+    run.state_bucket = "ci-bucket"
+
+    cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == ["stk"]
+
+    cleaned.clear()
+    faked_cleanup["delete_rc"] = 1
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == []
+    assert any("stk-iam" in f and "kept" in f for f in findings)
+
+    faked_cleanup["delete_rc"] = 0
+    removal["result"] = "state prefix not removed: boom"
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == []
+    assert any("stk-iam" in f and "kept" in f for f in findings)
+
+
+def test_a_reap_falls_back_to_the_callers_credentials_when_the_role_is_gone(
+    cbd, monkeypatch
+):
+    s3 = _FakeS3(
+        {
+            "terraform-runs/stk/main.tf": b"# main",
+            "terraform-runs/stk/terraform.tfstate": b"{}",
+            "terraform-runs/stk/run.json": json.dumps(
+                {"module_url": MODULE_URL, "role_arn": TF_ROLE_ARN}
+            ).encode(),
+        }
+    )
+    keys = [k for k in s3.objects if isinstance(k, str)]
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, *a, **k: _Result(cmd, 0))
+    roles = []
+
+    def _cleanup(result, terraform, iam=True, delete_timeout=None):
+        roles.append(terraform.role_arn)
+        result["delete_returncode"] = 0
+        return []
+
+    monkeypatch.setattr(cbd, "cleanup_terraform_deployment", _cleanup)
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: True)
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    assert roles == [None]
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    assert roles == [None, TF_ROLE_ARN]
+
+
+def test_only_a_missing_role_counts_as_gone(cbd):
+    from botocore.exceptions import ClientError
+
+    lookup = REAL_ROLE_LOOKUP[-1]
+
+    def _iam(code):
+        def get_role(RoleName):  # noqa: N803
+            if code:
+                raise ClientError({"Error": {"Code": code}}, "GetRole")
+            return {}
+
+        return SimpleNamespace(get_role=get_role)
+
+    assert lookup(TF_ROLE_ARN, iam=_iam("NoSuchEntity")) is True
+    assert lookup(TF_ROLE_ARN, iam=_iam("AccessDenied")) is False
+    assert lookup(TF_ROLE_ARN, iam=_iam(None)) is False
+    assert lookup(None) is False
 
 
 def test_the_reaper_leaves_iam_to_the_stack_sweep(cbd, faked_cleanup, run):

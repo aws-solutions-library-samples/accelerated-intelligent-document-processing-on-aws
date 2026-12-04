@@ -60,6 +60,56 @@ _STACK_NAME_TAG = (
     else "aws:cloudformation:stack-name"
 )
 
+# ⚠️ A Feature Platform extension installs as its own CLOUDFORMATION stack even
+# beside a Terraform deployment, so its resources always carry the CFN-native
+# key regardless of what the host uses. Feature discovery and the query for a
+# feature's Lambdas therefore pin this key rather than following
+# ``_STACK_NAME_TAG`` — on Terraform those are different keys, and following the
+# host's would match no feature resource at all, leaving every extension's cost
+# unreported on the deployment type a large share of customers run.
+_CFN_STACK_NAME_TAG = "aws:cloudformation:stack-name"
+
+# The tag a Feature Platform resource carries to declare which feature it
+# belongs to (``'idp:feature-id': !Ref FeatureId``). An existing convention
+# rather than a new one: it is already trusted for authorization in
+# ``template.yaml``.
+#
+# ⚠️ Applied PER RESOURCE, and sparsely. The bundled templates set it on the
+# Lambdas the host must reach by tag — a pipeline hook, a bootstrap processor —
+# because that is what its IAM condition needs; none sets it in
+# ``Globals.Function``, and the two templates a new extension starts from
+# (``feature-template``, ``sample-feature``) set it on no Lambda at all. So an
+# extension is attributed for each Lambda whose template carries the tag, and
+# its remaining Lambdas keep their name-derived label or ``other-control``.
+# Tagging a whole extension is a one-line change in its own template, not here.
+_FEATURE_ID_TAG = "idp:feature-id"
+
+# ``GetResources`` rejects a TagFilter carrying more than this many Values.
+_MAX_TAG_FILTER_VALUES = 25
+
+# AWS error codes a discovery call should RE-RAISE rather than degrade on, so
+# Lambda's async retry replays the rollup after a back-off.
+#
+# ⚠️ Shared by every DISCOVERY path, so one cannot quietly disagree with
+# another about what is retryable. It matters because a discovery path that
+# swallows one of these writes a successful but incomplete hour, and the
+# partition-exists check then stops any later pass re-filling it — the
+# under-count is permanent for that hour.
+#
+# ``_RETRYABLE_POLL_CODES`` keeps its own, different set on purpose: the Athena
+# poll retries in place with backoff against a deadline rather than re-raising,
+# so it is tolerating a transient answer mid-query rather than deciding whether
+# to abandon an hour.
+_RETRYABLE_AWS_ERROR_CODES = (
+    "Throttling",
+    "ThrottlingException",
+    "TooManyRequestsException",
+    "RequestLimitExceeded",
+    "InternalError",
+    "InternalFailure",
+    "ServiceUnavailable",
+)
+
 # The STACK_NAME guard runs on first USE of the marker path
 # (``_require_stack_name`` below), NOT at import time. An import-time
 # raise broke unit tests that load this module via
@@ -174,6 +224,27 @@ _lambda_memory_cache: Dict[str, Tuple[int, str]] = {}
 # results that cannot change mid-invocation. Cleared alongside the other caches
 # in ``handler`` so a stack update between fires is still picked up.
 _stack_tree_cache: Optional[List[str]] = None
+
+# ARN -> its tags, populated as a side effect of the discovery queries that
+# already run. Lets a Lambda's component come from what its template DECLARED
+# rather than from a pattern match on its name. Cleared by ``handler`` with the
+# other per-invocation caches.
+_resource_tags_cache: Dict[str, Dict[str, str]] = {}
+
+# The feature stacks inside ``_stack_tree_cache``. Held separately because they
+# are queried under a different tag key than the host's own stacks on a
+# Terraform deployment — see ``_CFN_STACK_NAME_TAG``.
+_feature_stack_cache: Optional[List[str]] = None
+
+# One invocation scans for feature stacks at most once, outcome included.
+#
+# ⚠️ The failure is memoised as well as the success. The scan is a key-only tag
+# query over every CloudFormation-created Lambda in the account, so in a large
+# account it is many paginated calls; and a throttle inside it re-raises by
+# design, which means ``_cached_stack_tree`` never assigns its cache and the
+# next arm of the same invocation would re-enter and scan the account again
+# before the hour finally fails. Holding the exception makes that one scan.
+_feature_names_memo: Optional[Tuple[str, Any]] = None
 _data_plane_arn_cache: Optional[List[str]] = None
 
 # Per-invocation cache of the ``document_sections_*`` table list. Both
@@ -211,7 +282,8 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # editing pricing.yaml must see the change on the next rollup, not
     # after the container recycles.
     global _bedrock_pricing_map, _bedrock_pricing_unavailable
-    global _stack_tree_cache, _data_plane_arn_cache
+    global _stack_tree_cache, _data_plane_arn_cache, _feature_stack_cache
+    global _feature_names_memo
     global _document_sections_tables_cache
     global _MIGRATION_NONCE
     _lambda_memory_cache.clear()
@@ -249,6 +321,9 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     _stack_tree_cache = None
     _data_plane_arn_cache = None
     _document_sections_tables_cache = None
+    _feature_stack_cache = None
+    _feature_names_memo = None
+    _resource_tags_cache.clear()
 
     mode = event.get("mode", "hourly")
     # Anchor the target hour/day to the EventBridge trigger time (`time`
@@ -1157,7 +1232,9 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
 
     def _fetch_one(function_arn: str) -> List[Dict[str, Any]]:
         function_name = function_arn.rsplit(":", 1)[-1]
-        component = _component_for_function(function_name)
+        component = _component_for_lambda(
+            function_name, _resource_tags_cache.get(function_arn)
+        )
         metrics = _get_cw_metrics_for_function(
             function_name=function_name,
             hour_start=hour_start,
@@ -1299,7 +1376,9 @@ def _rollup_data_plane_lambda_hourly(
 
     def _fetch_one_data(function_arn: str) -> Optional[Dict[str, Any]]:
         function_name = function_arn.rsplit(":", 1)[-1]
-        component = _component_for_function(function_name)
+        component = _component_for_lambda(
+            function_name, _resource_tags_cache.get(function_arn)
+        )
         # ONLY Duration + Invocations for data-plane — skip the Bedrock/
         # Athena metric fetches that control-plane needs. Bedrock spend
         # for data-plane is already captured in metering_hourly via
@@ -3128,21 +3207,60 @@ def _require_hourly_matches_raw_metering(
 
 
 def _cached_stack_tree() -> List[str]:
-    """The CFN stack tree (root + nested), walked at most once per invocation.
+    """The CFN stack tree (root, nested, and feature stacks), walked at most
+    once per invocation.
 
     Both hourly plane rollups need it. The walk is a ``ListStackResources``
     paginate per stack in the tree, and the topology cannot change while a
     single rollup runs, so doing it twice was pure duplicate API load.
     ``handler`` clears the cache so a stack update between fires is picked up.
     """
-    global _stack_tree_cache
+    global _stack_tree_cache, _feature_stack_cache
     if _stack_tree_cache is None:
-        _stack_tree_cache = _enumerate_stack_tree(STACK_NAME)
+        nested = _enumerate_stack_tree(STACK_NAME)
+        # ⚠️ Plus the feature stacks, which the BFS above cannot reach: an
+        # installed feature is its own ROOT stack, so it is not a nested-stack
+        # resource of anything. Without this its Lambdas are never priced and
+        # the feature reads as costing nothing. See _feature_stack_names.
+        features = _feature_stack_names(STACK_NAME)
+        nested_set = set(nested)
+        _feature_stack_cache = [s for s in features if s not in nested_set]
+        _stack_tree_cache = nested + [s for s in features if s not in nested_set]
         logger.info(
             f"Stack tree from root {STACK_NAME!r}: "
-            f"{len(_stack_tree_cache)} stack(s) — {_stack_tree_cache}"
+            f"{len(_stack_tree_cache)} stack(s) — {_stack_tree_cache} "
+            f"({len(nested)} nested, {len(features)} feature)"
         )
     return _stack_tree_cache
+
+
+def _stack_tag_queries() -> List[Tuple[str, List[str]]]:
+    """``(tag key, stack names)`` pairs covering the whole tree.
+
+    ⚠️ One query cannot cover both key spaces. The host's own stacks are tagged
+    ``_STACK_NAME_TAG`` — ``idp:stack-name`` on a Terraform deployment — while a
+    Feature Platform extension is always a CloudFormation stack and so carries
+    ``aws:cloudformation:stack-name``. Querying only the host's key there
+    would match no feature resource, so following it here would leave every
+    extension's cost unreported on that deployment type.
+
+    On a CloudFormation deployment the two keys are identical and the pairs
+    collapse to one, so that path keeps making a single query.
+    """
+    tree = _cached_stack_tree()
+    features = list(_feature_stack_cache or [])
+    feature_set = set(features)
+    host = [s for s in tree if s not in feature_set]
+
+    if _STACK_NAME_TAG == _CFN_STACK_NAME_TAG:
+        return [(_STACK_NAME_TAG, host + features)] if (host or features) else []
+
+    queries: List[Tuple[str, List[str]]] = []
+    if host:
+        queries.append((_STACK_NAME_TAG, host))
+    if features:
+        queries.append((_CFN_STACK_NAME_TAG, features))
+    return queries
 
 
 def _cached_data_plane_arns() -> List[str]:
@@ -3155,12 +3273,10 @@ def _cached_data_plane_arns() -> List[str]:
     """
     global _data_plane_arn_cache
     if _data_plane_arn_cache is None:
-        _data_plane_arn_cache = _get_resources_by_tag(
-            {
-                _STACK_NAME_TAG: _cached_stack_tree(),
-                "idp:plane": ["data"],
-            }
-        )
+        arns: List[str] = []
+        for tag_key, names in _stack_tag_queries():
+            arns.extend(_get_resources_by_tag({tag_key: names, "idp:plane": ["data"]}))
+        _data_plane_arn_cache = arns
     return _data_plane_arn_cache
 
 
@@ -3168,7 +3284,8 @@ def _discover_control_plane_lambdas() -> List[str]:
     """Return control-plane Lambda ARNs (all IDP Lambdas minus data-plane).
 
     "IDP Lambdas" = anything CloudFormation created in this stack **tree**
-    (root + nested). CFN auto-tags every resource with
+    (root, nested, and the feature stacks added by ``_feature_stack_names``).
+    CFN auto-tags every resource with
     ``aws:cloudformation:stack-name`` set to the *immediate* stack that
     owns it — so a Lambda in a nested stack carries the nested stack's
     name, NOT the root. Filtering by root name alone misses everything
@@ -3185,9 +3302,9 @@ def _discover_control_plane_lambdas() -> List[str]:
         logger.warning("STACK_NAME env var not set; cannot discover Lambdas")
         return []
 
-    stack_tree = _cached_stack_tree()
-
-    all_idp = _get_resources_by_tag({_STACK_NAME_TAG: stack_tree})
+    all_idp: List[str] = []
+    for tag_key, names in _stack_tag_queries():
+        all_idp.extend(_get_resources_by_tag({tag_key: names}))
     # Scope the data-plane query to the SAME tree — a shared account with
     # multiple IDP stacks would otherwise cross-contaminate.
     data_plane = set(_cached_data_plane_arns())
@@ -3211,6 +3328,9 @@ def _discover_control_plane_lambdas() -> List[str]:
         "rulevalidation",
         "bda",
         "processresults",
+        # Review routing and the step that applies a completed review: per doc.
+        "routingfunction",
+        "applyreviewchanges",
     ]
     for arn in control_plane:
         function_name = arn.rsplit(":", 1)[-1].lower()
@@ -3287,15 +3407,7 @@ def _enumerate_stack_tree(root_stack_name: str) -> List[str]:
             # ~57 of 68 Lambdas.
             code = e.response.get("Error", {}).get("Code", "")
             msg = str(e).lower()
-            is_retryable = code in (
-                "Throttling",
-                "ThrottlingException",
-                "TooManyRequestsException",
-                "RequestLimitExceeded",
-                "InternalError",
-                "InternalFailure",
-                "ServiceUnavailable",
-            )
+            is_retryable = code in _RETRYABLE_AWS_ERROR_CODES
             is_stack_gone = code == "ValidationError" and "does not exist" in msg
             if is_stack_gone:
                 logger.info(
@@ -3315,24 +3427,224 @@ def _enumerate_stack_tree(root_stack_name: str) -> List[str]:
     return result
 
 
+def _feature_stack_names(root_stack_name: str) -> List[str]:
+    """Top-level stacks that belong to this deployment but are not nested in it.
+
+    ⚠️ A feature installed by ``idp-feature-cli`` is its OWN root stack —
+    ``<root>-feature-<id>``, with ``ParentId: null`` — so it is absent from
+    ``_enumerate_stack_tree``'s BFS, which can only follow
+    ``AWS::CloudFormation::Stack`` resources. Its Lambdas therefore carry a
+    ``aws:cloudformation:stack-name`` tag naming the FEATURE stack, the tag
+    query never asks for that value, and those functions are never priced.
+
+    The symptom is silence rather than an error: ``control_plane_hourly`` simply
+    has no row for the feature, so every cost figure reads as though it spent
+    nothing. On the stack this was found on, the IDP Monitor feature was the
+    ONLY emitter of ``BedrockInputTokens``/``BedrockOutputTokens`` in the
+    account, so the dashboard's Bedrock column read ``$0.00`` across the board —
+    which looks like a pricing bug and is a discovery one.
+
+    Discovered through the tag API rather than ``ListStacks``, because
+    ``tag:GetResources`` is already granted (account-scoped; the API offers no
+    resource-level scoping) while ``cloudformation:ListStacks`` is not, and
+    adding it would widen this role for a list it only needs the names from.
+    The tag API cannot filter by value PREFIX, so the key is queried and the
+    values are matched here.
+
+    ⚠️ Matched on ``<root>-feature-`` specifically, not ``<root>-``. The latter
+    also matches this deployment's own nested stacks — which the BFS already
+    returns — and any unrelated stack somebody named with the same prefix. The
+    IAM grant on ``stack/${AWS::StackName}-*/*`` already anticipates co-existing
+    top-level stacks with this prefix, so nothing here widens what the role can
+    reach; it widens only what it looks for.
+
+    ⚠️ **The name is the only signal THIS path can reach, and it is a default
+    rather than a rule.** ``idp-feature-cli`` computes the stack name as
+    ``stack_name or f"{host}-feature-{feature_id}"``, so ``--stack-name``
+    installs a feature under any name and its Lambdas are then not priced — the
+    same silence this function exists to remove, for a differently-named
+    install. Nothing in the *tags* can close that: a feature stack carries no
+    tags of its own (verified on a live install: ``Tags: []``) and its Lambdas
+    carry only the CloudFormation-injected ``aws:cloudformation:*`` tags plus
+    ``lambda:createdBy``, none of which says "feature of this host".
+
+    **An authoritative source does exist, and it is a DynamoDB read.** The
+    feature platform's ``register_feature`` writes each install's real
+    ``stackName`` — taken from the deployed stack rather than from the naming
+    convention — into the ``InstalledFeatures`` table, whose name is published
+    at ``/${MainStackName}/feature-platform/installed-features-table`` for
+    exactly this kind of runtime lookup. Reading it needs no CloudFormation
+    permission at all. It is not used here only because it needs two grants
+    this role lacks plus a fallback for ``EnableFeaturePlatform=false``, which
+    is a larger change than this one; the registry, not a tag, is where this
+    gap closes.
+
+    Returns the extra stack names, which may be empty — no feature installed, a
+    deployment with the feature platform switched off, or a tag API the role
+    cannot reach. Never raises: a rollup that fails because an optional feature
+    could not be enumerated is worse than one that prices the core stack.
+    """
+    global _feature_names_memo
+    # ⚠️ With the feature platform off there is no feature stack to find, so the
+    # account-wide scan below can only ever return empty. Skipping it removes
+    # the pages — and the throttle exposure that now fails the hour — for every
+    # deployment that cannot have an extension. Absent env var means enabled,
+    # so a stack deployed before this variable existed keeps scanning rather
+    # than silently stopping.
+    if os.environ.get("FEATURE_PLATFORM_ENABLED", "true").strip().lower() == "false":
+        return []
+
+    if _feature_names_memo is not None:
+        kind, payload = _feature_names_memo
+        if kind == "err":
+            raise payload
+        return list(payload)
+
+    prefix = f"{root_stack_name}-feature-"
+    found: set = set()
+    next_page: Optional[str] = None
+    try:
+        while True:
+            kwargs: Dict[str, Any] = {
+                # Key only — the API has no value-prefix filter, so the match
+                # is done below.
+                "TagFilters": [{"Key": _CFN_STACK_NAME_TAG}],
+                "ResourceTypeFilters": ["lambda:function"],
+                # The key-only filter means this pages every
+                # CloudFormation-created Lambda in the account, so ask for the
+                # largest page rather than the 50-item default.
+                "ResourcesPerPage": 100,
+            }
+            if next_page:
+                kwargs["PaginationToken"] = next_page
+            response = tagging_client.get_resources(**kwargs)
+            for mapping in response.get("ResourceTagMappingList", []):
+                for tag in mapping.get("Tags", []):
+                    # Same key the query asked for — a feature stack is always
+                    # CloudFormation-tagged, so this must not follow the host's
+                    # key, which differs on a Terraform deployment.
+                    if tag.get("Key") != _CFN_STACK_NAME_TAG:
+                        continue
+                    value = tag.get("Value") or ""
+                    if value.startswith(prefix):
+                        found.add(value)
+            next_page = response.get("PaginationToken") or None
+            if not next_page:
+                break
+    except ClientError as exc:
+        # ⚠️ A throttle must NOT be swallowed. The sibling walker above
+        # distinguishes the same set and re-raises, because an earlier
+        # ``except Exception`` there silently dropped nested-stack Lambdas from
+        # the discovery set — the identical failure shape, one tag query over.
+        # Swallowing it here is worse than it looks: the hour's
+        # control_plane_hourly is then written SUCCESSFULLY without the
+        # feature's rows, and the partition-exists check makes every later pass
+        # skip that partition, so the gap is permanent for that hour rather than
+        # retried. Re-raising lets Lambda's async retry replay the rollup after
+        # a back-off, which is what clears a throttle.
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in _RETRYABLE_AWS_ERROR_CODES:
+            _feature_names_memo = ("err", exc)
+            raise
+        logger.warning(
+            "Feature-stack discovery failed (%s: %s); pricing the core stack "
+            "tree only. Any installed feature's control-plane cost will be "
+            "absent from control_plane_hourly for this hour.",
+            code,
+            exc,
+        )
+        _feature_names_memo = ("ok", [])
+        return []
+    except Exception as exc:  # noqa: BLE001
+        # A genuine code defect in the loop above. Keep the rollup alive — the
+        # core stack is still priceable — but carry the traceback, or the only
+        # record is a one-line warning naming an exception with no site.
+        logger.warning(
+            "Feature-stack discovery failed unexpectedly (%s); pricing the core "
+            "stack tree only.",
+            exc,
+            exc_info=True,
+        )
+        _feature_names_memo = ("ok", [])
+        return []
+    result = sorted(found)
+    _feature_names_memo = ("ok", result)
+    return result
+
+
 def _get_resources_by_tag(tags: Dict[str, List[str]]) -> List[str]:
     """Fetch all Lambda ARNs matching the given tag filter. Paginated."""
-    tag_filters = [{"Key": key, "Values": values} for key, values in tags.items()]
+    # ⚠️ ``TagFilters[].Values`` caps at 25, so the stack-name list is queried
+    # in batches and the results unioned. Overflow used to be unreachable —
+    # the list was the root plus its nested stacks, fixed by this repo's own
+    # topology — but it now also carries every installed feature stack AND the
+    # nested stacks inside them, which an operator controls by installing
+    # features. Past 25 the API answers ValidationException, which nothing on
+    # this path catches, so the hour's rollup would fail to the DLQ: a worse
+    # outcome than the silence feature discovery exists to remove.
+    #
+    # Batching is per KEY. Values within one key are OR-ed by the API, so
+    # splitting them and unioning is equivalent; splitting across keys would
+    # not be, because separate keys are AND-ed. Only the stack-name key is ever
+    # long, so the product stays at one request per batch.
     arns: List[str] = []
-    next_page: Optional[str] = None
-    while True:
-        kwargs: Dict[str, Any] = {
-            "TagFilters": tag_filters,
-            "ResourceTypeFilters": ["lambda:function"],
-        }
-        if next_page:
-            kwargs["PaginationToken"] = next_page
-        response = tagging_client.get_resources(**kwargs)
-        for mapping in response.get("ResourceTagMappingList", []):
-            arns.append(mapping["ResourceARN"])
-        next_page = response.get("PaginationToken") or None
-        if not next_page:
-            break
+    seen: set = set()
+    tags_by_arn: Dict[str, Dict[str, str]] = {}
+    if not tags:
+        return arns
+
+    # Batch the LONGEST key, not an arbitrary one: dict order decides which key
+    # is seen first, and batching a one-value key while AND-ing a 40-value one
+    # overflows exactly as before while looking fixed.
+    batch_key = max(tags, key=lambda k: len(tags[k]))
+    values = list(tags[batch_key])
+    others = [{"Key": k, "Values": list(v)} for k, v in tags.items() if k != batch_key]
+    for other in others:
+        if len(other["Values"]) > _MAX_TAG_FILTER_VALUES:
+            # Two long keys would need a cartesian product of batches. No
+            # caller does this today — every key but the stack-name list is a
+            # single value — so say so rather than silently sending it.
+            logger.warning(
+                "Tag key %r carries %d values, over the %d cap, and is not the "
+                "batched key; the query will be rejected.",
+                other["Key"],
+                len(other["Values"]),
+                _MAX_TAG_FILTER_VALUES,
+            )
+
+    batches = [
+        values[i : i + _MAX_TAG_FILTER_VALUES]
+        for i in range(0, len(values), _MAX_TAG_FILTER_VALUES)
+    ] or [[]]
+    for batch in batches:
+        tag_filters = [{"Key": batch_key, "Values": batch}, *others]
+        next_page: Optional[str] = None
+        while True:
+            kwargs: Dict[str, Any] = {
+                "TagFilters": tag_filters,
+                "ResourceTypeFilters": ["lambda:function"],
+            }
+            if next_page:
+                kwargs["PaginationToken"] = next_page
+            response = tagging_client.get_resources(**kwargs)
+            for mapping in response.get("ResourceTagMappingList", []):
+                arn = mapping["ResourceARN"]
+                if arn not in seen:
+                    seen.add(arn)
+                    arns.append(arn)
+                    # ⚠️ The tags arrive in this same response and used to be
+                    # dropped, which is why attribution had to be inferred from
+                    # the function NAME. Keeping them costs nothing — no extra
+                    # call, no extra page — and lets a resource declare its own
+                    # component the way ``idp:plane=data`` already does.
+                    tags_by_arn[arn] = {
+                        t["Key"]: t.get("Value", "")
+                        for t in (mapping.get("Tags") or [])
+                    }
+            next_page = response.get("PaginationToken") or None
+            if not next_page:
+                break
+    _resource_tags_cache.update(tags_by_arn)
     return arns
 
 
@@ -4080,6 +4392,10 @@ _COMPONENT_RULES: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"summarizationfunction"), "summarization"),
     (re.compile(r"evaluationfunction"), "evaluation"),
     (re.compile(r"processresultsfunction"), "process-results"),
+    # ``applyreviewchanges`` and not the whole logical id: the id is longer than
+    # the 24 characters CloudFormation keeps of it (see the note below).
+    (re.compile(r"routingfunction"), "routing"),
+    (re.compile(r"applyreviewchanges"), "apply-review-changes"),
     (re.compile(r"shardruntimefunction"), "shard-runtime"),
     (re.compile(r"savereportingdata"), "save-reporting"),
     (re.compile(r"workflowtracker"), "workflow-tracker"),
@@ -4109,6 +4425,46 @@ _COMPONENT_RULES: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"postprocessingdecomp"), "post-processing"),
     (re.compile(r"completesectionreview"), "hitl-review"),
 ]
+
+
+def _component_for_lambda(
+    function_name: str, tags: Optional[Dict[str, str]] = None
+) -> str:
+    """The component a Lambda's cost belongs to, preferring what it DECLARED.
+
+    Resolution order, most authoritative first:
+
+    1. ``idp:feature-id`` on the resource — a Feature Platform extension saying
+       which feature it is. Returned as ``feature:<id>`` so it cannot collide
+       with a host component name and so a consumer can group every
+       ``feature:*`` without knowing the feature set in advance.
+    2. ``_COMPONENT_RULES`` against the function name — the host's own areas.
+    3. ``other-control``.
+
+    ⚠️ Why the tag outranks the rules. The rules match the function NAME, which
+    a feature chooses: the IDP Monitor names its resolver
+    ``<stack>-idp-monitor-dashboard-resolver``, which matches no rule and lands
+    in ``other-control``, while its CloudFormation logical id would have
+    matched. Any feature can do that, and the failure is silent. The tag is set
+    by the template that owns the resource — the same model
+    ``idp:plane=data`` uses, and for the same reason (§10.3).
+
+    ⚠️ This attributes LAMBDA COMPUTE, which is what control-plane cost mostly
+    is — measured at ~100% of it on a live stack, with Athena a rounding error
+    and Bedrock bursty. Compute can only be attributed at the resource, because
+    ``Duration``/``Invocations`` are AWS-native metrics with no custom
+    dimensions and a function cannot report its own billed duration. The
+    emitted ``Component`` stays the finer signal for Athena and Bedrock.
+
+    A feature that carries no tag still reaches rule 2 and then
+    ``other-control``, so attribution degrades rather than failing — and
+    ``other-control`` rising is the documented signal that something new was
+    deployed.
+    """
+    feature_id = (tags or {}).get(_FEATURE_ID_TAG, "").strip()
+    if feature_id:
+        return f"feature:{feature_id}"
+    return _component_for_function(function_name)
 
 
 def _component_for_function(function_name: str) -> str:

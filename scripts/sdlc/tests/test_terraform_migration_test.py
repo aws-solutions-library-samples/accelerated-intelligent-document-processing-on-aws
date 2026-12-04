@@ -3011,3 +3011,72 @@ def test_a_dataset_changed_by_the_destroy_is_a_finding(tmp_path, monkeypatch):
     run, _ = _feature_run(tmp_path / "b", monkeypatch, plan, variant="mcp-datasets")
     monkeypatch.setattr(run, "dataset_snapshot", lambda b, t: _snapshot())
     assert "datasets unchanged" in run.phase_pre_plan_features()
+
+
+# ---------------------------------------------------------------------------
+# A throttled listing is retried, not read as a leftover or a failed sweep
+# ---------------------------------------------------------------------------
+
+
+def _throttle(code="ThrottlingException"):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": "Rate exceeded"}}, "Op")
+
+
+def test_retry_throttled_backs_off_then_returns():
+    sleeps, calls = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 4:
+            raise _throttle()
+        return "ok"
+
+    assert tmt.retry_throttled(flaky, sleep=sleeps.append) == "ok"
+    assert sleeps == [2.0, 4.0, 8.0]
+
+
+def test_retry_throttled_raises_other_errors_at_once_and_a_lasting_throttle():
+    from botocore.exceptions import ClientError
+
+    sleeps = []
+
+    def denied():
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "Op")
+
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(denied, sleep=sleeps.append)
+    assert sleeps == []
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(
+            lambda: (_ for _ in ()).throw(_throttle()), attempts=3, sleep=sleeps.append
+        )
+    assert len(sleeps) == 2
+
+
+def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    for name in (
+        "_stacks",
+        "_buckets",
+        "_tables",
+        "_pools",
+        "_roles",
+        "_keys",
+        "_bda",
+        "_gateways",
+    ):
+        monkeypatch.setattr(tmt.Sweeper, name, lambda self: [])
+    attempts = []
+
+    def log_groups(self):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise _throttle()
+        return ["/aws/lambda/left"]
+
+    monkeypatch.setattr(tmt.Sweeper, "_log_groups", log_groups)
+    sweeper = tmt.Sweeper(tmt.Run(_settings(tmp_path)), {})
+    assert sweeper.inventory() == ["log group /aws/lambda/left"]
+    assert len(attempts) == 3

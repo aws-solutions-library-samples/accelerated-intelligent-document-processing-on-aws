@@ -1795,13 +1795,19 @@ _EDIT_TEXT = "components/document-actions/EditPageTextDialog.tsx"
 #: The edit page's read-only notice, which offers Claim beside the bar's own.
 _EDIT_PAGE = "components/edit-screen/EditPage.tsx"
 _FRAME = "components/edit-screen/EditScreen.tsx"
-#: The edit screen names Process Changes with one shared constant (common/labels.ts).
-_PROCESS_CHANGES = "PROCESS_CHANGES_LABEL"
+#: The dialog Process Changes opens on a review item: complete the review, or send
+#: the document back.
+_COMPLETION = "components/review-queues/ReviewCompletionModal.tsx"
+#: The edit screen names Process Changes with one shared message (common/labels.ts).
+_PROCESS_CHANGES = "sharedLabelMessages.processChanges"
 _INBOX = "components/inbox/InboxMessagesTable.tsx"
 _MAPPINGS = "components/config-prefix-mappings/ConfigPrefixMappingsLayout.tsx"
+_ATTRIBUTE_MAPPINGS = "components/config-prefix-mappings/AttributeMappingsSection.tsx"
 _MCP = "components/mcp-configuration/McpConfigurationLayout.tsx"
 _TENANTS = "components/config-prefix-mappings/TenantsSection.tsx"
 _PRODUCTION_MODEL = "components/edit-screen/production-item-edit-model.tsx"
+_ANSWERS = "components/edit-screen/use-review-answers.ts"
+_QUESTIONNAIRE_VIEW = "components/edit-screen/production-item-questionnaire.tsx"
 _QUEUE = "components/review-queues/ReviewQueuePage.tsx"
 _QUEUE_SETTINGS = "components/review-queues/QueueDefinitionModal.tsx"
 _REEXTRACT = "components/document-actions/ReextractSectionsDialog.tsx"
@@ -1830,6 +1836,16 @@ _WIZARD = "components/test-studio/CreateTestSetWizard.tsx"
 #: unaccounted one; every control listed must still be in its file and refused.
 MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "AbortTestRuns": (Shipped("components/test-studio/AbortTestModal.tsx", "Abort"),),
+    "SelectActiveTenant": (
+        Shipped(
+            "components/tenant-selection/TenantSelectionGate.tsx", "Confirm tenant"
+        ),
+        Shipped(
+            "components/tenant-selection/useTenantSwitcher.tsx",
+            "Confirm switch",
+            inside_dialog=True,
+        ),
+    ),
     "AbortWorkflow": (
         Shipped("components/common/AbortWorkflowModal.tsx", "Abort"),
         Shipped(_TABLE, "Abort"),
@@ -1874,16 +1890,25 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(_DETAIL_ACTIONS, "Start Review"),
     ),
     "ClaimReviewItem": (
-        Shipped(_QUEUE, "Claim (2)", source="counted('Claim'"),
-        Shipped(_QUEUE, "Claim", source="text: 'Claim'"),
+        Shipped(
+            _QUEUE, "Claim (2)", source="counted(intl.formatMessage(messages.claim)"
+        ),
+        Shipped(_QUEUE, "Claim", source="text: intl.formatMessage(messages.claim)"),
         Shipped(_FRAME, "Claim"),
         Shipped(_EDIT_PAGE, "Claim"),
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
+        Shipped(_FRAME, "Reject"),
         Shipped(_FRAME, "Save"),
         Shipped(
             _PRODUCTION_MODEL,
             "Cancel and discard changes",
             source="autosaveMs: canEdit",
+            kind="autosave",
+        ),
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
             kind="autosave",
         ),
         Shipped(_SECTION_EDITOR, "Edit Page Grouping", kind="claims_first"),
@@ -1900,6 +1925,9 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "ClearReadInboxMessages": (Shipped(_INBOX, "Clear read", inside_dialog=True),),
     "CompleteReviewItem": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
+        # The same button, named Submit on an item with a questionnaire.
+        Shipped(_QUESTIONNAIRE_VIEW, "Submit", source="defaultMessage: 'Submit'"),
+        Shipped(_COMPLETION, "Complete review", inside_dialog=True),
     ),
     "CompleteSectionReview": (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
@@ -1935,16 +1963,17 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/document-agents-layout/AgentQueryInput.tsx",
             "Delete query: What is in this document?",
-            source="`Delete query: ${displayText}`",
+            source="defaultMessage: 'Delete query: {query}'",
         ),
     ),
     "DeleteChatSession": (
         Shipped(
             "components/agent-chat/AgentChatHistoryDropdown.tsx",
             "Delete chat session: Where do I start?",
-            source="`Delete chat session: ${displayText}`",
+            source="defaultMessage: 'Delete chat session: {title}'",
         ),
     ),
+    "DeleteConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Delete"),),
     "DeleteConfigPrefixMapping": (Shipped(_MAPPINGS, "Delete"),),
     "DeleteTenant": (Shipped(_TENANTS, "Delete tenant"),),
     "DeleteConfigProfileRevision": (Shipped(_REVISIONS, "Delete"),),
@@ -1992,7 +2021,12 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped("components/user-management/UserManagementLayout.tsx", "Delete"),
     ),
     "ForceReleaseReviewItem": (
-        Shipped(_SUPERVISOR, "Unassign", source='label="Unassign"', inside_dialog=True),
+        Shipped(
+            _SUPERVISOR,
+            "Unassign",
+            source="defaultMessage: 'Unassign'",
+            inside_dialog=True,
+        ),
     ),
     "GenerateDraftLabels": (
         Shipped(
@@ -2026,7 +2060,9 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(_INBOX, "Mark as unread"),
     ),
     "MoveReviewItem": (
-        Shipped(_SUPERVISOR, "Move", source='label="Move"', inside_dialog=True),
+        Shipped(
+            _SUPERVISOR, "Move", source="defaultMessage: 'Move'", inside_dialog=True
+        ),
     ),
     # Draft-first: Process Changes opens the version, confirmed in its dialog while no
     # draft version is open, and at once when one is.
@@ -2041,11 +2077,11 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     ),
     "PauseCircuitBreaker": (
         Shipped(_BREAKER, "Pause processing"),
-        Shipped(_BREAKER, "Pause", source="confirmLabel: 'Pause'"),
+        Shipped(_BREAKER, "Pause", source="defaultMessage: 'Pause'"),
     ),
     "ProbeCircuitBreaker": (
         Shipped(_BREAKER, "Probe recovery"),
-        Shipped(_BREAKER, "Probe", source="confirmLabel: 'Probe'"),
+        Shipped(_BREAKER, "Probe", source="defaultMessage: 'Probe'"),
     ),
     "ProcessChanges": (
         Shipped(
@@ -2062,10 +2098,12 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "PublishTestSetVersion": (
         Shipped("components/test-studio/PublishVersionModal.tsx", "Publish version"),
     ),
+    "PutConfigAttributeMapping": (Shipped(_ATTRIBUTE_MAPPINGS, "Save"),),
     "PutConfigPrefixMapping": (Shipped(_MAPPINGS, "Save"),),
     "PutTenant": (Shipped(_TENANTS, "Save tenant"),),
     "ReassignReviewItem": (Shipped(_ASSIGN, "Assign", inside_dialog=True),),
     "ReextractTestSetDocument": (Shipped(_SLOTS, "Re-extract", source="'Re-extract'"),),
+    "RejectReviewItem": (Shipped(_FRAME, "Reject"),),
     "ReleaseReview": (Shipped(_REVIEW_MENU, "Release Review", role="menuitem"),),
     "ReleaseReviewItem": (Shipped(_FRAME, "Skip"),),
     "RemoveDocumentsFromTestSet": (
@@ -2079,7 +2117,9 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         ),
     ),
     "RemoveReviewItem": (
-        Shipped(_SUPERVISOR, "Remove", source='label="Remove"', inside_dialog=True),
+        Shipped(
+            _SUPERVISOR, "Remove", source="defaultMessage: 'Remove'", inside_dialog=True
+        ),
     ),
     "ReprocessDocument": (
         Shipped("components/common/ReprocessDocumentModal.tsx", "Reprocess"),
@@ -2100,13 +2140,21 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     ),
     "ResumeCircuitBreaker": (
         Shipped(_BREAKER, "Resume processing"),
-        Shipped(_BREAKER, "Resume", source="confirmLabel: 'Resume'"),
+        Shipped(_BREAKER, "Resume", source="defaultMessage: 'Resume'"),
     ),
     "RevokeMcpCredential": (
         Shipped(_MCP, "Revoke", source="'Revoke'", inside_dialog=True),
     ),
     "RotateMcpCredential": (
         Shipped(_MCP, "Rotate", source="'Rotate'", inside_dialog=True),
+    ),
+    "SaveReviewAnswers": (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
     ),
     "SaveReviewDraft": (
         Shipped(_FRAME, "Save"),
@@ -2150,6 +2198,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         ),
         Shipped(_CONFIG, "Confirm Activate"),
     ),
+    "SendBackReviewItem": (Shipped(_COMPLETION, "Send back", inside_dialog=True),),
     "SendToReview": (Shipped(_SEND_TO_REVIEW, "Send to review", inside_dialog=True),),
     "SkipAllSectionsReview": (
         Shipped(_DETAIL_ACTIONS, "Skip All Reviews", inside_dialog=True),
@@ -2250,10 +2299,6 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
 #: Mutations the UI declares that no shipped control sends, each with what makes
 #: that so; the suite checks each one has no caller outside ``src/ui/src/graphql``.
 MUTATIONS_WITHOUT_A_GUARDED_CONTROL: dict[str, str] = {
-    "RejectReviewItem": (
-        "declared among the UI's operations and called by none of its components "
-        "or hooks"
-    ),
     "RenewReviewLease": (
         "declared among the UI's operations and called by none of its components "
         "or hooks"
@@ -2495,11 +2540,26 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
             kind="autosave",
         ),
     ),
+    # The first save of an Admin's answers on an unassigned item assigns it to them, as a
+    # field correction's does.
+    (_ANSWERS, "useReviewAnswers.save"): (
+        Shipped(
+            _ANSWERS,
+            "Cancel and discard changes",
+            source="autosaveMs = AUTOSAVE_MS",
+            kind="autosave",
+        ),
+    ),
     (_PRODUCTION_MODEL, "useProductionItemEditModel.state.board.beforeOpen"): (
         Shipped(_SECTION_EDITOR, "Edit Page Grouping", kind="claims_first"),
     ),
     (_PRODUCTION_MODEL, "useProductionItemEditModel.state.process.run"): (
         Shipped(_FRAME, "Process Changes", source=_PROCESS_CHANGES),
+    ),
+    # Only a held item can be rejected, so Reject assigns an unassigned one to the
+    # Admin first, as Process Changes does.
+    (_PRODUCTION_MODEL, "useProductionItemEditModel.state.reject.run"): (
+        Shipped(_FRAME, "Reject"),
     ),
     (_PRODUCTION_MODEL, "useProductionItemEditModel.state.claim"): (
         Shipped(_FRAME, "Claim"),
@@ -2510,8 +2570,10 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
         Shipped(_EDIT_PAGE, "Claim"),
     ),
     (_QUEUE, "ReviewQueuePage.claim"): (
-        Shipped(_QUEUE, "Claim (2)", source="counted('Claim'"),
-        Shipped(_QUEUE, "Claim", source="text: 'Claim'"),
+        Shipped(
+            _QUEUE, "Claim (2)", source="counted(intl.formatMessage(messages.claim)"
+        ),
+        Shipped(_QUEUE, "Claim", source="text: intl.formatMessage(messages.claim)"),
     ),
     (_QUEUE, "ReviewQueuePage.claimNext"): (Shipped(_QUEUE, "Next item"),),
     (_ANNOTATE, "AnnotationQueuePage.handleClaim"): (

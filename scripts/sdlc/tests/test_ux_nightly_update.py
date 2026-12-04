@@ -952,7 +952,7 @@ def test_an_unexpected_exception_is_a_thread_failure_and_never_raises(cbd, monke
 
 
 @pytest.mark.unit
-def test_the_update_opts_its_own_thread_out_of_the_fail_fast_sweep(cbd, monkeypatch):
+def test_the_update_opts_its_own_thread_out_of_the_abort_sweep(cbd, monkeypatch):
     """Set on the worker before anything runs, and only on that worker."""
     installed = _install(cbd, monkeypatch)
     executor = ThreadPoolExecutor(max_workers=1)

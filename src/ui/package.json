@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12.0",
+    "node": ">=26.0.0",
     "npm": ">=10.0.0"
   },
   "dependencies": {
@@ -27,8 +27,6 @@
     "@smithy/url-parser": "^4.0.0",
     "@testing-library/react": "^14.3.1",
     "@testing-library/user-event": "^14.5.2",
-    "ajv": "^8.18.0",
-    "ajv-formats": "^2.1.1",
     "aws-amplify": "^6.16.2",
     "axios": "^1.20.0",
     "brace-expansion": "^2.1.7",
@@ -48,7 +46,7 @@
     "react-icons": "^4.12.0",
     "react-intl": "12.1.6",
     "react-markdown": "^9.1.0",
-    "react-router-dom": "^6.30.6",
+    "react-router": "^7.18.7",
     "react-syntax-highlighter": "^16.1.0",
     "recharts": "^3.5.1",
     "rehype-raw": "^7.0.0",
@@ -103,6 +101,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/react-syntax-highlighter": "^15.5.13",
     "@vitejs/plugin-react": "^5.0.4",
+    "ajv": "^8.20.0",
     "eslint": "^9.25.1",
     "eslint-config-prettier": "^10.1.5",
     "eslint-plugin-formatjs": "8.1.2",
@@ -134,15 +133,15 @@
     "nanoid": "^3.3.18",
     "browserslist": ">=4.28.7",
     "fast-uri": "^3.1.9",
-    "@graphql-tools/utils": "12.0.1",
-    "@graphql-tools/executor-legacy-ws": "1.1.36",
+    "@graphql-tools/utils": "^12.1.0",
+    "@graphql-tools/executor-legacy-ws": "^1.1.36",
     "follow-redirects": "^1.16.2",
-    "@graphql-tools/url-loader": "9.1.9",
     "graphql-config": {
       "minimatch": "^11.0.1"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.1"
-    }
+    },
+    "ws": "^8.23.0"
   }
 }

@@ -53,16 +53,20 @@ Install on the machine you build from:
 2. aws (AWS CLI)
 3. [sam (AWS SAM)](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
 4. Python 3.12 (required to generate templates)
-5. Node.js >=22.12.0 and npm >=10.0.0
+5. Node.js >=26.0.0 and npm >=10.0.0
 6. A local Docker daemon
 7. The IDP CLI and SDK packages — run `make setup-venv` from the project root
    to create a `.venv` with everything installed, then
    `source .venv/bin/activate`.
 
-Also request access to the default Bedrock models in your GovCloud region
-before processing documents: `amazon.nova-lite-v1:0`, `amazon.nova-pro-v1:0`,
-`us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`, and
-`anthropic.claude-sonnet-4-5-20250929-v1:0`.
+Before processing documents with the default GovCloud preset, enable access
+to Claude Sonnet 5.5 (`us-gov.anthropic.claude-sonnet-5-5`) and Claude Haiku 5.5
+(`us-gov.anthropic.claude-haiku-5-5`). Enable both Anthropic models in the
+linked commercial AWS account and in the GovCloud account. Follow the
+[Bedrock model access instructions for GovCloud](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html#model-access-govcloud).
+
+If you enable the optional knowledge base, check access to its configured model
+as well. The GovCloud template defaults it to Amazon Nova Pro (`amazon.nova-pro-v1:0`).
 
 > **Note**: The CLI creates the artifacts S3 bucket automatically. Customize
 > with `--bucket-basename` and `--prefix`.
@@ -215,9 +219,9 @@ cross-region inference profiles (`us.*`, `global.*`). The deploy-time model
 swap does not rewrite IDs for a GovCloud region, so the preset pins a GovCloud
 model for every model setting, including ones for features that are off by
 default (OCR's `bedrock` backend, schema-validation escalation, rule
-validation). After the merge, every model setting names `amazon.nova-pro-v1:0`,
-`amazon.nova-lite-v1:0` or `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`,
-with one exception.
+validation). Claude Sonnet 5.5 handles classification and Claude Haiku 5.5
+handles extraction and the other model-backed stages. Both use the GovCloud
+inference profiles listed in [Prerequisites](#prerequisites).
 
 **Multi-Doc Discovery's embedding step is not available in GovCloud.** It needs
 a multimodal embedding model, and when the preset was checked on 2026-07-17
@@ -353,7 +357,7 @@ and operational troubleshooting are covered in
 Common deployment issues:
 
 - **Build failures** — re-run with `--verbose` (publish) to see detailed
-  errors; ensure Docker is running and Node.js >= 22.12.
+  errors; ensure Docker is running and Node.js >= 26.
 - **`E3006` cfn-lint errors during publish/deploy** — a GovCloud-unsupported
   resource type survived the transform; this is a bug worth reporting, not a
   local misconfiguration.
@@ -383,9 +387,16 @@ Common deployment issues:
 
 ## Cost & Compliance Notes
 
-- GovCloud pricing differs from commercial regions — see
-  [GovCloud Pricing](https://aws.amazon.com/govcloud-us/pricing/) and update
-  `config_library/pricing.yaml` estimates if you rely on cost reporting.
+- The preset uses these GovCloud rates per million tokens for cost reporting.
+  The cache-write column uses the five-minute rate. The Haiku 5.5 row covers
+  inputs of up to 100,000 tokens. For current rates, see
+  [GovCloud Pricing](https://aws.amazon.com/govcloud-us/pricing/).
+
+  | Preset model | Input | Output | Cache read | Cache write |
+  |---|---:|---:|---:|---:|
+  | Claude Sonnet 5.5 | $2.40 | $12.00 | $0.12 | $3.00 |
+  | Claude Haiku 5.5 | $0.12 | $0.60 | $0.012 | $0.15 |
+
 - Both deployment paths keep customer-managed KMS encryption, data-retention
   lifecycle policies, and process everything within the GovCloud boundary —
   no data egress to commercial regions.

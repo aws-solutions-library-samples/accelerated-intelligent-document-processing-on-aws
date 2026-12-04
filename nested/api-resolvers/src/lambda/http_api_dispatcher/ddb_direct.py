@@ -31,7 +31,12 @@ from typing import Any, Dict
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from idp_common import document_scope
+from idp_common import document_scope, page_tokens, testrun_documents
+from idp_common.api_arguments import (
+    PAGE_CURSOR_REFUSAL,
+    encode_page_token,
+    validate_start_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -150,12 +155,15 @@ _ANY_AUTHENTICATED = object()
 _ANY_GROUP = object()
 _REQUIRED_GROUPS: Dict[str, Any] = {
     # document content, and the means of obtaining it, requires an assigned group
-    # (expectations: ANY_GROUP). The two date-partition lists are in that set
-    # because they return raw TrackingTable index rows carrying ObjectKey with no
-    # filtering, which is where a caller gets the keys the rest of the chain needs.
+    # (expectations: ANY_GROUP).
     "getDocument": _ANY_GROUP,
-    "listDocumentsDateHour": _ANY_GROUP,
-    "listDocumentsDateShard": _ANY_GROUP,
+    # The two date-partition lists return raw TrackingTable index rows carrying
+    # ObjectKey with no filtering, Test Studio runs' documents included, and the
+    # rows carry nothing to filter those on. So they are for the groups that have
+    # Test Studio (testrun_documents.TEST_STUDIO_GROUPS), as the expectations
+    # file declares.
+    "listDocumentsDateHour": set(testrun_documents.TEST_STUDIO_GROUPS),
+    "listDocumentsDateShard": set(testrun_documents.TEST_STUDIO_GROUPS),
     "listDiscoveryJobs": {"Admin", "Author"},
     "deleteDiscoveryJob": {"Admin", "Author"},
     "updateDiscoveryJobStatus": _IAM_ONLY,
@@ -300,6 +308,11 @@ def _get_document(event: Dict[str, Any]) -> Any:
     path's own scope check is there to bound. A scoped caller asking for a key no
     document has is refused with the same message as an out-of-scope one, rather
     than answered ``null``, so the answer does not say whether the key exists.
+
+    A document a Test Studio run submitted (``idp_common.testrun_documents``) is
+    refused, with the same message, to a caller who holds no group that has Test
+    Studio. The answer carries ``IsTestRunDocument`` for every caller it is served
+    to.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -310,7 +323,33 @@ def _get_document(event: Dict[str, Any]) -> Any:
         document_scope.assert_document_in_scope(
             object_key, scope, config_version_of=lambda _key: version
         )
+    # Decided for an absent row too, from the key alone: answering null for a
+    # missing key under a run's folder and refusing a present one would say which
+    # test-run documents exist.
+    is_test_run = testrun_documents.is_test_run_document(
+        object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
+    )
+    if is_test_run and not _may_read_test_runs(event):
+        logger.warning(
+            "Denied getDocument: the document was submitted by a Test Studio run, "
+            "and the caller has no Test Studio role."
+        )
+        raise PermissionError(document_scope.REFUSAL)
+    if item is None:
+        return None
+    # Computed rather than stored, so the web UI can tell a test-run document from
+    # an upload without repeating the rule (it hides Use As Evaluation Baseline,
+    # which copyToBaseline refuses for such a document).
+    item = dict(item)
+    item["IsTestRunDocument"] = is_test_run
     return _to_native(item)
+
+
+def _may_read_test_runs(event: Dict[str, Any]) -> bool:
+    """Whether the caller holds a group that has Test Studio (Admin, Author or
+    Annotator). A Viewer or Reviewer holding none of them is not shown test-run
+    documents."""
+    return testrun_documents.may_read_test_run_documents(_caller_groups(event))
 
 
 def _refuse_scoped_date_partition_read(field: str, event: Dict[str, Any]) -> None:
@@ -347,9 +386,7 @@ def _list_documents_date_hour(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     return {
         "Documents": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -372,9 +409,7 @@ def _list_documents_date_shard(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     return {
         "Documents": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -385,9 +420,7 @@ def _list_discovery_jobs(_event: Dict[str, Any]) -> Dict[str, Any]:
     resp = _discovery_table().scan(Limit=50)
     return {
         "DiscoveryJobs": _to_native(resp.get("Items", [])),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
     }
 
 
@@ -460,8 +493,56 @@ def _get_agent_job_status(event: Dict[str, Any]) -> Any:
     return _to_native(_shape_agent_job(item))
 
 
+#: The operation listAgentJobs' page tokens are sealed for (idp_common.page_tokens).
+_AGENT_JOBS_PAGING_OPERATION = "listAgentJobs"
+#: The principal a token is bound to when the event carries no verified claims.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+
+
+def _token_principal(event: Dict[str, Any]) -> str:
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _open_agent_jobs_token(token: Any, *, principal: str, user_id: str) -> Dict[str, Any]:
+    """The ExclusiveStartKey sealed in ``token``, or ``BAD_CURSOR``.
+
+    The token must have been sealed by this listing for this caller within the last
+    hour, and name a key in the caller's own partition. Anything else, including a
+    token in the encoded format this listing issued before, is a 400.
+    """
+    try:
+        position = page_tokens.unseal(
+            token,
+            operation=_AGENT_JOBS_PAGING_OPERATION,
+            principal=principal,
+            listing={"userId": user_id},
+        )
+    except page_tokens.PageTokenRefused:
+        raise ValueError(PAGE_CURSOR_REFUSAL) from None
+    return validate_start_key(
+        position.get("k"),
+        attributes=("PK", "SK"),
+        pinned={"PK": _agent_pk(user_id)},
+    )
+
+
+def _seal_agent_jobs_token(last_key: Any, *, principal: str, user_id: str) -> Any:
+    """A sealed token for the query's LastEvaluatedKey (``None`` for none)."""
+    if not last_key:
+        return None
+    return page_tokens.seal(
+        {"k": _to_native(last_key)},
+        operation=_AGENT_JOBS_PAGING_OPERATION,
+        principal=principal,
+        listing={"userId": user_id},
+    )
+
+
 def _list_agent_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
     user_id = _caller_user_id(event)
+    principal = _token_principal(event)
     args = event.get("arguments", {})
     kwargs: Dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(_agent_pk(user_id)),
@@ -473,7 +554,11 @@ def _list_agent_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
     if args.get("limit"):
         kwargs["Limit"] = _clamped_limit(args["limit"])
     if args.get("nextToken"):
-        kwargs["ExclusiveStartKey"] = args["nextToken"]
+        # Opened from the sealed token this operation issued to this caller, and
+        # only as a position in the caller's own partition.
+        kwargs["ExclusiveStartKey"] = _open_agent_jobs_token(
+            args["nextToken"], principal=principal, user_id=user_id
+        )
     resp = _agent_table().query(**kwargs)
     items = [_shape_agent_job(i) for i in resp.get("Items", [])]
     # listAgentJobs response shape excludes agent_messages in VTL; drop it.
@@ -481,9 +566,9 @@ def _list_agent_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
         it.pop("agent_messages", None)
     return {
         "items": _to_native(items),
-        "nextToken": resp.get("LastEvaluatedKey")
-        and str(resp["LastEvaluatedKey"])
-        or None,
+        "nextToken": _seal_agent_jobs_token(
+            resp.get("LastEvaluatedKey"), principal=principal, user_id=user_id
+        ),
     }
 
 

@@ -696,7 +696,11 @@ class TestRefusals:
             )
         assert result.exit_code == 1, result.output
         assert "no longer a stack parameter" in result.output
-        assert "Human-in-the-Loop (HITL) Review" in result.output
+        # The message names the tab and the section by the labels the Web UI shows.
+        # Whitespace is folded so that where the console wraps the line does not matter.
+        assert "Configuration → Processing Settings → Review Routing" in " ".join(
+            result.output.split()
+        )
         assert api_calls.of("CreateStack") == []
 
     def test_enable_hitl_false_is_still_accepted_and_submits_no_parameter(
@@ -1790,15 +1794,31 @@ class TestPreBuiltVariantTemplates:
     string interpolation from the account id and region: a wrong bucket or key
     there does not fail here, it fails later inside CloudFormation with a
     template-not-found error that says nothing about the CLI.
+
+    The artifacts bucket is **not** created beforehand. On an account where
+    ``idp-cli publish`` had never run it does not exist, and this path used to
+    fail there with ``NoSuchBucket`` (issue #2293); pre-creating it in the
+    fixture is what hid that. The upload is the real SDK
+    ``publish.upload_variant_template`` against moto, wired through the patched
+    client, so the bucket creation is exercised rather than mocked.
     """
 
     ACCOUNT = "123456789012"
+
+    @pytest.fixture(autouse=True)
+    def _moto_cannot_model_secure_transport(self, monkeypatch):
+        """moto never populates ``aws:SecureTransport``, so the ``EnforceSSLOnly``
+        policy the new bucket gets would 403 the upload under moto. Neutralised
+        here; the policy itself is covered in ``idp_sdk``'s own tests."""
+        monkeypatch.setattr(
+            "idp_sdk._core.publish.apply_enforce_ssl_only", lambda *_a, **_k: True
+        )
 
     def _expected_url(self, variant):
         bucket = f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
         return f"https://s3.{REGION}.amazonaws.com/{bucket}/idp-cli/idp-{variant}.yaml"
 
-    def _run(self, flag, variant, *, transform_succeeds=True):
+    def _run(self, flag, variant, *, transform_succeeds=True, upload_error=None):
         transformed_body = json.dumps({"Resources": {"T": {"Type": "AWS::SNS::Topic"}}})
 
         def _transform(*, source_template, output_path, **kwargs):
@@ -1811,15 +1831,17 @@ class TestPreBuiltVariantTemplates:
                 error=None if transform_succeeds else "unsupported resource",
             )
 
+        from idp_sdk.operations.publish import PublishOperation
+
+        real_publish = PublishOperation(SimpleNamespace(_region=REGION))
         patcher, _client_cls, client = _patched_client()
         client.publish.transform_template_govcloud.side_effect = _transform
         client.publish.transform_template_headless.side_effect = _transform
+        client.publish.upload_variant_template.side_effect = (
+            upload_error or real_publish.upload_variant_template
+        )
         try:
             with mock_aws():
-                boto3.client("s3", region_name=REGION).create_bucket(
-                    Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}",
-                    CreateBucketConfiguration={"LocationConstraint": REGION},
-                )
                 with patch("requests.get") as http_get:
                     http_get.return_value = SimpleNamespace(
                         content=b"Resources: {}\n",
@@ -1834,6 +1856,15 @@ class TestPreBuiltVariantTemplates:
                         REGION,
                         flag,
                     )
+                if result.exit_code == 0 and upload_error is None:
+                    # The bucket did not exist beforehand; a deploy that got
+                    # this far created it the way publish does.
+                    versioning = boto3.client(
+                        "s3", region_name=REGION
+                    ).get_bucket_versioning(
+                        Bucket=f"idp-accelerator-artifacts-{self.ACCOUNT}-{REGION}"
+                    )
+                    assert versioning.get("Status") == "Enabled"
             return result, client, http_get
         finally:
             patcher.stop()
@@ -1854,6 +1885,8 @@ class TestPreBuiltVariantTemplates:
         # TemporaryDirectory that is gone by the time the deploy runs.
         assert client.stack.deploy.call_args.kwargs["template_path"] is None
         assert self._expected_url(variant) in result.output
+        client.publish.upload_variant_template.assert_called_once()
+        assert client.publish.upload_variant_template.call_args.args[1] == variant
 
     def test_the_govcloud_transform_lints_against_the_sdk_default_region(self):
         """The deploy region is commercial here, so the lint region is the default.
@@ -1890,6 +1923,21 @@ class TestPreBuiltVariantTemplates:
         assert result.exit_code == 1, result.output
         assert expected in result.output
         assert "unsupported resource" in result.output
+        client.stack.deploy.assert_not_called()
+
+    @pytest.mark.parametrize("flag", ["--govcloud", "--headless"])
+    def test_a_refused_artifacts_bucket_exits_1_without_deploying(self, flag):
+        """The SDK refuses a bucket it cannot use (for example one owned by
+        another account); the deploy reports it and stops."""
+        from idp_sdk.exceptions import IDPStackError
+
+        result, client, _http_get = self._run(
+            flag,
+            flag.lstrip("-"),
+            upload_error=IDPStackError("Cannot use or create the artifacts bucket"),
+        )
+        assert result.exit_code == 1, result.output
+        assert "Cannot use or create the artifacts bucket" in result.output
         client.stack.deploy.assert_not_called()
 
 

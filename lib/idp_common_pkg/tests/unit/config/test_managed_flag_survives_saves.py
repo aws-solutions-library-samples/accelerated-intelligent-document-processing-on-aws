@@ -17,6 +17,11 @@ through their real save path, against a profile seeded from the real
 `config_library/managed_config` presets the way the stack's configuration custom
 resource seeds it (`merge_config_with_defaults`, then `save_configuration`).
 Engine: moto's DynamoDB and S3; nothing here depends on expression semantics.
+
+The synthesis bootstrap and Quick Start's create_config_version do not write a
+stack-managed profile at all: a stack update replaces it with its preset, so the
+class they would add goes into a profile of its own. They are driven against the
+same seeded profiles and must leave them as they were.
 """
 
 from __future__ import annotations
@@ -191,9 +196,13 @@ def _via_blueprint_optimizer(mgr: ConfigurationManager, name: str) -> None:
 
 
 def _via_synthesis_bootstrap(mgr: ConfigurationManager, name: str) -> None:
-    from idp_common.synthesis.bootstrap import merge_class_into_version
+    from idp_common.synthesis.bootstrap import (
+        ProtectedProfileError,
+        merge_class_into_version,
+    )
 
-    merge_class_into_version(_class("BootstrapClass"), name, config_manager=mgr)
+    with pytest.raises(ProtectedProfileError, match="stack-managed"):
+        merge_class_into_version(_class("BootstrapClass"), name, config_manager=mgr)
 
 
 def _via_quick_start_bootstrap_tool(mgr: ConfigurationManager, name: str) -> None:
@@ -205,6 +214,18 @@ def _via_quick_start_bootstrap_tool(mgr: ConfigurationManager, name: str) -> Non
         create_config_version_impl(json.dumps(_class("QuickStartClass")), name)
     )
     assert result["config_version"] == name
+    assert result["activated"] is False
+    assert "stack-managed" in result["error"]
+
+
+def _via_quick_start_processing_options(mgr: ConfigurationManager, name: str) -> None:
+    from idp_common.agents.quick_start.tools.bootstrap_tools import (
+        set_processing_options_impl,
+    )
+
+    result = json.loads(set_processing_options_impl(name, "one", False))
+    assert result["refused"] is True
+    assert "stack-managed" in result["error"]
 
 
 def _via_discovery_upload_resolver(mgr: ConfigurationManager, name: str) -> None:
@@ -270,8 +291,6 @@ def _via_save_configuration_with_model_false(
 SAVE_PATHS: Dict[str, Callable[[ConfigurationManager, str], None]] = {
     "classes_discovery": _via_classes_discovery,
     "blueprint_optimizer": _via_blueprint_optimizer,
-    "synthesis_bootstrap": _via_synthesis_bootstrap,
-    "quick_start_bootstrap_tool": _via_quick_start_bootstrap_tool,
     "discovery_upload_resolver": _via_discovery_upload_resolver,
     "bda_blueprint_service_class_write": _via_bda_blueprint_service_class_write,
     "editor_update": _via_editor_update,
@@ -280,6 +299,33 @@ SAVE_PATHS: Dict[str, Callable[[ConfigurationManager, str], None]] = {
     "explicit_false_in_body": _via_explicit_false_in_body,
     "save_configuration_with_managed_false": _via_save_configuration_with_model_false,
 }
+
+
+REFUSING_PATHS: Dict[str, Callable[[ConfigurationManager, str], None]] = {
+    "synthesis_bootstrap": _via_synthesis_bootstrap,
+    "quick_start_bootstrap_tool": _via_quick_start_bootstrap_tool,
+    "quick_start_processing_options": _via_quick_start_processing_options,
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", MANAGED_PRESETS)
+@pytest.mark.parametrize("path", sorted(REFUSING_PATHS))
+def test_bootstrap_leaves_a_managed_profile_as_it_was(manager, path, name):
+    _seed_managed(manager, name)
+    head_before = _head(manager, name)
+    classes_before = manager.get_raw_configuration(CONFIG_TYPE_CONFIG, name)["classes"]
+
+    REFUSING_PATHS[path](manager, name)
+
+    head = _head(manager, name)
+    assert head["UpdatedAt"] == head_before["UpdatedAt"]
+    assert head["LatestRevision"] == head_before["LatestRevision"]
+    assert head["Managed"] is True
+    assert (
+        manager.get_raw_configuration(CONFIG_TYPE_CONFIG, name)["classes"]
+        == classes_before
+    )
 
 
 @pytest.mark.unit
@@ -639,3 +685,65 @@ def test_the_bypass_writer_does_not_read_an_unparseable_flag_as_managed(
     )
 
     assert _head(manager, "p")["Managed"] is False
+
+
+def _listed(mgr: ConfigurationManager, name: str) -> Dict[str, Any]:
+    return {v["versionName"]: v for v in mgr.list_config_versions()}[name]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("where", sorted(_FLAG_LOCATIONS))
+@pytest.mark.parametrize("stored", _STORED_FLAG_VALUES, ids=repr)
+def test_the_listing_reports_the_write_checks_decision(manager, stored, where):
+    """`adminOnlyWrite` in the listing is `profile_write_refusal`'s decision.
+
+    The web UI's profile pickers offer a profile to a caller who is not an Admin
+    only when the listing says so, and the write routes refuse by
+    `profile_write_refusal`; reading the stored flag differently would offer a
+    profile the server then refuses, or hide one it would accept."""
+    body = _stack_shaped(_DEFAULT_PRESET)
+    body.pop("managed", None)
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="p")
+    _store_flag(manager, "p", where, stored)
+    expected = manager.get_configuration(CONFIG_TYPE_CONFIG, "p").managed
+
+    listed = _listed(manager, "p")
+
+    assert listed["managed"] is expected
+    assert listed["adminOnlyWrite"] is (manager.profile_write_refusal("p") is not None)
+    assert listed["adminOnlyWrite"] is expected
+
+
+@pytest.mark.unit
+def test_the_listing_marks_default_and_managed_profiles_admin_only(manager):
+    name = MANAGED_PRESETS[0]
+    _seed_managed(manager, name)
+    manager.save_configuration(
+        CONFIG_TYPE_CONFIG, _stack_shaped(_DEFAULT_PRESET), version="team"
+    )
+
+    listing = {
+        v["versionName"]: v["adminOnlyWrite"] for v in manager.list_config_versions()
+    }
+
+    assert listing == {DEFAULT_VERSION: True, name: True, "team": False}
+    for profile, admin_only in listing.items():
+        assert admin_only is (manager.profile_write_refusal(profile) is not None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stored", _UNREADABLE_FLAG_VALUES, ids=repr)
+def test_an_unparseable_flag_is_listed_admin_only_without_hiding_other_profiles(
+    manager, stored
+):
+    """The write check cannot read such a profile, so no Author write succeeds."""
+    body = _stack_shaped(_DEFAULT_PRESET)
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="p")
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="q")
+    _rewrite_head(manager, "p", Managed=stored)
+
+    assert _listed(manager, "p")["adminOnlyWrite"] is True
+    # Not reported as stack-managed: that would make the profile read-only in the
+    # editor for everyone on what may be a transient failure.
+    assert _listed(manager, "p")["managed"] is False
+    assert _listed(manager, "q")["adminOnlyWrite"] is False

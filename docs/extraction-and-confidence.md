@@ -22,7 +22,7 @@ its confidence, and its location together.
 >
 > - `extraction.confidence.{enabled, mode, model, list_batch_size, image, system_prompt, task_prompt, ...}` — confidence scoring (formerly the top-level `assessment` block).
 > - `extraction.geometry.{mode, task_prompt_bbox}` — field bounding boxes (formerly `assessment.geometry_mode` / `assessment.ground_geometry_in_ocr`).
-> - `hitl.{enabled, confidence_threshold}` — human review routing (top-level).
+> - `hitl.{enabled, confidence_threshold}` — Review Routing: whether documents are held for review, and the confidence threshold (top-level).
 > - Existing pre-v0.6 configs are **migrated automatically on read** — no manual edit is required. See [Granular Assessment Retirement](migration-granular-retirement.md).
 
 ---
@@ -45,11 +45,11 @@ They combine freely. The tables below give pros/cons and a recommendation; the r
 | **Cons** | No built-in validation/retry; a single huge section must fit one inference (context-overflow / read-timeout risk); returns part of a long list on some runs (see the warning below) | More inferences → about twice the per-doc cost on real-world forms (measured); requires a model that reliably emits tool use (no OpenAI GPT-5.x, and not Amazon Nova Lite — see below); still in **preview** |
 | **Choose when** | Most documents, including real-world forms; sections whose lists stay under about 400 rows | Sections that can hold **more than about 400 list rows**, very large documents, strict schema-validation needs |
 
-> ⚠️ **Simple mode can return part of a long list and still report `COMPLETED`.** On the v0.6.14 benchmark grid, with the shipped default extraction model (Claude Sonnet 5), Simple mode returned every row of each of the three 400-row, 9-page statements on every run. On the 800-row, 17-page statement it returned the whole list on only **5 of 13** runs and **43 to 190 rows** on the other 8, and every one of those runs reported `COMPLETED` ([config-guidance §5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)). No size between 400 and 800 rows was measured, so **treat about 400 list rows per section (9 pages on those statements) as the Simple-mode limit, and use Advanced mode above it**. In Advanced mode all seven models in that grid returned 800 of 800 rows on every run. The limit also depends on the model: Claude Sonnet 5.5 lost most of a 400-row list on 15 of its 133 runs, and both Amazon Nova models return about half of a list or less above 100 rows ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). Check completeness, not completion status. When a list comes back with fewer than half the rows the section's OCR tables of the same width show (and those tables hold at least 30 rows), the section carries the `extraction_rows_below_ocr_estimate` processing issue, a warning by default; all 8 short runs above carry it. A smaller loss of 30 or more rows is reported as `extraction_partial_row_shortfall` (up to 29 rows can go missing unreported), and a list with no matching OCR table may be reported by nothing ([Detecting a truncated list](#detecting-a-truncated-list)). [`extraction.row_shortfall_action: fail`](#making-a-materially-incomplete-list-fail-the-section--extractionrow_shortfall_action) makes a section carrying the first of those fail instead, but it can also fail correct extractions of small 2- or 3-property arrays, including the default preset's `Bank-Statement.account_summary`, so check [the shapes it misjudges](#why-fail-is-opt-in-and-what-to-check-before-turning-it-on) first. Read [`minItems` in Simple vs Advanced mode](#minitems-on-a-list-field--a-warning-in-simple-mode-a-hard-floor-in-advanced) before adding a row floor, because the two modes treat it differently.
+> ⚠️ **Simple mode can return part of a long list and still report `COMPLETED`.** On the v0.6.16 benchmark grid, with the shipped default extraction model (Claude Sonnet 5), Simple mode returned every row of each of the three 400-row, 9-page statements on every run. On the 800-row, 17-page statement it returned the whole list on only **6 of 13** runs and **43 to 201 rows** on the other 7, and every one of those runs reported `COMPLETED` ([config-guidance §5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)). No size between 400 and 800 rows was measured, so **treat about 400 list rows per section (9 pages on those statements) as the Simple-mode limit, and use Advanced mode above it**. In Advanced mode all seven models in that grid returned 800 of 800 rows on every run. The limit also depends on the model: Claude Sonnet 5.5 lost most of a 400-row list on 14 of its 133 runs, and both Amazon Nova models return about half of a list or less above 100 rows ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). Check completeness, not completion status. When a list comes back with fewer than half the rows the section's OCR tables of the same width show (and those tables hold at least 30 rows), the section carries the `extraction_rows_below_ocr_estimate` processing issue, a warning by default; all 7 short runs above carry it. A smaller loss of 30 or more rows is reported as `extraction_partial_row_shortfall` (up to 29 rows can go missing unreported), and a list with no matching OCR table may be reported by nothing ([Detecting a truncated list](#detecting-a-truncated-list)). [`extraction.row_shortfall_action: fail`](#making-a-materially-incomplete-list-fail-the-section--extractionrow_shortfall_action) makes a section carrying the first of those fail instead, but it can also fail correct extractions of small 2- or 3-property arrays, including the default preset's `Bank-Statement.account_summary`, so check [the shapes it misjudges](#why-fail-is-opt-in-and-what-to-check-before-turning-it-on) first. Read [`minItems` in Simple vs Advanced mode](#minitems-on-a-list-field--a-warning-in-simple-mode-a-hard-floor-in-advanced) before adding a row floor, because the two modes treat it differently.
 
 > **Rule of thumb:** start Simple. Move to Advanced when a section can hold a list of more than about 400 rows (see the warning above), when you hit nested-schema accuracy limits, when you need schema-format validation, or when a section is too large for one inference to hold.
 
-> **What the v0.6.14 benchmark measured about the trade.** On real labelled forms (RealKIE-FCC-Verified, 20 documents, at the study's control extraction model, Claude Sonnet 4.6) the matched Textract TABLES + `separate` pair scored **0.798 weighted accuracy in Simple mode at $0.1428 per document against 0.774 in Advanced mode at $0.2825**. Four cells running the identical Simple configuration spanned 0.771–0.799, so the accuracy difference is inside one draw's noise; the cost difference is not, and Advanced mode was not measurably more accurate on these forms in three consecutive editions ([config-guidance §2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark)). Advanced mode earns its cost on long lists: at the shipped default (Claude Sonnet 5) it returned 800 of 800 rows on every run of the 17-page statement, and on a 400-row statement it cost **$0.508 against Simple's $0.534**, inside its own run-to-run spread ([§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)). At the control model the Advanced premium shrank with size and inverted at 800 rows ($1.3260 against $1.6192, [§3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size)).
+> **What the v0.6.16 benchmark measured about the trade.** The answer depends on whether the documents carry OCR tables. On real labelled forms (RealKIE-FCC-Verified, 20 documents, at the study's control extraction model, Claude Sonnet 4.6) the matched Textract TABLES + `separate` pair scored **0.787 weighted accuracy in Simple mode at $0.1445 per document against 0.771 in Advanced mode at $0.3233**. Four cells running the identical Simple configuration spanned 0.775–0.787, so the accuracy difference is about one draw's noise; the cost difference is not, and Advanced mode was not measurably more accurate on these forms in four consecutive editions ([config-guidance §2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark)). On table-heavy statements Advanced mode is the cheaper mode as well as the complete one, because the table tool parses the section's OCR tables instead of the agent writing the rows out: at the shipped default (Claude Sonnet 5) it returned 800 of 800 rows on every run of the 17-page statement, and on a 400-row statement it cost **$0.252 against Simple's $0.536**, means of five repeats whose ranges do not overlap ([§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)). At the control model Advanced mode was the cheaper from 100 rows upward, $0.5289 against $1.6249 at 800 rows ([§3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size)). The exception is Textract LAYOUT OCR, which produces no Markdown tables for the tool to parse; there Advanced mode cost 1.9× Simple mode on the benchmark grid ([§2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode)).
 
 ### Confidence mode: separate vs integrated vs off
 
@@ -63,15 +63,15 @@ They combine freely. The tables below give pros/cons and a recommendation; the r
 
 > **Recommended defaults:** **Simple + `separate`** for most workloads; **Advanced + `separate`** for complex or large documents. Reach for `integrated` only on small docs where minimizing inferences matters, and `off` only when you don't consume confidence at all.
 
-> ⚠️ **`integrated` is not the cheap option; only `off` is.** Measured on the v0.6.14 benchmark ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§2.1](./benchmarking/config-guidance.md#21-integrated-confidence-with-simple-mode-list-truncation-fixed-in-v068), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)):
+> ⚠️ **`integrated` is not the cheap option; only `off` is.** Measured on the v0.6.16 benchmark ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§2.1](./benchmarking/config-guidance.md#21-integrated-confidence-with-simple-mode-list-truncation-fixed-in-v068), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)):
 >
-> - **Simple mode:** `integrated` cost the same as `separate` ($0.5554 against $0.5238 per document over seven statements at the control model, inside the spread of four identically configured cells), because a list-bearing class is scored in the separate pass regardless (see the next note).
-> - **Advanced mode:** `integrated` cost more. At the shipped default (Claude Sonnet 5) it was **about 42% dearer** on a 100-row statement ($0.3528 against $0.2477) and $0.684 against $0.508 on a 400-row one, where its confidence work did not land at all (`assessment_incomplete` on 5 of 5 runs). At the control model (Claude Sonnet 4.6) it was **4.8× `separate`** over the seven statements ($2.9081 against $0.6103) and 5.7× on the 400-row one, because the agent overran its output budget emitting inline assessment and retried.
-> - **`off`:** $0.4006 against `separate`'s $0.5238 per document over the same seven statements in Simple mode at the control model.
+> - **Simple mode:** `integrated` cost the same as `separate` ($0.5546 against $0.5592 per document over seven statements at the control model, just below the $0.5592–0.5631 spread of four identically configured cells), because a list-bearing class is scored in the separate pass regardless (see the next note).
+> - **Advanced mode:** `integrated` cost more. At the shipped default (Claude Sonnet 5) it was **about 11% dearer** on a 100-row statement ($0.1391 against $0.1250, means of three with overlapping ranges) and $0.386 against $0.252 on a 400-row one, where its confidence work did not land as a separate pass (`assessment_incomplete` on 5 of 5 runs, no Assessment-phase spend). At the control model (Claude Sonnet 4.6) it was **8.6× `separate`** over the seven statements ($2.5889 against $0.3020) and 10.3× on the 400-row one, because the agent overran its output budget emitting inline assessment and retried.
+> - **`off`:** $0.3998 against `separate`'s $0.5592 per document over the same seven statements in Simple mode at the control model.
 
 > **Simple + `integrated` uses 1S-TopK.** On the Simple path, `integrated` mode asks the model for its **top-K guesses with probabilities** per field (`G1/P1` … `GK/PK`) in one call; the top guess becomes the value and its probability the confidence. Enumerating alternatives yields better-calibrated, less-overconfident scores than a single value + a single confidence number (Tian et al., *"Just Ask for Calibration"*, EMNLP 2023). The output `result.json` is identical in shape to `separate` mode (same `inference_result` + `explainability_info`), so HITL, evaluation, reporting, and the UI are unchanged, and the standalone Assessment step auto-skips — for scalar-only classes; a list-bearing class is scored separately regardless (see the warning below). A field whose top guess comes back with no usable probability is scored 0.0, so it still raises a confidence alert, and its `confidence_reason` in `result.json` says the 0.0 is a stand-in rather than the model's confidence. The prompt is editable in the UI ("Task prompt (1-Stage TopK extraction + confidence — simple)") / `extraction.task_prompt_extraction_with_confidence_topk`. See the [reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) and the [extraction library README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/extraction/README.md#1s-topk-single-stage-extraction--confidence-simple-mode).
 
-> ⚠️ **Simple + `integrated` is automatically scored in a separate pass for list-bearing classes.** On a class that declares any list field (including every multi-instance class, whose `instances` array is a list), a Simple-mode section ignores `integrated` and runs the standalone Assessment step instead. Because it is the same pass, it costs what `separate` costs: on the v0.6.14 benchmark's 100-row statement the two Simple cells cost **$0.2251 and $0.2252** at the shipped default (Claude Sonnet 5, at its published rates; `benchmarks/results/v0.6.14/coresynth__extraction-model-sonnet5/`) and $0.2053 against $0.2054 over four repeats at the control model, Claude Sonnet 4.6 ([config-guidance §2.1](./benchmarking/config-guidance.md#21-integrated-confidence-with-simple-mode-list-truncation-fixed-in-v068)). The single 1S-TopK inference it replaces looked cheaper only because it did less work, and its result was not complete: Simple + `integrated` returned **10 of 100 rows** while Simple + `separate` returned 100 of 100 in every repeat. The mechanism is output volume: the TopK envelope costs several guesses *per cell*, so a list that fits comfortably in a plain extraction can exceed what the model will emit in one response, and it stops emitting rows rather than erroring. Two changes reduce it — list cells are asked for a **single** guess (`G1/P1` only) instead of four, and the prompt no longer tells the model to make each guess *"as short as possible"* (which also shortened *values*) — but the single-response limit remains. Scalar-only classes keep the single-inference saving, and Advanced extraction is unchanged (sharding keeps each call small). Two per-class opt-outs keep a list-bearing class on 1S-TopK: its own `x-aws-idp-extraction-task-prompt` (the downgrade works by swapping the prompt, so a user-controlled prompt is never half-applied), or the explicit `x-aws-idp-allow-integrated-lists: true` flag for a class whose lists you have **verified come back complete on your own documents** — the [1S-TopK reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) sets it on its `Invoice` class for that reason. Where you see the decision: `idp-cli config-validate` (and the SDK validate operation) warns and names the affected classes — the web UI does **not** validate on save, but its **Preview prompts** dialog shows, per class, that the plain prompt is sent; per section, `metadata.confidence_mode_effective: separate` and the **Processing Flow** in the Processing Report record it. It is deliberately *not* a Processing Issue, because that flag is severity-blind and would badge every document. See [config-guidance](./benchmarking/config-guidance.md) for the measured comparison.
+> ⚠️ **Simple + `integrated` is automatically scored in a separate pass for list-bearing classes.** On a class that declares any list field (including every multi-instance class, whose `instances` array is a list), a Simple-mode section ignores `integrated` and runs the standalone Assessment step instead. Because it is the same pass, it costs what `separate` costs: on the v0.6.16 benchmark's 100-row statement the two Simple cells cost **$0.2267 and $0.2359**, one run each, at the shipped default (Claude Sonnet 5; `benchmarks/results/v0.6.16/coresynth__extraction-model-sonnet5/`) and $0.2048 against $0.2049 over three repeats at the control model, Claude Sonnet 4.6 ([config-guidance §2.1](./benchmarking/config-guidance.md#21-integrated-confidence-with-simple-mode-list-truncation-fixed-in-v068)), with every row returned in every run. The single 1S-TopK inference it replaces looked cheaper only because it did less work, and its result was not complete: at v0.6.5, before list-bearing classes were routed to the separate pass, Simple + `integrated` returned **10 of 100 rows** while Simple + `separate` returned 100 of 100 in every repeat. The mechanism is output volume: the TopK envelope costs several guesses *per cell*, so a list that fits comfortably in a plain extraction can exceed what the model will emit in one response, and it stops emitting rows rather than erroring. Two changes reduce it — list cells are asked for a **single** guess (`G1/P1` only) instead of four, and the prompt no longer tells the model to make each guess *"as short as possible"* (which also shortened *values*) — but the single-response limit remains. Scalar-only classes keep the single-inference saving, and Advanced extraction is unchanged (sharding keeps each call small). Two per-class opt-outs keep a list-bearing class on 1S-TopK: its own `x-aws-idp-extraction-task-prompt` (the downgrade works by swapping the prompt, so a user-controlled prompt is never half-applied), or the explicit `x-aws-idp-allow-integrated-lists: true` flag for a class whose lists you have **verified come back complete on your own documents** — the [1S-TopK reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) sets it on its `Invoice` class for that reason. Where you see the decision: `idp-cli config-validate` (and the SDK validate operation) warns and names the affected classes — the web UI does **not** validate on save, but its **Preview prompts** dialog shows, per class, that the plain prompt is sent; per section, `metadata.confidence_mode_effective: separate` and the **Processing Flow** in the Processing Report record it. It is deliberately *not* a Processing Issue, because that flag is severity-blind and would badge every document. See [config-guidance](./benchmarking/config-guidance.md) for the measured comparison.
 
 > **Large lists & truncation are handled on every path.** Whichever combination you pick, long list fields are assessed in sequential batches (`list_batch_size`), and if the confidence model truncates a batch at its output-token ceiling the batch is **recursively split until it fits** — so you get complete per-cell coverage without tuning. See [Large-list batching](#large-list-batching-list_batch_size). For documents that are large because of a *very large single section* (not just a long list), prefer **Advanced sharding** — see [Large-Document Guidance](#8-large-document-guidance).
 
@@ -167,7 +167,9 @@ extraction:
 > configuration migration pins `mode` from it before merging onto the defaults. A
 > **full** configuration is different: it already carries `mode: simple`, so
 > editing only `agentic.enabled` to `true` in it leaves the document on the Simple
-> path, with no error. Set `mode: advanced` to choose Advanced extraction.
+> path. It is not an error, but `idp-cli config-validate`, `idp-cli config-upload`
+> and the SDK's `validate` warn about a true flag that the mode overrides. Set
+> `mode: advanced` to choose Advanced extraction.
 
 #### Supported models for agentic extraction
 
@@ -309,11 +311,19 @@ Agentic extraction requires models with tool-use support:
 
 #### Cost considerations
 
-Agentic extraction may have slightly higher costs due to additional processing
-for validation and correction, tool-use requiring more capable models, and
-retry attempts. The benefits typically outweigh the costs: agentic extraction
-improves model performance significantly — for example, Claude Sonnet 3.5 gains
-over 20% in accuracy on the [getomni-ai benchmark](https://getomni.ai/blog/ocr-benchmark).
+What agentic extraction costs relative to Simple mode depends on the document and
+the OCR. On the v0.6.16 benchmark it cost about half of Simple mode on table-heavy
+statements with Textract `TABLES` or BDA OCR, because its table tool parses the OCR
+tables instead of the model writing every row out, but 1.9× Simple mode with
+Textract `LAYOUT`, which produces no tables to parse
+([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode),
+[§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)),
+and 2.1–2.5× Simple mode on real labelled forms, where it was not more accurate
+([§2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark)).
+Validation and correction rounds, tool use and retries are what add cost. Outside
+this repository's benchmarks, agentic extraction has been reported to improve
+accuracy substantially: Claude Sonnet 3.5 gained over 20% on the
+[getomni-ai benchmark](https://getomni.ai/blog/ocr-benchmark). What it is designed to buy:
 
 - **100% schema compliance** vs frequent validation failures
 - **Reduced manual review** and correction efforts
@@ -399,9 +409,11 @@ which makes the previewed saving a floor, not a ceiling.
 
 Agentic extraction automatically handles throttling and transient errors:
 
-- **Automatic retries**: Up to 7 retry attempts with exponential backoff (matching bedrock client behavior)
-- **Adaptive retry mode**: Intelligently adjusts retry timing based on error types
-- **Step Functions integration**: If retries are exhausted, `ThrottlingException` is propagated to Step Functions for workflow-level retry handling
+- **Automatic retries**: `invoke_agent_with_retry` retries throttling, timeouts and transient Bedrock errors — including an HTTP 500, 502, 503 or 504 and a bare 429 — with exponential backoff starting at 5 seconds
+- **Bounded by time, not attempts**: each sleep is capped (`AGENT_MAX_BACKOFF_SECONDS`), the sleeps together are capped (`AGENT_MAX_TOTAL_BACKOFF_SECONDS`; once spent the ladder stops and re-raises), and no sleep runs past the Lambda deadline. Both caps live in `idp_common.timeout_budget`
+- **One layer of retries**: the botocore client's own attempts are pinned to the shard time budget (`BOTOCORE_TOTAL_MAX_ATTEMPTS`), so a stalled request is not retried inside the client where the ladder and the deadline check cannot see it
+- **Resumes rather than re-sends**: a retry continues the conversation the failed attempt started, so the prompt is not appended twice and rows already mapped by the table tools are not emitted again
+- **Step Functions integration**: If retries are exhausted, the error is propagated to Step Functions for workflow-level retry handling
 - **No configuration needed**: Retry logic is transparent
 
 #### Deterministic table parsing
@@ -562,7 +574,7 @@ extraction:
 - **`max_pages_per_shard` is the timeout lever.** It stays a small fixed default (5) rather than model-derived: the 900s Lambda limit is about *sequential agent turns per shard* (wall-clock), not context tokens, so a roomy token budget must not collapse a large doc back into one giant shard. Fewer pages/shard ⇒ fewer turns ⇒ each shard Lambda finishes well under 900s.
 - **Advanced defaults to the resumable runtime.** `runtime: step_functions` is now the agentic default: each shard is its own Lambda iteration in a nested Step Functions **Distributed Map**, so a very large section is not bound by the single-Lambda 15-minute limit and Step Functions **retries only the incomplete shards** (completed shards are reused from S3). `in_process` (asyncio within one Lambda) remains available but is still bound by that one Lambda's 900s.
 - **Confidence *and* bounding-box grounding are sharded too.** Each shard runs its confidence assessment **and grounds its own rows' bounding boxes against only its own pages** — so both scale per-shard and run concurrently. The final merge only concatenates already-scored, already-grounded rows (plus a fast top-up for any rows the assessment LLM omitted); it does **not** re-assess or re-ground the whole section. This keeps the merge step fast even on very large tables (previously a single full-section grounding sweep over thousands of rows could approach the merge Lambda's 900s limit).
-- **Large-document guidance.** The defaults above are tuned to work out-of-the-box on large documents. The largest document the benchmark suite has measured is 66 pages and 3,200 rows, on which advanced mode at the default model returned every row on both repeats ([config-guidance](./benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)); larger documents have not been measured.
+- **Large-document guidance.** The defaults above are tuned to work out-of-the-box on large documents. The largest document the benchmark suite has measured is 66 pages and 3,200 rows, on which advanced mode at the default model returned every row on all three repeats ([config-guidance](./benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)); larger documents have not been measured.
 
 See [Large-Document Guidance](#8-large-document-guidance) for choosing between
 Simple + separate confidence and Advanced sharding.
@@ -643,6 +655,10 @@ By default every class uses the global `extraction.system_prompt` and
 - **`x-aws-idp-extraction-system-prompt`** — overrides the system prompt for that class.
 - **`x-aws-idp-extraction-task-prompt`** — overrides the task prompt for that class.
 
+The system-prompt override applies in **Simple** extraction only. In Advanced mode the
+agent uses its own built-in system prompt, so neither `x-aws-idp-extraction-system-prompt`
+nor `extraction.system_prompt` is sent; the task-prompt override applies in both modes.
+
 This is useful when individual classes were independently optimized (e.g. via
 separate AutoTune runs). Because the pipeline classifies first and extracts
 per-class, the extraction step always knows which class it is processing. Classes
@@ -676,10 +692,61 @@ classes:
         description: "Employee name"
 ```
 
+A class's `x-aws-idp-extraction-task-prompt` must contain `{DOCUMENT_TEXT}` or
+`{DOCUMENT_IMAGE}`, the same rule `extraction.task_prompt` follows, because it
+replaces that prompt for the class and without one the class's requests carry no
+document content. A placeholder written only inside a `{# ... #}` comment does not
+count. `idp-cli config-validate`, the SDK's validate operation and `config-upload`
+refuse a configuration that breaks the rule, with an error naming the class. A
+configuration that is already stored is not re-validated when it is loaded.
+
 > **Note:** These overrides also compose with
 > `extraction.custom_prompt_lambda_arn`. When a custom prompt Lambda is
 > configured, the per-class prompts are resolved first and passed to the Lambda
-> as defaults; any prompts the Lambda returns still take final precedence.
+> as defaults. The task content the Lambda returns takes final precedence on
+> Simple extraction and on single-pass Advanced sections; the system prompt it
+> returns is sent on Simple extraction only, because Advanced uses the agent's
+> built-in system prompt. Neither is applied to a sharded Advanced section: the
+> Lambda returns content for the whole section, and each shard is built from the
+> class prompt (or the configured prompt) and that shard's pages. See
+> [Custom prompt generator Lambda](#custom-prompt-generator-lambda).
+
+**Extracting one class from text only.** Page images are attached to an extraction
+request only when its task prompt contains `{DOCUMENT_IMAGE}`. A class whose
+`x-aws-idp-extraction-task-prompt` leaves the placeholder out is therefore extracted
+from the OCR text alone, while classes using a prompt that includes it keep their
+images. This holds in Simple mode and in Advanced mode, including every shard of a
+sharded section, and an Advanced agent for such a class is not given the
+`view_image` tool's page pool either. It is a way to keep long, dense sections
+(disclosures, terms and conditions) small while form pages keep the images their
+checkboxes, signatures and handwriting need.
+
+The confidence pass (`extraction.confidence.mode: separate`) is a request of its own,
+and the extraction prompt does not decide what it carries. It attaches page images
+whenever `extraction.confidence.task_prompt` contains `{DOCUMENT_IMAGE}`, which the
+shipped prompt does. The images' size depends on the mode: in Simple mode the
+standalone Assessment step sizes them from `extraction.confidence.image`, and in
+Advanced mode the in-shard pass reuses the extraction images, sized by
+`extraction.image`.
+
+Under `extraction.confidence.mode: integrated`, the instruction that asks the model
+to report confidence is part of `extraction.task_prompt_extraction_with_confidence`,
+and a class task prompt replaces that prompt in full. With LLM-box geometry
+(`extraction.geometry.mode: llm` or `llm_grounded`) the replaced prompt also carries
+`extraction.geometry.task_prompt_bbox`, so a class prompt that reports confidence
+inline must carry the bounding-box instruction too, or that class gets no model boxes:
+inline confidence means the Assessment step, whose prompt would have carried it, does
+not run. The rest of this paragraph describes Advanced extraction; in Simple mode a
+class prompt likewise replaces the 1S-TopK prompt, with no warning. Under the default
+`two_step` strategy, a class prompt used with integrated confidence that leaves those
+instructions out is not asked for confidence inline, so unless the agent reports it
+anyway, the standalone Assessment step scores that class instead, which costs the
+second inference integrated mode exists to avoid. To keep the single inference, copy
+the `<confidence-assessment>` block of the shipped prompt into the class prompt.
+Advanced extraction logs a warning naming the class when its prompt has none, and a
+section that then produced no inline confidence is reported as
+`confidence_mode_effective: separate` in its metadata and as "separate pass
+(downgraded: class prompt)" in the Processing Flow.
 
 ### Model and prompt configuration
 
@@ -719,11 +786,11 @@ extraction:
     }
 ```
 
-**How prompts apply in each mode.** Both modes use the same `system_prompt` and
-`task_prompt` configuration; they are applied differently under the hood:
+**How prompts apply in each mode.** Both modes read the same `task_prompt`
+configuration; `system_prompt` is read in Simple mode only:
 
 - **Simple:** `system_prompt` is the Bedrock system message; `task_prompt` is the user message with document content; the model responds with JSON/YAML text that is parsed. No validation or retry.
-- **Advanced (agentic):** `system_prompt` is passed via `custom_instruction` and appended to the agentic system prompt; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
+- **Advanced (agentic):** the agent's system prompt is its own built-in one, and `system_prompt` (like a class's `x-aws-idp-extraction-system-prompt`) is not sent; `task_prompt` is sent as the user message (text/images as content blocks); the agent returns a validated Pydantic model with automatic retry and self-correction.
 
 You do not need separate prompts for agentic extraction — the better you define
 your classes and attributes, the more accurate agentic extraction becomes.
@@ -1292,6 +1359,17 @@ extraction:
 > `ValidationException` on every document that reaches the pass concerned. Check
 > these values by hand against `config_library/pricing.yaml` when you change
 > them.
+
+**Scoring with a decision model.** `extraction.confidence.method` is `llm`
+(the default, the pass described above) or `decision_model`, which asks a deployed
+decision model one yes/no question per extracted value and takes the confidence
+from its answer distribution. It needs `mode: separate` — under `integrated` the
+extraction call scores its own values and no confidence pass runs, so the
+combination is refused — and an `extraction.confidence.decision_model.endpoint`.
+Because a decision model returns no bounding boxes, it also refuses
+`extraction.geometry.mode` `llm` and `llm_grounded`; use `ocr_only` (the default).
+Setup, the text window and cost are in
+[Decision Models](decision-models.md#3-or-use-it-for-extraction-confidence).
 
 **Behavior when disabled** (`enabled: false` or `mode: off`): the assessment
 Lambda is still invoked (minimal overhead) but returns immediately with logging
@@ -1916,11 +1994,30 @@ A field extraction found no value for raises no confidence alert. With review qu
 a *required* field with no value still sends its document to the Default queue while
 `hitl.route_missing_required_fields` is on (the default); see
 [Absent values and missing required fields](#absent-values-and-missing-required-fields).
-HITL is configured under the top-level `hitl` block in v0.6:
+
+Which documents are reviewed, and in which review queue, is decided by the profile's
+routing rules (see [Review Routing](./review-routing.md)). The built-in routing
+rules are the behaviour described here: a section whose extraction failed, a
+confidence alert, or a missing required field, sends the document to the Default
+queue. They are evaluated only while the
+**Review Routing** switch (`hitl.enabled`) is on, which it is in the profiles a new
+stack creates.
+
+**A section a reviewer confirmed raises no alert.** When a review is completed, each
+section's result records that it was reviewed, and the fields of a confirmed section
+no longer count as confidence alerts or missing required fields for routing, whatever
+their scores; a confirmed section whose extraction had failed no longer counts as a
+failed extraction either. That is why a document whose review was completed is not sent back to
+review by the same low score. Extracting the section again (a reprocess from
+extraction, **Re-extract Sections**) removes the record, and its fields raise alerts
+again.
+
+HITL is configured under the top-level `hitl` block in v0.6, shown in the Web UI as
+**Processing Settings → Review Routing (Optional)**:
 
 ```yaml
 hitl:
-  enabled: true
+  enabled: true                # the Review Routing switch
   confidence_threshold: 0.85   # fields below this are flagged for review
   route_missing_required_fields: true   # review queues: a required field with no value also holds the document
   notifications:
@@ -1936,7 +2033,7 @@ workflow and the review UI, see
 `hitl.notifications` sets how long [Inbox](web-ui.md#inbox) messages are kept and how
 many each user keeps. It is read from the **active** configuration profile, cached
 for about 60 seconds, applies to messages written after a change, and applies
-whether or not `hitl.enabled` is set. When a user goes over the cap, expired
+whether or not Review Routing (`hitl.enabled`) is on. When a user goes over the cap, expired
 messages are removed first, then the oldest read ones, and the oldest unread one
 only when every message is unread. See
 [Inbox message retention](configuration.md#inbox-message-retention) for the full
@@ -2019,12 +2116,12 @@ Each entry has the same shape as a confidence alert (`attributeName`, `confidenc
 carries the total as `MissingRequiredFieldCount`, and the Web UI shows it beside the
 confidence alerts: in Document Details, as a **Missing Required Fields** column in
 the sections table (hover the count for the field names), and as an optional column
-in the document list. In review-queue mode, with HITL enabled, the Default queue on
-and `hitl.route_missing_required_fields` on (the default), each missing required
+in the document list. In review-queue mode, with Review Routing on, the Default queue
+on and `hitl.route_missing_required_fields` on (the default), each missing required
 field is also a review reason, **Missing required: <field>**, so the document is
 held in the Default queue. Turn the setting off (**Configuration** ›
-**Human-in-the-Loop (HITL) Review** › **Review missing required fields**) to keep
-missing required fields informational. Legacy HITL, used while the Default queue is
+**Processing Settings** › **Review Routing (Optional)** › **Review missing required
+fields**) to keep missing required fields informational. Legacy HITL, used while the Default queue is
 off, does not trigger on them.
 
 In the document list, the **Missing Required Fields** column and the **Processing
@@ -2150,17 +2247,17 @@ StateTaxes[0]:
 
 **Threshold best practices.** Choose the confidence model and the threshold
 together, because with the default confidence model a threshold in the usual
-0.75–0.9 range rarely triggers. On the v0.6.14 benchmark grid the default (Amazon
-Nova Lite) scored **0 of 119,937** confidence leaves below 0.9, including on the
-one configuration whose extraction got about 0.5% of values wrong, where it
-flagged 0 of 6,664 leaves
+0.75–0.9 range rarely triggers. On the v0.6.16 benchmark grid the default (Amazon
+Nova Lite) scored **about 6 of 119,951** confidence leaves below 0.9, including on the
+one configuration whose extraction got about 0.4% of values wrong, where it
+flagged about 3 of 6,667 leaves
 ([config-guidance §5.4](./benchmarking/config-guidance.md#54-confidence-model)).
 The default score is well calibrated but does not rank the wrong values below the
 right ones ([confidence calibration study](./benchmarking/studies/confidence-calibration.md)),
 so lowering or raising a threshold moves few fields in or out of review. Claude
-Sonnet 5 as the confidence model scored about 638 of 119,960 leaves below 0.9,
-and 173 of 6,668 on that error-bearing configuration, at **$160.70 against
-$90.33** for the whole grid. No measurement here supports a particular threshold
+Sonnet 5 as the confidence model scored about 631 of 119,969 leaves below 0.9,
+and about 132 of 6,669 on that error-bearing configuration, at **$147.51 against
+$77.08** for the whole grid. No measurement here supports a particular threshold
 value: measure how many wrong values fall below a candidate threshold on a
 labelled sample of your own documents, use per-attribute thresholds where data
 types differ, and route below-threshold extractions to
@@ -2375,6 +2472,19 @@ extraction:
 - Function name must start with `GENAIIDP-` (required for IAM permissions).
 - Must return valid JSON with `system_prompt` and `task_prompt_content` fields.
 - Available in Pipeline mode (Patterns 2 and 3 historically).
+- **Not applied to sharded Advanced sections.** The Lambda returns the content for
+  a whole section, so when Advanced extraction splits a section into shards
+  (`extraction.agentic.max_concurrent_batches` above 1 and a section large enough to
+  shard), each shard is built from the class's `x-aws-idp-extraction-task-prompt` or
+  the configured extraction prompt instead, and neither the content nor the system
+  prompt the Lambda returns is used. The Lambda is still invoked for such a section,
+  once in each step that prepares it (the Step Functions route's plan step, each
+  shard and the merge step; the in-process route once), and what it returns is
+  discarded. Its fail-fast rules still apply there, so a Lambda that fails or returns
+  an invalid response still fails the section. Each such section logs one warning
+  naming it and its class. To apply the Lambda to every section, run Advanced sections
+  single-pass (`extraction.agentic.max_concurrent_batches: 1`) or use Simple
+  extraction.
 
 **Input payload** provides `config`, `prompt_placeholders` (DOCUMENT_TEXT,
 DOCUMENT_CLASS, ATTRIBUTE_NAMES_AND_DESCRIPTIONS, DOCUMENT_IMAGE as S3 URIs),
@@ -2411,13 +2521,13 @@ For large documents and big tables:
 ### Detecting a truncated list
 
 Extraction can lose rows while the document still reports `COMPLETED`. Measured on
-synthetic bank statements with exact ground truth on the v0.6.14 benchmark grid, with
+synthetic bank statements with exact ground truth on the v0.6.16 benchmark grid, with
 the shipped default extraction model (Claude Sonnet 5) and each statement as one
 section, Simple mode returns the complete list on every run through **400 rows / 9
-pages**. On an **800-row, 17-page** statement it returned all 800 rows on 5 of 13 runs
-and **43 to 190 rows on the other 8**, each reporting `COMPLETED`
+pages**. On an **800-row, 17-page** statement it returned all 800 rows on 6 of 13 runs
+and **43 to 201 rows on the other 7**, each reporting `COMPLETED`
 ([config-guidance §5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
-Each of those 8 runs carries `extraction_rows_below_ocr_estimate` (below), so a
+Each of those 7 runs carries `extraction_rows_below_ocr_estimate` (below), so a
 deployment that reads processing issues sees the loss and one that reads only the status
 does not. At **66 pages** Simple mode is refused before extraction with *Input is too
 long for requested model* ([config-guidance §3](./benchmarking/config-guidance.md#how-simple-mode-behaves-as-documents-grow)).
@@ -2579,12 +2689,19 @@ sensitive information stops with the same reason, and its masked reply is used a
 the answer. In the confidence pass a withheld reply for one batch of list rows
 leaves only those rows unscored; the other batches keep their scores. The call that
 was withheld was still billed, and its tokens are counted in the document's
-metering. With human review enabled
-(`hitl.enabled: true`), the failed section holds the document for review: under
-review queues it is an **Extraction failed** review reason on that section, and in
-legacy HITL mode the section is marked pending review. The section has no fields and
-no confidence scores, so this reason is the only thing that holds it. With human
-review off the document completes; find such documents by the section's **Failed**
+metering. With Review Routing on
+(`hitl.enabled: true`), the failed section holds the document for review. With
+review queues, the built-in routing rule **Failed extractions**
+(`builtin-extraction-failed`, which tests the input `extraction_failed_count`) sends
+the document to the Default queue, and the review item carries an **Extraction
+failed** review reason on that section. A profile whose routing table no longer has
+that routing rule holds the document only when another of its routing rules matches
+it (see [The built-in routing rules](./review-routing.md#the-built-in-routing-rules)).
+When the Default queue is off, the section is marked pending review on the document
+page. The section has no fields and no confidence scores, so it raises no confidence
+alert; the required fields of its class are missing too, which is why the routing
+rule for failed extractions is tried first. With Review Routing off the document
+completes; find such documents by the section's **Failed**
 status, and expect evaluation to score that section's fields as missed. Classification, the confidence pass and summarization
 handle a block on their own model call the same way: see
 [Classification](./classification.md#pages-classification-could-not-classify) and
@@ -2632,12 +2749,10 @@ summary rows, all sixty transactions — scores `5 / 38 = 0.13` on
 evidence. Under `warn` that is a spurious warning; under `fail` it is a lost
 document, and the long transaction list the check exists for passes cleanly.
 
-Nine fields of this shape ship in the config library — `account_summary`,
-`W2.codes`, `Payslip.FederalTaxes` / `StateTaxes` / `CityTaxes`,
-`Medical-Insurance-Invoice.Charges`, `PA-Procedure-Log.codes_without_documentation`
-(a declared *subset* by definition), `PA-Medical-History.chronic_conditions` — and
-of the narrow arrays in presets with `TABLES` on, only `Transactions` genuinely
-models table rows. Three further shapes produce the same spurious failure and are
+Several fields of this shape ship in the config library — `account_summary`,
+`W2.codes`, `Payslip.FederalTaxes` / `StateTaxes` / `CityTaxes` and
+`Medical-Insurance-Invoice.Charges` — and of the narrow arrays in presets with
+`TABLES` on, only `Transactions` genuinely models table rows. Three further shapes produce the same spurious failure and are
 tracked for narrowing: sibling lists whose property counts *differ* (the
 same-width grouping that stops Deposits and Withdrawals accusing each other keys
 on equality, so one extra property on one sibling disables it); a nested optional
@@ -2976,13 +3091,13 @@ the system automatically adds `confidence_threshold` from configuration.
 6. **Optimize image dimensions** — original resolution for forms/tables; smaller for simple text at high volume.
 7. **Separate classes for very different layouts** of the same document type.
 8. **Test end-to-end** with the full OCR → classification → extraction pipeline.
-9. **Choose models by measurement** — the shipped default (Claude Sonnet 5) returned every row in Advanced mode at every document size tested, up to 3,200 rows; Claude Opus 5.5 was complete and exact on the whole benchmark grid in both modes for 63% more. Amazon Nova Lite and Nova Pro completed every Simple-mode run but returned about half of the rows (mean recall 0.4980 and 0.5035), and neither completes Advanced mode, so use them only for short forms of about one page ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid), [§5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
+9. **Choose models by measurement** — the shipped default (Claude Sonnet 5) returned every row in Advanced mode at every document size tested, up to 3,200 rows; Claude Opus 5.5 was exact on every row it returned and complete on 132 of the grid's 133 runs, in both modes, for 64% more (its one short run was a reply withheld by Bedrock's content filter). Amazon Nova Lite and Nova Pro completed every Simple-mode run but returned about half of the rows (mean recall 0.5089 and 0.4959), and neither completes Advanced mode, so use them only for short forms of about one page ([config-guidance §5.1](./benchmarking/config-guidance.md#51-extraction-model--the-full-grid), [§5.5](./benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
 
 **Confidence & geometry**
 
 1. **Be specific about high vs low confidence** in prompts; include reasoning examples.
 2. **Cost management** — disable confidence for non-critical classes (`enabled: false`); start text-only before adding images; monitor token usage.
-3. **Model selection** — keep the default (Amazon Nova Lite) unless the score gates human review on documents that produce wrong values; Claude Sonnet 5 is the only measured confidence model that lowered its score on wrong values, at 1.78× the grid cost ([config-guidance §5.4](./benchmarking/config-guidance.md#54-confidence-model)). Use `temperature: 0` for deterministic scoring.
+3. **Model selection** — keep the default (Amazon Nova Lite) unless the score gates human review on documents that produce wrong values; Claude Sonnet 5 is the only measured confidence model that lowered its score on wrong values, at 1.91× the grid cost ([config-guidance §5.4](./benchmarking/config-guidance.md#54-confidence-model)). Use `temperature: 0` for deterministic scoring.
 4. **Risk-based thresholds** — set them with the confidence model in mind and check them on labelled documents; with the default model a 0.9 threshold flagged nothing on the benchmark grid (see the threshold best practices in [§6](#6-confidence-thresholds)). Use per-attribute overrides where needed.
 5. **Keep `ocr_only` geometry** (the default) unless you have a specific reason — it is cheaper and more accurate than LLM boxes.
 6. **Lower `list_batch_size`** for large lists only if a chunk under-enumerates — it is a ceiling on a derived size, so raising it does not cut the inference count.
@@ -3066,6 +3181,7 @@ the system automatically adds `confidence_threshold` from configuration.
 
 - [Human Review](human-review.md) — HITL workflow and review UI
 - [Few-Shot Examples](few-shot-examples.md) — building example sets
+- [Decision Models](decision-models.md) — `extraction.confidence.method: decision_model`
 - [Configuration Guide](configuration.md) — configuration schema details
 - [Granular Assessment Retirement](migration-granular-retirement.md) — v0.6 migration notes
 - [OpenAI GPT-5.x Models](openai-models.md) — non-agentic-only model support

@@ -10,7 +10,7 @@ from typing import Any, Dict
 import boto3
 from botocore.exceptions import ClientError, EventStreamError
 
-from .base import NO_CALLER, IDPTool
+from .base import NO_CALLER, IDPTool, unexpected_error_text
 
 # NOTE: the analytics agent stack (idp_common.agents.analytics -> strands) is
 # imported inside execute(), not here. This module is imported for every tool
@@ -43,6 +43,7 @@ class SearchTool(IDPTool):
         try:
             from idp_common.agents.analytics.agent import create_analytics_agent
             from idp_common.agents.analytics.config import get_analytics_config
+            from idp_common.agents.common.caller_context import caller_scope
         except ImportError as e:
             # A missing dependency (e.g. strands not present in the attached
             # Lambda layer) is a deployment/packaging defect: name the module
@@ -66,7 +67,15 @@ class SearchTool(IDPTool):
 
             start_time = time.time()
             logger.info(f"Query: [{query}]")
-            result = agent(query)
+            # The agent's Athena tool limits every query to what this caller may
+            # read. The interceptor verified and signed the caller's groups and
+            # resolved scope, so the scope is recorded as resolved rather than
+            # looked up again from claims this request does not carry.
+            with caller_scope(
+                {"cognito:groups": list(caller.roles), "sub": caller.id},
+                config_scope=caller.scope,
+            ):
+                result = agent(query)
             elapsed = time.time() - start_time
             
             log_analytics_events()
@@ -85,14 +94,13 @@ class SearchTool(IDPTool):
             error_code = getattr(e, 'response', {}).get('Error', {}).get('Code', '') if isinstance(e, (EventStreamError, ClientError)) else ''
             
             if 'unavailable' in error_str or error_code in ['ThrottlingException', 'ServiceUnavailable']:
+                logger.warning(f"Query failed: {type(e).__name__}: {e}")
                 message = 'Service temporarily unavailable due to high demand. Please retry in a moment.'
-            elif isinstance(e, (EventStreamError, ClientError)):
-                message = f'Error: {str(e)}'
             else:
-                message = 'An error occurred processing your request. Please try again.'
-            
-            logger.error(f"Query failed: {e}")
-            
+                # An AWS SDK error's text names roles, accounts and resources; it
+                # is logged under the request id the reply carries.
+                message = unexpected_error_text(e, operation="MCP search")
+
             return {
                 "success": False,
                 "query": query,

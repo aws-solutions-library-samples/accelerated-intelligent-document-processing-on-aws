@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT-0
 """Curate security-test outputs into public-safe, auditable markdown snapshots.
 
-The four security tests (SRT, ZAP DAST, RBAC static, RBAC dynamic) all write
-raw reports to gitignored `scratch/`/`.srt/` locations. Those raw reports carry
+The five security tests (SRT, ZAP DAST, RBAC static, RBAC dynamic, AWS Continuum)
+write raw reports to gitignored `scratch/`/`.srt/` locations. Those raw reports carry
 environment-specific identifiers (AWS account IDs, Cognito pool IDs, API
 Gateway hostnames, request IDs, absolute local paths) that must NOT be
 committed to a public repo. This script reads those raw reports, strips/redacts
@@ -19,7 +19,7 @@ Normally invoked via `make security-results` (which runs the tests first, then
 calls this) — see `scripts/security/run_security_tests.sh`. Run this script
 directly to (re-)curate from reports already in scratch/ without re-running the
 tests. See `security/test-results/README.md` for the process and
-`.claude/skills/curate-security-results.md` for the operator runbook.
+`.claude/skills/curate-security-results/SKILL.md` for the operator runbook.
 
 Design notes:
   * PUBLIC-SAFE BY CONSTRUCTION. We never copy raw report files. We parse them
@@ -41,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -178,7 +179,8 @@ def _latest_dir(pattern: str) -> Path | None:
 
 def _write(path: Path, text: str) -> None:
     path.write_text(text if text.endswith("\n") else text + "\n")
-    print(f"  wrote {path.relative_to(REPO_ROOT)}")
+    shown = path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
+    print(f"  wrote {shown}")
 
 
 def _stub(title: str, source_hint: str) -> str:
@@ -264,9 +266,7 @@ def curate_srt(issues_path: Path) -> tuple[str, dict]:
     # demoted findings are listed in their own section.
     open_high, name_scoped = partition_by_name_heuristic_scope(open_high, REPO_ROOT)
     gate = (
-        "PASS ✅"
-        if not open_high
-        else f"FAIL ❌ ({len(open_high)} open/reopened HIGH)"
+        "PASS ✅" if not open_high else f"FAIL ❌ ({len(open_high)} open/reopened HIGH)"
     )
 
     # Which analyzers actually ran, and how much each contributed — the
@@ -610,7 +610,7 @@ def curate_rbac_dynamic(report_dir: Path | None) -> tuple[str, dict]:
         "",
         'Each suite maps to the AppSec "Minimum Mandatory Security Focused Test '
         'Cases for APIs" checklist item (see the '
-        "[api-rbac-test skill](../../../.claude/skills/api-rbac-test.md)).",
+        "[api-rbac-test skill](../../../.claude/skills/api-rbac-test/SKILL.md)).",
         "",
         "| Suite | Checklist | Checks | Pass | Hard fail | Not run | Skipped "
         "| Known-gap |",
@@ -741,11 +741,7 @@ def curate_rbac_dynamic(report_dir: Path | None) -> tuple[str, dict]:
         "inconclusive": len(inconclusive),
         "skipped": len(skipped),
         "gate": (
-            "fail"
-            if hard
-            else "pass-with-reservations"
-            if inconclusive
-            else "pass"
+            "fail" if hard else "pass-with-reservations" if inconclusive else "pass"
         ),
     }
 
@@ -1097,6 +1093,385 @@ def curate_zap(report_dir: Path | None) -> tuple[str, dict]:
 
 
 # ---------------------------------------------------------------------------
+# AWS Continuum penetration test — the fifth test.
+#
+# Unlike the other four, the export carries exploit detail (titles, descriptions,
+# endpoints, parameters, attack scripts), so this curator is an ALLOWLIST over a
+# fixed vocabulary rather than a redaction filter over free text: it reads only
+# enumerated fields, maps each to a value from a closed set, and never reads a
+# title, description, reasoning, attack script or endpoint at all. The only free
+# text it can publish is the short reason a maintainer writes in dispositions.json.
+#
+# Nothing is published before triage: a finding that is not a false positive and
+# has no entry in dispositions.json makes the curator refuse to write continuum.md.
+# ---------------------------------------------------------------------------
+
+CONTINUUM_DISPOSITIONS_FILE = "dispositions.json"
+CONTINUUM_RISK_LEVELS = (
+    "CRITICAL",
+    "HIGH",
+    "MEDIUM",
+    "LOW",
+    "INFORMATIONAL",
+    "UNKNOWN",
+)
+CONTINUUM_VALIDATION_STATUSES = (
+    "CONFIRMED",
+    "NOT_VALIDATED",
+    "VALIDATING",
+    "NOT_REPRODUCED",
+    "VALIDATION_FAILED",
+)
+CONTINUUM_JOB_STATUSES = ("IN_PROGRESS", "STOPPING", "STOPPED", "FAILED", "COMPLETED")
+# The service's risk types (`aws securityagent` RiskType) grouped into coarse
+# categories. A value outside this table becomes "other", so an unexpected string
+# in the export cannot reach the output.
+CONTINUUM_RISK_CATEGORIES = {
+    "INSECURE_DIRECT_OBJECT_REFERENCE": "authorization",
+    "PRIVILEGE_ESCALATION": "authorization",
+    "BUSINESS_LOGIC_VULNERABILITIES": "business logic",
+    "DEFAULT_CREDENTIALS": "authentication",
+    "JSON_WEB_TOKEN_VULNERABILITIES": "authentication",  # nosec B105 - a finding-category label, not a credential; the heuristic fires on "TOKEN" in the key.
+    "CROSS_SITE_SCRIPTING": "input validation",
+    "SERVER_SIDE_TEMPLATE_INJECTION": "input validation",
+    "COMMAND_INJECTION": "input validation",
+    "CODE_INJECTION": "input validation",
+    "SQL_INJECTION": "input validation",
+    "ARBITRARY_FILE_UPLOAD": "input validation",
+    "INSECURE_DESERIALIZATION": "input validation",
+    "LOCAL_FILE_INCLUSION": "input validation",
+    "PATH_TRAVERSAL": "input validation",
+    "XML_EXTERNAL_ENTITY": "input validation",
+    "GRAPHQL_VULNERABILITIES": "input validation",
+    "INFORMATION_DISCLOSURE": "information disclosure",
+    "FILE_ACCESS": "information disclosure",
+    "DATABASE_ACCESS": "information disclosure",
+    "SERVER_SIDE_REQUEST_FORGERY": "server-side requests",
+    "OUTBOUND_SERVICE_REQUEST": "server-side requests",
+    "CRYPTOGRAPHIC_VULNERABILITIES": "cryptography",
+    "DENIAL_OF_SERVICE": "availability",
+    "FILE_DELETION": "data modification",
+    "FILE_CREATION": "data modification",
+    "DATABASE_MODIFICATION": "data modification",
+}
+CONTINUUM_DISPOSITION_KEYS = frozenset({"status", "pr", "reason"})
+CONTINUUM_REASON_MAX = 120
+# What the job's error message must say for the cap to be read as the cause.
+_CONTINUUM_CAP_WORDING = re.compile(r"task[\s_-]*hours?|max(?:imum)?[\s_-]*task", re.I)
+_NOT_RECORDED = "Not recorded in the export"
+
+
+class ContinuumRefusal(Exception):
+    """The Continuum export cannot be published yet; nothing is written."""
+
+
+def _read_json_object(path: Path, what: str) -> dict:
+    try:
+        doc = json.loads(path.read_text(), strict=False)
+    except OSError as exc:
+        raise ContinuumRefusal(f"cannot read {what} ({path.name}): {exc}") from exc
+    except ValueError as exc:
+        raise ContinuumRefusal(
+            f"{what} ({path.name}) is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(doc, dict):
+        raise ContinuumRefusal(f"{what} ({path.name}) must be a JSON object")
+    return doc
+
+
+def load_continuum_dispositions(path: Path) -> dict[str, dict]:
+    """Read and validate dispositions.json.
+
+    Shape: a JSON object mapping a finding id to either
+    `{"status": "fixed", "pr": 123}` or
+    `{"status": "accepted", "reason": "<one line, at most 120 characters>"}`.
+    Any other key, a missing field, or a field that does not belong to the status
+    is refused rather than guessed at, because this file is what gets published.
+    """
+    doc = _read_json_object(path, "dispositions")
+    out: dict[str, dict] = {}
+    for fid, entry in doc.items():
+        where = f"dispositions[{fid!r}]"
+        if not fid.strip():
+            raise ContinuumRefusal(f"{where}: finding id must not be empty")
+        if not isinstance(entry, dict):
+            raise ContinuumRefusal(f"{where}: must be an object")
+        extra = sorted(set(entry) - CONTINUUM_DISPOSITION_KEYS)
+        if extra:
+            raise ContinuumRefusal(f"{where}: unknown key(s) {', '.join(extra)}")
+        status = entry.get("status")
+        if status == "fixed":
+            pr = entry.get("pr")
+            if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:
+                raise ContinuumRefusal(
+                    f"{where}: 'fixed' needs 'pr' as a positive integer"
+                )
+            if "reason" in entry:
+                raise ContinuumRefusal(f"{where}: 'fixed' takes no 'reason'")
+            out[fid] = {"status": "fixed", "pr": pr}
+        elif status == "accepted":
+            reason = entry.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ContinuumRefusal(
+                    f"{where}: 'accepted' needs a non-empty 'reason'"
+                )
+            reason = " ".join(reason.split())
+            if len(reason) > CONTINUUM_REASON_MAX:
+                raise ContinuumRefusal(
+                    f"{where}: 'reason' is {len(reason)} characters; "
+                    f"keep it to {CONTINUUM_REASON_MAX} or fewer"
+                )
+            if "pr" in entry:
+                raise ContinuumRefusal(f"{where}: 'accepted' takes no 'pr'")
+            out[fid] = {"status": "accepted", "reason": reason}
+        else:
+            raise ContinuumRefusal(f'{where}: \'status\' must be "fixed" or "accepted"')
+    return out
+
+
+def _enum(value: object, allowed: tuple[str, ...], default: str) -> str:
+    v = str(value or "").strip().upper()
+    return v if v in allowed else default
+
+
+def _continuum_findings(list_doc: dict, detail_doc: dict | None) -> list[dict]:
+    """Findings reduced to the fixed vocabulary; every other field is dropped.
+
+    The list is the primary source. The detail export is consulted only to fill a
+    field the list lacks, and only for the same enumerated fields, so no title,
+    description or endpoint is ever read out of it.
+    """
+    detail_by_id = {}
+    for d in (detail_doc or {}).get("findings") or []:
+        if isinstance(d, dict) and d.get("findingId"):
+            detail_by_id[str(d["findingId"])] = d
+    out = []
+    for f in list_doc.get("findingsSummaries") or []:
+        if not isinstance(f, dict) or not f.get("findingId"):
+            raise ContinuumRefusal("findings-list.json has an entry with no findingId")
+        fid = str(f["findingId"])
+        d = detail_by_id.get(fid, {})
+
+        def pick(key: str, f=f, d=d):
+            return f.get(key) if f.get(key) not in (None, "") else d.get(key)
+
+        confidence = str(pick("confidence") or "").strip().upper()
+        status = str(pick("status") or "").strip().upper()
+        out.append(
+            {
+                "id": fid,
+                "false_positive": "FALSE_POSITIVE" in (confidence, status),
+                "risk_level": _enum(
+                    pick("riskLevel"), CONTINUUM_RISK_LEVELS, "UNKNOWN"
+                ),
+                "validation": _enum(
+                    pick("validationStatus"),
+                    CONTINUUM_VALIDATION_STATUSES,
+                    "NOT_VALIDATED",
+                ),
+                "category": CONTINUUM_RISK_CATEGORIES.get(
+                    str(pick("riskType") or "").strip().upper(), "other"
+                ),
+            }
+        )
+    return out
+
+
+def _continuum_time(value: object):
+    """An export timestamp (ISO text or epoch seconds) as an aware datetime."""
+    from datetime import datetime
+
+    try:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+        if isinstance(value, str) and value.strip():
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
+def _continuum_job(job_doc: dict | None) -> dict:
+    """The job fields the record may carry: a date, an enum status, a cap."""
+    job: dict = {}
+    jobs = (job_doc or {}).get("pentestJobs")
+    if isinstance(jobs, list) and jobs and isinstance(jobs[0], dict):
+        job = jobs[0]
+    created = _continuum_time(job.get("createdAt"))
+    cap = job.get("maxTaskHours")
+    err = job.get("errorInformation")
+    message = err.get("message") if isinstance(err, dict) else None
+    return {
+        "date": created.astimezone(timezone.utc).date().isoformat()
+        if created
+        else None,
+        "status": _enum(job.get("status"), CONTINUUM_JOB_STATUSES, "") or None,
+        "cap": float(cap)
+        if isinstance(cap, (int, float)) and not isinstance(cap, bool)
+        else None,
+        # Only the fact that the error names task hours is kept, never the message.
+        "cap_wording": bool(
+            isinstance(message, str) and _CONTINUUM_CAP_WORDING.search(message)
+        ),
+    }
+
+
+def _fmt_hours(h: float) -> str:
+    return f"{h:g}"
+
+
+def curate_continuum_stub() -> tuple[str, dict]:
+    return (
+        _stub(
+            "AWS Continuum penetration test",
+            "an export directory passed as `CONTINUUM_DIR=<dir>` "
+            "(`make security-results`) or `--continuum-dir`, holding "
+            "`findings-list.json`, `jobstate.json` and a triaged "
+            "`dispositions.json`",
+        ),
+        {"status": "not-run"},
+    )
+
+
+def curate_continuum(
+    export_dir: Path, task_hours_used: float | None = None
+) -> tuple[str, dict]:
+    """Curate a Continuum export into the public-safe record.
+
+    Raises ContinuumRefusal, writing nothing, when the export is unreadable, the
+    dispositions file is missing or malformed, names a finding the export does not
+    have, or leaves a finding that is not a false positive without a disposition.
+    `task_hours_used` is supplied by the operator because the export does not
+    carry it.
+    """
+    list_doc = _read_json_object(export_dir / "findings-list.json", "findings list")
+    detail_path = export_dir / "findings-detail.json"
+    detail_doc = (
+        _read_json_object(detail_path, "findings detail")
+        if detail_path.exists()
+        else None
+    )
+    job_path = export_dir / "jobstate.json"
+    job = _continuum_job(
+        _read_json_object(job_path, "job state") if job_path.exists() else None
+    )
+
+    disp_path = export_dir / CONTINUUM_DISPOSITIONS_FILE
+    if not disp_path.exists():
+        raise ContinuumRefusal(
+            f"{CONTINUUM_DISPOSITIONS_FILE} is missing from the export directory; "
+            "triage the findings and write it before publishing"
+        )
+    dispositions = load_continuum_dispositions(disp_path)
+
+    findings = _continuum_findings(list_doc, detail_doc)
+    known = {f["id"] for f in findings}
+    unknown = sorted(set(dispositions) - known)
+    if unknown:
+        raise ContinuumRefusal(
+            f"{CONTINUUM_DISPOSITIONS_FILE} names {len(unknown)} finding id(s) the "
+            f"export does not contain: {', '.join(unknown)}"
+        )
+    real = [f for f in findings if not f["false_positive"]]
+    untriaged = sorted(f["id"] for f in real if f["id"] not in dispositions)
+    if untriaged:
+        raise ContinuumRefusal(
+            f"{len(untriaged)} finding(s) that are not false positives have no "
+            f"disposition in {CONTINUUM_DISPOSITIONS_FILE}: {', '.join(untriaged)}"
+        )
+
+    by_level = {lv: 0 for lv in CONTINUUM_RISK_LEVELS}
+    by_validation = {v: 0 for v in CONTINUUM_VALIDATION_STATUSES}
+    for f in real:
+        by_level[f["risk_level"]] += 1
+        by_validation[f["validation"]] += 1
+
+    def line(f: dict) -> str:
+        d = dispositions[f["id"]]
+        text = (
+            f"fixed in #{d['pr']}"
+            if d["status"] == "fixed"
+            else f"accepted: {redact(d['reason'])}"
+        )
+        return f"{f['category']} — {text}"
+
+    def section(title: str, validation: str) -> list[str]:
+        rows = sorted(line(f) for f in real if f["validation"] == validation)
+        if not rows:
+            return [f"### {title}", "", "None.", ""]
+        return (
+            [f"### {title}", ""] + [f"{i}. {r}" for i, r in enumerate(rows, 1)] + [""]
+        )
+
+    cap = job["cap"]
+    cap_reached = (
+        task_hours_used is not None and cap is not None and task_hours_used >= cap
+    )
+    cap_ended = (
+        "Yes" if (cap_reached or job["cap_wording"]) else "Not indicated by the export"
+    )
+    used = _fmt_hours(task_hours_used) if task_hours_used is not None else _NOT_RECORDED
+    fixed = sum(1 for f in real if dispositions[f["id"]]["status"] == "fixed")
+
+    lines = [
+        "# AWS Continuum Penetration Test",
+        "",
+        "An AWS Continuum (`aws securityagent`) penetration test of a throwaway "
+        "deployment of this release, probing the web UI and REST API as signed-in "
+        "Admin, Author and Viewer users. This record carries counts, a coarse "
+        "category and a disposition for each finding. Titles, descriptions, "
+        "endpoints, operation names, parameters, payloads and reproduction detail "
+        "are not published.",
+        "",
+        "## Run",
+        "",
+        "| Field | Value |",
+        "|-------|-------|",
+        f"| Run date (UTC) | {job['date'] or _NOT_RECORDED} |",
+        f"| Job status | {job['status'] or _NOT_RECORDED} |",
+        f"| Task hours used | {used} |",
+        "| Task-hour cap (`MAX_TASK_HOURS`) | "
+        f"{_fmt_hours(cap) if cap is not None else _NOT_RECORDED} |",
+        f"| Ended by the cap | {cap_ended} |",
+        "",
+        "## Findings",
+        "",
+        f"{len(findings)} reported, {len(findings) - len(real)} marked false "
+        f"positive. The counts below cover the {len(real)} that are not.",
+        "",
+        "| Risk level | Count |",
+        "|------------|-------|",
+    ]
+    lines += [f"| {lv.capitalize()} | {by_level[lv]} |" for lv in CONTINUUM_RISK_LEVELS]
+    lines += ["", "| Validation status | Count |", "|-------------------|-------|"]
+    lines += [
+        f"| {v.replace('_', ' ').capitalize()} | {by_validation[v]} |"
+        for v in CONTINUUM_VALIDATION_STATUSES
+    ]
+    lines += [
+        "",
+        "## Dispositions",
+        "",
+        "Maintainers fix confirmed findings directly. Each line gives the coarse "
+        "category of one finding and what became of it.",
+        "",
+    ]
+    lines += section("Confirmed", "CONFIRMED")
+    lines += section("Not validated", "NOT_VALIDATED")
+    meta = {
+        "status": "ok",
+        "gate": "recorded",
+        "reported": len(findings),
+        "real": len(real),
+        "confirmed": by_validation["CONFIRMED"],
+        "fixed": fixed,
+        "accepted": len(real) - fixed,
+    }
+    return "\n".join(lines), meta
+
+
+# ---------------------------------------------------------------------------
 # MANIFEST.
 # ---------------------------------------------------------------------------
 
@@ -1115,6 +1490,19 @@ def write_manifest(out_dir: Path, version: str, date: str, per_test: dict) -> No
             # unqualified PASS over a run with checks that could not be run.
             "pass-with-reservations": "PASS with reservations ⚠️",
         }.get(g, str(g))
+
+    cm = per_test.get("continuum", {})
+    if cm.get("status") == "ok":
+        continuum_detail = (
+            f"{cm['confirmed']} confirmed, {cm['fixed']} fixed, "
+            f"{cm['accepted']} accepted of {cm['real']} not false positive"
+        )
+    else:
+        continuum_detail = "no export"
+    continuum_row = (
+        f"| [AWS Continuum pentest](./continuum.md) | {gate_of('continuum')} | "
+        f"{continuum_detail} |"
+    )
 
     lines = [
         f"# Security Test Snapshot — {version}",
@@ -1159,6 +1547,8 @@ def write_manifest(out_dir: Path, version: str, date: str, per_test: dict) -> No
         f"{per_test.get('rbac_dynamic', {}).get('inconclusive', '?')} not run |",
         f"| [ZAP DAST](./zap-dast.md) | {gate_of('zap')} | "
         f"High={per_test.get('zap', {}).get('alerts', {}).get('High', '?')} |",
+        "",
+        continuum_row,
         "",
         "See [`security/README.md`](../../README.md) for what each test covers "
         "and how to run it.",
@@ -1209,11 +1599,42 @@ def main() -> int:
         default=None,
         help="ZAP report dir (default: newest under scratch/zap-reports/).",
     )
+    ap.add_argument(
+        "--continuum-dir",
+        default=None,
+        help="Directory holding a Continuum export (findings-list.json, "
+        "jobstate.json, optionally findings-detail.json) and the triager's "
+        "dispositions.json. Omit to record the test as not run. Refuses, "
+        "writing nothing, while any finding that is not a false positive has "
+        "no disposition.",
+    )
+    ap.add_argument(
+        "--continuum-task-hours-used",
+        type=float,
+        default=None,
+        help="Task hours the Continuum job used. The export does not carry it; "
+        "read it from the service console.",
+    )
     args = ap.parse_args()
+
+    # Curate Continuum first: a refusal must leave the snapshot untouched.
+    try:
+        if args.continuum_dir:
+            continuum_md, continuum_meta = curate_continuum(
+                Path(args.continuum_dir), args.continuum_task_hours_used
+            )
+        else:
+            continuum_md, continuum_meta = curate_continuum_stub()
+    except ContinuumRefusal as exc:
+        print(f"REFUSED: Continuum snapshot not written: {exc}", file=sys.stderr)
+        return 2
 
     out_dir = RESULTS_ROOT / args.version
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Curating security snapshot → {out_dir.relative_to(REPO_ROOT)}")
+    shown = (
+        out_dir.relative_to(REPO_ROOT) if out_dir.is_relative_to(REPO_ROOT) else out_dir
+    )
+    print(f"Curating security snapshot → {shown}")
 
     rbac_dyn_dir = (
         Path(args.rbac_dynamic_dir)
@@ -1248,6 +1669,9 @@ def main() -> int:
 
     zap_md, per_test["zap"] = curate_zap(zap_dir)
     _write(out_dir / "zap-dast.md", zap_md)
+
+    per_test["continuum"] = continuum_meta
+    _write(out_dir / "continuum.md", continuum_md)
 
     write_manifest(out_dir, args.version, args.date, per_test)
 

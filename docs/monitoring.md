@@ -257,8 +257,13 @@ That is what makes a throttled OCR retry cheap — and it is also why uploading 
 **different** document under an **existing** filename used to produce the
 previous document's extraction ([#719](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/719)).
 Two paths now purge before processing: the queue sender removes `<key>/pages/`
-on every upload event, and the **Reprocess** action removes everything under
-`<key>/` except `<key>/runs/` (matching its "start over" intent).
+and `<key>/summary/` on every upload event, and the **Reprocess** action removes
+everything under `<key>/` except `<key>/runs/` (matching its "start over" intent).
+`summary/` holds the previous document's summary and the full text that Chat with
+Document caches there; summarization writes both again when it runs, so removing
+them only matters for a run that does not summarize. Neither path removes the
+outputs of another document stored beneath the key (an upload at
+`<key>/summary/x.pdf`, for example).
 
 This failure is quiet in the same way the concurrency leak is: if the purge only
 partly succeeds, the document processes, reports success, and silently carries
@@ -318,9 +323,40 @@ it is instrumented: five metrics in the stack's own namespace (`<StackName>`). T
 | `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
-| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused | none |
+| `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
 All five publish only on the event, so no data means it has not happened.
+
+[Attribute mappings](document-attributes.md) have two metrics of their own, each
+published by the queue sender on upload ingest and by the reprocess resolver on a
+re-run, with no dimensions:
+
+| Metric | Published when | Alarmed |
+|---|---|---|
+| `AttributeMappingApplied` | An attribute mapping's claim decided the document's profile: no prefix mapping matched, or the one that did defers to the producer | No |
+| `AttributeMappingLookupFailed` | The attribute mappings could not be read for a document that has attributes. It fails open the same way: the document is routed as if no attribute mapping existed | `AttributeMappingLookupFailedAlarm`, on the first occurrence |
+
+`AttributeMappingApplied` is narrower than `PrefixMappingApplied`. A claim that a prefix
+mapping overrode, or agreed with, is not counted, and neither is one that refused the
+document, so it counts documents whose profile an attribute mapping chose. The
+upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
+mappings to scope-check an upload. A document with no attributes never reads the
+attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+metrics on the dashboard.
+
+[Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
+also published by both intake paths, also dimensionless, and both alarmed on the first
+occurrence. Each fails open: the document is processed, and it is missing from
+attribute lookups until a reprocess from the beginning or
+`idp-cli attributes backfill-index` re-syncs it.
+
+| Metric | Published when | Alarm | Log message |
+|---|---|---|---|
+| `AttributeIndexSettingsLookupFailed` | The stack's indexed attribute keys could not be read, so no lookup items were written for the document | `AttributeIndexSettingsLookupFailedAlarm` | `Could not read the indexed attribute keys` |
+| `AttributeLookupSyncFailed` | The indexed keys were read, but the document's lookup items could not be written | `AttributeLookupSyncFailedAlarm` | `Could not sync the attribute lookup items of <key>` |
+
+The log line names the document key and the error class, never an attribute value.
+A stack with no indexed keys writes no lookup items and publishes neither metric.
 
 ⚠️ **Two of these do not mean quite what their names suggest, and both differences
 matter when you build a graph on them.** `PrefixMappingApplied` is published whenever a
@@ -419,6 +455,45 @@ bucket, so once the cause is fixed (typically a KMS or policy change denying
 `dynamodb:GetItem` on the ConfigurationTable) re-upload the object or redrive the
 queue. A refused document appears in the document list as **Failed** with the reason.
 
+### Review Routing
+
+The Review Routing step (`RoutingFunction`) decides after policy rule validation
+whether a document is held in a review queue (see
+[Review Routing](review-routing.md)). It publishes these metrics in the stack's
+namespace:
+
+| Metric | Published when | What to do |
+|---|---|---|
+| `RoutingDecisions` (dimension `Decision`: `hold`, `continue`, `rejected`) | Every decision | The share of `hold` is the share of documents sent to review |
+| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document: a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read | Check the routing rule against the profile's classes and Policy Schema; **Test on a document** on the Routing Rules tab names the reference |
+| `RoutingPlacementLimit` | A reviewed document was sent to a queue again more times in a row than `routing.max_consecutive_placements` allows, and continued without another review | Add `reviewed = false` to the routing rule that keeps matching, or raise the limit |
+| `RoutingReasonFallback` (dimension `Cause`: `no_reason`, `render_error`) | A document was given the generated reason: its routing rule has no reason of its own (`no_reason`), or that reason could not be filled in for the document (`render_error`) | `no_reason` is informational; write a reason on the routing rule to replace the generated text. For `render_error`, find the routing rule in the `event=routing_reason_render_failed` log line and check its placeholders |
+
+Each decision is also one log line, `event=routing_decision decision=… reason=… rule=…
+queue=… reason_source=…`, in `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`.
+`reason` says why the step decided as it did. A document that was not held because
+routing rules are not evaluated is logged with one of:
+
+| `reason` | Why no document is held |
+|---|---|
+| `hitl_off` | Review Routing is off in the document's configuration profile (`hitl.enabled`) |
+| `default_queue_off` | The Default review queue is missing or disabled |
+| `no_review_store` | The stack has no review queues (a headless deployment) |
+| `test_studio` | The document belongs to a Test Studio run |
+
+The other values are listed in
+[Logs and metrics](review-routing.md#logs-and-metrics). `reason_source` is `admin` or
+`fallback` for a held document, and the reason the reviewer reads is never logged:
+it can hold extracted values. A routing table that cannot be evaluated is logged as
+`event=routing_evaluation_failed` with the error, and the document goes to the
+Default queue rather than past review.
+
+The step that applies a completed review (`ApplyReviewChangesFunction`) logs to
+`/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`. Both names come
+from the nested pattern stack, so list on the `/<StackName>-PATTERNSTACK` prefix to
+find them. Both functions are on the pattern dashboard's Lambda widgets with the
+other processing functions.
+
 ### Confidence Assessment Degraded
 
 Confidence assessment is an *enrichment* pass: extraction has already run,
@@ -454,6 +529,13 @@ because partial evidence is not no evidence, and carries a warning-severity
 metric, since the section is not coming back without confidence. Either way the
 cause is upstream — check the Classification step's section boundaries and the OCR
 step's page list.
+
+A section whose confidence prompt asks for OCR confidence (`{OCR_TEXT_CONFIDENCE}`)
+while some of its pages supplied none carries a warning-severity
+`assessment_ocr_confidence_unavailable` issue naming those pages. It publishes no
+metric either, because the section has scores, computed without one of their
+inputs. Check that the OCR step's `textConfidence.json` exists under each named
+page's output prefix, then reprocess from Assessment.
 
 Not every empty result is a gap, though. Extraction records **why** its effective
 schema was empty (`metadata.empty_schema_reason` in the section's `result.json`),
@@ -678,6 +760,8 @@ The solution creates centralized logging across all components:
 - `/aws/lambda/OCRFunction`: OCR processing logs and errors
 - `/aws/lambda/ClassificationFunction`: Classification processing logs
 - `/aws/lambda/ExtractionFunction`: Extraction processing logs
+- `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`: Review Routing decisions, one line per document
+- `/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`: The step that applies a completed review
 - `/aws/lambda/TrackingFunction`: Document tracking and status logs
 - The REST API's access logs and the dispatcher Lambda's log group: Web UI API activity (the dispatcher is the single entry point for every UI query and mutation)
 
@@ -1340,7 +1424,7 @@ against 6) to have any effect: if the BDA bound is the larger of the two, the
 execution-level bound fires first and the document simply ends `TIMED_OUT`, instead of
 the BDA step failing with a catchable `States.Timeout` that the pipeline can record.
 
-In BDA mode (`use_bda: true`) the `BDA_InvokeDataAutomation` step uses the Step
+In BDA mode (`use_bda: true`) the `InvokeDataAutomationStep` step uses the Step
 Functions `.waitForTaskToken` integration: it blocks until something outside the
 state machine returns the token. The return path is
 BDA job → EventBridge (`BDAEventRule`) → `BDACompletionFunction` → task token

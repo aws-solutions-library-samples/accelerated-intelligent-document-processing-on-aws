@@ -162,7 +162,7 @@ The capacity calculation system provides the following analysis through its reso
 > for each key — so a model the pipeline never calls constrains neither the token
 > limit nor the request limit. The two maps carry the same keys, and a model added
 > to one and not the other is the case the checklist in
-> `.claude/skills/add-model.md` exists to prevent.
+> `.claude/skills/add-model/SKILL.md` exists to prevent.
 >
 > ⚠️ **For a plan that calls only Claude Sonnet 5 or Sonnet 5.5, the request limit is
 > therefore the placeholder above and does not bind.** The processing rate is then
@@ -183,7 +183,7 @@ The capacity calculation system provides the following analysis through its reso
 > read. A model AWS publishes no quota for is mapped to `null`, which gives the
 > same warning without a lookup. Confirm a new code resolves in the Regions you
 > deploy to, with the `aws service-quotas list-service-quotas --service-code
-> bedrock` query in `.claude/skills/add-model.md`. `BEDROCK_MODEL_QUOTA_CODES` and
+> bedrock` query in `.claude/skills/add-model/SKILL.md`. `BEDROCK_MODEL_QUOTA_CODES` and
 > `BEDROCK_MODEL_RPM_QUOTA_CODES` in `template.yaml` are the authority for which
 > models are covered — read them rather than a list here, which would go stale on
 > the next model addition.
@@ -228,6 +228,14 @@ escalation, the measured or the default rate and its value. A per-class
 `x-aws-idp-extraction-escalation-model` override is not reflected; the line is
 charged to the global escalation model. The judge and escalation models need
 entries in the quota code maps like any step model.
+
+**Policy rule validation is not planned.** Its Bedrock requests, made by
+`rule_validation.fact_extraction.model` and
+`rule_validation.rule_validation_orchestrator.model` while `rule_validation.enabled`
+is true, are in no line of the plan (`STEP_MODEL_CONFIG_KEYS` and
+`PATTERN_BEDROCK_STEPS` in `src/lambda/calculate_capacity/index.py` hold no
+rule-validation step). For a profile that runs policy rule validation, the reported
+requirement is a floor: add that demand to the models it uses yourself.
 
 **Latency Bar Color Coding**:
 - **Green** (P50, P75): When all model quotas are within limits
@@ -406,6 +414,31 @@ detected and the splitting call never runs.
 - Used for SLA compliance checking and performance validation
 - Displayed with automatic conversion to minutes for reference
 - `0` is outside the range and is refused as such ("maxAllowedLatency must be positive"), since no plan can meet a zero-second budget. Leaving the field empty is a different case and reports the field as missing.
+
+**Request limits**:
+
+The calculator refuses a request outside these bounds with a message naming the field,
+before any calculation runs. The limits are the constants at the top of
+`src/lambda/calculate_capacity/validation.py`, and each is well above what the planner
+screen produces:
+
+- At most 200 document types and at most 4,800 time slots in all, which is room for
+  one slot per document type in each of the 24 hours.
+- Every number must be a finite number: `NaN` and infinities are refused, and so are
+  negative values. Documents per hour are at most 10,000,000, average pages at most
+  100,000, and each token figure at most 1,000,000,000. A number may be sent as text,
+  as form fields are, but that text may be at most 32 characters long; the
+  calculator converts it to a number before using it.
+- The history window (`latencyMetricsHours`) is a whole number of hours from 1 to 8,760,
+  the range the screen's selector offers. The timing analysis is cached for five
+  minutes per pattern and window, so one request's window never changes what a
+  request for another window, or for the deployed default, is given.
+- The request may nest objects and lists at most 8 levels deep, and may be at most
+  1,000,000 bytes.
+
+When an estimate fails for any other reason, the message names the kind of failure (for
+an AWS error, its error code) and a request ID. The full error is in the calculator's
+CloudWatch log under that ID.
 
 ### 4. Capacity Calculation and Results
 

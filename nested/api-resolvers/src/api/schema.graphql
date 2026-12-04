@@ -72,6 +72,26 @@ interface DynamoDbBase {
   ExpiresAfter: AWSTimestamp
 }
 
+# One page of an attribute lookup (#1851). A page can hold fewer documents than
+# asked for, even none, while nextToken says there are more.
+type AttributeLookupDocument @aws_cognito_user_pools @aws_iam {
+  ObjectKey: ID!
+  ObjectStatus: String
+  ConfigVersion: String
+  InitialEventTime: AWSDateTime
+  CompletionTime: AWSDateTime
+  DocumentAttributes: AWSJSON
+}
+
+type AttributeLookupConnection @aws_cognito_user_pools @aws_iam {
+  documents: [AttributeLookupDocument]
+  nextToken: String
+}
+
+type IndexedAttributeKeys @aws_cognito_user_pools @aws_iam {
+  keys: [String]
+}
+
 type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   PK: ID!
   SK: ID!
@@ -105,6 +125,14 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   HITLReviewedBy: String
   HITLReviewedByEmail: String
   HITLReviewHistory: AWSJSON
+  # The review queue the document is, or was last, in: its id and its name.
+  ReviewQueue: String
+  ReviewQueueName: String
+  # The routing rule that placed it there, as {tableId, ruleId, ruleLabel, reason,
+  # policyFailures: [{ruleId, policy, name, reason, pages}], policyFailureCount};
+  # ruleId is empty when the table's default outcome applied. reason is what the
+  # reviewer reads, and policyFailures the first policy rules the document failed.
+  ReviewRoutedBy: AWSJSON
   ConfidenceAlertCount: Int
   # Required fields (JSON Schema `required` in each section's class schema) that
   # extraction left absent, summed over sections. Counted separately from
@@ -115,8 +143,8 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # Revision of that profile the document was processed under.
   ConfigRevision: Int
   # WHERE that profile came from: "metadata" (the upload said so),
-  # "prefix-mapping", "active-profile", "document-pin", "explicit-request",
-  # "internal-producer" or "rejected". There are several sources and the profile
+  # "prefix-mapping", "attribute-mapping", "active-profile", "document-pin",
+  # "explicit-request", "internal-producer" or "rejected". There are several sources and the profile
   # name alone does not say which one applied, which makes a surprising profile
   # unexplainable without correlating logs across two Lambdas.
   ConfigSource: String
@@ -138,6 +166,15 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   # as a counter on the doc item; intentionally NOT part of the TypeDateIndex
   # GSI projection so document versioning required no GSI schema change.
   VersionCount: Int
+  # Caller-supplied document attributes, a JSON object of key to value, as
+  # accepted at intake (see docs/document-attributes.md). Written when the
+  # document is created and absent when none were supplied. Render as text.
+  DocumentAttributes: AWSJSON
+  # Whether a Test Studio run submitted the document (its TestSetId or
+  # SubmissionSource, or a key under a run's folder). Computed by getDocument, not
+  # stored; the document page hides Use As Evaluation Baseline for such a document,
+  # which copyToBaseline refuses.
+  IsTestRunDocument: Boolean
 }
 
 # An immutable record of one successful processing run of a document. Output
@@ -282,6 +319,9 @@ type User @aws_cognito_user_pools {
   # set the scope by hand.
   scopeSource: String
   scopeTenant: String
+  # The tenants this user may choose between, when the identity provider's claim
+  # grants two or more and TenantSelection is UserSelect. Absent otherwise.
+  eligibleTenants: [String]
 }
 
 type UserList @aws_cognito_user_pools {
@@ -309,6 +349,10 @@ type McpCredential @aws_cognito_user_pools {
   rotatedFrom: String
   replacedBy: String
   secretArn: String
+  # True while the gateway has not yet admitted this credential's client: a create
+  # or rotation answered before the gateway's update finished, which completes
+  # out of band. Its tokens are refused at the gateway until then.
+  activating: Boolean
 }
 
 # Returned once, by createMcpCredential and rotateMcpCredential: the only
@@ -350,6 +394,11 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   updatedAt: AWSDateTime
   description: String
   managed: Boolean
+  # True when only an Admin may write this profile: `default` and stack-managed
+  # profiles. The rule the write routes enforce
+  # (ConfigurationManager.profile_write_refusal), reported so profile pickers can
+  # offer an Author only the profiles they may write.
+  adminOnlyWrite: Boolean
   bdaProjectArn: String
   bdaSyncStatus: String
   bdaLastSyncedAt: String
@@ -401,6 +450,39 @@ type ConfigProfileRevisionMutationResponse @aws_cognito_user_pools @aws_iam {
   message: String
   # The new revision number, when the operation created one (restore).
   revision: Int
+  error: ConfigurationError
+}
+
+# A config attribute mapping (#1851): a document whose caller-supplied attribute
+# `attributeKey` holds `attributeValue` claims `configProfile`, the way upload
+# metadata naming a profile would. The claim is weighed by the same rules as that
+# metadata: a matching prefix mapping adjudicates it through its
+# metadataPrecedence, and the resolved profile is scope-checked. Admin-only, like
+# prefix mappings. It follows the profile's published revision.
+type ConfigAttributeMapping @aws_cognito_user_pools @aws_iam {
+  attributeKey: String!
+  # The value as JSON (a string, number or boolean): values are typed, so "1" and
+  # 1 are different mappings.
+  attributeValue: AWSJSON!
+  configProfile: String!
+  enabled: Boolean
+  description: String
+  createdAt: AWSDateTime
+  createdBy: String
+  updatedAt: AWSDateTime
+  updatedBy: String
+}
+
+type ConfigAttributeMappingsResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  mappings: [ConfigAttributeMapping]
+  error: ConfigurationError
+}
+
+type ConfigAttributeMappingMutationResponse @aws_cognito_user_pools @aws_iam {
+  success: Boolean!
+  message: String
+  mapping: ConfigAttributeMapping
   error: ConfigurationError
 }
 
@@ -538,9 +620,9 @@ type ConfigAssignmentPreview @aws_cognito_user_pools @aws_iam {
   outOfScope: Boolean
   configProfile: String
   configRevision: Int
-  # Where it came from: "metadata", "prefix-mapping", "active-profile" or
-  # "rejected". Four values, not the seven a DOCUMENT can carry: the dry run has no
-  # object, so it passes no `submission-source` and can never answer
+  # Where it came from: "metadata", "prefix-mapping", "attribute-mapping",
+  # "active-profile" or "rejected". Not every value a DOCUMENT can carry: the dry
+  # run has no object, so it passes no `submission-source` and can never answer
   # "internal-producer", and "document-pin"/"explicit-request" belong to reprocess.
   # Listing a value this field cannot return invites a UI branch for a case that
   # cannot occur.
@@ -819,6 +901,11 @@ type ProcessChangesResponse @aws_cognito_user_pools {
   success: Boolean!
   message: String
   processingJobId: String
+  # Set by processChanges when it succeeds: the step the run starts at and every
+  # step of the run with its state, as getProcessChangesPlan lists them.
+  # updateDocumentSections starts no run and sets neither.
+  startStep: String
+  steps: [PlannedStep!]
 }
 
 type AbortWorkflowResponse @aws_cognito_user_pools @aws_iam {
@@ -1616,6 +1703,45 @@ type ReviewQueueDefinition @aws_cognito_user_pools {
   # Bumped by every write. Send it back with updateReviewQueue so a save built from
   # a definition someone has since changed is refused instead of overwriting it.
   version: Int
+  # The current questionnaire version: {id, version, questions}. null until the
+  # queue's questionnaire is first edited; until then its checklist works as before.
+  questionnaire: AWSJSON
+  # What the queue's items show: extractedData is edit, view_only or hidden (the
+  # service refuses corrections and regrouping in the last two), documentPages is
+  # shown or not_shown. Display settings, not access control.
+  extractedData: String
+  documentPages: String
+}
+
+type ReviewQueueDefinitionPage @aws_cognito_user_pools {
+  items: [ReviewQueueDefinition!]!
+  nextToken: String
+}
+
+# A routing rule that sends documents to a review queue. ruleId is empty when it is
+# the table's default outcome. published is true when the reference is in the
+# configuration new documents run; false when it is in a newer revision that is
+# not published.
+type QueueReference @aws_cognito_user_pools {
+  profile: String!
+  revision: Int
+  published: Boolean!
+  ruleId: String!
+  ruleLabel: String
+}
+
+# A page covers a number of configuration profiles, so it can hold no reference
+# and still have a nextToken. Page until nextToken is null.
+type QueueReferencePage @aws_cognito_user_pools {
+  items: [QueueReference!]!
+  nextToken: String
+}
+
+# The result of convertRoutingDmn: xml for direction to_dmn, routing (a JSON object)
+# for from_dmn.
+type RoutingDmnConversion @aws_cognito_user_pools {
+  routing: AWSJSON
+  xml: String
 }
 
 input ReviewQueueDefinitionInput {
@@ -1631,6 +1757,14 @@ input ReviewQueueDefinitionInput {
   eligibleAnnotators: [String!]
   # A new queue defaults to true, an update keeps the stored value when omitted.
   enabled: Boolean
+  # An object with questions. An update keeps the stored questionnaire when omitted,
+  # and a changed one is saved as a new version. The first one a queue with a
+  # checklist gets carries the checklist as yes/no questions check_1, check_2, ...
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown. An update keeps the stored
+  # values when omitted.
+  extractedData: String
+  documentPages: String
   # updateReviewQueue: the version the edit was built from (ReviewQueueDefinition.version).
   # When the stored queue has a different one, the update is refused with
   # QUEUE_CHANGED. Omitted, the update replaces whatever is stored. createReviewQueue
@@ -1958,6 +2092,14 @@ type ReviewItem @aws_cognito_user_pools {
   version: Int!
   # Set on an item created by Send to review: why, and by whom.
   sentToReview: ReviewSendInfo
+  # The display name of the item's queue.
+  queueName: String
+  # Set on an item a routing rule placed: the rule, and where it placed the item.
+  routedBy: ReviewRoutedBy
+  # "pipeline" or "bda": the processing mode of the run that placed the document,
+  # which is the mode a send-back runs in. Null when it was not recorded (an item
+  # placed by Send to review, or before the mode was stored).
+  processingMode: String
 }
 
 type ReviewSendInfo @aws_cognito_user_pools {
@@ -1965,6 +2107,98 @@ type ReviewSendInfo @aws_cognito_user_pools {
   note: String
   requestedBy: String!
   requestedAt: AWSDateTime!
+}
+
+# A policy rule the document failed. ruleId is <policy type>.<rule key>, name the
+# rule key. reason is the explanation policy rule validation stored for the rule,
+# shortened. pages are the page numbers it cites.
+type ReviewPolicyFailure @aws_cognito_user_pools {
+  ruleId: String!
+  policy: String!
+  name: String!
+  reason: String!
+  pages: [Int!]!
+}
+
+# The routing rule that placed a document in its review queue. ruleId is empty when
+# the table's default outcome applied. placedQueue is the Default queue when the
+# queue the rule names is missing or disabled; fallbackReason then says which
+# (queue_missing, queue_disabled) or evaluation_error when the table could not be
+# evaluated. inputs holds the values the decision read, as a JSON object.
+# reason is what the reviewer reads: the routing rule's reason with the document's
+# values in it. reasonSource is admin for the routing rule's own reason and
+# fallback for a generated one; both are null on an item placed before routing
+# rules had a reason. policyFailures lists the first policy rules the document
+# failed, whichever routing rule placed it, and policyFailureCount how many it
+# failed in all.
+type ReviewRoutedBy @aws_cognito_user_pools {
+  tableId: String
+  ruleId: String
+  ruleLabel: String
+  placedQueue: String
+  fallbackReason: String
+  inputs: AWSJSON
+  reason: String
+  reasonSource: String
+  policyFailures: [ReviewPolicyFailure!]
+  policyFailureCount: Int
+}
+
+# What a routing table decides for a document (testRoutingTable). decision is hold
+# or continue; outcomeKind is queue or no_review. matchedRuleId is empty when the
+# table's default outcome applied. staleReferences names what the table refers to
+# and this document does not have (a class, a section result). reason is what the
+# reviewer would read and reasonSource where it comes from (admin or fallback);
+# both are null when the outcome is no review.
+type RoutingTestResult @aws_cognito_user_pools {
+  decision: String!
+  matchedRuleId: String
+  ruleLabel: String
+  outcomeKind: String!
+  outcomeQueue: String
+  placedQueue: String
+  fallbackReason: String
+  inputs: AWSJSON
+  staleReferences: [String!]
+  reason: String
+  reasonSource: String
+}
+
+# The answer to reprocessDocument: how many documents were queued, and what
+# happened to each one, in the order they were asked for.
+type ReprocessResult @aws_cognito_user_pools {
+  queued: Int!
+  results: [ReprocessDocumentResult!]!
+}
+
+# What a document can be reprocessed from (getReprocessOptions). mode is pipeline or
+# bda. steps lists every step of that mode in pipeline order.
+type ReprocessOption @aws_cognito_user_pools {
+  objectKey: String!
+  mode: String!
+  defaultStep: String!
+  steps: [ReprocessStepOption!]!
+}
+
+# One step of a document's processing mode. available says whether a run can start
+# at it; when it cannot, reason is the code that says why. skippable says whether a
+# run can leave the step out.
+type ReprocessStepOption @aws_cognito_user_pools {
+  id: String!
+  available: Boolean!
+  skippable: Boolean!
+  reason: String
+}
+
+# What happened to one document of a request to process it again. status is QUEUED,
+# REFUSED or FAILED. reason is the code that explains a refusal, and message says it
+# in words. startStep is the step the run starts at.
+type ReprocessDocumentResult @aws_cognito_user_pools {
+  objectKey: String!
+  status: String!
+  startStep: String
+  reason: String
+  message: String
 }
 
 type ReviewItemPage @aws_cognito_user_pools {
@@ -1980,6 +2214,9 @@ type MyReviewQueues @aws_cognito_user_pools {
   defaultQueueEnabled: Boolean!
   # The bulk Skip All Reviews inline limit in force (hitl.bulk_skip_sync_limit).
   bulkSkipSyncLimit: Int!
+  # Review Routing of the active profile (hitl.enabled): with it off, no document
+  # is held for review. Null when the profile could not be read.
+  reviewRoutingEnabled: Boolean
 }
 
 # Bulk Skip All Reviews (BulkReviewResolverFunction). mode is SELECTED (objectKeys)
@@ -2095,6 +2332,57 @@ type ReviewItemDetail @aws_cognito_user_pools {
   machineOutputManifestUri: String
   canClaim: Boolean!
   claimBlockedReason: String
+  # The questionnaire version the item answers ({id, version, questions}), fixed
+  # when the item was queued; null when it asks nothing.
+  questionnaire: AWSJSON
+  # edit, view_only or hidden; shown or not_shown.
+  extractedData: String
+  documentPages: String
+  # The answers saved as a draft, by question key, and their revision.
+  answers: AWSJSON
+  answersRevision: Int
+  answersUpdatedAt: String
+  answersUpdatedBy: String
+  # The item's submitted result, once it has one.
+  result: AWSJSON
+  # The results of earlier items of the document's current processing, oldest
+  # first, each with the notes left on that item: a list of {result, notes}.
+  earlierResults: AWSJSON
+}
+
+type ReviewAnswersDraft @aws_cognito_user_pools {
+  revision: Int!
+  updatedAt: String!
+  leaseExpiresAt: String
+  # The answers as saved: checked, with questions their Show when hides cleared.
+  answers: AWSJSON!
+}
+
+# One step of a planned run, in pipeline order. state is run, skipped or not_enabled.
+type PlannedStep @aws_cognito_user_pools {
+  id: String!
+  label: String!
+  state: String!
+}
+
+# A section the run extracts again, and why: added, pages_changed or no_result.
+type PlannedSection @aws_cognito_user_pools {
+  sectionId: String!
+  cause: String!
+}
+
+# Where a run starts and which steps it runs, in the document's processing mode.
+type PlannedRun @aws_cognito_user_pools {
+  mode: String!
+  startStep: String!
+  steps: [PlannedStep!]!
+  sections: [PlannedSection!]!
+}
+
+# What finishing a review runs: after Complete, and after Send back.
+type ReviewCompletionPlan @aws_cognito_user_pools {
+  complete: PlannedRun!
+  sendBack: PlannedRun!
 }
 
 type ClaimNextResult @aws_cognito_user_pools {
@@ -2262,6 +2550,12 @@ type Mutation {
   # TenantGrantSource is Api, for an entitlement system pushing grants.
   setUserTenant(email: String!, tenantId: String): User
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Choose which of the caller's granted tenants is active. Acts only on the caller's
+  # own record; only when TenantSelection is UserSelect. Admins are refused.
+  selectActiveTenant(tenantId: String!): User
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
   # MCP service credentials (MCP Configuration page). Admin only.
   createMcpCredential(
     name: String!
@@ -2337,6 +2631,21 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   deleteConfigPrefixMapping(prefix: String!): ConfigPrefixMappingMutationResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only on the same grounds as prefix
+  # mappings: a mapping assigns the document-visibility partition.
+  putConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+    configProfile: String!
+    enabled: Boolean
+    description: String
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  deleteConfigAttributeMapping(
+    attributeKey: String!
+    attributeValue: AWSJSON!
+  ): ConfigAttributeMappingMutationResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # Tenant declarations. Admin-only: a declaration decides which prefixes and
   # profiles a scoped user may be confined to, and is checked against every
   # existing prefix mapping when it is saved.
@@ -2363,6 +2672,8 @@ type Mutation {
     # Optional revision of `version` to pin the upload to. Omit for the profile's
     # current configuration.
     revision: Int
+    # Optional document attributes, a JSON object (docs/document-attributes.md).
+    attributes: AWSJSON
   ): PresignedUrlResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   # Server-side copy of a bundled sample document (by id, from the
@@ -2416,7 +2727,11 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   copyToBaseline(objectKey: String!): CopyToBaselineResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
-  reprocessDocument(objectKeys: [String!]!, version: String, revision: Int): Boolean!
+  # Queues documents to be processed again. startStep is the step each run starts
+  # at (the beginning when omitted) and skipSteps the optional steps it leaves out.
+  # A document that cannot run as asked is refused in its own result and does not
+  # stop the others.
+  reprocessDocument(objectKeys: [String!]!, version: String, revision: Int, startStep: String, skipSteps: [String!]): ReprocessResult!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   abortWorkflow(objectKeys: [String!]!): AbortWorkflowResponse!
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
@@ -2666,11 +2981,30 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], note: String): ReviewItem
+  # The item's holder saves questionnaire answers as a draft (a signed-in person
+  # only). Checked as saved; required answers are enforced on Submit.
+  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int): ReviewAnswersDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String): ReviewItem
+  # With a questionnaire, answers (or the saved draft when omitted) are checked and
+  # saved as the item's result; a refusal is ANSWERS_INVALID naming the questions.
+  # channel is what the client declares, web_ui or api (the default).
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], note: String, answers: AWSJSON, channel: String): ReviewItem
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # With a questionnaire, the answers given are recorded as the result
+  # (outcome rejected); required answers are not enforced.
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, note: String, answers: AWSJSON, channel: String): ReviewItem
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
+  # Sends a document in review back to be processed again. The run starts at
+  # classification (the beginning in BDA mode). The review is withdrawn and its
+  # corrections are not kept. For the holder of the item, and for an Admin on an
+  # item that is open or assigned.
+  sendBackReviewItem(objectKey: String!, cycleId: String!, note: String): ReprocessDocumentResult!
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -2900,13 +3234,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # and no filtering — a source of document keys, so an assigned group is required.
   # Neither is called by the web UI; the timeline pages through listDocuments.
   listDocumentsDateHour(date: AWSDate, hour: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsDateShard(date: AWSDate, shard: Int): DocumentList
-    @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
-    )
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Annotator", "Author"])
   listDocumentsByDateRange(
     startDateTime: AWSDateTime!
     endDateTime: AWSDateTime!
@@ -2951,6 +3281,34 @@ type Query @aws_cognito_user_pools @aws_iam {
   # it — the second one is inert for a caller no UsersTable row matches, who is
   # deliberately unrestricted on that axis.
   getStepFunctionExecution(executionArn: String!): StepFunctionExecutionResponse
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
+  # For each document, its processing mode and the steps a reprocess can start at.
+  # version and revision are the configuration a reprocess would run under, as in
+  # reprocessDocument. Reads only; the same configuration scope applies.
+  getReprocessOptions(objectKeys: [String!]!, version: String, revision: Int): [ReprocessOption!]!
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  # Where processChanges would start for the document as saved, and every step of
+  # that run with its state. Reads only; the groups and the caller checks are those
+  # of processChanges.
+  getProcessChangesPlan(objectKey: String!): PlannedRun!
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+
+  # Document-attribute lookup (#1851). lookupDocumentsByAttribute returns the
+  # documents whose indexed attribute `key` holds `value` (an AWSJSON scalar, so
+  # 1, "1" and true stay distinct), filtered to the caller's configuration scope
+  # in the resolver. Admin, Author and Viewer: the groups whose document list is
+  # the scope-filtered listing. listIndexedAttributeKeys names the keys the stack
+  # indexes; any assigned group may read it.
+  lookupDocumentsByAttribute(
+    key: String!
+    value: AWSJSON!
+    limit: Int
+    nextToken: String
+  ): AttributeLookupConnection
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listIndexedAttributeKeys: IndexedAttributeKeys
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
     )
@@ -3005,6 +3363,9 @@ type Query @aws_cognito_user_pools @aws_iam {
   # hidden from you.
   listConfigPrefixMappings: ConfigPrefixMappingsResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Config attribute mappings (#1851). Admin-only, like the prefix mappings list.
+  listConfigAttributeMappings: ConfigAttributeMappingsResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
   # The mappings' append-only change log, newest first. Admin-only like the list:
   # every entry carries a whole mapping before and after, including for mappings
   # since deleted. `prefix` narrows it to one mapping; `limit` is at most 100.
@@ -3032,6 +3393,9 @@ type Query @aws_cognito_user_pools @aws_iam {
     objectKey: String!
     metadataProfile: String
     metadataRevision: Int
+    # The attributes the upload will carry (#1851), so the preview applies the
+    # attribute mappings ingest will apply.
+    attributes: AWSJSON
   ): ConfigAssignmentPreviewResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 
@@ -3107,11 +3471,54 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
+  # An item's submitted result, by document and cycle; null when it has none.
+  getReviewResult(objectKey: String!, cycleId: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # The review results of a document's current processing, oldest first (a list).
+  listDocumentReviewResults(objectKey: String!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # A saved version of a queue's questionnaire. Every version is kept.
+  getReviewQuestionnaire(queueId: String!, version: Int!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # What finishing the review of an item runs, for completing it and for sending it
+  # back: the step each run starts at, its steps, and the sections extracted again.
+  # For the holder of the item, and for an Admin on an item that is open or assigned.
+  getReviewCompletionPlan(objectKey: String!, cycleId: String!): ReviewCompletionPlan!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Reviewer"]
+    )
   getReviewQueuesOverview: ReviewQueuesOverview
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )
-  listReviewQueues: [ReviewQueueDefinition!]
+  # The queue definitions, a page at a time, in id order.
+  listReviewQueues(limit: Int, nextToken: String): ReviewQueueDefinitionPage!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # The routing rules, in every configuration profile, that send documents to a
+  # review queue: what an Admin is shown before deleting or disabling it.
+  getReviewQueueReferences(queueId: String!, limit: Int, nextToken: String): QueueReferencePage!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin"]
+    )
+  # Converts a routing section to DMN XML (direction to_dmn; content is the routing
+  # section as JSON; dmnVersion is 1.5 or 1.3) or DMN XML to a routing section
+  # (direction from_dmn; content is the XML). Nothing is read or saved.
+  convertRoutingDmn(direction: String!, content: String!, dmnVersion: String): RoutingDmnConversion!
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Author", "Viewer"]
+    )
+  # What a routing table decides for a processed document. routing is a routing
+  # section to try, such as one that is not saved yet; omitted, the configuration
+  # the document is pinned to is tested as it is. Nothing is changed.
+  testRoutingTable(objectKey: String!, routing: AWSJSON): RoutingTestResult!
     @aws_cognito_user_pools(
       cognito_groups: ["Admin"]
     )

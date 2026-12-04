@@ -10,6 +10,7 @@ for conversational, multi-turn interactions.
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime
@@ -33,6 +34,19 @@ class ResourceAccessDenied(PermissionError):
     dispatcher recognises it by class name. Still a ``PermissionError``, so the
     caller sees 403 ``Unauthorized``.
     """
+
+
+_PANEL_CONTEXT_PATTERN = re.compile(r"<panel-context>.*?</panel-context>", re.DOTALL)
+
+
+def _visible_chat_text(prompt):
+    """``prompt`` without the Quick Start panel's agent-only ``<panel-context>`` blocks.
+
+    The same rule as ``idp_common.agents.common.chat_text.visible_chat_text``, kept
+    here because this Lambda's package does not carry ``idp_common``; a test holds the
+    two patterns equal.
+    """
+    return _PANEL_CONTEXT_PATTERN.sub("", prompt or "").strip()
 
 
 # Configure logging
@@ -101,10 +115,15 @@ def _caller_in_groups(event, allowed):
 def _forwarded_identity(event):
     """Minimal ``identity`` to pass to the processor, or ``None`` if there is none.
 
-    The processor re-checks the group itself, so it needs the caller's groups. It
-    logs its whole event, so forward ONLY the group claim rather than the full
-    identity object — the rest (email, tokens, source IP) is not needed for the
-    check and does not belong in the processor's log group.
+    Three claims and nothing else: the groups, for the processor's own group
+    check; the ``sub``, which the session and its memory belong to; and the
+    ``email``, which with the ``sub`` resolves the caller's configuration-profile
+    scope (``allowedConfigVersions``) that the agents' document, log and trace
+    tools apply. That lookup reads the email when no ``SUB#`` pointer records the
+    caller, which is every unscoped user, so without it they would be refused.
+    The streaming route forwards the same three. The processor logs its event
+    through ``sanitize_event_for_logging``, which redacts ``identity`` whole; the
+    rest of the identity object (tokens, source IP) is still not forwarded.
 
     Returns ``None`` for identity-less (IAM-gated backend) invocations so the
     processor treats those the same way this resolver does.
@@ -116,7 +135,14 @@ def _forwarded_identity(event):
     if isinstance(groups, str):
         groups = [groups]
     # The sub is what the session and its conversation memory belong to.
-    return {"claims": {"cognito:groups": list(groups), "sub": _caller_sub(event)}}
+    email = str((identity.get("claims") or {}).get("email") or "")
+    return {
+        "claims": {
+            "cognito:groups": list(groups),
+            "email": email,
+            "sub": _caller_sub(event),
+        }
+    }
 
 
 def _caller_sub(event):
@@ -472,12 +498,14 @@ def handler(event, context):
         return response
 
     except ClientError as e:
-        error_msg = f"DynamoDB error: {str(e)}"
-        logger.error(error_msg)
-        # Return error as assistant message
+        logger.error(f"DynamoDB error: {e}", exc_info=True)
+        # Return error as assistant message. The code only: the message of an AWS
+        # error names this function's role and the table, and this is shown to the
+        # user in the chat.
+        code = e.response.get("Error", {}).get("Code") or "ClientError"
         return {
             "role": "assistant",
-            "content": f"Error: {error_msg}",
+            "content": f"Error: the chat history could not be saved ({code})",
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "isProcessing": False,
             "sessionId": str(session_id) if session_id else "",
@@ -543,12 +571,13 @@ def create_session_metadata(
     """Create a new session metadata record."""
     try:
         # Generate session title from the first message
-        title = prompt.strip()
+        visible = _visible_chat_text(prompt)
+        title = visible or "Quick Start"
         if len(title) > 50:
             title = title[:47] + "..."
 
         # Create last message preview
-        last_message = prompt[:100] + "..." if len(prompt) > 100 else prompt
+        last_message = visible[:100] + "..." if len(visible) > 100 else visible
 
         session_record = {
             "userId": user_id,
@@ -572,17 +601,20 @@ def update_session_metadata(sessions_table, user_id, session_id, prompt, timesta
     """Update existing session metadata record."""
     try:
         # Create last message preview
-        last_message = prompt[:100] + "..." if len(prompt) > 100 else prompt
+        visible = _visible_chat_text(prompt)
+        expression = "SET updatedAt = :timestamp, messageCount = messageCount + :inc"
+        values = {":timestamp": timestamp, ":inc": 1}
+        if visible:
+            expression += ", lastMessage = :last_message"
+            values[":last_message"] = (
+                visible[:100] + "..." if len(visible) > 100 else visible
+            )
 
         # Update the session record
         sessions_table.update_item(
             Key={"userId": user_id, "sessionId": session_id},
-            UpdateExpression="SET updatedAt = :timestamp, messageCount = messageCount + :inc, lastMessage = :last_message",
-            ExpressionAttributeValues={
-                ":timestamp": timestamp,
-                ":inc": 1,
-                ":last_message": last_message,
-            },
+            UpdateExpression=expression,
+            ExpressionAttributeValues=values,
         )
 
         logger.info(f"Updated session metadata for {session_id}")

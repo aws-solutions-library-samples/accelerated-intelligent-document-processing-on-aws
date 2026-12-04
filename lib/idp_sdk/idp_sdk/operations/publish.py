@@ -63,6 +63,17 @@ def _cfn_lint_region_errors(
     return (True, errors, f"cfn-lint ran for region {region}")
 
 
+def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]):
+    """An S3 client for ``bucket``; with ``expected_owner``, every request to the
+    bucket carries it as ``ExpectedBucketOwner``."""
+    s3_client = boto3.client("s3", region_name=region)
+    if expected_owner:
+        from idp_sdk._core.s3_security import bind_expected_bucket_owner
+
+        bind_expected_bucket_owner(s3_client, bucket, expected_owner)
+    return s3_client
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -175,6 +186,7 @@ class PublishOperation:
 
             original_cwd = os.getcwd()
             os.chdir(source_dir)
+            publisher = None
             try:
                 publisher = IDPPublisher(verbose=verbose)
                 publisher.headless = headless
@@ -184,7 +196,8 @@ class PublishOperation:
                 if e.code != 0:
                     return PublishResult(
                         success=False,
-                        error=f"Build failed with exit code {e.code}",
+                        error=getattr(publisher, "fatal_error", None)
+                        or f"Build failed with exit code {e.code}",
                     )
             finally:
                 os.chdir(original_cwd)
@@ -197,6 +210,9 @@ class PublishOperation:
                     version = f.read().strip()
 
             bucket_full = f"{bucket}-{region}"
+            # The variant template uploads below go to the bucket the publisher
+            # just used, under the same ownership rule it applied.
+            expected_owner = getattr(publisher, "expected_bucket_owner", None)
             template_path = os.path.join(source_dir, ".aws-sam", "idp-main.yaml")
             template_url = f"https://s3.{region}.amazonaws.com/{bucket_full}/{prefix}/idp-main.yaml"
 
@@ -239,7 +255,7 @@ class PublishOperation:
                         ),
                     )
                 govcloud_template_path = govcloud_result.output_path
-                s3_client = boto3.client("s3", region_name=region)
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
                 gc_key = f"{prefix}/idp-govcloud.yaml"
                 s3_client.upload_file(
                     govcloud_template_path,
@@ -281,7 +297,9 @@ class PublishOperation:
                     headless_template_path = headless_result.output_path
 
                     # Upload headless template to S3
-                    s3_client = boto3.client("s3", region_name=region)
+                    s3_client = _artifacts_s3_client(
+                        region, bucket_full, expected_owner
+                    )
                     s3_key = f"{prefix}/idp-headless.yaml"
                     s3_client.upload_file(
                         headless_template_path,
@@ -456,16 +474,33 @@ class PublishOperation:
         os.makedirs(work, exist_ok=True)
         key = template_key or tf.variant_template_key(prefix, variant)
         local_template = os.path.join(work, os.path.basename(key))
-        s3 = boto3.client("s3", region_name=region)
+        from idp_sdk._core.s3_security import (
+            BucketNotOwnedError,
+            confirm_bucket_owner,
+            default_bucket_owner,
+        )
+
+        expected_owner = default_bucket_owner(bucket, region)
+        s3 = _artifacts_s3_client(region, bucket, expected_owner)
+        if expected_owner:
+            # The translator reads the nested templates from this bucket with its
+            # own S3 client, so the owner is also confirmed up front.
+            try:
+                confirm_bucket_owner(s3, bucket, expected_owner)
+            except BucketNotOwnedError as e:
+                raise IDPStackError(str(e)) from e
         try:
             s3.download_file(bucket, key, local_template)
         except Exception as e:
             raise IDPStackError(
                 f"cannot read the published template s3://{bucket}/{key}: {e}"
             ) from e
-        previous = tf.previous_release_manifest(s3, bucket, prefix, variant)
+        previous_zip = tf.previous_release_module(s3, bucket, prefix, variant)
+        previous = (
+            tf.manifest_from_zip(previous_zip) if previous_zip is not None else None
+        )
         module_dir = tf.translate_published_template(
-            source_dir, local_template, work, version, previous
+            source_dir, local_template, work, version, previous, previous_zip
         )
         try:
             return tf.upload_module(
@@ -631,6 +666,91 @@ class PublishOperation:
                 input_path=source_template,
                 error=str(e),
             )
+
+    def upload_variant_template(
+        self,
+        template_path: str,
+        variant: str,
+        *,
+        region: Optional[str] = None,
+    ) -> str:
+        """Upload a transformed template variant to the per-account artifacts bucket.
+
+        Used by a ``--headless`` / ``--govcloud`` deploy with no ``--from-code``:
+        the published template is transformed locally and has to be served from
+        an S3 URL CloudFormation can read. The bucket is
+        ``idp-accelerator-artifacts-<account>-<region>``, the one ``publish``
+        uses, and it is created if it does not exist yet, by the same routine
+        ``publish`` runs (versioning on, ``EnforceSSLOnly`` policy). An existing
+        bucket of that name is used only if the caller's account owns it.
+
+        Args:
+            template_path: Local path of the transformed template.
+            variant: ``"headless"`` or ``"govcloud"``; the object key is
+                ``idp-cli/idp-<variant>.yaml``.
+            region: AWS region. Falls back to the client region or boto3 default.
+
+        Returns:
+            The HTTPS S3 URL of the uploaded template.
+
+        Raises:
+            IDPConfigurationError: If no region can be resolved or ``variant`` is
+                not one of the two variants.
+            IDPStackError: If the bucket cannot be used or created, or the upload
+                fails.
+        """
+        from idp_sdk._core.publish import IDPPublisher
+        from idp_sdk._core.region import resolve_region
+
+        if variant not in ("headless", "govcloud"):
+            raise IDPConfigurationError(
+                f"Unknown template variant {variant!r}; expected headless or govcloud"
+            )
+        region = resolve_region(region or self._client._region)
+        if not region:
+            raise IDPConfigurationError(
+                "Region is required to upload a template. Specify via --region, "
+                "client region, AWS_DEFAULT_REGION, AWS_REGION or a region in "
+                "your AWS profile."
+            )
+
+        account_id = boto3.client("sts", region_name=region).get_caller_identity()[
+            "Account"
+        ]
+        bucket = f"idp-accelerator-artifacts-{account_id}-{region}"
+        s3_client = boto3.client("s3", region_name=region)
+
+        publisher = IDPPublisher()
+        publisher.region = region
+        publisher.bucket = bucket
+        publisher.s3_client = s3_client
+        try:
+            publisher.setup_artifacts_bucket(expected_owner=account_id)
+        except SystemExit as e:
+            raise IDPStackError(
+                f"Cannot use or create the artifacts bucket {bucket} in account "
+                f"{account_id} (see the message above). A bucket of that name "
+                "owned by another account, or a missing s3:ListBucket, "
+                "s3:CreateBucket, s3:PutBucketVersioning or s3:PutBucketPolicy "
+                "permission, stops it here"
+            ) from e
+
+        key = f"idp-cli/idp-{variant}.yaml"
+        try:
+            s3_client.upload_file(
+                template_path,
+                bucket,
+                key,
+                ExtraArgs={
+                    "ContentType": "text/yaml",
+                    "ExpectedBucketOwner": account_id,
+                },
+            )
+        except Exception as e:
+            raise IDPStackError(
+                f"Uploading the {variant} template to s3://{bucket}/{key} failed: {e}"
+            ) from e
+        return f"https://s3.{region}.amazonaws.com/{bucket}/{key}"
 
     def print_deployment_urls(
         self,

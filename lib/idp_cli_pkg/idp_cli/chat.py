@@ -5,7 +5,8 @@
 Chat command for idp-cli.
 
 Runs the Agent Companion Chat orchestrator locally, providing interactive
-access to Analytics, Error Analyzer, and other agents from the terminal.
+access to the Analytics and Error Analyzer agents from the terminal, and to the
+Code Intelligence Agent and External MCP agents when their flags are given.
 """
 
 import asyncio
@@ -30,6 +31,7 @@ def run_chat(
     region: Optional[str] = None,
     prompt: Optional[str] = None,
     enable_code_intelligence: bool = False,
+    enable_external_mcp_agents: bool = False,
 ):
     """
     Run the chat command — interactive REPL or single-shot.
@@ -38,6 +40,8 @@ def run_chat(
         stack_name: CloudFormation stack name
         region: AWS region
         prompt: If provided, run single-shot and exit
+        enable_code_intelligence: Include the Code Intelligence Agent
+        enable_external_mcp_agents: Include the External MCP agents
     """
     console.print("[bold blue]IDP Agent Chat[/bold blue]")
     console.print(f"[dim]Stack: {stack_name}[/dim]")
@@ -62,13 +66,11 @@ def run_chat(
             processor._ensure_orchestrator(
                 session_id,
                 enable_code_intelligence=enable_code_intelligence,
+                enable_external_mcp_agents=enable_external_mcp_agents,
             )
 
-        # Show available agents
-        from idp_common.agents.factory import agent_factory
-
-        agents = agent_factory.list_available_agents()
-        agent_names = [a["agent_name"] for a in agents]
+        # Show the agents this session's orchestrator was built with
+        agent_names = processor.agent_names
         console.print(
             f"[green]✓ Ready[/green]  [dim]Agents: {' · '.join(agent_names)}[/dim]"
         )
@@ -258,19 +260,28 @@ async def _stream_response(orchestrator, prompt: str) -> str:
     # part-way -- `_handle_prompt` catches that and prints the error -- and the few
     # characters being withheld at that moment are answer text the user should see
     # before the error rather than text the failure silently swallows.
-    try:
-        async for event in orchestrator.stream_async(prompt):
-            if "data" in event:
-                show(thinking.feed(event["data"]))
+    #
+    # The agents' tools run with the operator's own AWS credentials, as the SDK's
+    # chat does, so the turn is recorded as the operator's: no per-user limit
+    # applies, and a tool that refuses a turn with no recorded caller (the
+    # Analytics agent's Athena tool, the Error Analyzer's tools) runs. Recorded
+    # inside the coroutine, so it holds whichever loop runs it.
+    from idp_common.agents.common.caller_context import operator_scope
 
-            elif "current_tool_use" in event:
-                tool_name = event["current_tool_use"].get("name", "")
-                if tool_name and tool_name != current_subagent:
-                    current_subagent = tool_name
-                    display_name = (
-                        tool_name.replace("_agent", "").replace("_", " ").title()
-                    )
-                    console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
+    try:
+        with operator_scope():
+            async for event in orchestrator.stream_async(prompt):
+                if "data" in event:
+                    show(thinking.feed(event["data"]))
+
+                elif "current_tool_use" in event:
+                    tool_name = event["current_tool_use"].get("name", "")
+                    if tool_name and tool_name != current_subagent:
+                        current_subagent = tool_name
+                        display_name = (
+                            tool_name.replace("_agent", "").replace("_", " ").title()
+                        )
+                        console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
     finally:
         show(thinking.close())
 

@@ -13,6 +13,14 @@ Serves the document version-history API fields:
 - ``deleteDocumentVersion(objectKey, runId)`` — Admin-only; removes the run
   record, its manifest, and its pinned S3 object versions
 
+and the document-attribute lookup fields (#1851), which read the same tracking
+table and apply the same configuration scope:
+
+- ``lookupDocumentsByAttribute(key, value, limit, nextToken)`` — the documents
+  whose indexed attribute ``key`` holds ``value``, limited to the caller's scope
+  (``idp_common.attribute_lookup.lookup_documents``)
+- ``listIndexedAttributeKeys`` — the attribute keys the stack indexes
+
 A "version" is an immutable record of one successful processing run: the
 workflow tracker snapshots the S3 VersionId of every output object into a
 per-run manifest (``<key>/runs/<run_id>/manifest.json``) and writes a run item
@@ -24,11 +32,16 @@ bytes even after later runs overwrite the objects.
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 
-from idp_common import document_scope
+from idp_common import (
+    attribute_lookup,
+    document_scope,
+    page_tokens,
+    testrun_documents,
+)
 from idp_common.docs_service import create_document_service
 from idp_common.document_versions import (
     delete_run_artifacts,
@@ -47,6 +60,9 @@ _dynamodb = boto3.resource("dynamodb")
 _user_scope_cache: Dict[str, Any] = {}
 
 output_bucket = os.environ.get("OUTPUT_BUCKET")
+# Lists the documents stored beneath a key, whose object versions a version delete
+# must leave alone (document_versions.nested_document_keys).
+input_bucket = os.environ.get("INPUT_BUCKET")
 
 
 def _caller_groups(event) -> List[str]:
@@ -196,22 +212,39 @@ def get_document_version(object_key: str, run_id: str) -> Optional[Dict[str, Any
 
 def _load_section_results(
     object_key: str, run: Dict[str, Any], run_id: str
-) -> Dict[str, Dict[str, Any]]:
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Load each section's extraction result for a run, pinned to the run's
     manifest VersionIds. Keyed by section id.
+
+    Returns ``(results, unavailable)``. A section whose result object the run's
+    manifest does not pin is UNAVAILABLE for that run and is never read: the
+    current object at that key is whatever was written last, by a later run or an
+    edit, so reading it would report another write as this run's output. An
+    unversioned bucket's ``"null"`` VersionId is a pin like any other.
     """
     manifest = load_run_manifest(s3_client, output_bucket, object_key, run_id)
     version_map = manifest_version_map(manifest) if manifest else {}
     results: Dict[str, Dict[str, Any]] = {}
+    unavailable: List[Dict[str, Any]] = []
     for section in run.get("Sections", []) or []:
         uri = section.get("OutputJSONUri") or ""
         if not uri.startswith("s3://"):
             continue
         bucket, _, key = uri[5:].partition("/")
-        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
         version_id = version_map.get(key)
-        if version_id and version_id != "null":
+        if not version_id:
+            logger.warning(
+                f"Section {section.get('Id')} of run {run_id} has no pinned result "
+                f"version; reporting it unavailable rather than reading the current "
+                f"object"
+            )
+            unavailable.append(
+                {"id": str(section.get("Id")), "class": section.get("Class")}
+            )
+            continue
+        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
+        if version_id != "null":
             get_kwargs["VersionId"] = version_id
         try:
             response = s3_client.get_object(**get_kwargs)
@@ -223,7 +256,7 @@ def _load_section_results(
             "class": section.get("Class"),
             "result": data.get("inference_result", data),
         }
-    return results
+    return results, unavailable
 
 
 def _diff_values(path: str, a: Any, b: Any, changes: List[Dict[str, Any]]) -> None:
@@ -267,8 +300,14 @@ def compare_document_versions(
         missing = run_id_a if not run_a else run_id_b
         raise ValueError(f"Version not found: {missing}")
 
-    results_a = _load_section_results(object_key, run_a, run_id_a)
-    results_b = _load_section_results(object_key, run_b, run_id_b)
+    results_a, unavailable_a = _load_section_results(object_key, run_a, run_id_a)
+    results_b, unavailable_b = _load_section_results(object_key, run_b, run_id_b)
+    # A section either run cannot account for is left out of the comparison, by its
+    # match key, instead of being reported "only in" the other run or diffed
+    # against bytes that are not that run's.
+    unavailable_keys = {
+        entry.get("class") or entry["id"] for entry in unavailable_a + unavailable_b
+    }
 
     def by_match_key(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         keyed = {}
@@ -285,6 +324,10 @@ def compare_document_versions(
 
     sections = []
     for match_key in sorted(set(keyed_a) | set(keyed_b)):
+        if match_key in unavailable_keys or match_key.split("#", 1)[0] in (
+            unavailable_keys
+        ):
+            continue
         entry_a = keyed_a.get(match_key)
         entry_b = keyed_b.get(match_key)
         if entry_a and not entry_b:
@@ -314,8 +357,11 @@ def compare_document_versions(
         "configVersionB": run_b.get("ConfigVersion"),
         "completionTimeA": run_a.get("CompletionTime"),
         "completionTimeB": run_b.get("CompletionTime"),
-        "identical": all(s["status"] == "identical" for s in sections),
+        "identical": not unavailable_keys
+        and all(s["status"] == "identical" for s in sections),
         "sections": sections,
+        # Sections left out because a run's manifest does not pin their result.
+        "unavailableSections": {"a": unavailable_a, "b": unavailable_b},
     }
 
 
@@ -343,22 +389,130 @@ def delete_document_version(object_key: str, run_id: str) -> bool:
                 "document instead."
             )
 
+    # Without the input bucket the delete cannot tell this document's pinned
+    # versions from those of a document stored beneath its key, and a version
+    # delete is permanent, so refuse rather than fall back to the wider scope.
+    if not input_bucket:
+        raise RuntimeError("INPUT_BUCKET environment variable is not set")
+
     # Reclaim storage first (pinned object versions + manifest), then the record.
-    delete_run_artifacts(s3_client, output_bucket, object_key, run_id)
+    delete_run_artifacts(
+        s3_client, output_bucket, object_key, run_id, input_bucket=input_bucket
+    )
     document_service.delete_document_run(object_key, run_id)
     return True
+
+
+#: Groups that may look documents up by attribute: the groups whose document
+#: list is the scope-filtered listing. A Reviewer or Annotator sees documents
+#: through their review work rather than the list, so a lookup is not theirs.
+_LOOKUP_GROUPS = frozenset({"Admin", "Author", "Viewer"})
+_LOOKUP_PAGING_OPERATION = "lookupDocumentsByAttribute"
+
+
+def _indexed_attribute_keys() -> List[str]:
+    return attribute_lookup.load_indexed_keys(
+        os.environ.get("CONFIGURATION_TABLE_NAME")
+    )
+
+
+def _list_indexed_attribute_keys(event) -> Dict[str, Any]:
+    if not _caller_groups(event):
+        logger.warning("Denied listIndexedAttributeKeys: caller has no group")
+        raise PermissionError("Unauthorized: an assigned group is required")
+    return {"keys": _indexed_attribute_keys()}
+
+
+def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any]:
+    groups = set(_caller_groups(event))
+    if not groups & _LOOKUP_GROUPS:
+        logger.warning(
+            "Denied lookupDocumentsByAttribute: caller's groups %s", sorted(groups)
+        )
+        raise PermissionError(
+            "Unauthorized: lookupDocumentsByAttribute requires the Admin, Author or "
+            "Viewer group"
+        )
+    # The caller's configuration scope, failing closed (None for an Admin).
+    scope = document_scope.resolve_caller_scope(
+        document_scope.caller_claims(event),
+        users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+        dynamodb=_dynamodb,
+        cache=_user_scope_cache,
+    )
+    key = args.get("key")
+    raw_value = args.get("value")
+    if not isinstance(key, str) or raw_value is None:
+        raise ValueError("key and value are required")
+    # AWSJSON: the value arrives JSON-encoded, so 1, "1" and true stay distinct.
+    if isinstance(raw_value, str):
+        try:
+            value = json.loads(raw_value)
+        except ValueError as e:
+            raise ValueError("value must be a JSON string, number or boolean") from e
+    else:
+        value = raw_value
+    # The token is sealed and bound to the caller and to this key and value: its
+    # position is the last lookup item READ, which can be a document the scope
+    # left out, so a readable token would name it.
+    claims = document_scope.caller_claims(event)
+    principal = page_tokens.principal_from_claims(claims)
+    try:
+        listing = {"key": key, "value": attribute_lookup.normalise_value(value)}
+        start = None
+        if args.get("nextToken"):
+            try:
+                start = page_tokens.unseal(
+                    args["nextToken"],
+                    operation=_LOOKUP_PAGING_OPERATION,
+                    principal=principal,
+                    listing=listing,
+                ).get("k")
+            except page_tokens.PageTokenRefused:
+                raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+        page = attribute_lookup.lookup_documents(
+            _dynamodb.Table(os.environ["TRACKING_TABLE"]),
+            key,
+            value,
+            indexed_keys=_indexed_attribute_keys(),
+            allowed_config_versions=scope,
+            # A Viewer holding neither Admin nor Author has no Test Studio, so a
+            # Test Studio run's document is left out of their lookup, as it is of
+            # their document list.
+            hide_test_run_documents=not testrun_documents.may_read_test_run_documents(
+                groups
+            ),
+            limit=int(args.get("limit") or 50),
+            exclusive_start_key=start,
+        )
+    except attribute_lookup.LookupValueError as e:
+        # The message names the key or the problem, never the value.
+        raise ValueError(str(e)) from e
+    next_token = None
+    if page.last_key:
+        next_token = page_tokens.seal(
+            {"k": page.last_key},
+            operation=_LOOKUP_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return {"documents": page.documents, "nextToken": next_token}
 
 
 def handler(event, context):
     logger.info(
         "Document versions resolver invoked: %s",
-        json.dumps(sanitize_event_for_logging(event)),
+        json.dumps(sanitize_event_for_logging(event, extra_deny_keys=("value",))),
     )
-    if not output_bucket:
-        raise Exception("OUTPUT_BUCKET environment variable is not set")
-
     field = event.get("info", {}).get("fieldName", "")
     args = event.get("arguments", {}) or {}
+    if field == "listIndexedAttributeKeys":
+        return _list_indexed_attribute_keys(event)
+    if field == "lookupDocumentsByAttribute":
+        return _lookup_documents_by_attribute(event, args)
+
+    if not output_bucket:
+        raise Exception("OUTPUT_BUCKET environment variable is not set")
     object_key = args.get("objectKey")
     if not object_key:
         raise ValueError("objectKey is required")
@@ -374,6 +528,13 @@ def handler(event, context):
         dynamodb=_dynamodb,
         tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
         cache=_user_scope_cache,
+    )
+    # A document a Test Studio run submitted is not shown to a caller without Test
+    # Studio (a Viewer or Reviewer), so its run history is refused to them too.
+    document_scope.assert_not_hidden_test_run_document(
+        document_scope.caller_claims(event),
+        object_key,
+        tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
     )
 
     if field == "listDocumentVersions":

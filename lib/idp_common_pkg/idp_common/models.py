@@ -35,6 +35,15 @@ def coerce_revision(value: Any) -> Optional[int]:
         return None
 
 
+def _optional_int(value: Any) -> Optional[int]:
+    """``value`` as an int, or None when it is absent or not a number.
+
+    The normalisation of :func:`coerce_revision`, for a count that arrives as a
+    Decimal (DynamoDB), a str or an int (JSON).
+    """
+    return coerce_revision(value)
+
+
 class Status(Enum):
     """Document processing status."""
 
@@ -316,6 +325,8 @@ class ProcessingIssue:
             section had nothing to assess),
             ``"assessment_pages_missing"`` (some of the section's pages were absent
             from the document, so their values were scored without their evidence),
+            ``"assessment_ocr_confidence_unavailable"`` (the confidence prompt asks
+            for OCR confidence and some pages supplied none),
             ``"extraction_class_not_configured"`` (the section's class is absent
             from the configuration, so there was no schema to extract against),
             ``"extraction_failed"`` (the section's extraction step RAISED — see
@@ -615,6 +626,13 @@ class Section:
     extracted value is absent never appears here (#1527): its score stays in
     ``explainability_info``, and if the class schema requires it, it is listed in
     :attr:`missing_required_fields` instead."""
+    confidence_alert_total: Optional[int] = None
+    """How many confidence alerts this section really has, when the list above
+    holds fewer. The tracking row caps the stored list and records the true
+    figure beside it (``ConfidenceThresholdAlertsTotal``); the row reader puts
+    it here, so a document reloaded from the row still knows the exact count and
+    writes it back unchanged. ``None`` means the list is complete. Review
+    routing counts ``max(len(list), total)``. Serialized only when set."""
     missing_required_fields: List[Dict[str, Any]] = field(default_factory=list)
     """Required fields (JSON Schema ``required`` in this section's class schema)
     that extraction left absent, in the same shape as a confidence alert:
@@ -685,6 +703,7 @@ class Section:
             extraction_result_uri=data.get("extraction_result_uri"),
             attributes=data.get("attributes"),
             confidence_threshold_alerts=data.get("confidence_threshold_alerts", []),
+            confidence_alert_total=_optional_int(data.get("confidence_alert_total")),
             missing_required_fields=list(data.get("missing_required_fields") or []),
             processing_issues=[
                 ProcessingIssue.from_dict(pi)
@@ -713,6 +732,9 @@ class Section:
         # rather than as a presumed 1.0 (see the `confidence` docstring).
         if self.confidence is not None:
             result["confidence"] = self.confidence
+        # Only when the alert list above is known to be incomplete.
+        if self.confidence_alert_total is not None:
+            result["confidence_alert_total"] = self.confidence_alert_total
         # Only emit when non-empty to keep output compact / back-compatible.
         if self.missing_required_fields:
             result["missing_required_fields"] = self.missing_required_fields
@@ -1018,6 +1040,20 @@ class Document:
     #: the two are comparable; a mismatch leaves the document waiting rather than
     #: admitting it.
     malware_scan_version_id: Optional[str] = None
+    #: True when the document was aborted while held at the malware gate, before
+    #: any verdict for it was applied. Written by `mark_aborted` and nothing else,
+    #: and cleared only by a re-upload, which writes a fresh row. Reprocess refuses
+    #: such a document whatever verdict arrives later: a run reads the object the
+    #: key holds now, which a verdict recorded after the abort does not vouch for.
+    malware_aborted_before_verdict: bool = False
+    #: References to the review results of the document's current processing
+    #: (issue #1980), oldest first: ``{"queue": ..., "cycle_id": ...}`` per review
+    #: item whose questionnaire was answered. Never the answers: those stay with
+    #: the item (``review_queues`` ``RESULT#<cycleId>``), and the pipeline hooks
+    #: dispatcher and the post-processing Lambda resolve the references when they
+    #: build their events. Appended by the finalize message of a review that
+    #: saved a result; a reprocess or a Send back starts a new list.
+    review_results: List[Dict[str, str]] = field(default_factory=list)
 
     # HITL metadata
     hitl_metadata: List[HitlMetadata] = field(default_factory=list)
@@ -1219,6 +1255,8 @@ class Document:
                 "extraction_result_uri": section.extraction_result_uri,
                 "confidence_threshold_alerts": section.confidence_threshold_alerts,
             }
+            if section.confidence_alert_total is not None:
+                section_dict["confidence_alert_total"] = section.confidence_alert_total
             if section.missing_required_fields:
                 section_dict["missing_required_fields"] = (
                     section.missing_required_fields
@@ -1275,6 +1313,12 @@ class Document:
             result["malware_scan_time"] = self.malware_scan_time
         if self.malware_scan_version_id:
             result["malware_scan_version_id"] = self.malware_scan_version_id
+        if self.malware_aborted_before_verdict:
+            result["malware_aborted_before_verdict"] = True
+        # Only when there are any, so a document no questionnaire queue reviewed
+        # serialises exactly as it always did.
+        if self.review_results:
+            result["review_results"] = [dict(r) for r in self.review_results]
 
         # Add HITL metadata if it has any values
         if self.hitl_metadata:
@@ -1373,6 +1417,9 @@ class Document:
                     confidence_threshold_alerts=section_data.get(
                         "confidence_threshold_alerts", []
                     ),
+                    confidence_alert_total=_optional_int(
+                        section_data.get("confidence_alert_total")
+                    ),
                     missing_required_fields=list(
                         section_data.get("missing_required_fields") or []
                     ),
@@ -1408,6 +1455,14 @@ class Document:
         document.malware_scan_reasons = list(data.get("malware_scan_reasons") or [])
         document.malware_scan_time = data.get("malware_scan_time")
         document.malware_scan_version_id = data.get("malware_scan_version_id")
+        document.malware_aborted_before_verdict = bool(
+            data.get("malware_aborted_before_verdict", False)
+        )
+        document.review_results = [
+            {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+            for r in (data.get("review_results") or [])
+            if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+        ]
 
         # Convert HITL metadata if present
         hitl_metadata_data = data.get("hitl_metadata", [])
@@ -1534,7 +1589,7 @@ class Document:
             # read_object_attributes does not raise for bad input.
             if read_attributes:
                 attribute_intake = document_attributes.read_object_attributes(
-                    metadata, input_bucket, s3_client
+                    metadata, input_bucket, s3_client, document_key=input_key
                 )
         except Exception as e:
             logger.warning(f"Could not read S3 metadata for {input_key}: {e}")
@@ -1803,6 +1858,15 @@ class Document:
                 "config_source": self.config_source,
                 "config_mapping_prefix": self.config_mapping_prefix,
                 "compressed": True,
+                # The review result references ride in the wrapper too, so the
+                # pipeline-hooks dispatcher can resolve them without
+                # decompressing. References only, never answers: a run carries
+                # a few dozen bytes per result whatever the results hold.
+                **(
+                    {"review_results": [dict(r) for r in self.review_results]}
+                    if self.review_results
+                    else {}
+                ),
             }
 
         except Exception as e:
@@ -1844,6 +1908,15 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The review result references a run carries are the wrapper's: the
+            # pipeline-hooks dispatcher holds them to the run's own whatever a
+            # hook wrote into the body, so the body is never the authority. A
+            # wrapper without the key carries none.
+            document.review_results = [
+                {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+                for r in (compressed_data.get("review_results") or [])
+                if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+            ]
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

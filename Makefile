@@ -221,7 +221,7 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 	@echo -e "$(YELLOW)   $(VENV_DIR)/bin on PATH; without activation 'make ruff-lint' fails with Error 127.$(NC)"
 	@echo -e "$(YELLOW)   ACTIVATE IT ANYWAY: source $(VENV_DIR)/bin/activate$(NC)"
 
-setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 22.12+; fails on any error)
+setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 26+; fails on any error)
 	@scripts/setup_node.sh required
 
 ##@ Code Quality
@@ -472,7 +472,7 @@ check-lint-debt: ## Ratchet ruff's per-file exclusions: fail if an excluded file
 	@$(PYTHON) scripts/check_lint_debt.py || \
 		(echo -e "$(RED)ERROR: ruff exclusion baseline is out of date (see issue #975)$(NC)" && exit 1)
 
-check-ui-i18n-catalog: ## Fail if src/ui/src/i18n/en.json is stale against the UI's messages, or a translation catalog would fail the UI build (issue #1770)
+check-ui-i18n-catalog: ## Fail if src/ui/src/i18n/en.json is stale against the UI's messages, or a translation catalog would fail the UI build or holds a stale entry, whose English changed after it was translated (issues #1770, #2080)
 	@# Check-only: re-extracts into a temp file and diffs; `make ui-i18n-extract` is
 	@# the writer. Off CI without src/ui/node_modules it prints a SKIP (not a pass);
 	@# in CI that is an error. It runs a node tool out of src/ui/node_modules, so it
@@ -1359,10 +1359,32 @@ ifeq ($(DRY_RUN)$(STACK_NAME)$(ENDPOINT),)
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/decision_model_window_check.py $(if $(DRY_RUN),--dry-run,$(if $(ENDPOINT),--endpoint $(ENDPOINT),--stack-name $(STACK_NAME))) $(if $(REGION),--region $(REGION),) $(if $(filter 1 true yes,$(INSTALL)),--install,) $(if $(filter 1 true yes,$(UNINSTALL)),--uninstall,) $(if $(BUCKET_BASENAME),--bucket-basename $(BUCKET_BASENAME),)
 
+# Usage: make stacktest-review-routing STACK_NAME=<stack-name> [REGION=<region>] [STATE_FILE=<path>]
+# Review routing and run plan check against a DEPLOYED stack. Creates the review
+# queues approvals, compliance and specialist and the profile
+# review-routing-showcase when they do not exist, a temporary Annotator, Reviewer,
+# Author and Admin, and uploads the showcase samples. It then reads the execution
+# history of every run it causes: where each sample lands, that a Test Studio
+# document is not routed, where a run starts after a completed, a rejected and a
+# sent-back review and after a reprocess from a later step, who may save routing
+# rules, the fallback to the Default queue, the routing test and the DMN
+# conversion. The cleanup always runs afterwards and removes what the check
+# created; a queue or profile that existed before is kept. Processes the lending
+# package twice, so allow most of an hour. Exit 0 = PASS, 1 = FAIL, 2 = a check
+# errored or was skipped.
+_REVIEW_ROUTING_ARGS = --stack-name $(STACK_NAME) $(if $(REGION),--region $(REGION),) --state-file $(if $(STATE_FILE),$(STATE_FILE),scratch/review-routing-live-$(STACK_NAME).json)
+stacktest-review-routing: ## Review routing live check: where documents are routed and where each run starts, read from the execution histories (STACK_NAME=...; creates and removes temporary queues, a profile, users and documents)
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-review-routing STACK_NAME=<stack-name> [REGION=...])
+endif
+	@$(RUN_FIRST_PARTY) scripts/review_routing_live_check.py scenarios $(_REVIEW_ROUTING_ARGS); checked=$$?; \
+	$(RUN_FIRST_PARTY) scripts/review_routing_live_check.py cleanup $(_REVIEW_ROUTING_ARGS); cleaned=$$?; \
+	if [ $$checked -ne 0 ]; then exit $$checked; fi; exit $$cleaned
+
 # Live authorization checks that need real AWS behaviour rather than mocks, but
 # NOT a deployed stack: each creates its own throwaway Cognito pool / state
 # machines / IAM roles and deletes them again. Not in CI (they create IAM roles).
-# See .claude/skills/live-auth-checks.md.
+# See .claude/skills/live-auth-checks/SKILL.md.
 live-auth-checks: ## Live authorization checks vs real AWS (throwaway resources, no stack needed)
 	@echo "Running live authorization checks (creates and deletes throwaway resources)..."
 	$(PYTHON) scripts/security/live_checks/verify_idp_group_mapping.py
@@ -1370,13 +1392,13 @@ live-auth-checks: ## Live authorization checks vs real AWS (throwaway resources,
 	@echo -e "$(GREEN)✅ Live authorization checks passed$(NC)"
 
 # Federated sign-in verification. Needs a stack deployed against the throwaway
-# OIDC provider — see .claude/skills/live-auth-checks.md for the sequence, since
+# OIDC provider — see .claude/skills/live-auth-checks/SKILL.md for the sequence, since
 # the provider has to exist before the stack that federates to it.
 verify-idp-federation: ## Federated sign-in checks vs a deployed stack (STACK_NAME, IDP_FUNCTION, POOL_ID, CLIENT_ID, DOMAIN, TRIGGER_FUNCTION)
 ifndef STACK_NAME
-	$(error STACK_NAME is not set. See .claude/skills/live-auth-checks.md)
+	$(error STACK_NAME is not set. See .claude/skills/live-auth-checks/SKILL.md)
 endif
-	$(PYTHON) scripts/security/live_checks/verify_federated_signin.py \
+	$(RUN_FIRST_PARTY) scripts/security/live_checks/verify_federated_signin.py \
 	    --stack-name $(STACK_NAME) \
 	    --region $(if $(REGION),$(REGION),us-west-2) \
 	    --idp-function $(IDP_FUNCTION) \
@@ -1401,10 +1423,10 @@ endif
 
 # Live check of tenant grants from the IdP claim (TenantGrantSource=IdpClaim), against
 # a stack federated to the throwaway OIDC provider driven to issue Entra-shaped
-# tokens (a `roles` app-role claim). See .claude/skills/live-auth-checks.md.
+# tokens (a `roles` app-role claim). See .claude/skills/live-auth-checks/SKILL.md.
 verify-tenant-grants-federation: ## Tenant grants from the IdP claim vs a federated stack (STACK_NAME, REGION, IDP_FUNCTION, IDP_NAME, POOL_ID, CLIENT_ID, DOMAIN)
 ifndef STACK_NAME
-	$(error STACK_NAME is not set. See .claude/skills/live-auth-checks.md)
+	$(error STACK_NAME is not set. See .claude/skills/live-auth-checks/SKILL.md)
 endif
 	$(RUN_FIRST_PARTY) scripts/security/live_checks/verify_tenant_grants_federation.py \
 	    --stack-name $(STACK_NAME) \
@@ -1418,9 +1440,9 @@ endif
 # Usage: make ux-test STACK_NAME=<stack-name> [REGION=<region>] [GROUP=Admin]
 # Browser-driven UX test. Not a self-contained target on purpose: the browsing and
 # the usability judgement are done by the agent following
-# .claude/skills/ux-test.md, so this prepares a throwaway session and prints what
+# .claude/skills/ux-test/SKILL.md, so this prepares a throwaway session and prints what
 # to do next rather than pretending a shell script can assess a user experience.
-ux-test: ## Set up a browser UX-test session (requires STACK_NAME; see .claude/skills/ux-test.md; ux-record-deps for recording)
+ux-test: ## Set up a browser UX-test session (requires STACK_NAME; see .claude/skills/ux-test/SKILL.md; ux-record-deps for recording)
 ifndef STACK_NAME
 	$(error STACK_NAME is not set. Usage: make ux-test STACK_NAME=<stack-name> [REGION=... GROUP=...])
 endif
@@ -1428,7 +1450,7 @@ endif
 	@$(RUN_FIRST_PARTY) scripts/ux_test_session.py setup $(STACK_NAME) \
 	    --group $(if $(GROUP),$(GROUP),Admin) \
 	    $(if $(REGION),--region $(REGION),)
-	@echo -e "$(YELLOW)Now drive the flows in scripts/ux_flows.yaml — see .claude/skills/ux-test.md$(NC)"
+	@echo -e "$(YELLOW)Now drive the flows in scripts/ux_flows.yaml — see .claude/skills/ux-test/SKILL.md$(NC)"
 	@echo -e "$(YELLOW)Remember to run the teardown command printed above.$(NC)"
 
 # The UX review recorder (scripts/ux_recorder.py) needs ffmpeg/ffprobe for the
@@ -1469,12 +1491,14 @@ stacktest-tenancy: ## Tenant isolation (TenantIsolationMode=Strict) variant: run
 # only tier that can prove a transform produces a DEPLOYABLE stack — the gap that
 # shipped issues #676, #677 and the SuppressAdminInvite dangling parameter.
 # Each run is a full publish + deploy (~1h+). Not wired into CI; see
-# .claude/skills/transform-deploy-test.md.
+# .claude/skills/transform-deploy-test/SKILL.md.
 _TRANSFORM_ARGS = $(if $(REGION),--region $(REGION),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(KEEP),--keep,) $(if $(SKIP_DOC_TEST),--skip-doc-test,) \
-	$(if $(JSON_OUT),--json-out $(JSON_OUT),)
+	$(if $(JSON_OUT),--json-out $(JSON_OUT),) \
+	$(if $(PHASE),--phase $(PHASE),) \
+	$(if $(STATE_FILE),--state-file $(STATE_FILE),)
 
 transform-deploy-test-list: ## List the transform deploy-tests
 	$(RUN_FIRST_PARTY) scripts/sdlc/transform_deploy_test.py --list
@@ -1511,17 +1535,56 @@ stacktest-seller: ## Seller Entitlement Service e2e: deploy throwaway stack, pro
 # reaches with the posture recorded in scripts/sdlc/sandbox_network_probe.py.
 # Creates and deletes its own throwaway bucket (ab-sandbox-probe-<random>).
 # Exit 0 = matches the recorded posture, 1 = differs, 2 = could not run.
-# Manual only: no CI job runs it (see .claude/skills/run-stack-tests.md).
+# Manual only: no CI job runs it (see .claude/skills/run-stack-tests/SKILL.md).
 stacktest-sandbox-network: ## Analytics interpreter network reach: DNS, HTTPS, S3 presigned PUT, raw TCP, credential presence (no stack; [REGION=us-west-2])
 	$(RUN_FIRST_PARTY) scripts/sdlc/sandbox_network_probe.py --region $(if $(REGION),$(REGION),us-west-2) $(if $(JSON_OUT),--json-out $(JSON_OUT),)
+
+# AWS Continuum (`aws securityagent`) penetration test of a throwaway stack. A
+# per-release validation tier, MANUAL ONLY: no CI schedule runs it, because one run
+# bills up to about 50 USD per task-hour (MAX_TASK_HOURS, at least 20, is the cap).
+# It deploys a CloudFront proxy (scripts/sdlc/cfn/continuum-proxy.yml, the host whose
+# ownership the service verifies) and an IDP stack behind it, or reuses STACK_NAME,
+# creates test users, a service role and a context bucket, and creates the pentest.
+# Nothing is started without CONFIRM=1. DRY_RUN=1 prints the plan and touches nothing.
+#   make stacktest-continuum DRY_RUN=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you>
+#   make stacktest-continuum CONFIRM=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you> [REGION=us-west-2]
+#   make stacktest-continuum ACTION=teardown RUN_ID=<id from the run>
+# Optional: STACK_NAME (reuse; its CustomDomainUrl is updated), RUN_ID, REPORT_DIR
+# (default ./scratch/continuum/<run id>), KEEP_AGENT_SPACE=0 (also delete the agent
+# space and its findings), NO_TEARDOWN=1. Exit 0 = job completed and exported,
+# 1 = teardown left something behind, 2 = could not run or the job did not complete.
+# Findings are not a pass/fail verdict; triage them (see run-stack-tests).
+stacktest-continuum: ## AWS Continuum pentest of a throwaway stack (MAX_TASK_HOURS>=20 + TEMPLATE_URL/ADMIN_EMAIL or STACK_NAME; CONFIRM=1 starts the job, DRY_RUN=1 touches nothing; costs up to ~$50/task-hour)
+ifneq ($(ACTION),teardown)
+ifndef MAX_TASK_HOURS
+	$(error MAX_TASK_HOURS is not set (at least 20). Usage: make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<email> [CONFIRM=1] [DRY_RUN=1])
+endif
+else
+ifndef RUN_ID
+	$(error RUN_ID is not set. Usage: make stacktest-continuum ACTION=teardown RUN_ID=<id>)
+endif
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/continuum_pentest.py \
+	    $(if $(ACTION),--action $(ACTION),) \
+	    $(if $(REGION),--region $(REGION),) \
+	    $(if $(RUN_ID),--run-id $(RUN_ID),) \
+	    $(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
+	    $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) \
+	    $(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	    $(if $(MAX_TASK_HOURS),--max-task-hours $(MAX_TASK_HOURS),) \
+	    $(if $(REPORT_DIR),--output-dir $(REPORT_DIR),) \
+	    $(if $(filter 1,$(CONFIRM)),--confirm,) \
+	    $(if $(filter 1,$(DRY_RUN)),--dry-run,) \
+	    $(if $(filter 1,$(NO_TEARDOWN)),--no-teardown,) \
+	    $(if $(filter 0,$(KEEP_AGENT_SPACE)),--no-keep-agent-space,)
 
 # Release-vs-release benchmark audit (alias to benchmark-release).
 stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchmark-release)
 
 # In-place stack upgrade validation (X→Y). No standalone harness in-repo yet —
-# see .claude/skills/test-upgrade.md for the procedure.
+# see .claude/skills/test-upgrade/SKILL.md for the procedure.
 stacktest-upgrade: ## Show how to run the in-place upgrade test (see test-upgrade skill)
-	@echo "Upgrade testing is documented in .claude/skills/test-upgrade.md"
+	@echo "Upgrade testing is documented in .claude/skills/test-upgrade/SKILL.md"
 	@echo "It deploys a FROM release, update-stacks to a TO release, and watches"
 	@echo "the UpdateDefaultConfig custom resource. Follow that skill's steps."
 
@@ -1537,7 +1600,7 @@ stacktest-upgrade: ## Show how to run the in-place upgrade test (see test-upgrad
 # else the newest; `rotate` takes this week's, as the weekly schedule does). VARIANT=mcp
 # also deploys upstream's MCP integration and runs the guide's manual procedure for it
 # before plan (VARIANT=mcp-datasets adds both test datasets). See docs/testing.md and
-# .claude/skills/release-validation.md (tier J).
+# .claude/skills/release-validation/SKILL.md (tier J).
 #   make stacktest-terraform-migration OLD_NAME=gitf2 NEW_NAME=gitfnew2 \
 #       TERRAFORM_MODULE_URL=https://.../idp-terraform-<version>.zip
 _TFMIG_ARGS = --old-name $(OLD_NAME) --new-name $(NEW_NAME) \
@@ -1573,7 +1636,7 @@ endif
 # fails the run. The Terraform counterpart of stacktest-upgrade. Budget about two
 # and a half hours. Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>;
 # RESUME=1 continues a stopped or failed run from WORK_DIR. See docs/testing.md and
-# .claude/skills/release-validation.md (tier K).
+# .claude/skills/release-validation/SKILL.md (tier K).
 #   make stacktest-terraform-upgrade STACK_NAME=tfup1 ADMIN_EMAIL=you@example.com \
 #       FROM_MODULE_URL=https://.../idp-terraform-<old>.zip \
 #       TO_MODULE_URL=https://.../idp-terraform-<new>.zip
@@ -1788,6 +1851,80 @@ ui-i18n-coverage: ## Report translation coverage for each locale catalog present
 	@# report); in CI that is an error. Exit 2 only when no report could be made.
 	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_coverage.py $(UI_I18N_COVERAGE_ARGS)'
 
+# THE PER-CHANGE TRANSLATION TOOLS (issue #2080), NOT GATES: they call no AWS service and
+# no model, no CI job runs them, they are prerequisites of none of `lint`, `fastlint` or
+# `lint-cicd`, and their names match none of the check shapes test_ci_gate_parity.py
+# classifies by. In the change that edits the English, `ui-i18n-todo` prints the missing
+# and stale entries of src/ui/src/i18n/<LOCALE>.json as JSON (nothing else on stdout);
+# `ui-i18n-ingest FILE=<list>` writes that list once each entry has a "message",
+# refusing any message the build's parity check rejects; `ui-i18n-drop-stale` deletes
+# the stale entries (and the dead ones), so the English shows. `todo` and `ingest` run
+# node out of src/ui/node_modules (the coverage worker), and `ingest` and `drop-stale`
+# write the catalog, which the lock keeps to one writer, so all three take the same lock
+# as the UI targets (issue #1447). FILE is taken from the command line only, not from an
+# environment variable of that common name.
+FILE :=
+ui-i18n-todo: ## List the missing and stale entries of src/ui/src/i18n/<LOCALE>.json as JSON, with their English, description and glossary terms, for the change that edits the English to translate (LOCALE=fr-CA) (issue #2080)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-todo LOCALE=fr-CA$(NC)" >&2; exit 2; fi
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_catalog.py todo --locale $(LOCALE)'
+
+ui-i18n-ingest: ## Write a ui-i18n-todo list, given a "message" per entry, into src/ui/src/i18n/<LOCALE>.json with each entry's sourceHash, refusing any message the build's parity check rejects (LOCALE=fr-CA FILE=<list.json>) (issue #2080)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-ingest LOCALE=fr-CA FILE=todo.json$(NC)" >&2; exit 2; fi
+	@if [ -z "$(FILE)" ]; then echo -e "$(RED)ERROR: FILE is required, e.g. make ui-i18n-ingest LOCALE=fr-CA FILE=todo.json$(NC)" >&2; exit 2; fi
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_catalog.py ingest --locale $(LOCALE) "$(FILE)"'
+
+ui-i18n-drop-stale: ## Delete the stale and dead entries of src/ui/src/i18n/<LOCALE>.json, so the English shows until they are translated again (LOCALE=fr-CA) (issue #2080)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-drop-stale LOCALE=fr-CA$(NC)" >&2; exit 2; fi
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_catalog.py drop-stale --locale $(LOCALE)'
+
+# A DEVELOPER TOOL, NOT A GATE: it calls Amazon Translate with the developer's own
+# AWS credentials, so no CI job runs it, it is a prerequisite of none of `lint`,
+# `fastlint` or `lint-cicd`, and its name matches none of the check shapes
+# test_ci_gate_parity.py classifies by. It writes the missing and stale entries of
+# src/ui/src/i18n/<LOCALE>.json (review and commit them) and a provenance file under
+# test-reports/. Flags go through UI_I18N_TRANSLATE_ARGS: start with
+# `make ui-i18n-translate LOCALE=fr-CA UI_I18N_TRANSLATE_ARGS=--dry-run`, then e.g.
+# `UI_I18N_TRANSLATE_ARGS="--region ca-central-1 --profile <name> --limit 20"`.
+LOCALE ?=
+UI_I18N_TRANSLATE_ARGS ?=
+ui-i18n-translate: ## Draft the missing and stale entries of src/ui/src/i18n/<LOCALE>.json with Amazon Translate, using your AWS credentials (LOCALE=fr-CA; UI_I18N_TRANSLATE_ARGS=--dry-run first) (issue #1770)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-translate LOCALE=fr-CA$(NC)"; exit 2; fi
+	@# It runs node out of src/ui/node_modules, so it takes the same lock as the UI
+	@# targets (issue #1447).
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_translate.py --locale $(LOCALE) $(UI_I18N_TRANSLATE_ARGS)'
+
+# A DEVELOPER TOOL, NOT A GATE: it calls Amazon Bedrock with the developer's own AWS
+# credentials, so no CI job runs it, it is a prerequisite of none of `lint`,
+# `fastlint` or `lint-cicd`, and its name matches none of the check shapes
+# test_ci_gate_parity.py classifies by. It changes no catalog: it reviews
+# src/ui/src/i18n/<LOCALE>.json and writes a report under test-reports/ for a person
+# to act on. Flags go through UI_I18N_REVIEW_ARGS: start with
+# `make ui-i18n-review LOCALE=fr-CA UI_I18N_REVIEW_ARGS=--dry-run`, then e.g.
+# `UI_I18N_REVIEW_ARGS="--region ca-central-1 --profile <name> --limit 40"`.
+UI_I18N_REVIEW_ARGS ?=
+ui-i18n-review: ## Review src/ui/src/i18n/<LOCALE>.json with a Bedrock model and write a report, using your AWS credentials (LOCALE=fr-CA; UI_I18N_REVIEW_ARGS=--dry-run first) (issue #1770)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-review LOCALE=fr-CA$(NC)"; exit 2; fi
+	@# It runs node out of src/ui/node_modules (the coverage worker), so it takes the
+	@# same lock as the UI targets (issue #1447).
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_review.py --locale $(LOCALE) $(UI_I18N_REVIEW_ARGS)'
+
+# A DEVELOPER TOOL, NOT A GATE: it calls Amazon Bedrock with the developer's own AWS
+# credentials, so no CI job runs it, it is a prerequisite of none of `lint`,
+# `fastlint` or `lint-cicd`, and its name matches none of the check shapes
+# test_ci_gate_parity.py classifies by. It rewrites the entries of
+# src/ui/src/i18n/<LOCALE>.json that a ui-i18n-review report flagged, or with
+# --refresh every missing and stale entry, writes each answer that passes the
+# build's parity check (review and commit them), and writes a provenance file under
+# test-reports/. Flags go through UI_I18N_REVISE_ARGS: start with
+# `make ui-i18n-revise LOCALE=fr-CA UI_I18N_REVISE_ARGS="--review <report.json> --dry-run"`,
+# then e.g. `UI_I18N_REVISE_ARGS="--review <report.json> --region ca-central-1 --profile <name>"`.
+UI_I18N_REVISE_ARGS ?=
+ui-i18n-revise: ## Rewrite the entries of src/ui/src/i18n/<LOCALE>.json that a review flagged, or with --refresh every missing and stale one, with a Bedrock model, writing only answers that pass the build's parity check, using your AWS credentials (LOCALE=fr-CA; UI_I18N_REVISE_ARGS="--review <report.json> --dry-run" or "--refresh --dry-run" first) (issue #1770)
+	@if [ -z "$(LOCALE)" ]; then echo -e "$(RED)ERROR: LOCALE is required, e.g. make ui-i18n-revise LOCALE=fr-CA$(NC)"; exit 2; fi
+	@# It runs node out of src/ui/node_modules (the coverage worker), so it takes the
+	@# same lock as the UI targets (issue #1447).
+	@$(UI_DEPS_LOCK) 'cd "$(CURDIR)" && $(PYTHON) scripts/ui_i18n_revise.py --locale $(LOCALE) $(UI_I18N_REVISE_ARGS)'
+
 ##@ Code Generation
 codegen: ## Regenerate GraphQL types and operations
 	@$(UI_DEPS_LOCK) 'npm run codegen'
@@ -1895,6 +2032,14 @@ fastcommit: fastlint ## Fast lint only, auto-generate commit message, commit, an
 	git commit -m "$$COMMIT_MESSAGE" && \
 	git push
 
+##@ Release
+# Usage: make release [CONFIRM=x.y.z] [PHASE=all|git|publish|post] [DRY_RUN=1] [SKIP_DOCS=1] [SKIP_BUMP=1]
+# See scripts/release.py and .claude/skills/release/SKILL.md. PHASE=publish needs
+# the publishing account's credentials in the environment (RELEASE_ACCOUNT_ID optional).
+.PHONY: release
+release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z)
+	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
+
 ##@ Version Management
 # Usage: make version V=0.6.0
 # Validates PEP 440 compliance before updating (e.g., 0.5.3, 1.0.0, 0.6.0.dev1, 1.0.0rc1)
@@ -1981,7 +2126,7 @@ docs-build: docs-setup ## Build documentation site (no serve)
 docs-deploy: docs-build ## Deploy docs to GitHub Pages (from local build)
 	@echo "Deploying documentation site to GitHub Pages..."
 	touch docs-site/dist/.nojekyll
-	cd docs-site && npx gh-pages -d dist --dotfiles --repo https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git
+	cd docs-site && npx --yes gh-pages -d dist --dotfiles --repo https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git
 	@echo -e "$(GREEN)✅ Docs deployed to GitHub Pages!$(NC)"
 
 ##@ Security (SRT)
@@ -2020,7 +2165,7 @@ srt-fix: ## Run SRT interactive fix
 	@echo "Running SRT interactive fix..."
 	$(PYTHON) scripts/srt/fix.py
 
-security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; omit for offline-only)
+security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; CONTINUUM_DIR=<export dir with dispositions.json> for the Continuum record; omit for offline-only)
 	PYTHON="$(PYTHON)" bash scripts/security/run_security_tests.sh
 
 ##@ Dependencies
@@ -2040,9 +2185,9 @@ dep-audit: ## Audit all pinned Python + Node dependencies against OSV (fails on 
 dep-audit-fast: ## Same as dep-audit but reuses existing dist/manifests (no regeneration)
 	@$(PYTHON) scripts/security/dep_audit.py --no-generate $(DEP_AUDIT_ARGS)
 
-##@ Automated review (advisory — reviews an MR, gates nothing)
+##@ Automated review (advisory — reviews an MR or the edge map, gates nothing)
 # Runs Claude Code over open GitLab MRs or GitHub PRs with
-# .claude/skills/pr-review.md and posts the review as a comment. Deliberately
+# .claude/skills/pr-review/SKILL.md and posts the review as a comment. Deliberately
 # NOT a gate and deliberately NOT check-shaped in name or section: a model's
 # opinion must not decide whether code merges, and
 # scripts/tests/test_ci_gate_parity.py derives its universe of gates from the
@@ -2096,6 +2241,19 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" $(PYTHON) scripts/sdlc/ai_mr_review.py \
 		--forge github --repo $(GH_REVIEW_REPO) --remote $(GH_REVIEW_REMOTE) \
 		$(if $(PR),--mr $(PR),--all-open) --dry-run $(EXTRA_ARGS)
+
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py), locally: the
+# edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
+# one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
+# every edge. The -plan form runs no model and needs no credential; the other
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+.PHONY: ai-edge-sweep ai-edge-sweep-plan
+
+ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
+	@$(PYTHON) scripts/sdlc/edge_sweep.py $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
+
+ai-edge-sweep-plan: ## Print which edges the edge sweep would review, without running a model
+	@$(PYTHON) scripts/sdlc/edge_sweep.py --plan-only $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
 
 # The MR UX test locally (scripts/ux_runner/run_in_docker.py), in the Docker image
 # built from scripts/ux_runner/install.sh, the same toolchain definition CI runs:
@@ -2187,6 +2345,26 @@ ai-ux-test-stories-judge: ## Re-judge a story run on the host, rewriting results
 ai-ux-test-stories-report: ## Write report.html, a story run as one page to open in a browser, and print its path (RUN=<dir holding story-run.json> required)
 	@test -n "$$RUN" || { echo 'usage: make ai-ux-test-stories-report RUN=<dir holding story-run.json>'; exit 2; }
 	@$(PYTHON) -B scripts/ux_runner/story_report.py "$$RUN"
+
+# The screen review of the translated web UI (scripts/sdlc/ai_ux_translation_review.py)
+# in the Docker runner (scripts/ux_runner/run_in_docker.py translation): fr-CA, then the
+# pseudo-locale en-XA, each in its own confined browser, with a model that may only
+# look (no click, no typing) under a spending cap (MAX_USD, default 40). STACK names
+# the stack; the UI is its web URL, or WEB_URL=, or BUILD_DIR=, and must hold the
+# locales (src/ui/src/i18n/README.md, "Reviewing translated screens"). GLOSSARY is the
+# fr-CA CSV (default src/ui/src/i18n/glossary.fr-CA.csv); LOCALE= reviews one locale.
+# BUILD_DIR and GLOSSARY reach the recipe through the environment, so a path with a
+# space arrives whole. Writes test-reports/ux-translation-review/<time>-review/ and
+# posts nothing. Needs host AWS credentials, UX_TEST_PERSONAS and
+# UX_TEST_AWS_ACCOUNT_ID, as ai-ux-test-local.
+.PHONY: ai-ux-translation-review
+
+ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
+	@$(if $(STACK),,$(error set STACK=<stack name>, e.g. make ai-ux-translation-review STACK=idp-fr-test))
+	@$(PYTHON) scripts/ux_runner/run_in_docker.py translation --stack $(STACK) \
+		$(if $(WEB_URL),--web-url $(WEB_URL)) $(if $(BUILD_DIR),--build-dir "$$BUILD_DIR") \
+		$(if $(GLOSSARY),--glossary "$$GLOSSARY") $(if $(LOCALE),--locale $(LOCALE)) \
+		$(if $(MAX_USD),--max-usd $(MAX_USD)) $(EXTRA_ARGS)
 
 ##@ Deploy
 # Thin wrappers around `idp-cli publish` / `deploy` / `delete` for the common
@@ -2337,7 +2515,7 @@ endif
 ifndef PREV
 	$(error PREV is not set (previous PUBLISHED release). Usage: make benchmark-release VERSION=0.6.0 PREV=0.5.16)
 endif
-	@command -v claude >/dev/null 2>&1 || { echo -e "$(RED)claude CLI not found. Run the 'run-benchmarks' skill manually (see .claude/skills/run-benchmarks.md).$(NC)"; exit 1; }
+	@command -v claude >/dev/null 2>&1 || { echo -e "$(RED)claude CLI not found. Run the 'run-benchmarks' skill manually (see .claude/skills/run-benchmarks/SKILL.md).$(NC)"; exit 1; }
 	@echo -e "$(CYAN)Invoking Claude Code to run the release benchmark (v$(PREV) published -> v$(VERSION) develop)...$(NC)"
 	@echo -e "$(YELLOW)This deploys/upgrades a real stack and runs live Bedrock jobs (~1-2h, costs \$$). Ctrl-C to abort.$(NC)"
 	claude --dangerously-skip-permissions -p "Use the run-benchmarks skill to produce the release-cycle audit-trail entry comparing the previous PUBLISHED release v$(PREV) to the current develop prerelease v$(VERSION). Follow the skill's 'Release-cycle audit trail' procedure end to end: deploy the published v$(PREV) template$(if $(STACK_NAME), (reuse stack $(STACK_NAME))), run the corefast suite with --native-upload, save + promote baseline, upgrade the SAME stack in place to develop via --from-code --clean-build, re-run corefast, aggregate + compare + figures, then write docs/benchmarking/releases/v$(VERSION).md and append a row to docs/benchmarking/releases/README.md. Work autonomously and report the deltas."

@@ -22,6 +22,7 @@ from idp_common.config_scope import (  # type: ignore
     resolve_allowed_config_versions,
     scope_allows,
 )
+from idp_common.dynamodb.service import ITEM_TYPE_TEST_RUN  # type: ignore
 from idp_common.forced_sections import (  # type: ignore
     ForcedSectionsError,
     decode_forced_sections,
@@ -1033,7 +1034,7 @@ def _store_test_run_metadata(
         item = {
             "PK": f"testrun#{test_run_id}",
             "SK": "metadata",
-            "ItemType": "testrun",
+            "ItemType": ITEM_TYPE_TEST_RUN,
             "InitialEventTime": created_at,
             "TestSetId": test_set_id,
             "TestSetName": test_set_name,

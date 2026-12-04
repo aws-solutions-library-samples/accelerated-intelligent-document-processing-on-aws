@@ -1,0 +1,65 @@
+{
+  "ablation": "CF-03",
+  "verdict": "A separate scoring pass is a good place to start if people review by confidence; if nobody does, turn confidence off, which kept accuracy and cut cost by 13% to 28%. Test it on your own documents.",
+  "runs": {
+    "realkie": {
+      "Off": [
+        "RealKIE-FCC-Verified-20261116-181051",
+        "RealKIE-FCC-Verified-20261116-181112",
+        "RealKIE-FCC-Verified-20261116-181508"
+      ],
+      "Separate (recommended)": [
+        "RealKIE-FCC-Verified-20261116-181017",
+        "RealKIE-FCC-Verified-20261116-181101",
+        "RealKIE-FCC-Verified-20261116-181027"
+      ],
+      "Integrated": [
+        "RealKIE-FCC-Verified-20261116-181125",
+        "RealKIE-FCC-Verified-20261116-181038",
+        "RealKIE-FCC-Verified-20261116-181135"
+      ]
+    },
+    "fake_w2": {
+      "Separate (recommended)": [
+        "Fake-W2-Tax-Forms-20261116-181544",
+        "Fake-W2-Tax-Forms-20261116-181821",
+        "Fake-W2-Tax-Forms-20261116-181746"
+      ],
+      "Integrated": [
+        "Fake-W2-Tax-Forms-20261116-182100",
+        "Fake-W2-Tax-Forms-20261116-182200",
+        "Fake-W2-Tax-Forms-20261116-182227"
+      ],
+      "Off": [
+        "Fake-W2-Tax-Forms-20261116-182241",
+        "Fake-W2-Tax-Forms-20261116-182336",
+        "Fake-W2-Tax-Forms-20261116-182315"
+      ]
+    }
+  },
+  "max_failed": {},
+  "stack": "sr-testing",
+  "region": "us-east-1",
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "cache_isolated": [
+    "Fake-W2-Tax-Forms-20261116-181544",
+    "Fake-W2-Tax-Forms-20261116-181746",
+    "Fake-W2-Tax-Forms-20261116-181821",
+    "Fake-W2-Tax-Forms-20261116-182100",
+    "Fake-W2-Tax-Forms-20261116-182200",
+    "Fake-W2-Tax-Forms-20261116-182227",
+    "Fake-W2-Tax-Forms-20261116-182241",
+    "Fake-W2-Tax-Forms-20261116-182315",
+    "Fake-W2-Tax-Forms-20261116-182336",
+    "RealKIE-FCC-Verified-20261116-181017",
+    "RealKIE-FCC-Verified-20261116-181027",
+    "RealKIE-FCC-Verified-20261116-181038",
+    "RealKIE-FCC-Verified-20261116-181051",
+    "RealKIE-FCC-Verified-20261116-181101",
+    "RealKIE-FCC-Verified-20261116-181112",
+    "RealKIE-FCC-Verified-20261116-181125",
+    "RealKIE-FCC-Verified-20261116-181135",
+    "RealKIE-FCC-Verified-20261116-181508"
+  ]
+}

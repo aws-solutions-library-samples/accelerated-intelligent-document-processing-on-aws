@@ -23,6 +23,7 @@ from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinitio
 from idp_common.review_queues.send_to_review import SENT_EVENT, SendToReviewService
 from idp_common.review_queues.service import ReviewQueueService
 from idp_common.review_queues.store import ReviewStore
+from idp_common.run_plan.restart import layout_of
 
 from ._table import REGION
 
@@ -43,7 +44,10 @@ def _document(key):
         input_key=key,
         config_version="claims",
         config_revision=3,
-        sections=[SimpleNamespace(section_id="1"), SimpleNamespace(section_id="2")],
+        sections=[
+            SimpleNamespace(section_id="1", page_ids=["1", "2"]),
+            SimpleNamespace(section_id="2", page_ids=["3"]),
+        ],
         metering=dict(USAGE),
         metering_baseline={},
     )
@@ -136,6 +140,28 @@ class TestSend:
         _send(env, "v.pdf")
         view = item_view(env.store.get_item("v.pdf")).dump()
         assert view["sentToReview"]["reason"] == "Spot check"
+
+    def test_an_item_sent_by_hand_records_no_processing_mode(self, env):
+        """No run placed it, so no mode is known; the field is there and null."""
+        from idp_common.review_queues.service import item_view
+
+        _row(env, "m.pdf")
+        _send(env, "m.pdf")
+        item = env.store.get_item("m.pdf")
+        assert item.processing_mode is None
+        view = item_view(item).dump()
+        assert "processingMode" in view and view["processingMode"] is None
+
+    def test_an_item_sent_by_hand_records_the_documents_sections(self, env):
+        """The layout a regrouped section is told apart against when the review
+        is completed, as a placement by a run records it."""
+        _row(env, "l.pdf")
+        _send(env, "l.pdf")
+        item = env.store.get_item("l.pdf")
+        assert item.placed_layout == layout_of(_document("l.pdf"))
+        assert sorted(item.placed_layout) == ["1", "2"]
+        assert item.placed_layout["1"] != item.placed_layout["2"]
+        assert (item.restart_step, item.restart_sections) == (None, [])
 
     def test_the_default_queue_off_refuses_every_key(self, env):
         env.store.queue_defs.put(
@@ -263,3 +289,26 @@ class TestAbandon:
         row = _tracking(env, "x.pdf")
         assert "HITLStatus" not in row and "ReviewQueue" not in row
         assert env.store.get_item("x.pdf") is None
+
+
+@pytest.mark.unit
+class TestSendCarriesEarlierResults:
+    def test_the_status_object_of_a_document_with_results_is_1_2(self, env):
+        """A document sent to review after a questionnaire queue answered it in
+        this processing publishes those results (#1980)."""
+        earlier = "1" * 21
+        env.store.client.put_item(
+            {
+                "PK": "DOC#a.pdf",
+                "SK": f"RESULT#{earlier}",
+                "ResultJson": json.dumps({"queue": "check", "cycle_id": earlier}),
+            }
+        )
+        document = _document("a.pdf")
+        document.review_results = [{"queue": "check", "cycle_id": earlier}]
+        env.sender.get_document = lambda key: document
+        _row(env, "a.pdf", HITLStatus="Review Skipped", HITLCompleted=True)
+        assert _send(env, "a.pdf").results[0].outcome is BulkOutcome.SENT
+        written = env.s3.write_content.call_args.args[0]
+        assert written["schema_version"] == "1.2"
+        assert written["results"] == [{"queue": "check", "cycle_id": earlier}]

@@ -39,7 +39,14 @@ from rich.progress import (
 )
 
 from .cfn_yaml import load_cfn_template, make_cfn_loader
-from .s3_security import apply_enforce_ssl_only
+from .s3_security import (
+    BucketNotOwnedError,
+    apply_enforce_ssl_only,
+    bind_expected_bucket_owner,
+    confirm_bucket_owner,
+    default_bucket_owner,
+    is_forbidden,
+)
 
 LIB_DEPENDENCY = "./lib/idp_common_pkg/idp_common"
 LIB_PKG_PATH = "./lib/idp_common_pkg"
@@ -119,6 +126,9 @@ class IDPPublisher:
         self.prefix_and_version = None
         self.version = None
         self.build_errors = []  # Track build errors for verbose reporting
+        # Layers whose zip this run WROTE rather than reused. Their upload must
+        # not be skipped on an existing key — see build_lambda_layer.
+        self._freshly_built_layers = set()
         self.public_sample_udop_model = ""
         self.public = False
         self.main_template = "idp-main.yaml"
@@ -134,6 +144,12 @@ class IDPPublisher:
         self.headless = False  # Set by operations layer when --headless is requested
         self.govcloud = False  # Set by operations layer when --govcloud is requested
         self.account_id = None
+        # The account that must own self.bucket, or None when no ownership rule
+        # applies (see s3_security.default_bucket_owner). Set by run().
+        self.expected_bucket_owner = None
+        # Why the run stopped, when it is a reason an SDK caller should see
+        # rather than only the console (a bucket-owner refusal).
+        self.fatal_error = None
         self._layer_arns = {}  # Store built layer ARNs for template injection
 
     def clean_checksums(self):
@@ -641,10 +657,21 @@ STDERR:
                 return 1
         return 0
 
-    def setup_artifacts_bucket(self):
-        """Create bucket if necessary"""
+    def setup_artifacts_bucket(self, expected_owner=None):
+        """Create the artifacts bucket if necessary.
+
+        ``expected_owner`` is an account id. When given, an existing bucket of
+        that name counts only if that account owns it: S3 answers 403 for a
+        bucket owned by any other account, which ends the run below rather than
+        uploading into it. Every later request this publisher's S3 client makes
+        to the bucket then carries ``ExpectedBucketOwner`` as well.
+        """
+        head_args = {"Bucket": self.bucket}
+        if expected_owner:
+            head_args["ExpectedBucketOwner"] = expected_owner
+            bind_expected_bucket_owner(self.s3_client, self.bucket, expected_owner)
         try:
-            self.s3_client.head_bucket(Bucket=self.bucket)
+            self.s3_client.head_bucket(**head_args)
             self.console.print(f"[green]Using existing bucket: {self.bucket}[/green]")
             # Additive hardening on a bucket we didn't create: ensure non-TLS
             # requests are denied. Never fatal — the operator may own the
@@ -695,10 +722,39 @@ STDERR:
                         f"[red]Failed to create bucket: {create_error}[/red]"
                     )
                     sys.exit(1)
+            elif expected_owner and is_forbidden(e):
+                # Never fall back to another bucket name: the run stops here.
+                self.fatal_error = str(BucketNotOwnedError(self.bucket, expected_owner))
+                self.console.print(self.fatal_error, style="red", markup=False)
+                sys.exit(1)
             else:
                 self.console.print("[red]Error accessing bucket:[/red]")
                 self.console.print(str(e), style="red", markup=False)
                 sys.exit(1)
+
+    def confirm_bucket_owner_before_external_upload(self, tool):
+        """Confirm the bucket's owner before ``tool`` uploads to it.
+
+        ``sam package`` and ``aws s3 sync`` upload with their own S3 clients and
+        take no ``ExpectedBucketOwner``, so an owner-checked ``HeadBucket`` is
+        made immediately before each invocation instead. A no-op when no
+        ownership rule applies to the bucket.
+
+        Raises:
+            BucketNotOwnedError: The bucket is not owned by the expected account.
+        """
+        if not self.expected_bucket_owner:
+            return
+        try:
+            confirm_bucket_owner(
+                self.s3_client, self.bucket, self.expected_bucket_owner
+            )
+        except BucketNotOwnedError as e:
+            refusal = BucketNotOwnedError(
+                e.bucket, e.account_id, f"checked before running {tool}"
+            )
+            self.fatal_error = str(refusal)
+            raise refusal from e
 
     def get_file_checksum(self, file_path):
         """Get SHA256 checksum of a file"""
@@ -851,6 +907,10 @@ STDERR:
             packaged_template_path = os.path.join(
                 directory, ".aws-sam", "packaged.yaml"
             )
+
+            # sam package uploads with its own client and cannot take
+            # ExpectedBucketOwner, so the owner is confirmed first.
+            self.confirm_bucket_owner_before_external_upload("sam package")
 
             cmd = [
                 "sam",
@@ -1077,6 +1137,14 @@ STDERR:
         s3_dest = f"s3://{self.bucket}/{self.prefix_and_version}/config_library"
 
         self.log_task(f"Syncing {file_count} config files to S3...")
+
+        # aws s3 sync uploads with its own client and takes no
+        # ExpectedBucketOwner, so the owner is confirmed first.
+        try:
+            self.confirm_bucket_owner_before_external_upload("aws s3 sync")
+        except BucketNotOwnedError as e:
+            self.log_error(str(e))
+            sys.exit(1)
 
         # Use aws s3 sync with progress spinner and timing
         cmd = [
@@ -1795,8 +1863,10 @@ STDERR:
     # Document extensions that make sense as Discovery input.
     _SAMPLE_DOC_EXTS = (".pdf", ".png", ".jpg", ".jpeg", ".tiff", ".tif", ".webp")
     # Subdirectories of samples/ that hold batches of documents (indexed as a
-    # single "batch" entry). Other subdirs (code samples, hooks) are skipped.
-    _SAMPLE_DOC_SUBDIRS = ("w2", "rule-validation")
+    # single "batch" entry). Other subdirs are skipped: code samples, hooks, and
+    # samples/rule-validation, whose PDF is a policy document to extract policy
+    # rules from and not a document to process.
+    _SAMPLE_DOC_SUBDIRS = ("w2", "review-routing")
     # Directory holding the unified-pattern config-library presets. Used to
     # resolve a sample's associated config by folder-name convention when no
     # explicit configId override is provided.
@@ -1861,10 +1931,11 @@ STDERR:
             "Batch of W-2 tax form documents.",
             "fake-w2",
         ),
-        "rule-validation": (
-            "Rule Validation Samples",
-            "Documents for the rule-validation pipeline.",
-            "rule-validation",
+        "review-routing": (
+            "Review routing scenarios",
+            "Three synthetic invoices with one, two and three problems; each "
+            "returns to review once per remaining problem.",
+            "review-routing-showcase",
         ),
     }
 
@@ -2886,6 +2957,7 @@ STDERR:
                     f.write(template_content)
 
                 # Package the template from the build directory with progress indicator
+                self.confirm_bucket_owner_before_external_upload("sam package")
                 original_cwd = os.getcwd()
                 os.chdir(".aws-sam/build")
                 cmd = [
@@ -3552,6 +3624,130 @@ STDERR:
         combined = "\n".join(checksums)
         return hashlib.sha256(combined.encode()).hexdigest()[:8]
 
+    # Every layer must carry these, or the Lambdas attached to it cannot import.
+    # ``idp_common`` is installed by uv from ``./lib/idp_common_pkg``; ``idp_sdk``
+    # is copied in afterwards. Both are first-party, so neither can arrive as a
+    # transitive dependency of something else.
+    REQUIRED_LAYER_PACKAGES = ("idp_common", "idp_sdk")
+
+    def _layer_payload_findings(self, present):
+        """Which required packages are missing from a set of layer paths.
+
+        ``present`` is an iterable of ``python/...``-relative paths, from either
+        a build directory or a zip's namelist.
+        """
+        present = list(present)
+        return [
+            pkg
+            for pkg in self.REQUIRED_LAYER_PACKAGES
+            if not any(
+                p == f"python/{pkg}/__init__.py" or p.startswith(f"python/{pkg}/")
+                for p in present
+            )
+        ]
+
+    def _s3_object_matches_local(self, s3_key, local_path):
+        """Whether the object at ``s3_key`` is the same artifact as ``local_path``.
+
+        ⚠️ Compared by size, because a shared key is not a shared build. Layer
+        keys carry the source hash, so two machines publishing the same sources
+        to one bucket under one VERSION write the same key — and the second
+        one's upload used to be skipped on mere existence, leaving whatever the
+        first uploaded as the artifact. That is how a payload-less object
+        outlived the local zip that would have replaced it: 50,327,529 bytes
+        against the 66,436,423 the good build produces.
+
+        **Why not a digest.** Comparing a SHA256 the publisher would have to
+        store as object metadata — it stores none today, and the ETag is no
+        substitute because every layer exceeds the multipart threshold — is
+        the stronger check and is the wrong one here, because these archives are
+        not byte-reproducible: ``zipfile`` records each member's mtime, and a
+        fresh ``uv pip install`` into a new staging directory gives every file a
+        new one. Measured — same sources, two builds, identical size, different
+        digest — so a digest comparison would mismatch on every machine and on
+        every rebuild, re-uploading all four layers on each publish. That is
+        precisely the tens-of-megabytes cost the existence check was added to
+        avoid. Size survives that, since the timestamp fields are fixed-width.
+
+        **What this does not cover.** A remote object of identical length whose
+        contents differ is adopted. For an archive this run BUILT that cannot
+        happen — the caller uploads unconditionally on provenance rather than
+        consulting this — so the residual is limited to a REUSED local archive
+        racing a same-sized impostor at its key, which no shape of this incident
+        produces. It fails in the safe direction otherwise: a missing object, or
+        any answer that cannot be read as a size, counts as "does not match" and
+        the caller uploads.
+        """
+        try:
+            response = self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "404":
+                return False
+            raise
+        try:
+            return int(response["ContentLength"]) == os.path.getsize(local_path)
+        except (KeyError, TypeError, ValueError, OSError):
+            return False
+
+    def _layer_zip_payload_missing(self, layer_zip_path):
+        """Which required packages a zip on disk lacks; `[]` if it is complete.
+
+        The non-raising form, for the callers that heal rather than fail: the
+        same-hash reuse branch and the two discovery paths all have a rebuild
+        available, so for them a missing payload is a reason to discard the
+        file, not to end the publish. An unreadable archive counts as missing
+        everything — it cannot ship either way.
+        """
+        try:
+            with zipfile.ZipFile(layer_zip_path) as zf:
+                return self._layer_payload_findings(zf.namelist())
+        except (zipfile.BadZipFile, OSError):
+            return list(self.REQUIRED_LAYER_PACKAGES)
+
+    def _assert_layer_zip_is_complete(self, layer_zip_path, layer_name):
+        """Refuse a layer zip that is missing a first-party package.
+
+        ⚠️ This is the check whose absence froze a deployment's whole reporting
+        plane for five days. The zip name encodes only a source hash, so the
+        paths that decide a layer is usable matched on the filename and never
+        looked inside. One reporting zip was produced without ``idp_common``
+        (its three sibling layers in the same run were fine), and the same-hash
+        reuse branch then returned that cached file on every later publish. The
+        name folds BOTH first-party trees — ``lib/idp_common_pkg`` and
+        ``lib/idp_sdk`` — so an edit to either moves it; what kept the artifact
+        alive was a deployment re-publishing one release, which edits neither.
+
+        The functions attached to it failed at import, so nothing logged a
+        handler error and the Step Functions workflows still reported SUCCEEDED
+        — the reporting save is a side path. Document volume and cost simply
+        stopped being recorded, which presents as an empty dashboard rather than
+        as a broken build.
+
+        Raising is right for the caller that has already written the artifact:
+        the build genuinely produced something unusable and there is nothing
+        left to fall back to. Callers with a rebuild available — same-hash
+        reuse, and both discovery paths — use
+        ``_layer_zip_payload_missing`` and heal instead.
+        """
+        try:
+            with zipfile.ZipFile(layer_zip_path) as zf:
+                missing = self._layer_payload_findings(zf.namelist())
+        except zipfile.BadZipFile as exc:
+            raise Exception(
+                f"Layer '{layer_name}' zip is corrupt ({layer_zip_path}): {exc}. "
+                "Delete it and re-run to force a rebuild."
+            ) from exc
+
+        if missing:
+            raise Exception(
+                f"Layer '{layer_name}' is missing first-party "
+                f"package(s): {', '.join(missing)} ({layer_zip_path}).\n"
+                "Any Lambda attached to it will fail at import with "
+                "ModuleNotFoundError, which does NOT fail the workflow that "
+                "invokes it.\n"
+                f"Remove {layer_zip_path} and re-run to force a clean rebuild."
+            )
+
     def build_lambda_layer(self, layer_name, layer_extras):
         """Build a single Lambda layer with specified extras.
 
@@ -3694,11 +3890,60 @@ STDERR:
 
             # Check if layer with this source hash already exists
             if os.path.exists(layer_zip_path):
-                self.console.print(
-                    f"[green]Layer {layer_name} already built with same source: {layer_zip_name}[/green]"
+                # ⚠️ Validate the CACHED zip, not the staging tree — the cached
+                # one is what would ship. This is the branch that turned one bad
+                # artifact into a permanent one: the staging directory was
+                # complete on every later run, and the early return shipped the
+                # poisoned cache entry instead of it.
+                #
+                # On a miss, discard and fall through to rebuild rather than
+                # failing: ``zipfile.ZipFile(..., "w")`` truncates, so the write
+                # below replaces it, which costs one compress where aborting
+                # costs a human an `rm` and a re-run — in CI, a red pipeline
+                # needing a cache purge. Mirrors the discovery paths, which heal
+                # for the same reason.
+                if self._layer_zip_payload_missing(layer_zip_path):
+                    self.console.print(
+                        f"[yellow]Layer {layer_name}: cached {layer_zip_name} is "
+                        "missing first-party code — discarding and rebuilding"
+                        "[/yellow]"
+                    )
+                else:
+                    self.console.print(
+                        f"[green]Layer {layer_name} already built with same source: {layer_zip_name}[/green]"
+                    )
+                    shutil.rmtree(layer_build_dir)
+                    return layer_zip_path, layer_zip_name
+
+            # Verify the STAGING DIRECTORY before zipping it. uv exits 0 having
+            # installed only the dependencies if the local package itself does
+            # not get installed, so a successful return code is not evidence
+            # that the payload is there.
+            #
+            # ⚠️ Deliberately AFTER the cache branch, not before it. A verified
+            # cache hit is served without consulting the staging tree at all,
+            # because the two are independent: a run whose installer misbehaved
+            # — the transient, still-unidentified failure this check exists for
+            # — would otherwise fail a publish that a known-good cached archive
+            # could have served, and that is the same re-publish of an unchanged
+            # release that kept the bad artifact alive. The check still guards
+            # both paths that WRITE a zip: a first build, and the heal above.
+            built_paths = []
+            for root, _dirs, files in os.walk(layer_build_dir):
+                for file in files:
+                    built_paths.append(
+                        os.path.relpath(
+                            os.path.join(root, file), layer_build_dir
+                        ).replace(os.sep, "/")
+                    )
+            missing = self._layer_payload_findings(built_paths)
+            if missing:
+                raise Exception(
+                    f"Layer '{layer_name}' build produced no "
+                    f"{', '.join(missing)} under {layer_python_dir}, although "
+                    "the install reported success. Refusing to package a layer "
+                    "whose Lambdas would fail at import."
                 )
-                shutil.rmtree(layer_build_dir)
-                return layer_zip_path, layer_zip_name
 
             # Create zip file
             self.console.print(f"[cyan]Creating layer zip: {layer_zip_name}[/cyan]")
@@ -3717,6 +3962,20 @@ STDERR:
 
             # Clean up build directory
             shutil.rmtree(layer_build_dir)
+
+            # Validate what will actually be uploaded. The zip walk skips
+            # several patterns, so a complete build directory does not by itself
+            # guarantee a complete zip.
+            self._assert_layer_zip_is_complete(layer_zip_path, layer_name)
+
+            # ⚠️ Record that this zip was WRITTEN, not reused, so the upload
+            # cannot be skipped on a key that already exists. The S3 object is
+            # what the LayerVersion is built from, and the key carries only the
+            # source hash — so for an unchanged VERSION, a rebuild lands on the
+            # same key a payload-less object was already uploaded to. Without
+            # this, rebuilding fixes the local file, the upload is skipped
+            # because the key is present, and the bad object ships again.
+            self._freshly_built_layers.add(layer_name)
 
             layer_size_mb = os.path.getsize(layer_zip_path) / 1024 / 1024
             self.console.print(
@@ -3847,26 +4106,64 @@ STDERR:
             if expected_zip_name in layer_zips:
                 zip_name = expected_zip_name
                 zip_path = os.path.join(layers_dir, zip_name)
+
+                # ⚠️ The filename carries only the source hash, so a matching
+                # name says the zip was built from this source — not that the
+                # build succeeded in putting the package in it. Look inside
+                # before adopting, and force a rebuild rather than raising:
+                # this path exists precisely to decide whether a rebuild is
+                # needed, and a poisoned cache entry should heal itself.
+                #
+                # ⚠️ This branch does not currently run on a real tree, and it
+                # is not the hole the incident went through. ``expected_zip_name``
+                # is built from ``get_source_files_checksum("./lib/idp_common_pkg")``
+                # alone, while ``build_lambda_layer`` names the file from
+                # ``sha256(common_hash + sdk_hash)`` — two values that can never
+                # be equal, so the match above always fails and every discovery
+                # reports a stale hash. The check is kept because it is correct
+                # for the name this function means to match, and becomes live as
+                # soon as the two agree; the artifact was actually re-adopted by
+                # the same-hash reuse branch in ``build_lambda_layer``.
+                #
+                # The mismatch is pre-existing and deliberately not fixed here:
+                # making discovery match would start short-circuiting the layer
+                # build, which is a behaviour change with its own risk and
+                # belongs in its own change. No tracker entry is claimed for it
+                # — the record is
+                # ``test_discovery_expects_the_name_the_build_writes``, an
+                # xfail(strict) in ``test_publish_layers_and_validation.py``,
+                # which turns into a failure the moment the two agree. That is
+                # the signal to delete this paragraph and that marker together.
+                incomplete = self._layer_zip_payload_missing(zip_path)
+                if incomplete:
+                    self.console.print(
+                        f"[yellow]   ⚠️  Layer '{layer_name}': {zip_name} is "
+                        f"missing {', '.join(incomplete)} - discarding it and "
+                        "forcing a rebuild[/yellow]"
+                    )
+                    os.remove(zip_path)
+                    return {}
                 layer_hash = current_source_hash
                 s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
 
-                # Verify layer exists in S3 at current version path
-                try:
-                    self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
+                # Verify the object at the current version path IS this zip.
+                # ⚠️ Not merely that something is there: the key is shared by
+                # every build of these sources under one VERSION, so adopting it
+                # unseen is how a payload-less object survives a local zip that
+                # would have replaced it. Same comparison as the build path.
+                if self._s3_object_matches_local(s3_key, zip_path):
                     self.console.print(
                         f"[green]   ✓ Layer '{layer_name}': {zip_name} (source hash matches, in S3)[/green]"
                     )
-                except ClientError as e:
-                    if e.response["Error"]["Code"] == "404":
-                        # Layer exists locally but not in S3 - upload it
-                        self.console.print(
-                            f"[yellow]   ⚠️  Layer '{layer_name}' not in S3 at current version path - uploading[/yellow]"
-                        )
-                        self.upload_to_s3_with_timer(
-                            zip_path, s3_key, f"layer '{layer_name}'"
-                        )
-                    else:
-                        raise
+                else:
+                    self.console.print(
+                        f"[yellow]   ⚠️  Layer '{layer_name}' is absent from S3 at "
+                        "the current version path, or the object there is a "
+                        "different build - uploading[/yellow]"
+                    )
+                    self.upload_to_s3_with_timer(
+                        zip_path, s3_key, f"layer '{layer_name}'"
+                    )
 
                 layer_info[layer_name] = {
                     "zip_path": zip_path,
@@ -3941,10 +4238,33 @@ STDERR:
             "multi_document_discovery",
         ]
         for layer_name in expected_layers:
-            found = any(f"idp-common-{layer_name}-" in z for z in layer_zips)
-            if not found:
+            matches = [z for z in layer_zips if f"idp-common-{layer_name}-" in z]
+            if not matches:
                 self.console.print(
                     f"[yellow]⚠️  Layer zip for '{layer_name}' missing - forcing layer rebuild[/yellow]"
+                )
+                return True  # Need rebuild
+
+            # Present is not the same as usable: a zip can exist and carry none
+            # of the first-party code, which from an importing Lambda's point of
+            # view is the same as its being absent.
+            #
+            # ⚠️ The question is whether ANY match is usable, not whether every
+            # match is. ``matches`` spans every hash, nothing prunes superseded
+            # zips, and a rebuild writes a new name beside the old one — so a
+            # single stale or truncated file (this file's own decoys call a
+            # partial download a shape that really occurs) would otherwise force
+            # all four layers to reinstall on every publish, forever, over a zip
+            # nobody is using. This check is about presence; staleness is
+            # ``_discover_existing_layer_zips``'s job.
+            if all(
+                self._layer_zip_payload_missing(os.path.join(layers_dir, z))
+                for z in matches
+            ):
+                self.console.print(
+                    f"[yellow]⚠️  No usable layer zip for '{layer_name}' "
+                    f"({len(matches)} present, none carrying first-party code) "
+                    "- forcing layer rebuild[/yellow]"
                 )
                 return True  # Need rebuild
 
@@ -3961,11 +4281,19 @@ STDERR:
         # Ensure layers directory exists
         os.makedirs(".aws-sam/layers", exist_ok=True)
 
+        # Scoped to this run: a layer counts as freshly built only if THIS
+        # invocation wrote its zip. Stale entries would only ever cause an
+        # extra upload, but the lifetime should not be left to be inferred.
+        self._freshly_built_layers = set()
+
         # Define the 4 layers
         layers_config = {
             "base": [
                 "docs_service",
                 "image",
+                # DMN XML import and export of routing tables (defusedxml), for
+                # the configuration resolver.
+                "dmn",
             ],
             # "evaluation" layer is disabled:
             # - Not referenced by any Lambda in template.yaml or nested stacks
@@ -3987,18 +4315,28 @@ STDERR:
             # Extract hash from zip_name (format: idp-common-{name}-{hash}.zip)
             layer_hash = zip_name.split("-")[-1].replace(".zip", "")
 
-            # Upload to S3
+            # Upload to S3.
+            #
+            # ⚠️ The S3 object is the artifact the LayerVersion is created from,
+            # and the key is {prefix}/{version}/layers/{zip_name} — so under an
+            # unchanged VERSION, two builds of the same sources share it. A
+            # payload-less object uploaded once therefore stays what ships until
+            # something replaces it, and nothing downstream notices, because the
+            # Lambdas on it fail at import rather than at deploy.
+            #
+            # "The key exists" is not evidence the object is the local zip, so
+            # the bytes decide: a size mismatch means the object is some other
+            # build and is replaced. A zip this run BUILT is uploaded without
+            # asking at all. Only a byte-for-byte-sized match is skipped, which
+            # keeps the saving the check was added for — these run to tens of
+            # megabytes — without letting it adopt a stranger's object.
             s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
-            try:
-                self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
+            if layer_name in self._freshly_built_layers:
+                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
+            elif self._s3_object_matches_local(s3_key, zip_path):
                 self.log_cached(f"Layer '{layer_name}' already in S3: {zip_name}")
-            except ClientError as e:
-                if e.response["Error"]["Code"] == "404":
-                    self.upload_to_s3_with_timer(
-                        zip_path, s3_key, f"layer '{layer_name}'"
-                    )
-                else:
-                    raise
+            else:
+                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
 
             # Store layer info for template injection
             built_layers[layer_name] = {
@@ -4321,16 +4659,22 @@ STDERR:
                 raise Exception("Python linting validation failed")
             timing_breakdown["Python linting"] = time.time() - step_start
 
-            # Set up S3 bucket
-            step_start = time.time()
-            self.setup_artifacts_bucket()
-            timing_breakdown["S3 bucket setup"] = time.time() - step_start
-
-            # Get AWS account ID (needed for ECR placeholder)
+            # Get AWS account ID (needed for the ECR placeholder, and to confirm
+            # the owner of this account's default artifacts bucket)
             if not self.account_id:
                 if not self.sts_client:
                     self.sts_client = boto3.client("sts", region_name=self.region)
                 self.account_id = self.sts_client.get_caller_identity()["Account"]
+
+            # Set up S3 bucket. The account's default artifacts bucket is used
+            # only if this account owns it; an explicit --bucket-basename is
+            # used as before.
+            step_start = time.time()
+            self.expected_bucket_owner = default_bucket_owner(
+                self.bucket, self.region, account_id=self.account_id
+            )
+            self.setup_artifacts_bucket(expected_owner=self.expected_bucket_owner)
+            timing_breakdown["S3 bucket setup"] = time.time() - step_start
 
             # Perform smart rebuild detection and cache management
             step_start = time.time()

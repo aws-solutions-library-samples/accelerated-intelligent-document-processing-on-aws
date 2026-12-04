@@ -13,9 +13,11 @@
  * again", which for a 403 is advice that can never work.
  */
 
+import { createIntl, defineMessages, type NoMessageValues } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
-import { describeApiError, FILE_ACCESS_DENIED_MESSAGE, isAuthorizationError } from '../graphql-error';
+import { onIntlError } from '../../../i18n/LocaleProvider';
+import { describeApiError, FILE_ACCESS_DENIED_MESSAGE, isAuthorizationError, isRefusedPageToken } from '../graphql-error';
 
 /** What the dispatcher's 403 body looks like once rest-client.ts has thrown it. */
 const dispatcherDenial = (field: string) => ({
@@ -93,9 +95,82 @@ describe('describeApiError', () => {
   });
 });
 
+/** An action phrase as a translated screen declares it. */
+const phrases = defineMessages<{ listDocuments: NoMessageValues }>({
+  listDocuments: { id: 'test.apiError.listDocumentsAction', defaultMessage: 'list documents', description: 'A test phrase.' },
+});
+
+/** The two sentences and the phrase in a fixture fr-CA catalog. */
+const FR = {
+  'common.apiError.permissionDenied':
+    'Vous n’avez pas l’autorisation de {action}. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.',
+  'common.apiError.failed': 'Échec de l’opération « {action} » : {error}',
+  'test.apiError.listDocumentsAction': 'lister les documents',
+};
+const english = createIntl({ locale: 'en', defaultLocale: 'en', onError: onIntlError });
+const french = createIntl({ locale: 'fr-CA', defaultLocale: 'en', messages: FR, onError: onIntlError });
+
+describe('describeApiError with the action as a message', () => {
+  const throttled = { errors: [{ message: 'DynamoDB throttled' }] };
+
+  it('gives the same English as the string form under en', () => {
+    const denial = dispatcherDenial('listDocuments');
+    expect(describeApiError(denial, phrases.listDocuments, english)).toBe(describeApiError(denial, 'list documents'));
+    expect(describeApiError(denial, phrases.listDocuments, english)).toBe(
+      'You do not have permission to list documents. If your account is new, ask an administrator to assign it a role.',
+    );
+    expect(describeApiError(throttled, phrases.listDocuments, english)).toBe(describeApiError(throttled, 'list documents'));
+    expect(describeApiError(throttled, phrases.listDocuments, english)).toBe('Failed to list documents: DynamoDB throttled');
+  });
+
+  it('words the sentence and the phrase in French under fr-CA', () => {
+    expect(describeApiError(dispatcherDenial('listDocuments'), phrases.listDocuments, french)).toBe(
+      'Vous n’avez pas l’autorisation de lister les documents. Si votre compte est nouveau, demandez à un administrateur de lui attribuer un rôle.',
+    );
+    expect(describeApiError(throttled, phrases.listDocuments, french)).toBe(
+      'Échec de l’opération « lister les documents » : DynamoDB throttled',
+    );
+  });
+
+  it("prints the server's text as it is, braces and apostrophes included", () => {
+    const server = { errors: [{ message: "Can't parse {field} near '{'" }] };
+    expect(describeApiError(server, phrases.listDocuments, french)).toBe(
+      "Échec de l’opération « lister les documents » : Can't parse {field} near '{'",
+    );
+    expect(describeApiError(server, phrases.listDocuments, english)).toBe("Failed to list documents: Can't parse {field} near '{'");
+    expect(describeApiError(server, 'list documents')).toBe("Failed to list documents: Can't parse {field} near '{'");
+  });
+});
+
 describe('FILE_ACCESS_DENIED_MESSAGE', () => {
   it('does not tell the user to retry', () => {
     expect(FILE_ACCESS_DENIED_MESSAGE).not.toMatch(/try again/i);
     expect(FILE_ACCESS_DENIED_MESSAGE).toMatch(/administrator/);
+  });
+});
+
+/** What a refused page token looks like once rest-client.ts has thrown the 400 body. */
+const refusedToken = { errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] };
+
+describe('isRefusedPageToken', () => {
+  it('recognises the BAD_CURSOR refusal in an envelope, an Error and a string', () => {
+    expect(isRefusedPageToken(refusedToken)).toBe(true);
+    expect(isRefusedPageToken(new Error('BAD_CURSOR: nextToken is not valid'))).toBe(true);
+    expect(isRefusedPageToken('BAD_CURSOR')).toBe(true);
+  });
+
+  it('does not match other failures or a code that merely contains the word', () => {
+    expect(isRefusedPageToken({ errors: [{ message: 'Internal error' }] })).toBe(false);
+    expect(isRefusedPageToken(new Error('NOT_BAD_CURSORS'))).toBe(false);
+    expect(isRefusedPageToken(undefined)).toBe(false);
+    expect(isRefusedPageToken(null)).toBe(false);
+  });
+});
+
+describe('describeApiError for a refused page token', () => {
+  it('says the place in the list is no longer valid and to load it from the start', () => {
+    expect(describeApiError(refusedToken, 'load jobs')).toBe(
+      'Could not load jobs: your place in this list is no longer valid. Load the list again from the start.',
+    );
   });
 });

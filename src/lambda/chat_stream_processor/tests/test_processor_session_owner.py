@@ -12,6 +12,7 @@ moto's DynamoDB (moto evaluates the conditional writes, not DynamoDB).
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import sys
@@ -78,8 +79,18 @@ def _stubs(factory) -> dict[str, types.ModuleType]:
     mod("idp_common.agents.common")
     mod("idp_common.agents.common.config", configure_logging=lambda *a, **k: None)
     mod(
+        "idp_common.agents.common.chat_text",
+        visible_chat_text=lambda prompt: (prompt or "").strip(),
+    )
+    mod(
         "idp_common.agents.common.bedrock_error_messages",
         BedrockErrorMessageHandler=_ErrorHandler,
+    )
+    # The turn's caller is recorded for the agents' tools; nothing here runs one.
+    mod(
+        "idp_common.agents.common.caller_context",
+        caller_scope=lambda claims: contextlib.nullcontext(),
+        caller_claims_from_identity=lambda identity: None,
     )
     mod("idp_common.agents.factory", agent_factory=factory)
     mod("idp_common.config_scope", unscoped_is_denied=lambda: False)

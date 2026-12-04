@@ -16,7 +16,7 @@
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { stripPromptCommentsInConfig } from './promptComments';
-import { useFormatters } from '../../i18n/format';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Box,
   SpaceBetween,
@@ -36,9 +36,656 @@ import {
   REF_FIELD,
   SCHEMA_FIELD,
   X_AWS_IDP_ALLOW_INTEGRATED_LISTS,
+  X_AWS_IDP_EXTRACTION_MODEL,
+  X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT,
   X_AWS_IDP_EXTRACTION_TASK_PROMPT,
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
+
+// ─── Messages ────────────────────────────────────────────────────────────────
+
+// Every user-facing string in the preview. `{key}`, `{setting}` and the like are
+// configuration keys, setting names or code, passed as arguments so they are never
+// translated. Text that is prompt CONTENT mirroring the backend (the class listings,
+// the `Expected Schema:` label, the tool description) is not here: it is what the
+// model receives, so it stays exactly as the backend writes it.
+type Tokens = { readonly count: number };
+type Coded = { readonly code: MessageTag };
+const messages = defineMessages<{
+  classTaskPrompt: { readonly key: string; readonly code: MessageTag };
+  classTaskPromptIntegrated: NoMessageValues;
+  classTaskPromptConfidenceFallback: { readonly block: string; readonly setting: string; readonly code: MessageTag };
+  classTaskPromptConfidenceFallbackSimple: { readonly g1: string; readonly p1: string; readonly code: MessageTag };
+  classTaskPromptNoBoxes: { readonly geometry: string; readonly setting: string; readonly code: MessageTag };
+  confidenceStepClassFallback: NoMessageValues;
+  classSystemPrompt: { readonly key: string; readonly setting: string; readonly code: MessageTag };
+  classSystemPromptUnused: { readonly key: string; readonly setting: string; readonly code: MessageTag };
+  stepClassification: NoMessageValues;
+  stepClassificationSplitting: NoMessageValues;
+  stepClassificationSection: NoMessageValues;
+  stepExtraction: NoMessageValues;
+  stepConfidence: NoMessageValues;
+  stepSummarization: NoMessageValues;
+  placeholderDocumentText: NoMessageValues;
+  placeholderDocumentImage: NoMessageValues;
+  placeholderExtractionResults: NoMessageValues;
+  placeholderOcrTextConfidence: NoMessageValues;
+  placeholderExpectedValue: NoMessageValues;
+  placeholderActualValue: NoMessageValues;
+  placeholderFewShotExamples: NoMessageValues;
+  noClassSelected: NoMessageValues;
+  noPromptTemplate: NoMessageValues;
+  statModel: NoMessageValues;
+  statModelNotConfigured: NoMessageValues;
+  statModelFromClass: { readonly key: string; readonly code: MessageTag };
+  statSystem: NoMessageValues;
+  statRestatedSchema: NoMessageValues;
+  statTask: NoMessageValues;
+  statToolSchema: NoMessageValues;
+  statTotal: NoMessageValues;
+  statTokens: Tokens;
+  statsCovers: NoMessageValues;
+  statsCoversTool: NoMessageValues;
+  statsCoversAdvanced: NoMessageValues;
+  statsCoversAdvancedRestated: NoMessageValues;
+  stepLabel: NoMessageValues;
+  stepDescription: NoMessageValues;
+  classLabel: NoMessageValues;
+  classDescription: NoMessageValues;
+  classPlaceholder: NoMessageValues;
+  classEmpty: NoMessageValues;
+  bboxAppended: { readonly geometry: string };
+  bboxNone: { readonly geometry: string };
+  extractionDowngraded: { readonly setting: string; readonly snippet: string };
+  extractionIntegrated: NoMessageValues;
+  extractionOnly: NoMessageValues;
+  confidenceOff: NoMessageValues;
+  confidenceIntegrated: NoMessageValues;
+  confidenceSeparate: NoMessageValues;
+  divergenceHeader: NoMessageValues;
+  divergenceForcedTool: {
+    readonly setting: string;
+    readonly pattern: string;
+    readonly count: number;
+    readonly strong: MessageTag;
+    readonly code: MessageTag;
+  };
+  divergenceRestatesSchema: {
+    readonly setting: string;
+    readonly label: string;
+    readonly nullType: string;
+    readonly strong: MessageTag;
+    readonly code: MessageTag;
+  };
+  divergenceWrapped: { readonly setting: string; readonly strong: MessageTag; readonly code: MessageTag };
+  divergenceProbe: { readonly setting: string; readonly property: string; readonly strong: MessageTag; readonly code: MessageTag };
+  divergenceAuthoritative: NoMessageValues;
+  aboutHeader: NoMessageValues;
+  aboutBody: { readonly green: MessageTag; readonly yellow: MessageTag };
+  tabTask: Tokens;
+  tabSystem: Tokens;
+  tabSystemBuiltIn: NoMessageValues;
+  tabToolSchema: Tokens;
+  tabRawTask: NoMessageValues;
+  tabRawSystem: NoMessageValues;
+  copyTaskAria: NoMessageValues;
+  copyTaskSuccess: NoMessageValues;
+  copySystemAria: NoMessageValues;
+  copySystemSuccess: NoMessageValues;
+  copyToolAria: NoMessageValues;
+  copyToolSuccess: NoMessageValues;
+  copyRawTaskAria: NoMessageValues;
+  copyRawSystemAria: NoMessageValues;
+  copyRawSuccess: NoMessageValues;
+  copyFailed: NoMessageValues;
+  systemBuiltIn: { readonly setting: string; readonly code: MessageTag };
+  systemRestated: { readonly label: string; readonly strong: MessageTag; readonly code: MessageTag };
+  rawSystemNotSent: NoMessageValues;
+  toolSchemaNote: {
+    readonly toolChoice: string;
+    readonly pattern: string;
+    readonly count: number;
+    readonly names: string;
+    readonly strong: MessageTag;
+    readonly code: MessageTag;
+  };
+  noTaskTemplate: NoMessageValues;
+  noSystemTemplate: NoMessageValues;
+  substitutionHeader: NoMessageValues;
+  substitutionSchemaHeading: { readonly placeholder: string; readonly className: string };
+  substitutionSchemaBody: NoMessageValues;
+  substitutionClassListHeading: { readonly placeholder: string };
+  substitutionClassListBody: NoMessageValues;
+  substitutionAttributesHeading: { readonly placeholder: string };
+  substitutionAttributesBody: {
+    readonly cap: number;
+    readonly marker: string;
+    readonly strong: MessageTag;
+    readonly em: MessageTag;
+    readonly link: MessageTag;
+  } & Coded;
+}>({
+  classTaskPrompt: {
+    id: 'configuration.promptPreview.classTaskPrompt',
+    defaultMessage:
+      'This class sets its own extraction task prompt (<code>{key}</code>), so the Task Prompt tab shows it. The backend sends it in place of the configured extraction prompt.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog when the selected document class has its own task prompt. {key} is the class's configuration key for that prompt. 'Task Prompt' names a tab below.",
+  },
+  classTaskPromptIntegrated: {
+    id: 'configuration.promptPreview.classTaskPromptIntegrated',
+    defaultMessage:
+      'Integrated confidence is configured, and the class prompt replaces the extraction + confidence template as well, so the confidence instruction in that template is not sent for this class.',
+    description:
+      'Second line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, shown when confidence scoring is set to integrated (one inference returns each value with its confidence).',
+  },
+  classTaskPromptConfidenceFallback: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallback',
+    defaultMessage:
+      'This class prompt does not ask for confidence, so unless the agent reports it on its own, the standalone Assessment step scores this class instead, at the cost of a second inference. To keep the single inference, add the <code>{block}</code> block from <code>{setting}</code> to the class prompt.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Advanced extraction mode with integrated confidence, when the class prompt has no confidence instruction. {block} is the name of a prompt section and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptConfidenceFallbackSimple: {
+    id: 'configuration.promptPreview.classTaskPromptConfidenceFallbackSimple',
+    defaultMessage:
+      'Simple mode reads inline confidence only from a response in the 1S-TopK candidate format (<code>{g1}</code>/<code>{p1}</code>). Unless this class prompt asks for that format, the response carries no inline confidence, and the standalone Assessment step scores this class instead, at the cost of a second inference.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, in Simple extraction mode with integrated confidence. 1S-TopK is the name of a prompt technique; {g1} and {p1} are field names in its response format. None of them is translated. Assessment is the name of a processing step.',
+  },
+  classTaskPromptNoBoxes: {
+    id: 'configuration.promptPreview.classTaskPromptNoBoxes',
+    defaultMessage:
+      'Geometry mode <code>{geometry}</code> asks the model for bounding boxes through <code>{setting}</code>, which is not appended to this class prompt. When confidence for this class is reported inline, the Assessment step that would otherwise carry that instruction does not run, so the class gets no model bounding boxes unless its own prompt asks for them.',
+    description:
+      'Line of the class-task-prompt note above the Extraction step of the Preview prompts dialog, with integrated confidence and a geometry mode in which the model draws bounding boxes. {geometry} is that mode and {setting} a configuration key; neither is translated. Assessment is the name of a processing step.',
+  },
+  confidenceStepClassFallback: {
+    id: 'configuration.promptPreview.confidenceStepClassFallback',
+    defaultMessage:
+      'Integrated confidence is configured, but the selected class sets its own extraction task prompt, which replaces the integrated template. Unless confidence for this class comes back inline, the standalone Assessment step scores it with this prompt. See the Extraction step.',
+    description:
+      'Note above the Confidence Assessment step of the Preview prompts dialog, with integrated confidence, when the selected class has its own extraction task prompt. Assessment and Extraction are names of processing steps.',
+  },
+  classSystemPrompt: {
+    id: 'configuration.promptPreview.classSystemPrompt',
+    defaultMessage:
+      'This class sets its own extraction system prompt (<code>{key}</code>), so the System Prompt tab shows it in place of <code>{setting}</code>.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog in Simple extraction mode when the selected class has its own system prompt. {key} is the class's configuration key, {setting} the configured system prompt's key. 'System Prompt' names a tab below.",
+  },
+  classSystemPromptUnused: {
+    id: 'configuration.promptPreview.classSystemPromptUnused',
+    defaultMessage:
+      'This class sets its own extraction system prompt (<code>{key}</code>), which only Simple extraction mode sends. In Advanced mode the agent uses its own built-in system prompt, which this preview does not display, so neither this class key nor <code>{setting}</code> is sent.',
+    description:
+      "Note above the Extraction step of the Preview prompts dialog in Advanced extraction mode when the selected class has its own system prompt. {key} is the class's configuration key and {setting} the configured system prompt's key; neither is translated. Simple and Advanced are the two extraction modes.",
+  },
+  stepClassification: {
+    id: 'configuration.promptPreview.step.classification',
+    defaultMessage: 'Classification: split and classify together',
+    description:
+      'Option of the Processing Step list in the Preview prompts dialog: the single classification call that both splits a document into sections and classifies them.',
+  },
+  stepClassificationSplitting: {
+    id: 'configuration.promptPreview.step.classificationSplitting',
+    defaultMessage: 'Classification: splitting (split then classify)',
+    description:
+      'Option of the Processing Step list in the Preview prompts dialog: the first of the two classification calls of the split-then-classify strategy, which only finds the section boundaries.',
+  },
+  stepClassificationSection: {
+    id: 'configuration.promptPreview.step.classificationSection',
+    defaultMessage: 'Classification: section classification (split then classify)',
+    description:
+      'Option of the Processing Step list in the Preview prompts dialog: the second of the two classification calls of the split-then-classify strategy, which classifies each section found.',
+  },
+  stepExtraction: {
+    id: 'configuration.promptPreview.step.extraction',
+    defaultMessage: 'Extraction',
+    description: 'Option of the Processing Step list in the Preview prompts dialog: the extraction processing step.',
+  },
+  stepConfidence: {
+    id: 'configuration.promptPreview.step.confidence',
+    defaultMessage: 'Confidence Assessment',
+    description: 'Option of the Processing Step list in the Preview prompts dialog: the confidence assessment processing step.',
+  },
+  stepSummarization: {
+    id: 'configuration.promptPreview.step.summarization',
+    defaultMessage: 'Summarization',
+    description: 'Option of the Processing Step list in the Preview prompts dialog: the summarization processing step.',
+  },
+  placeholderDocumentText: {
+    id: 'configuration.promptPreview.placeholder.documentText',
+    defaultMessage: 'Document OCR text will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the document text is inserted when a document is processed.',
+  },
+  placeholderDocumentImage: {
+    id: 'configuration.promptPreview.placeholder.documentImage',
+    defaultMessage: 'Document page image(s) will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the page images are inserted when a document is processed.',
+  },
+  placeholderExtractionResults: {
+    id: 'configuration.promptPreview.placeholder.extractionResults',
+    defaultMessage: 'Extraction results JSON will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the extraction results (as JSON) are inserted when a document is processed.',
+  },
+  placeholderOcrTextConfidence: {
+    id: 'configuration.promptPreview.placeholder.ocrTextConfidence',
+    defaultMessage: 'OCR text with confidence scores will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the OCR text with its confidence scores is inserted when a document is processed.',
+  },
+  placeholderExpectedValue: {
+    id: 'configuration.promptPreview.placeholder.expectedValue',
+    defaultMessage: 'Expected value will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the expected value of a field is inserted at run time.',
+  },
+  placeholderActualValue: {
+    id: 'configuration.promptPreview.placeholder.actualValue',
+    defaultMessage: 'Actual extracted value will be inserted here at runtime',
+    description:
+      'Marker shown inside a previewed prompt, in square brackets after an icon, where the value actually extracted for a field is inserted at run time.',
+  },
+  placeholderFewShotExamples: {
+    id: 'configuration.promptPreview.placeholder.fewShotExamples',
+    defaultMessage: 'Few-shot examples from class configuration will be inserted here at runtime',
+    description:
+      "Marker shown inside a previewed prompt, in square brackets after an icon, where the class's few-shot examples are inserted at run time.",
+  },
+  noClassSelected: {
+    id: 'configuration.promptPreview.noClassSelected',
+    defaultMessage: 'No class selected',
+    description:
+      'Shown in square brackets inside a previewed extraction or confidence prompt in place of the class name and schema, when no document class is selected.',
+  },
+  noPromptTemplate: {
+    id: 'configuration.promptPreview.noPromptTemplate',
+    defaultMessage: 'No prompt template configured for this step.',
+    description: 'Empty state of a prompt tab in the Preview prompts dialog when the selected step has no prompt.',
+  },
+  statModel: {
+    id: 'configuration.promptPreview.stat.model',
+    defaultMessage: 'Model',
+    description: 'Badge in the statistics row of the Preview prompts dialog, before the ID of the model the step calls.',
+  },
+  statModelNotConfigured: {
+    id: 'configuration.promptPreview.stat.modelNotConfigured',
+    defaultMessage: 'Not configured',
+    description: 'Shown after the Model badge in the Preview prompts dialog when the step has no model set.',
+  },
+  statModelFromClass: {
+    id: 'configuration.promptPreview.stat.modelFromClass',
+    defaultMessage: "(this class's <code>{key}</code>)",
+    description:
+      "Shown after the model ID in the statistics row of the Preview prompts dialog when the selected document class sets its own extraction model, which the backend uses instead of the configured one. {key} is the class's configuration key; it is not translated.",
+  },
+  statSystem: {
+    id: 'configuration.promptPreview.stat.system',
+    defaultMessage: 'System',
+    description: 'Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the system prompt.',
+  },
+  statRestatedSchema: {
+    id: 'configuration.promptPreview.stat.restatedSchema',
+    defaultMessage: 'Restated schema',
+    description:
+      "Badge in the statistics row of the Preview prompts dialog, in Advanced extraction mode, before the estimated token count of the class schema the backend appends to the agent's system prompt.",
+  },
+  statTask: {
+    id: 'configuration.promptPreview.stat.task',
+    defaultMessage: 'Task',
+    description: 'Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the task prompt.',
+  },
+  statToolSchema: {
+    id: 'configuration.promptPreview.stat.toolSchema',
+    defaultMessage: 'Tool schema',
+    description:
+      'Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on.',
+  },
+  statTotal: {
+    id: 'configuration.promptPreview.stat.total',
+    defaultMessage: 'Total (est.)',
+    description:
+      'Badge in the statistics row of the Preview prompts dialog, before the estimated total token count. "est." abbreviates estimated.',
+  },
+  statTokens: {
+    id: 'configuration.promptPreview.stat.tokens',
+    defaultMessage: '{count, plural, one {~# token} other {~# tokens}}',
+    description: 'Estimated token count after a badge in the statistics row of the Preview prompts dialog. ~ means approximately.',
+  },
+  statsCovers: {
+    id: 'configuration.promptPreview.stat.covers',
+    defaultMessage:
+      "Covers the system prompt and task prompt. Excludes document text and page images, few-shot examples, and the model's reply.",
+    description: 'Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts.',
+  },
+  statsCoversTool: {
+    id: 'configuration.promptPreview.stat.coversTool',
+    defaultMessage:
+      "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
+    description:
+      'Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request.',
+  },
+  statsCoversAdvanced: {
+    id: 'configuration.promptPreview.stat.coversAdvanced',
+    defaultMessage:
+      "Covers the task prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, document text and page images, few-shot examples, and the model's reply.",
+    description:
+      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode, where the agent's own system prompt and the schema of the tool it fills in are not shown or counted.",
+  },
+  statsCoversAdvancedRestated: {
+    id: 'configuration.promptPreview.stat.coversAdvancedRestated',
+    defaultMessage:
+      "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
+    description:
+      "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy.",
+  },
+  stepLabel: {
+    id: 'configuration.promptPreview.stepLabel',
+    defaultMessage: 'Processing Step',
+    description: 'Label of the list in the Preview prompts dialog that selects which processing step to preview.',
+  },
+  stepDescription: {
+    id: 'configuration.promptPreview.stepDescription',
+    defaultMessage: 'Select a pipeline step to preview its prompts',
+    description: 'Description under the Processing Step label in the Preview prompts dialog.',
+  },
+  classLabel: {
+    id: 'configuration.promptPreview.classLabel',
+    defaultMessage: 'Document Class',
+    description: 'Label of the list in the Preview prompts dialog that selects the document class whose prompt is previewed.',
+  },
+  classDescription: {
+    id: 'configuration.promptPreview.classDescription',
+    defaultMessage: 'Select a class to see how its schema appears in the prompt',
+    description: 'Description under the Document Class label in the Preview prompts dialog.',
+  },
+  classPlaceholder: {
+    id: 'configuration.promptPreview.classPlaceholder',
+    defaultMessage: 'Select a document class...',
+    description: 'Placeholder of the Document Class list in the Preview prompts dialog before a class is chosen.',
+  },
+  classEmpty: {
+    id: 'configuration.promptPreview.classEmpty',
+    defaultMessage: 'No document classes configured',
+    description: 'Shown in the open Document Class list of the Preview prompts dialog when the configuration has no classes.',
+  },
+  bboxAppended: {
+    id: 'configuration.promptPreview.bboxAppended',
+    defaultMessage: 'The bounding-box instruction block is appended (Geometry mode: {geometry}).',
+    description:
+      'Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated.',
+  },
+  bboxNone: {
+    id: 'configuration.promptPreview.bboxNone',
+    defaultMessage: 'No bounding-box block (Geometry mode: {geometry}).',
+    description:
+      'Second sentence of the note above the Extraction or Confidence Assessment step of the Preview prompts dialog. {geometry} is the configured geometry mode, a configuration value that is not translated.',
+  },
+  extractionDowngraded: {
+    id: 'configuration.promptPreview.extractionDowngraded',
+    defaultMessage:
+      "Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here ({setting}) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set {snippet} on it once you have verified its lists come back complete.",
+    description:
+      'Note above the Extraction step of the Preview prompts dialog in Simple mode with integrated confidence, when the class has list fields. {setting} is a configuration key and {snippet} a configuration line; neither is translated. 1S-TopK is the name of a prompt technique, not translated.',
+  },
+  extractionIntegrated: {
+    id: 'configuration.promptPreview.extractionIntegrated',
+    defaultMessage: 'Integrated confidence mode: showing the extraction + confidence template (one inference emits value and confidence).',
+    description: 'Note above the Extraction step of the Preview prompts dialog when confidence scoring is integrated into extraction.',
+  },
+  extractionOnly: {
+    id: 'configuration.promptPreview.extractionOnly',
+    defaultMessage: 'Showing the extraction-only template (confidence scoring is off or runs separately).',
+    description: 'Note above the Extraction step of the Preview prompts dialog when confidence scoring is off or separate.',
+  },
+  confidenceOff: {
+    id: 'configuration.promptPreview.confidenceOff',
+    defaultMessage: 'Confidence scoring mode is Off — this prompt is not used.',
+    description: 'Warning above the Confidence Assessment step of the Preview prompts dialog when confidence scoring is off.',
+  },
+  confidenceIntegrated: {
+    id: 'configuration.promptPreview.confidenceIntegrated',
+    defaultMessage:
+      'Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.',
+    description:
+      'Note above the Confidence Assessment step of the Preview prompts dialog when confidence is integrated into extraction. Extraction is the name of a processing step.',
+  },
+  confidenceSeparate: {
+    id: 'configuration.promptPreview.confidenceSeparate',
+    defaultMessage:
+      'Separate confidence mode: this prompt runs as a second inference (Advanced in-shard) or the standalone Assessment step.',
+    description:
+      'Note above the Confidence Assessment step of the Preview prompts dialog when confidence is scored separately. Advanced is an extraction mode and Assessment the name of a processing step.',
+  },
+  divergenceHeader: {
+    id: 'configuration.promptPreview.divergence.header',
+    defaultMessage: 'The real prompt differs from this preview',
+    description: 'Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly.',
+  },
+  divergenceForcedTool: {
+    id: 'configuration.promptPreview.divergence.forcedTool',
+    defaultMessage:
+      '<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.',
+    description:
+      "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
+  },
+  divergenceRestatesSchema: {
+    id: 'configuration.promptPreview.divergence.restatesSchema',
+    defaultMessage:
+      "<strong>{setting}</strong> is on, so the agent's built-in system prompt ends with the <code>{label}</code> block, which the <strong>System Prompt</strong> tab below shows — as an <strong>approximation</strong>. The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with <code>{nullType}</code>, and object-level descriptions are dropped. The real block is therefore substantially LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of leaving the restatement on.",
+    description:
+      "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it and {label} the block's label in the prompt; neither is translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name.",
+  },
+  divergenceWrapped: {
+    id: 'configuration.promptPreview.divergence.wrapped',
+    defaultMessage:
+      '<strong>{setting}</strong> is on for this class, so the schema actually sent wraps the fields below in an <code>instances[]</code> array — one entry per instance found in the section.',
+    description:
+      "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it; it is not translated, nor is instances[].",
+  },
+  divergenceProbe: {
+    id: 'configuration.promptPreview.divergence.probe',
+    defaultMessage:
+      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.',
+    description:
+      "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
+  },
+  divergenceAuthoritative: {
+    id: 'configuration.promptPreview.divergence.authoritative',
+    defaultMessage: "The section's stored metadata is the authoritative record of what was sent.",
+    description: 'Last line of the warning in the Preview prompts dialog listing what the preview cannot show exactly.',
+  },
+  aboutHeader: {
+    id: 'configuration.promptPreview.about.header',
+    defaultMessage: 'About Prompt Preview',
+    description: 'Header of the information box in the Preview prompts dialog that explains the highlighting.',
+  },
+  aboutBody: {
+    id: 'configuration.promptPreview.about.body',
+    defaultMessage:
+      'This preview shows the actual prompts sent to the LLM. <green>Green highlighted text</green> shows configuration-derived values (class names, attribute schemas) substituted from your config. <yellow>Yellow highlighted text</yellow> indicates runtime placeholders filled with actual document content during processing.',
+    description:
+      'Body of the information box in the Preview prompts dialog. The <green> and <yellow> tags render their text on a green and on a yellow background, matching the highlighting in the prompts.',
+  },
+  tabTask: {
+    id: 'configuration.promptPreview.tab.task',
+    defaultMessage: '{count, plural, one {Task Prompt (~# token)} other {Task Prompt (~# tokens)}}',
+    description:
+      'Tab of the Preview prompts dialog showing the rendered task prompt, with its estimated token count. ~ means approximately.',
+  },
+  tabSystem: {
+    id: 'configuration.promptPreview.tab.system',
+    defaultMessage: '{count, plural, one {System Prompt (~# token)} other {System Prompt (~# tokens)}}',
+    description:
+      'Tab of the Preview prompts dialog showing the rendered system prompt, with its estimated token count. ~ means approximately.',
+  },
+  tabSystemBuiltIn: {
+    id: 'configuration.promptPreview.tab.systemBuiltIn',
+    defaultMessage: 'System Prompt (built-in)',
+    description:
+      'Tab of the Preview prompts dialog in Advanced extraction mode, where the agent uses its own built-in system prompt, which the tab does not display.',
+  },
+  tabToolSchema: {
+    id: 'configuration.promptPreview.tab.toolSchema',
+    defaultMessage: '{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}',
+    description:
+      'Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count.',
+  },
+  tabRawTask: {
+    id: 'configuration.promptPreview.tab.rawTask',
+    defaultMessage: 'Raw Task Template',
+    description: 'Tab of the Preview prompts dialog showing the task prompt template as typed, before placeholders are filled.',
+  },
+  tabRawSystem: {
+    id: 'configuration.promptPreview.tab.rawSystem',
+    defaultMessage: 'Raw System Template',
+    description: 'Tab of the Preview prompts dialog showing the system prompt template as typed, before placeholders are filled.',
+  },
+  copyTaskAria: {
+    id: 'configuration.promptPreview.copy.taskAria',
+    defaultMessage: 'Copy task prompt',
+    description: 'Accessible name of the copy button on the Task Prompt tab of the Preview prompts dialog.',
+  },
+  copyTaskSuccess: {
+    id: 'configuration.promptPreview.copy.taskSuccess',
+    defaultMessage: 'Task prompt copied',
+    description: 'Shown after the task prompt is copied to the clipboard in the Preview prompts dialog.',
+  },
+  copySystemAria: {
+    id: 'configuration.promptPreview.copy.systemAria',
+    defaultMessage: 'Copy system prompt',
+    description: 'Accessible name of the copy button on the System Prompt tab of the Preview prompts dialog.',
+  },
+  copySystemSuccess: {
+    id: 'configuration.promptPreview.copy.systemSuccess',
+    defaultMessage: 'System prompt copied',
+    description: 'Shown after the system prompt is copied to the clipboard in the Preview prompts dialog.',
+  },
+  copyToolAria: {
+    id: 'configuration.promptPreview.copy.toolAria',
+    defaultMessage: 'Copy tool schema',
+    description: 'Accessible name of the copy button on the Tool Schema tab of the Preview prompts dialog.',
+  },
+  copyToolSuccess: {
+    id: 'configuration.promptPreview.copy.toolSuccess',
+    defaultMessage: 'Tool schema copied',
+    description: 'Shown after the tool schema is copied to the clipboard in the Preview prompts dialog.',
+  },
+  copyRawTaskAria: {
+    id: 'configuration.promptPreview.copy.rawTaskAria',
+    defaultMessage: 'Copy raw task template',
+    description: 'Accessible name of the copy button on the Raw Task Template tab of the Preview prompts dialog.',
+  },
+  copyRawSystemAria: {
+    id: 'configuration.promptPreview.copy.rawSystemAria',
+    defaultMessage: 'Copy raw system template',
+    description: 'Accessible name of the copy button on the Raw System Template tab of the Preview prompts dialog.',
+  },
+  copyRawSuccess: {
+    id: 'configuration.promptPreview.copy.rawSuccess',
+    defaultMessage: 'Raw template copied',
+    description: 'Shown after a raw prompt template is copied to the clipboard in the Preview prompts dialog.',
+  },
+  copyFailed: {
+    id: 'configuration.promptPreview.copy.failed',
+    defaultMessage: 'Failed to copy',
+    description: 'Shown when copying a prompt to the clipboard fails in the Preview prompts dialog.',
+  },
+  systemBuiltIn: {
+    id: 'configuration.promptPreview.systemBuiltIn',
+    defaultMessage:
+      'In Advanced extraction mode the agent receives its own built-in system prompt, which this preview does not display, and <code>{setting}</code> is not sent. The built-in prompt is not counted in the token total.',
+    description:
+      "Note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode. {setting} is the configured system prompt's configuration key; it is not translated.",
+  },
+  systemRestated: {
+    id: 'configuration.promptPreview.systemRestated',
+    defaultMessage:
+      'Below is the config-derived <code>{label}</code> block that Advanced (agentic) extraction appends to that built-in prompt, shown as an <strong>approximation</strong>: the real one is generated from a Pydantic model built from this class and runs roughly 1.7–2.9x larger. See the warning above.',
+    description:
+      "Second note on the System Prompt tab of the Preview prompts dialog in Advanced extraction mode, when the class schema is appended to the agent's system prompt. {label} is the block's label in the prompt; it is not translated. Pydantic is a product name.",
+  },
+  rawSystemNotSent: {
+    id: 'configuration.promptPreview.rawSystemNotSent',
+    defaultMessage: 'Not sent in Advanced extraction mode: the agent uses its own built-in system prompt.',
+    description:
+      'Note on the Raw System Template tab of the Preview prompts dialog in Advanced extraction mode, above the configured system prompt.',
+  },
+  toolSchemaNote: {
+    id: 'configuration.promptPreview.toolSchemaNote',
+    defaultMessage:
+      'Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.',
+    description:
+      'Note on the Tool Schema tab of the Preview prompts dialog. Converse is an Amazon Bedrock API name. {toolChoice} and the other code terms are request fields and {pattern} a regular expression; none is translated. {count} is how many property names of the class are rewritten and {names} lists the first of them.',
+  },
+  noTaskTemplate: {
+    id: 'configuration.promptPreview.noTaskTemplate',
+    defaultMessage: 'No task prompt template configured.',
+    description: 'Empty state of the Raw Task Template tab of the Preview prompts dialog.',
+  },
+  noSystemTemplate: {
+    id: 'configuration.promptPreview.noSystemTemplate',
+    defaultMessage: 'No system prompt template configured.',
+    description: 'Empty state of the Raw System Template tab of the Preview prompts dialog.',
+  },
+  substitutionHeader: {
+    id: 'configuration.promptPreview.substitution.header',
+    defaultMessage: 'Substitution Details',
+    description: 'Header of the panel at the bottom of the Preview prompts dialog showing the values filled into the prompt placeholders.',
+  },
+  substitutionSchemaHeading: {
+    id: 'configuration.promptPreview.substitution.schemaHeading',
+    defaultMessage: '{placeholder} → Cleaned JSON Schema for "{className}"',
+    description:
+      'Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder and {className} a document class name; neither is translated.',
+  },
+  substitutionSchemaBody: {
+    id: 'configuration.promptPreview.substitution.schemaBody',
+    defaultMessage:
+      'This is the cleaned version of the class JSON Schema (with x-aws-idp-* custom fields removed) that gets inserted into the prompt. This is what the LLM sees when extracting/assessing attributes.',
+    description:
+      'Explanation under the cleaned-schema heading of the Substitution Details panel of the Preview prompts dialog. x-aws-idp-* is a code term.',
+  },
+  substitutionClassListHeading: {
+    id: 'configuration.promptPreview.substitution.classListHeading',
+    defaultMessage: '{placeholder} → Formatted Class List',
+    description:
+      'Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated.',
+  },
+  substitutionClassListBody: {
+    id: 'configuration.promptPreview.substitution.classListBody',
+    defaultMessage:
+      'This is the class list with descriptions that gets inserted into the classification prompt. The LLM uses this to classify document pages.',
+    description: 'Explanation under the class-list heading of the Substitution Details panel of the Preview prompts dialog.',
+  },
+  substitutionAttributesHeading: {
+    id: 'configuration.promptPreview.substitution.attributesHeading',
+    defaultMessage: '{placeholder} → Class List with Schema Attribute Names (opt-in)',
+    description:
+      'Heading in the Substitution Details panel of the Preview prompts dialog. {placeholder} is a prompt placeholder; it is not translated.',
+  },
+  substitutionAttributesBody: {
+    id: 'configuration.promptPreview.substitution.attributesBody',
+    defaultMessage:
+      "<strong>Optional placeholder.</strong> Expands to each class's name, description, <em>and</em> the names of its schema attributes (extraction fields). Useful for disambiguating classes with similar names but different extraction schemas. Only materialized into the prompt when the template references it — token cost stays unchanged for users who don't use it. Per-class attribute counts are soft-capped at {cap} with a <code>{marker}</code> truncation marker. See <link>issue #262</link> for context.",
+    description:
+      'Explanation under the attribute-names heading of the Substitution Details panel of the Preview prompts dialog. {cap} is a number and {marker} the literal truncation marker, which is not translated. <link> is a link to a GitHub issue.',
+  },
+});
+
+/** Renders a `<code>...</code>` element value. */
+const code = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
+/** Renders a `<strong>...</strong>` element value. */
+const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+/** Renders an `<em>...</em>` element value. */
+const em = (chunks: React.ReactNode[]): React.JSX.Element => <em>{chunks}</em>;
+
+/** The issue the opt-in class-and-attribute listing came from. */
+const ISSUE_262_URL = 'https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/262';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -83,12 +730,12 @@ interface PromptPreviewProps {
  * option.
  */
 const STEPS = [
-  { value: 'classification', label: 'Classification: split and classify together' },
-  { value: 'classification_splitting', label: 'Classification: splitting (split then classify)' },
-  { value: 'classification_section', label: 'Classification: section classification (split then classify)' },
-  { value: 'extraction', label: 'Extraction' },
-  { value: 'confidence', label: 'Confidence Assessment' },
-  { value: 'summarization', label: 'Summarization' },
+  { value: 'classification', label: messages.stepClassification },
+  { value: 'classification_splitting', label: messages.stepClassificationSplitting },
+  { value: 'classification_section', label: messages.stepClassificationSection },
+  { value: 'extraction', label: messages.stepExtraction },
+  { value: 'confidence', label: messages.stepConfidence },
+  { value: 'summarization', label: messages.stepSummarization },
 ] as const;
 
 type StepName = (typeof STEPS)[number]['value'];
@@ -297,18 +944,25 @@ const TOOL_DOCUMENT_METADATA_KEYS: readonly string[] = [ID_FIELD, SCHEMA_FIELD, 
  */
 const TOOL_PROPERTY_NAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
 
+/** The same pattern as the notes print it. */
+const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
+
 /** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
 const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
 
-/** Map of placeholder → human-readable description shown in preview */
-const DOCUMENT_PLACEHOLDER_LABELS: Record<string, string> = {
-  DOCUMENT_TEXT: '📄 [Document OCR text will be inserted here at runtime]',
-  DOCUMENT_IMAGE: '🖼️ [Document page image(s) will be inserted here at runtime]',
-  EXTRACTION_RESULTS: '📊 [Extraction results JSON will be inserted here at runtime]',
-  OCR_TEXT_CONFIDENCE: '🔍 [OCR text with confidence scores will be inserted here at runtime]',
-  EXPECTED_VALUE: '✅ [Expected value will be inserted here at runtime]',
-  ACTUAL_VALUE: '📝 [Actual extracted value will be inserted here at runtime]',
-  FEW_SHOT_EXAMPLES: '📚 [Few-shot examples from class configuration will be inserted here at runtime]',
+/**
+ * Placeholder → the icon and message of the marker shown in its place. The marker
+ * is rendered as `<icon> [<message>]`: `HighlightedPrompt` finds markers by the icon
+ * and the brackets, so neither is part of the translated text.
+ */
+const DOCUMENT_PLACEHOLDER_MARKERS: Record<string, { icon: string; message: MessageDescriptor }> = {
+  DOCUMENT_TEXT: { icon: '📄', message: messages.placeholderDocumentText },
+  DOCUMENT_IMAGE: { icon: '🖼️', message: messages.placeholderDocumentImage },
+  EXTRACTION_RESULTS: { icon: '📊', message: messages.placeholderExtractionResults },
+  OCR_TEXT_CONFIDENCE: { icon: '🔍', message: messages.placeholderOcrTextConfidence },
+  EXPECTED_VALUE: { icon: '✅', message: messages.placeholderExpectedValue },
+  ACTUAL_VALUE: { icon: '📝', message: messages.placeholderActualValue },
+  FEW_SHOT_EXAMPLES: { icon: '📚', message: messages.placeholderFewShotExamples },
 };
 
 // ─── Utility functions ───────────────────────────────────────────────────────
@@ -623,6 +1277,116 @@ export const simpleIntegratedDowngraded = (
 };
 
 /**
+ * The class's own extraction prompts, as the backend resolves them for this class.
+ *
+ * - `task`: `x-aws-idp-extraction-task-prompt`. When set it REPLACES the configured
+ *   prompt wholesale on every path — `ExtractionService._build_extraction_content`
+ *   (Simple, and the single-agent Advanced content) and `_agentic_task_prompt`
+ *   (the Advanced shards) both take it ahead of `select_extraction_task_prompt`,
+ *   so the integrated-confidence variants are not chosen and no bounding-box block
+ *   is appended to it. It is sent as written.
+ * - `system`: `x-aws-idp-extraction-system-prompt`, which replaces
+ *   `extraction.system_prompt` in SIMPLE mode only. The agentic path discards the
+ *   system prompt `_build_extraction_content` returns and sends its own, so in
+ *   Advanced mode the class key is unused; `systemUnused` reports that case so the
+ *   preview can say so rather than show it.
+ *
+ * Python's `or` is the precedence rule on both sides, so an empty string falls back
+ * to the configured prompt. Pass the class from the comment-stripped config: a class
+ * prompt holding only `{# ... #}` comments is empty by the time the backend reads it.
+ */
+export const classExtractionPromptsFor = (
+  formValues: Record<string, unknown> | null | undefined,
+  selectedClass: Record<string, unknown> | null | undefined,
+): { task: string; system: string; systemUnused: boolean } => {
+  const take = (key: string): string => {
+    const value = selectedClass?.[key];
+    return typeof value === 'string' ? value : '';
+  };
+  const task = take(X_AWS_IDP_EXTRACTION_TASK_PROMPT);
+  const system = take(X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT);
+  const simple = extractionModeOf(formValues) === 'simple';
+  return { task, system: simple ? system : '', systemUnused: !simple && system !== '' };
+};
+
+/**
+ * The model the Extraction step calls for this class. Mirrors
+ * `ExtractionService._invoke_extraction_model` (and the shard plan, which resolves it
+ * the same way): `x-aws-idp-extraction-model` on the class wins over
+ * `extraction.model`, on the Simple and Advanced paths alike, with Python's `or` as
+ * the precedence rule, so an empty string falls back. `fromClass` says which one won.
+ * It is deliberately not the section's `extraction_model_overridden` metadata, which
+ * is keyed on the key's presence (`is not None`), so an empty override reads as
+ * overridden there while the model that runs is `extraction.model`.
+ *
+ * Extraction only. The Confidence Assessment step calls `extraction.confidence.model`
+ * for every class: the only per-class confidence key,
+ * `x-aws-idp-confidence-escalation-model`, picks the model the self-healing ladder
+ * escalates to, not the one the step sends this prompt to.
+ */
+export const extractionModelFor = (
+  formValues: Record<string, unknown> | null | undefined,
+  selectedClass: Record<string, unknown> | null | undefined,
+): { model: string; fromClass: boolean } => {
+  const own = selectedClass?.[X_AWS_IDP_EXTRACTION_MODEL];
+  if (typeof own === 'string' && own !== '') return { model: own, fromClass: true };
+  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
+  return { model: String(extraction.model ?? ''), fromClass: false };
+};
+
+/**
+ * Whether the step's system prompt is the agent's built-in one: the Extraction step in
+ * Advanced mode. The agentic path passes no system prompt to `structured_output`, so
+ * `agentic_idp.SYSTEM_PROMPT` is sent and `extraction.system_prompt` is not (the
+ * backend's own estimate, `_prompt_overhead_tokens`, counts the built-in prompt there
+ * and the configured one only in Simple mode). The preview does not copy that constant,
+ * so it says it is not displayed and leaves it out of the token total rather than
+ * presenting the configured prompt as sent.
+ */
+export const usesBuiltInSystemPrompt = (formValues: Record<string, unknown> | null | undefined, selectedStep: string): boolean =>
+  selectedStep === 'extraction' && extractionModeOf(formValues) === 'advanced';
+
+/** The markers whose presence means a class prompt asks for confidence itself (service._INTEGRATED_CONFIDENCE_MARKERS). */
+const INTEGRATED_CONFIDENCE_MARKERS = ['<confidence-assessment>', 'provide_field_assessment', 'extraction_with_confidence'];
+
+/**
+ * Whether a class task prompt can cost this class its inline confidence under
+ * integrated confidence, and in which mode — the standalone Assessment step then
+ * scores the class, a second inference. `null` when it cannot.
+ *
+ * - `'advanced'` mirrors the warning in `ExtractionService._agentic_task_prompt`:
+ *   `agentic.integrated_confidence_strategy` `two_step` (the default; blank also
+ *   means it, as the pydantic validator normalizes) and a class prompt carrying
+ *   none of the confidence markers. Under `single_shot` and `topk` the tool
+ *   schema carries the confidence fields, so no fallback applies. Even then the
+ *   agent may call `provide_field_assessment` on its own.
+ * - `'simple'`: a class prompt replaces the 1S-TopK prompt and is the list
+ *   downgrade's opt-out, so integrated stays on; inline confidence is read only
+ *   from a response in the TopK candidate format, and a flat response leaves the
+ *   standalone Assessment step to run (`_split_inline_confidence`, shape 2). The
+ *   backend decides that from the RESPONSE, not the prompt, and logs nothing, so
+ *   this is returned for every Simple class prompt and the note is conditional.
+ */
+export const classPromptConfidenceFallback = (
+  formValues: Record<string, unknown> | null | undefined,
+  classTaskPrompt: string,
+): 'advanced' | 'simple' | null => {
+  if (!classTaskPrompt) return null;
+  const extraction = (formValues?.extraction as Record<string, unknown>) || {};
+  const confidence = (extraction.confidence as Record<string, unknown>) || {};
+  if (String(confidence.mode ?? 'separate') !== 'integrated') return null;
+  if (!boolish(confidence.enabled, true)) return null;
+  if (extractionModeOf(formValues) === 'simple') return 'simple';
+  const agentic = (extraction.agentic as Record<string, unknown>) || {};
+  const strategy =
+    String(agentic.integrated_confidence_strategy ?? '')
+      .trim()
+      .toLowerCase() || 'two_step';
+  if (strategy !== 'two_step') return null;
+  return INTEGRATED_CONFIDENCE_MARKERS.some((m) => classTaskPrompt.includes(m)) ? null : 'advanced';
+};
+
+/**
  * The server-side schema transforms this browser-side preview cannot show, plus
  * the two config-derived blocks it now reconstructs.
  *
@@ -754,14 +1518,17 @@ export const schemaDivergenceFor = (
   const extraction = (formValues?.extraction as Record<string, unknown>) || {};
   const detection = (extraction.multi_instance_detection as Record<string, unknown>) || {};
   const enforcement = schemaEnforcementModeOf(formValues);
-  const sendsForcedTool = enforcement === 'forced_tool' || (enforcement === 'auto' && !modelTakesStructuredOutput(extraction.model));
+  const classModel = extractionModelFor(formValues, selectedClass).model;
+  const sendsForcedTool = enforcement === 'forced_tool' || (enforcement === 'auto' && !modelTakesStructuredOutput(classModel));
   const agentic = (extraction.agentic as Record<string, unknown>) || {};
   const mode = extractionModeOf(formValues);
   const isExtraction = selectedStep === 'extraction';
   return {
     wrapped: Boolean(selectedClass?.[X_AWS_IDP_MULTI_INSTANCE]),
     probe: boolish(detection.enabled, false) && isExtraction,
-    forcedTool: sendsForcedTool && mode === 'simple' && isExtraction && modelCanBeForced(extraction.model),
+    // The forced-tool gate is fed the model this class actually calls, so a class
+    // whose own model rejects forcing gets no Tool Schema tab (and the reverse).
+    forcedTool: sendsForcedTool && mode === 'simple' && isExtraction && modelCanBeForced(classModel),
     restatesSchema: boolish(agentic.restate_schema_in_system_prompt, true) && mode === 'advanced' && isExtraction,
   };
 };
@@ -957,19 +1724,21 @@ const CONFIG_END = '\u00BB'; // »
  *
  * Also strips <<CACHEPOINT>> markers for clean display.
  */
-function renderPrompt(template: string, configSubstitutions: Record<string, string>): string {
+function renderPrompt(template: string, configSubstitutions: Record<string, string>, placeholderLabels: Record<string, string>): string {
   if (!template) return '';
 
   let result = template;
 
   // Fill config-derived placeholders, wrapping substituted values in markers for highlighting
   for (const [key, value] of Object.entries(configSubstitutions)) {
-    result = result.replace(new RegExp(`\\{${key}\\}`, 'g'), `${CONFIG_START}${value}${CONFIG_END}`);
+    // A function replacement: a value holding `$&` or `$1` (a schema, a translated
+    // marker) must be inserted as written, not read as a replacement pattern.
+    result = result.replace(new RegExp(`\\{${key}\\}`, 'g'), () => `${CONFIG_START}${value}${CONFIG_END}`);
   }
 
   // Replace document-specific placeholders with descriptive markers
-  for (const [placeholder, label] of Object.entries(DOCUMENT_PLACEHOLDER_LABELS)) {
-    result = result.replace(new RegExp(`\\{${placeholder}\\}`, 'g'), label);
+  for (const [placeholder, label] of Object.entries(placeholderLabels)) {
+    result = result.replace(new RegExp(`\\{${placeholder}\\}`, 'g'), () => label);
   }
 
   // Strip <<CACHEPOINT>> markers
@@ -1046,7 +1815,9 @@ const HighlightedPrompt = ({ text }: { text: string }): React.JSX.Element => {
   if (!text) {
     return (
       <Box color="text-body-secondary">
-        <span style={{ fontStyle: 'italic' }}>No prompt template configured for this step.</span>
+        <span style={{ fontStyle: 'italic' }}>
+          <FormattedMessage {...messages.noPromptTemplate} />
+        </span>
       </Box>
     );
   }
@@ -1110,45 +1881,64 @@ const PromptStats = ({
   taskPrompt,
   toolSpec,
   model,
+  modelFromClass,
+  builtInSystem,
 }: {
   systemPrompt: string;
   taskPrompt: string;
   toolSpec: string;
   model: string;
+  /** The model is the selected class's own `x-aws-idp-extraction-model`. */
+  modelFromClass: boolean;
+  /**
+   * The agent's built-in system prompt is sent (Advanced extraction): `systemPrompt`
+   * then holds only the restated schema appended to it, and the built-in prompt itself
+   * is in neither the stats nor the total.
+   */
+  builtInSystem: boolean;
 }): React.JSX.Element => {
-  const { formatNumber } = useFormatters();
+  const intl = useIntl();
   const systemTokens = estimateTokens(systemPrompt);
   const taskTokens = estimateTokens(taskPrompt);
   const toolTokens = estimateTokens(toolSpec);
   const totalTokens = systemTokens + taskTokens + toolTokens;
+  const tokens = (count: number): string => intl.formatMessage(messages.statTokens, { count });
+  let covers = toolTokens > 0 ? messages.statsCoversTool : messages.statsCovers;
+  if (builtInSystem) covers = systemTokens > 0 ? messages.statsCoversAdvancedRestated : messages.statsCoversAdvanced;
 
   return (
     <div className="prompt-stats-row">
       <div className="prompt-stat-item">
-        <Badge color="blue">Model</Badge>
-        <span>{model || 'Not configured'}</span>
+        <Badge color="blue">{intl.formatMessage(messages.statModel)}</Badge>
+        <span>{model || intl.formatMessage(messages.statModelNotConfigured)}</span>
+        {model && modelFromClass && (
+          <span>
+            <FormattedMessage {...messages.statModelFromClass} values={{ key: X_AWS_IDP_EXTRACTION_MODEL, code }} />
+          </span>
+        )}
       </div>
-      <div className="prompt-stat-item">
-        <Badge color="grey">System</Badge>
-        <span>~{formatNumber(systemTokens)} tokens</span>
-      </div>
-      <div className="prompt-stat-item">
-        <Badge color="grey">Task</Badge>
-        <span>~{formatNumber(taskTokens)} tokens</span>
-      </div>
-      {toolTokens > 0 && (
+      {(!builtInSystem || systemTokens > 0) && (
         <div className="prompt-stat-item">
-          <Badge color="grey">Tool schema</Badge>
-          <span>~{formatNumber(toolTokens)} tokens</span>
+          <Badge color="grey">{intl.formatMessage(builtInSystem ? messages.statRestatedSchema : messages.statSystem)}</Badge>
+          <span>{tokens(systemTokens)}</span>
         </div>
       )}
       <div className="prompt-stat-item">
-        <Badge color="green">Total (est.)</Badge>
-        <span>~{formatNumber(totalTokens)} tokens</span>
+        <Badge color="grey">{intl.formatMessage(messages.statTask)}</Badge>
+        <span>{tokens(taskTokens)}</span>
+      </div>
+      {toolTokens > 0 && (
+        <div className="prompt-stat-item">
+          <Badge color="grey">{intl.formatMessage(messages.statToolSchema)}</Badge>
+          <span>{tokens(toolTokens)}</span>
+        </div>
+      )}
+      <div className="prompt-stat-item">
+        <Badge color="green">{intl.formatMessage(messages.statTotal)}</Badge>
+        <span>{tokens(totalTokens)}</span>
       </div>
       <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>
-        Covers the system prompt, task prompt{toolTokens > 0 ? ' and tool schema' : ''}. Excludes document text and page images, few-shot
-        examples, and the model&apos;s reply.
+        {intl.formatMessage(covers)}
       </div>
     </div>
   );
@@ -1157,7 +1947,7 @@ const PromptStats = ({
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element => {
-  const { formatNumber } = useFormatters();
+  const intl = useIntl();
   const [selectedStep, setSelectedStep] = useState<StepName>('classification');
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
 
@@ -1205,8 +1995,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         return splitThenClassify;
       }
       return true;
-    }).map((step) => ({ value: step.value as string, label: step.label }));
-  }, [formValues]);
+    }).map((step) => ({ value: step.value as string, label: intl.formatMessage(step.label) }));
+  }, [formValues, intl]);
 
   // Switching strategy must not leave the picker on a step that no longer
   // exists: the prompt pane would go blank with nothing saying why.
@@ -1224,6 +2014,19 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
   // exactly that, comments included) or the values as sent: {# ... #} comments
   // are removed before any request (idp_common/prompt_comments.py), so the
   // rendered tabs and the token counts use the stripped values.
+  const sentConfig = useMemo(() => stripPromptCommentsInConfig(formValues || {}) as Record<string, unknown>, [formValues]);
+  const classPrompts = useMemo(() => {
+    const sentClasses = Array.isArray(sentConfig.classes) ? (sentConfig.classes as ClassSchema[]) : [];
+    const sentClass = selectedClassId ? sentClasses.find((cls) => getClassId(cls) === selectedClassId) : undefined;
+    const prompts = classExtractionPromptsFor(sentConfig, sentClass);
+    return {
+      ...prompts,
+      // Decided on the stripped class too: a comment-only class task prompt is
+      // empty on the backend, so it is not the downgrade's opt-out there either.
+      downgraded: simpleIntegratedDowngraded(sentConfig, sentClass),
+      confidenceFallback: classPromptConfidenceFallback(sentConfig, prompts.task),
+    };
+  }, [sentConfig, selectedClassId]);
   const stepConfigFor = useCallback(
     (sent: Record<string, unknown>): StepConfig => {
       const extraction = (sent.extraction as Record<string, unknown>) || {};
@@ -1236,9 +2039,27 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       const bboxBlock = String(geometry.task_prompt_bbox ?? '');
 
       if (selectedStep === 'extraction') {
+        // The class's own prompts win, decided on the comment-stripped class (see
+        // classExtractionPromptsFor) and read from `sent`, so the Raw tabs show the
+        // class prompt as typed and the rendered tabs show it as sent.
+        const sentClasses = Array.isArray(sent.classes) ? (sent.classes as ClassSchema[]) : [];
+        const sentClass = sentClasses.find((cls) => getClassId(cls) === selectedClassId);
+        const system = classPrompts.system
+          ? String(sentClass?.[X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT] ?? '')
+          : String(extraction.system_prompt ?? '');
+        if (classPrompts.task) {
+          // Replaces the configured prompt wholesale, integrated-confidence
+          // variants included, and gets no bounding-box block — exactly as
+          // _build_extraction_content and _agentic_task_prompt send it.
+          return {
+            system_prompt: system,
+            task_prompt: String(sentClass?.[X_AWS_IDP_EXTRACTION_TASK_PROMPT] ?? ''),
+            model: extractionModelFor(sent, sentClass).model,
+          };
+        }
         // A Simple + integrated section on a list-bearing class is downgraded to a
         // separate pass server-side and gets the PLAIN prompt; show that.
-        const integrated = mode === 'integrated' && !simpleIntegratedDowngraded(formValues, selectedClass);
+        const integrated = mode === 'integrated' && !classPrompts.downgraded;
         let task = String(extraction.task_prompt ?? '');
         if (integrated) {
           // Mirrors prompt_assembly.select_extraction_task_prompt: Simple mode uses
@@ -1250,9 +2071,9 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           if (needsBbox) task = appendBboxBlock(task, bboxBlock);
         }
         return {
-          system_prompt: String(extraction.system_prompt ?? ''),
+          system_prompt: system,
           task_prompt: task,
-          model: String(extraction.model ?? ''),
+          model: extractionModelFor(sent, sentClass).model,
         };
       }
 
@@ -1278,12 +2099,9 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       if (!cfg || typeof cfg !== 'object') return {};
       return cfg as StepConfig;
     },
-    [formValues, selectedStep, selectedClass, classes],
+    [formValues, selectedStep, selectedClassId, classPrompts, classes],
   );
-  const stepConfig = useMemo(
-    () => stepConfigFor(stripPromptCommentsInConfig(formValues || {}) as Record<string, unknown>),
-    [stepConfigFor, formValues],
-  );
+  const stepConfig = useMemo(() => stepConfigFor(sentConfig), [stepConfigFor, sentConfig]);
   const rawStepConfig = useMemo(() => stepConfigFor(formValues || {}), [stepConfigFor, formValues]);
 
   // Whether this step needs a class selection
@@ -1296,9 +2114,28 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
     [formValues, selectedClass, selectedStep],
   );
 
+  // The runtime markers, in the current language. Only the marker text is
+  // translated; the icon and brackets are what HighlightedPrompt matches.
+  const placeholderLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(DOCUMENT_PLACEHOLDER_MARKERS).map(([key, { icon, message }]) => [key, `${icon} [${intl.formatMessage(message)}]`]),
+      ),
+    [intl],
+  );
+
+  // Advanced extraction sends the agent's built-in system prompt, which the preview
+  // does not display (see usesBuiltInSystemPrompt).
+  const builtInSystem = usesBuiltInSystemPrompt(formValues, selectedStep);
+
+  // The class's own extraction model, when it sets one (Extraction step only; see
+  // extractionModelFor). stepConfig.model already holds the resolved model.
+  const modelFromClass = selectedStep === 'extraction' && extractionModelFor(formValues, selectedClass).fromClass;
+
   // Build config-derived substitutions based on the selected step
   const buildSubstitutions = useCallback((): Record<string, string> => {
     const subs: Record<string, string> = {};
+    const noClass = `[${intl.formatMessage(messages.noClassSelected)}]`;
 
     switch (selectedStep) {
       case 'classification':
@@ -1311,7 +2148,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         // {BOUNDARY_HINTS} belongs to the splitting step alone — the block
         // it renders tells the model to report no document type, which is the
         // one thing these two steps exist to do — so the service substitutes
-        // empty here. It has no DOCUMENT_PLACEHOLDER_LABELS entry either, so
+        // empty here. It has no DOCUMENT_PLACEHOLDER_MARKERS entry either, so
         // without this the literal token would survive into the preview while
         // the real call drops it.
         subs.BOUNDARY_HINTS = '';
@@ -1329,7 +2166,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         // Splitting sends no examples either, for the same reason and at a
         // larger saving — an example is a page shown with its class, and it
         // carries images. Set explicitly so the generic
-        // DOCUMENT_PLACEHOLDER_LABELS marker ("will be inserted here at
+        // DOCUMENT_PLACEHOLDER_MARKERS marker ("will be inserted here at
         // runtime") does not promise content this stage never sends.
         subs.FEW_SHOT_EXAMPLES = '';
         subs.BOUNDARY_HINTS =
@@ -1344,8 +2181,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           subs.DOCUMENT_CLASS = getClassId(selectedClass);
           subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = formatSchemaForPrompt(selectedClass);
         } else {
-          subs.DOCUMENT_CLASS = '[No class selected]';
-          subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = '[No class selected]';
+          subs.DOCUMENT_CLASS = noClass;
+          subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = noClass;
         }
         break;
 
@@ -1354,8 +2191,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           subs.DOCUMENT_CLASS = getClassId(selectedClass);
           subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = formatSchemaForPrompt(selectedClass);
         } else {
-          subs.DOCUMENT_CLASS = '[No class selected]';
-          subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = '[No class selected]';
+          subs.DOCUMENT_CLASS = noClass;
+          subs.ATTRIBUTE_NAMES_AND_DESCRIPTIONS = noClass;
         }
         break;
 
@@ -1365,31 +2202,33 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
     }
 
     return subs;
-  }, [selectedStep, classes, selectedClass]);
+  }, [selectedStep, classes, selectedClass, intl]);
 
-  // Render the prompts. In Advanced mode the agentic path appends the class
-  // schema to the SYSTEM prompt, so the preview appends it too — otherwise the
-  // System tab under-reports the real prompt by roughly 40% on a mid-sized class,
-  // and toggling the one knob whose entire purpose is token count moves nothing.
-  // It is appended AFTER renderPrompt and wrapped in the config-value markers, so
-  // it renders as a config-derived block rather than as authored template text —
-  // and the Raw System Template tab still shows only what the user typed.
+  // Render the prompts. In Advanced mode the agent is sent its BUILT-IN system
+  // prompt, not extraction.system_prompt, so the rendered System tab holds none of
+  // the configured text and the token total does not count it. What the agentic path
+  // appends to that built-in prompt — the class schema, when restatement is on — is
+  // shown and counted: without it the total under-reports the real prompt, and
+  // toggling the one knob whose entire purpose is token count moves nothing. It is wrapped in the config-value markers, so it renders as
+  // a config-derived block rather than as authored template text — and the Raw
+  // System Template tab still shows only what the user typed.
   const { renderedSystemPrompt, renderedTaskPrompt, rawSystemPrompt, rawTaskPrompt } = useMemo(() => {
     const subs = buildSubstitutions();
     const sysTemplate = stepConfig.system_prompt || '';
     const taskTemplate = stepConfig.task_prompt || '';
-    let renderedSystem = renderPrompt(sysTemplate, subs);
+    let renderedSystem = builtInSystem ? '' : renderPrompt(sysTemplate, subs, placeholderLabels);
     if (schemaDivergence.restatesSchema && selectedClass) {
-      renderedSystem = `${renderedSystem}\n\n${CONFIG_START}${expectedSchemaBlockFor(selectedClass)}${CONFIG_END}`;
+      const block = `${CONFIG_START}${expectedSchemaBlockFor(selectedClass)}${CONFIG_END}`;
+      renderedSystem = renderedSystem ? `${renderedSystem}\n\n${block}` : block;
     }
 
     return {
       renderedSystemPrompt: renderedSystem,
-      renderedTaskPrompt: renderPrompt(taskTemplate, subs),
+      renderedTaskPrompt: renderPrompt(taskTemplate, subs, placeholderLabels),
       rawSystemPrompt: rawStepConfig.system_prompt || '',
       rawTaskPrompt: rawStepConfig.task_prompt || '',
     };
-  }, [stepConfig, rawStepConfig, buildSubstitutions, schemaDivergence.restatesSchema, selectedClass]);
+  }, [stepConfig, rawStepConfig, buildSubstitutions, schemaDivergence.restatesSchema, selectedClass, builtInSystem, placeholderLabels]);
 
   // The forced toolSpec, when one is actually sent. Empty otherwise, which is what
   // keeps it out of both the tab list and the token total. Two forms: the pretty
@@ -1412,6 +2251,9 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
     [schemaDivergence.forcedTool, selectedClass],
   );
 
+  // The copy button's failure text is the same on every tab.
+  const copyFailed = intl.formatMessage(messages.copyFailed);
+
   return (
     <SpaceBetween size="m">
       <style>{promptPreviewStyles}</style>
@@ -1419,7 +2261,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       {/* Controls row */}
       <Container>
         <ColumnLayout columns={needsClassSelection ? 2 : 1}>
-          <FormField label="Processing Step" description="Select a pipeline step to preview its prompts">
+          <FormField label={intl.formatMessage(messages.stepLabel)} description={intl.formatMessage(messages.stepDescription)}>
             <Select
               selectedOption={availableSteps.find((s) => s.value === selectedStep) || null}
               onChange={({ detail }) => setSelectedStep(detail.selectedOption.value as StepName)}
@@ -1428,13 +2270,13 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           </FormField>
 
           {needsClassSelection && (
-            <FormField label="Document Class" description="Select a class to see how its schema appears in the prompt">
+            <FormField label={intl.formatMessage(messages.classLabel)} description={intl.formatMessage(messages.classDescription)}>
               <Select
                 selectedOption={classOptions.find((o) => o.value === selectedClassId) || null}
                 onChange={({ detail }) => setSelectedClassId(detail.selectedOption.value ?? null)}
                 options={classOptions}
-                placeholder="Select a document class..."
-                empty="No document classes configured"
+                placeholder={intl.formatMessage(messages.classPlaceholder)}
+                empty={intl.formatMessage(messages.classEmpty)}
               />
             </FormField>
           )}
@@ -1450,24 +2292,102 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           const mode = String(confidence.mode ?? 'separate'); // off | separate | integrated
           const enabled = mode !== 'off';
           const geomMode = String(geometry.mode ?? 'ocr_only');
-          const bbox = LLM_BOX_GEOMETRY_MODES.includes(geomMode)
-            ? ` The bounding-box instruction block is appended (Geometry mode: ${geomMode}).`
-            : ` No bounding-box block (Geometry mode: ${geomMode}).`;
+          const bbox = intl.formatMessage(LLM_BOX_GEOMETRY_MODES.includes(geomMode) ? messages.bboxAppended : messages.bboxNone, {
+            geometry: geomMode,
+          });
           let msg: string;
           if (selectedStep === 'extraction') {
-            const downgraded = simpleIntegratedDowngraded(formValues, selectedClass);
+            const classNotes = [
+              classPrompts.task && (
+                <span key="task">
+                  <FormattedMessage {...messages.classTaskPrompt} values={{ key: X_AWS_IDP_EXTRACTION_TASK_PROMPT, code }} />
+                </span>
+              ),
+              classPrompts.task && mode === 'integrated' && (
+                <span key="integrated">
+                  <FormattedMessage {...messages.classTaskPromptIntegrated} />
+                </span>
+              ),
+              classPrompts.confidenceFallback === 'simple' && (
+                <span key="confidence-fallback-simple">
+                  <FormattedMessage {...messages.classTaskPromptConfidenceFallbackSimple} values={{ g1: 'G1', p1: 'P1', code }} />
+                </span>
+              ),
+              classPrompts.confidenceFallback === 'advanced' && (
+                <span key="confidence-fallback">
+                  <FormattedMessage
+                    {...messages.classTaskPromptConfidenceFallback}
+                    values={{ block: '<confidence-assessment>', setting: 'extraction.task_prompt_extraction_with_confidence', code }}
+                  />
+                </span>
+              ),
+              classPrompts.task && mode === 'integrated' && LLM_BOX_GEOMETRY_MODES.includes(geomMode) && (
+                <span key="no-boxes">
+                  <FormattedMessage
+                    {...messages.classTaskPromptNoBoxes}
+                    values={{ geometry: geomMode, setting: 'extraction.geometry.task_prompt_bbox', code }}
+                  />
+                </span>
+              ),
+              classPrompts.system && (
+                <span key="system">
+                  <FormattedMessage
+                    {...messages.classSystemPrompt}
+                    values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, setting: 'extraction.system_prompt', code }}
+                  />
+                </span>
+              ),
+              classPrompts.systemUnused && (
+                <span key="system-unused">
+                  <FormattedMessage
+                    {...messages.classSystemPromptUnused}
+                    values={{ key: X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT, setting: 'extraction.system_prompt', code }}
+                  />
+                </span>
+              ),
+            ].filter(Boolean);
+            if (classPrompts.task) {
+              // The configured-prompt note below would describe a template this
+              // class does not send, so the class notes replace it.
+              return (
+                <Alert type="info">
+                  <SpaceBetween size="xxs">{classNotes}</SpaceBetween>
+                </Alert>
+              );
+            }
+            const downgraded = classPrompts.downgraded;
             msg = downgraded
-              ? `Integrated confidence is configured, but this class declares list fields (a multi-instance class's instances array counts), so for its sections the backend sends the PLAIN extraction prompt shown here (extraction.task_prompt) and scores confidence in a separate pass — Simple + integrated loses list rows silently. To keep 1S-TopK on this class, set ${X_AWS_IDP_ALLOW_INTEGRATED_LISTS}: true on it once you have verified its lists come back complete.`
+              ? intl.formatMessage(messages.extractionDowngraded, {
+                  setting: 'extraction.task_prompt',
+                  snippet: `${X_AWS_IDP_ALLOW_INTEGRATED_LISTS}: true`,
+                })
               : mode === 'integrated'
-                ? `Integrated confidence mode: showing the extraction + confidence template (one inference emits value and confidence).${bbox}`
-                : 'Showing the extraction-only template (confidence scoring is off or runs separately).';
+                ? `${intl.formatMessage(messages.extractionIntegrated)} ${bbox}`
+                : intl.formatMessage(messages.extractionOnly);
+            if (classNotes.length) {
+              return (
+                <Alert type="info">
+                  <SpaceBetween size="xxs">
+                    <span>{msg}</span>
+                    {classNotes}
+                  </SpaceBetween>
+                </Alert>
+              );
+            }
           } else if (!enabled) {
-            msg = 'Confidence scoring mode is Off — this prompt is not used.';
+            msg = intl.formatMessage(messages.confidenceOff);
+          } else if (mode === 'integrated' && classPrompts.confidenceFallback) {
+            // The class's own task prompt can leave its confidence to the standalone
+            // Assessment step, which sends exactly this prompt.
+            return (
+              <Alert type="info">
+                <FormattedMessage {...messages.confidenceStepClassFallback} />
+              </Alert>
+            );
           } else if (mode === 'integrated') {
-            msg =
-              'Integrated confidence mode: confidence is produced inside the Extraction inference — this confidence-only prompt is NOT used. See the Extraction step.';
+            msg = intl.formatMessage(messages.confidenceIntegrated);
           } else {
-            msg = `Separate confidence mode: this prompt runs as a second inference (Advanced in-shard) or the standalone Assessment step.${bbox}`;
+            msg = `${intl.formatMessage(messages.confidenceSeparate)} ${bbox}`;
           }
           return <Alert type={selectedStep === 'confidence' && !enabled ? 'warning' : 'info'}>{msg}</Alert>;
         })()}
@@ -1482,63 +2402,80 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           so both previews diverge identically), and two ARE now reconstructed but
           are worth naming anyway: the forced toolSpec, whose property names are
           renamed on the wire, and the agentic system-prompt restatement, whose JSON
-          comes from a generated Pydantic model rather than from the class. */}
+          comes from a generated Pydantic model rather than from the class. The
+          setting names are passed as arguments: they are the labels the settings
+          form and the schema editor show. */}
       {['extraction', 'confidence'].includes(selectedStep) &&
       (schemaDivergence.wrapped || schemaDivergence.probe || schemaDivergence.forcedTool || schemaDivergence.restatesSchema) ? (
-        <Alert type="warning" header="The real prompt differs from this preview">
+        <Alert type="warning" header={intl.formatMessage(messages.divergenceHeader)}>
           <SpaceBetween size="xxs">
             {schemaDivergence.forcedTool && (
               <span>
-                <strong>Schema Enforcement</strong> is on, so the schema also travels as a required tool — see the{' '}
-                <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside{' '}
-                <code>^[a-zA-Z0-9_.-]{'{1,64}'}$</code> are rewritten to a wire-safe spelling for the request and restored to exactly what
-                you authored in the stored result, so the tab shows your names, not the sanitized ones
-                {renamedToolProperties.length > 0 ? ` (${renamedToolProperties.length} on this class)` : ''}.
+                <FormattedMessage
+                  {...messages.divergenceForcedTool}
+                  values={{
+                    setting: 'Schema Enforcement',
+                    pattern: TOOL_PROPERTY_NAME_PATTERN_TEXT,
+                    count: renamedToolProperties.length,
+                    strong,
+                    code,
+                  }}
+                />
               </span>
             )}
             {schemaDivergence.restatesSchema && (
               <span>
-                <strong>Repeat the document schema in the agent&apos;s system prompt</strong> is on, so the <strong>System Prompt</strong>{' '}
-                tab below ends with the <code>Expected Schema:</code> block the agent receives — an <strong>approximation</strong> of it.
-                The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every
-                field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with{' '}
-                <code>{'{"type": "null"}'}</code>, and object-level descriptions are dropped. The real block is therefore substantially
-                LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of
-                leaving the restatement on.
+                <FormattedMessage
+                  {...messages.divergenceRestatesSchema}
+                  values={{
+                    setting: "Repeat the document schema in the agent's system prompt",
+                    label: EXPECTED_SCHEMA_LABEL,
+                    nullType: '{"type": "null"}',
+                    strong,
+                    code,
+                  }}
+                />
               </span>
             )}
             {schemaDivergence.wrapped && (
               <span>
-                <strong>Multi-instance Sections</strong> is on for this class, so the schema actually sent wraps the fields below in an{' '}
-                <code>instances[]</code> array — one entry per instance found in the section.
+                <FormattedMessage {...messages.divergenceWrapped} values={{ setting: 'Multi-instance Sections', strong, code }} />
               </span>
             )}
             {schemaDivergence.probe && (
               <span>
-                <strong>Multi-instance Section Detection</strong> is on, so one extra property (<code>IDPDocumentInstanceCount</code>) is
-                added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not
-                added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted
-                data.
+                <FormattedMessage
+                  {...messages.divergenceProbe}
+                  values={{ setting: 'Multi-instance Section Detection', property: 'IDPDocumentInstanceCount', strong, code }}
+                />
               </span>
             )}
-            <span>The section&apos;s stored metadata is the authoritative record of what was sent.</span>
+            <span>
+              <FormattedMessage {...messages.divergenceAuthoritative} />
+            </span>
           </SpaceBetween>
         </Alert>
       ) : null}
 
       {/* Info about what's shown */}
-      <Alert type="info" header="About Prompt Preview">
+      <Alert type="info" header={intl.formatMessage(messages.aboutHeader)}>
         <SpaceBetween size="xxs">
           <span>
-            This preview shows the actual prompts sent to the LLM.{' '}
-            <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
-              Green highlighted text
-            </span>{' '}
-            shows configuration-derived values (class names, attribute schemas) substituted from your config.{' '}
-            <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
-              Yellow highlighted text
-            </span>{' '}
-            indicates runtime placeholders filled with actual document content during processing.
+            <FormattedMessage
+              {...messages.aboutBody}
+              values={{
+                green: (chunks: React.ReactNode[]) => (
+                  <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
+                    {chunks}
+                  </span>
+                ),
+                yellow: (chunks: React.ReactNode[]) => (
+                  <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
+                    {chunks}
+                  </span>
+                ),
+              }}
+            />
           </span>
         </SpaceBetween>
       </Alert>
@@ -1549,6 +2486,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         taskPrompt={renderedTaskPrompt}
         toolSpec={toolSpecWire}
         model={stepConfig.model || ''}
+        modelFromClass={modelFromClass}
+        builtInSystem={builtInSystem}
       />
 
       {/* Prompt display */}
@@ -1556,14 +2495,14 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
         tabs={[
           {
             id: 'task',
-            label: `Task Prompt (~${formatNumber(estimateTokens(renderedTaskPrompt))} tokens)`,
+            label: intl.formatMessage(messages.tabTask, { count: estimateTokens(renderedTaskPrompt) }),
             content: (
               <SpaceBetween size="s">
                 <Box float="right">
                   <CopyToClipboard
-                    copyButtonAriaLabel="Copy task prompt"
-                    copySuccessText="Task prompt copied"
-                    copyErrorText="Failed to copy"
+                    copyButtonAriaLabel={intl.formatMessage(messages.copyTaskAria)}
+                    copySuccessText={intl.formatMessage(messages.copyTaskSuccess)}
+                    copyErrorText={copyFailed}
                     textToCopy={renderedTaskPrompt}
                     variant="icon"
                   />
@@ -1574,26 +2513,35 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           },
           {
             id: 'system',
-            label: `System Prompt (~${formatNumber(estimateTokens(renderedSystemPrompt))} tokens)`,
+            label: builtInSystem
+              ? intl.formatMessage(messages.tabSystemBuiltIn)
+              : intl.formatMessage(messages.tabSystem, { count: estimateTokens(renderedSystemPrompt) }),
             content: (
               <SpaceBetween size="s">
-                <Box float="right">
-                  <CopyToClipboard
-                    copyButtonAriaLabel="Copy system prompt"
-                    copySuccessText="System prompt copied"
-                    copyErrorText="Failed to copy"
-                    textToCopy={renderedSystemPrompt}
-                    variant="icon"
-                  />
-                </Box>
-                {schemaDivergence.restatesSchema && (
-                  <Box variant="small" color="text-body-secondary">
-                    Ends with the config-derived <code>{EXPECTED_SCHEMA_LABEL}</code> block that Advanced (agentic) extraction appends — not
-                    part of your template, and shown here as an <strong>approximation</strong>: the real one is generated from a Pydantic
-                    model built from this class and runs roughly 1.7–2.9x larger. See the warning above.
+                {renderedSystemPrompt && (
+                  <Box float="right">
+                    <CopyToClipboard
+                      copyButtonAriaLabel={intl.formatMessage(messages.copySystemAria)}
+                      copySuccessText={intl.formatMessage(messages.copySystemSuccess)}
+                      copyErrorText={copyFailed}
+                      textToCopy={renderedSystemPrompt}
+                      variant="icon"
+                    />
                   </Box>
                 )}
-                <HighlightedPrompt text={renderedSystemPrompt} />
+                {builtInSystem && (
+                  <Alert type="info">
+                    <FormattedMessage {...messages.systemBuiltIn} values={{ setting: 'extraction.system_prompt', code }} />
+                  </Alert>
+                )}
+                {schemaDivergence.restatesSchema && (
+                  <Box variant="small" color="text-body-secondary">
+                    <FormattedMessage {...messages.systemRestated} values={{ label: EXPECTED_SCHEMA_LABEL, strong, code }} />
+                  </Box>
+                )}
+                {/* In Advanced mode with no restatement there is nothing the preview
+                    can show, and "no template configured" would be false. */}
+                {(!builtInSystem || renderedSystemPrompt) && <HighlightedPrompt text={renderedSystemPrompt} />}
               </SpaceBetween>
             ),
           },
@@ -1606,35 +2554,30 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             ? [
                 {
                   id: 'tool-schema',
-                  label: `Tool Schema (~${formatNumber(estimateTokens(toolSpecWire))} tokens)`,
+                  label: intl.formatMessage(messages.tabToolSchema, { count: estimateTokens(toolSpecWire) }),
                   content: (
                     <SpaceBetween size="s">
                       <Box float="right">
                         <CopyToClipboard
-                          copyButtonAriaLabel="Copy tool schema"
-                          copySuccessText="Tool schema copied"
-                          copyErrorText="Failed to copy"
+                          copyButtonAriaLabel={intl.formatMessage(messages.copyToolAria)}
+                          copySuccessText={intl.formatMessage(messages.copyToolSuccess)}
+                          copyErrorText={copyFailed}
                           textToCopy={toolSpecText}
                           variant="icon"
                         />
                       </Box>
                       <Box variant="small" color="text-body-secondary">
-                        Sent as a Converse <code>toolConfig</code> alongside the prompts above, with{' '}
-                        <code>
-                          toolChoice: {'{"tool": {"name": "'}
-                          {EXTRACTION_TOOL_NAME}
-                          {'"}}'}
-                        </code>{' '}
-                        so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are
-                        in the total above — counted from the compact form actually serialized onto the request, not from the indentation
-                        added here for readability. Property names are shown <strong>as you authored them</strong>: names outside{' '}
-                        <code>^[a-zA-Z0-9_.-]{'{1,64}'}$</code> are rewritten to a wire-safe spelling for the request and restored in the
-                        stored result
-                        {renamedToolProperties.length > 0
-                          ? ` — ${renamedToolProperties.length} name${renamedToolProperties.length === 1 ? '' : 's'} on this class (${renamedToolProperties.slice(0, 5).join(', ')}${renamedToolProperties.length > 5 ? ', …' : ''})`
-                          : ' — none on this class'}
-                        . The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>)
-                        are stripped, as they are on the wire.
+                        <FormattedMessage
+                          {...messages.toolSchemaNote}
+                          values={{
+                            toolChoice: `toolChoice: {"tool": {"name": "${EXTRACTION_TOOL_NAME}"}}`,
+                            pattern: TOOL_PROPERTY_NAME_PATTERN_TEXT,
+                            count: renamedToolProperties.length,
+                            names: `${renamedToolProperties.slice(0, 5).join(', ')}${renamedToolProperties.length > 5 ? ', …' : ''}`,
+                            strong,
+                            code,
+                          }}
+                        />
                       </Box>
                       <div className="prompt-preview-content" style={{ fontSize: '12px' }}>
                         {toolSpecText}
@@ -1646,14 +2589,14 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             : []),
           {
             id: 'raw-task',
-            label: 'Raw Task Template',
+            label: intl.formatMessage(messages.tabRawTask),
             content: (
               <SpaceBetween size="s">
                 <Box float="right">
                   <CopyToClipboard
-                    copyButtonAriaLabel="Copy raw task template"
-                    copySuccessText="Raw template copied"
-                    copyErrorText="Failed to copy"
+                    copyButtonAriaLabel={intl.formatMessage(messages.copyRawTaskAria)}
+                    copySuccessText={intl.formatMessage(messages.copyRawSuccess)}
+                    copyErrorText={copyFailed}
                     textToCopy={rawTaskPrompt}
                     variant="icon"
                   />
@@ -1661,7 +2604,9 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <div className="prompt-preview-content" style={{ color: '#555' }}>
                   {rawTaskPrompt || (
                     <Box color="text-body-secondary">
-                      <span style={{ fontStyle: 'italic' }}>No task prompt template configured.</span>
+                      <span style={{ fontStyle: 'italic' }}>
+                        <FormattedMessage {...messages.noTaskTemplate} />
+                      </span>
                     </Box>
                   )}
                 </div>
@@ -1670,22 +2615,29 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
           },
           {
             id: 'raw-system',
-            label: 'Raw System Template',
+            label: intl.formatMessage(messages.tabRawSystem),
             content: (
               <SpaceBetween size="s">
                 <Box float="right">
                   <CopyToClipboard
-                    copyButtonAriaLabel="Copy raw system template"
-                    copySuccessText="Raw template copied"
-                    copyErrorText="Failed to copy"
+                    copyButtonAriaLabel={intl.formatMessage(messages.copyRawSystemAria)}
+                    copySuccessText={intl.formatMessage(messages.copyRawSuccess)}
+                    copyErrorText={copyFailed}
                     textToCopy={rawSystemPrompt}
                     variant="icon"
                   />
                 </Box>
+                {builtInSystem && rawSystemPrompt && (
+                  <Box variant="small" color="text-body-secondary">
+                    <FormattedMessage {...messages.rawSystemNotSent} />
+                  </Box>
+                )}
                 <div className="prompt-preview-content" style={{ color: '#555' }}>
                   {rawSystemPrompt || (
                     <Box color="text-body-secondary">
-                      <span style={{ fontStyle: 'italic' }}>No system prompt template configured.</span>
+                      <span style={{ fontStyle: 'italic' }}>
+                        <FormattedMessage {...messages.noSystemTemplate} />
+                      </span>
                     </Box>
                   )}
                 </div>
@@ -1697,14 +2649,16 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
 
       {/* Legend */}
       {needsClassSelection && selectedClass && (
-        <Container header={<Header variant="h3">Substitution Details</Header>}>
+        <Container header={<Header variant="h3">{intl.formatMessage(messages.substitutionHeader)}</Header>}>
           <SpaceBetween size="s">
             <Box variant="h4">
-              {'{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}'} → Cleaned JSON Schema for &quot;{getClassId(selectedClass)}&quot;
+              <FormattedMessage
+                {...messages.substitutionSchemaHeading}
+                values={{ placeholder: '{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}', className: getClassId(selectedClass) }}
+              />
             </Box>
             <Box variant="small" color="text-body-secondary">
-              This is the cleaned version of the class JSON Schema (with x-aws-idp-* custom fields removed) that gets inserted into the
-              prompt. This is what the LLM sees when extracting/assessing attributes.
+              <FormattedMessage {...messages.substitutionSchemaBody} />
             </Box>
             <div className="prompt-preview-content" style={{ height: '300px', fontSize: '12px' }}>
               {formatSchemaForPrompt(selectedClass)}
@@ -1714,31 +2668,40 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
       )}
 
       {selectedStep === 'classification' && classes.length > 0 && (
-        <Container header={<Header variant="h3">Substitution Details</Header>}>
+        <Container header={<Header variant="h3">{intl.formatMessage(messages.substitutionHeader)}</Header>}>
           <SpaceBetween size="s">
-            <Box variant="h4">{'{CLASS_NAMES_AND_DESCRIPTIONS}'} → Formatted Class List</Box>
+            <Box variant="h4">
+              <FormattedMessage {...messages.substitutionClassListHeading} values={{ placeholder: '{CLASS_NAMES_AND_DESCRIPTIONS}' }} />
+            </Box>
             <Box variant="small" color="text-body-secondary">
-              This is the class list with descriptions that gets inserted into the classification prompt. The LLM uses this to classify
-              document pages.
+              <FormattedMessage {...messages.substitutionClassListBody} />
             </Box>
             <div className="prompt-preview-content" style={{ height: '200px', fontSize: '12px' }}>
               {formatClassNamesAndDescriptions(classes)}
             </div>
 
-            <Box variant="h4">{'{CLASS_AND_ATTRIBUTE_NAMES_AND_DESCRIPTIONS}'} → Class List with Schema Attribute Names (opt-in)</Box>
+            <Box variant="h4">
+              <FormattedMessage
+                {...messages.substitutionAttributesHeading}
+                values={{ placeholder: '{CLASS_AND_ATTRIBUTE_NAMES_AND_DESCRIPTIONS}' }}
+              />
+            </Box>
             <Box variant="small" color="text-body-secondary">
-              <strong>Optional placeholder.</strong> Expands to each class&apos;s name, description, <em>and</em> the names of its schema
-              attributes (extraction fields). Useful for disambiguating classes with similar names but different extraction schemas. Only
-              materialized into the prompt when the template references it — token cost stays unchanged for users who don&apos;t use it.
-              Per-class attribute counts are soft-capped at 50 with a <code>...(+N more)</code> truncation marker. See{' '}
-              <a
-                href="https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/262"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                issue #262
-              </a>{' '}
-              for context.
+              <FormattedMessage
+                {...messages.substitutionAttributesBody}
+                values={{
+                  cap: MAX_ATTRIBUTES_PER_CLASS,
+                  marker: '...(+N more)',
+                  strong,
+                  em,
+                  code,
+                  link: (chunks: React.ReactNode[]) => (
+                    <a href={ISSUE_262_URL} target="_blank" rel="noopener noreferrer">
+                      {chunks}
+                    </a>
+                  ),
+                }}
+              />
             </Box>
             <div className="prompt-preview-content" style={{ height: '200px', fontSize: '12px' }}>
               {formatClassAndAttributeNamesAndDescriptions(classes)}

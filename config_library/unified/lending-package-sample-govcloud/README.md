@@ -7,18 +7,22 @@ This directory contains the default-lending GovCloud configuration for the GenAI
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (use_bda: false) — Uses Amazon Textract for OCR, then Bedrock LLM (Nova/Claude) for classification, extraction, assessment, and summarization. Set use_bda: true for BDA mode.
+**Default Mode**: Pipeline (`use_bda: false`) uses Amazon Textract for OCR and Anthropic Claude on Amazon Bedrock for classification, extraction, assessment, and summarization. Set `use_bda: true` for BDA mode.
 
 ## GovCloud Deployment
 
-This configuration uses model IDs that are available in AWS GovCloud regions:
-- **Amazon Nova Pro**: `amazon.nova-pro-v1:0`
-- **Amazon Nova Lite**: `amazon.nova-lite-v1:0`
-- **Anthropic Claude Sonnet 4.5**: `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`
-  (the GovCloud cross-region inference profile; the bare model ID does not
-  support on-demand invocation)
+Enable access to both Anthropic models before processing documents. The preset
+invokes them through their GovCloud cross-region inference profiles.
 
-Every model setting is pinned to one of these, including settings the system
+- **Claude Sonnet 5.5** (`us-gov.anthropic.claude-sonnet-5-5`) handles classification.
+- **Claude Haiku 5.5** (`us-gov.anthropic.claude-haiku-5-5`) handles extraction,
+  confidence scoring and escalation, summarization, evaluation, and the other
+  model-backed stages.
+
+Follow the account setup steps in the
+[GovCloud Deployment Guide](../../../docs/govcloud-deployment.md#prerequisites).
+
+Every model setting is pinned to one of these profiles, including settings the system
 defaults would otherwise fill with commercial IDs: OCR's `bedrock` backend,
 schema-validation escalation and both rule-validation stages. The one
 exception is `discovery.multi_document.embedding_model_id`, which stays at the
@@ -29,7 +33,9 @@ Multi-Doc Discovery's embedding step does not work in GovCloud.
 
 **Level**: 2 - Minimal Testing
 
-- **Testing Evidence**: This configuration has been lightly tested with lending sample document including payslips, driver's licenses, bank statements, checks, W2 forms, and insurance applications. 
+- **Testing Evidence**: Both profiles responded to live text-only Converse calls
+  in `us-gov-west-1` on 2026-12-02. The preset's lending samples include payslips,
+  driver's licenses, bank statements, checks, W2 forms, and insurance applications.
 - **Known Limitations**: Performance may vary with non-standard document formats, heavily redacted financial documents, or documents with poor image quality that affect OCR accuracy.
 
 ## Overview
@@ -63,10 +69,7 @@ The configuration defines 6 specialized lending document classes, each with comp
   returns both the section boundaries and the classes
 - **Granularity**: page (`classification.combined.granularity`) — one classification
   per page rather than per packet
-- **Model**: Amazon Nova Pro (`amazon.nova-pro-v1:0`) — pinned by this preset, with no
-  region prefix so it resolves in GovCloud
-- **Temperature**: 0 (deterministic outputs)
-- **Top-k**: 5
+- **Model**: Claude Sonnet 5.5 (`us-gov.anthropic.claude-sonnet-5-5`)
 - **Max Tokens**: 4096 (`classification.combined.llm.max_tokens`)
 - **Modality**: `modality.text` and `modality.images` are both empty, so each is
   inferred from the placeholders the call's task prompt uses
@@ -76,10 +79,8 @@ The classification component analyzes document content and structure to accurate
 
 ### Extraction Settings
 
-- **Model**: Amazon Nova Pro (`amazon.nova-pro-v1:0`) — pinned by this preset
+- **Model**: Claude Haiku 5.5 (`us-gov.anthropic.claude-haiku-5-5`)
 - **Mode**: `simple` (`extraction.mode`); agentic extraction is off
-- **Temperature**: 0 (deterministic outputs)
-- **Top-k**: 5
 
 There is no `extraction.max_tokens` setting to raise. Extraction always requests the
 model's maximum output, resolved per model from
@@ -97,27 +98,25 @@ The extraction component performs comprehensive attribute extraction tailored to
 Confidence assessment is configured under `extraction.confidence`:
 
 - **Mode**: `separate` — confidence is scored in its own call after extraction
-- **Model**: Amazon Nova Lite (`amazon.nova-lite-v1:0`)
+- **Model**: Claude Haiku 5.5 (`us-gov.anthropic.claude-haiku-5-5`)
 - **List batch size**: 25 (`list_batch_size`) — oversized list fields are scored in
   batches of this many rows
 - **Escalation**: enabled, up to 2 rounds, escalating to
-  `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`
+  `us-gov.anthropic.claude-haiku-5-5`
 
 Confidence assessment ensures high accuracy for financial data extraction, critical
 for lending decisions.
 
 ### Summarization Settings
 
-- **Model**: Anthropic Claude Sonnet 4.5 (`us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`)
-- **Temperature**: 0 (deterministic outputs)
-- **Top-k**: 5
+- **Model**: Claude Haiku 5.5 (`us-gov.anthropic.claude-haiku-5-5`)
 
 The summarization component creates structured summaries of lending documents with proper citations, essential for loan documentation and compliance.
 
 ### Evaluation Settings
 
-- **Model**: Anthropic Claude Sonnet 4.5 (`us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`)
-- **Temperature**: 0 (deterministic outputs)
+- **Model**: Claude Haiku 5.5 (`us-gov.anthropic.claude-haiku-5-5`)
+- **Max Tokens**: 64000 (`evaluation.llm_method.max_tokens`)
 
 ## Sample Documents
 
@@ -193,7 +192,6 @@ key in new configs.
 
 The default-lending configuration is optimized for:
 
-- **High Accuracy**: Temperature 0 and elevated confidence thresholds for reliable financial data extraction
 - **Comprehensive Coverage**: Detailed attribute definitions covering all critical lending information
 - **Compliance**: Structured outputs suitable for regulatory documentation and audit trails
 - **Scalability**: Oversized list fields are scored in batches rather than one call per row

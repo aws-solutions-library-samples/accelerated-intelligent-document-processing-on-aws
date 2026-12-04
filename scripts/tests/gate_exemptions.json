@@ -110,7 +110,7 @@
       "turnsOff": "test_agent_capabilities.py's per-output combination rule for one entry's listed outputs, and test_analytics_role_grants.py's declared-access check for one grant, per member",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_agent_capabilities.py",
-      "ratchetGap": "The pin holds the set of findings, not their text: an entry's finding text or an unused grant's note can be wrong, and nothing checks that the access really is unused or the channel really is unlimited. .claude/skills/agent-capability-review.md is the audit that re-reads them."
+      "ratchetGap": "The pin holds the set of findings, not their text: an entry's finding text or an unused grant's note can be wrong, and nothing checks that the access really is unused or the channel really is unlimited. .claude/skills/agent-capability-review/SKILL.md is the audit that re-reads them."
     },
     "scripts/tests/test_config_profile_writer_wiring.py::KNOWN_WRITERS": {
       "kind": "fixture",
@@ -291,6 +291,17 @@
       "ratchet": "none",
       "reason": "Layer size reduction, not a gate.",
       "ratchetGap": "Not a gate; same as PRUNE_DIRS."
+    },
+    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS_S3": {
+      "kind": "prune",
+      "memberKind": "path",
+      "turnsOff": "Lambda layer packaging, for pyarrow's S3 filesystem",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "feature-platform/confbench-testset/shared/prune_layer.py",
+      "reason": "Layer size reduction, not a gate. The build fails if either glob matched nothing or if a surviving object links libarrow_s3, and tests/test_prune_layer.py fails if a function that mounts the layer names pyarrow.fs, S3FileSystem or an s3:// URI in a pyarrow call."
     },
     "feature-platform/seller-entitlement-service/tests/test_payload_robustness.py::_ALLOWED": {
       "kind": "enforced-universe",
@@ -749,7 +760,7 @@
         1142,
         2049
       ],
-      "reason": "The one member, RecordEvaluationFailure, runs EvaluationFunction in its record_failure_only branch, which makes no model call and never raises, so a handler wrapper would convert nothing and a TransientError entry would retry nothing; it is in the universe only because the function's Bedrock grant serves the LLM-judge calls of the scoring state that shares it, which converted in #2049, and it keeps its deliberately shorter transient tier because it runs on the failure path. Converting is two halves that land together: adding raise_if_transient to a handler CONVERTS a modeled ThrottlingException into TransientError, so doing that without adding the name to the state's Retry list would REMOVE retryability that exists today. The member's reason in the dict is specific to it, and the gate asserts reasons stay distinct if a second member is added, because length plus a substring would accept identical strings, and that this entry names every member and no state that converts. Whether a handler SHOULD convert is a judgement about its failure modes, which no predicate computes; what the gate computes is membership of the universe, from the ASL Resource placeholder through DefinitionSubstitutions to the granted IAM actions of the target function and of any role it references.",
+      "reason": "The one member, RecordEvaluationFailureStep, runs EvaluationFunction in its record_failure_only branch, which makes no model call and never raises, so a handler wrapper would convert nothing and a TransientError entry would retry nothing; it is in the universe only because the function's Bedrock grant serves the LLM-judge calls of the scoring state that shares it, which converted in #2049, and it keeps its deliberately shorter transient tier because it runs on the failure path. Converting is two halves that land together: adding raise_if_transient to a handler CONVERTS a modeled ThrottlingException into TransientError, so doing that without adding the name to the state's Retry list would REMOVE retryability that exists today. The member's reason in the dict is specific to it, and the gate asserts reasons stay distinct if a second member is added, because length plus a substring would accept identical strings, and that this entry names every member and no state that converts. Whether a handler SHOULD convert is a judgement about its failure modes, which no predicate computes; what the gate computes is membership of the universe, from the ASL Resource placeholder through DefinitionSubstitutions to the granted IAM actions of the target function and of any role it references.",
       "ratchetGap": "The predicate answers 'permitted to invoke a model', not 'does invoke one', so an entry can be justified by a grant its handler never uses. It reads actions out of Action: position rather than out of the block's raw text, which is what stops an ARN's wildcard REGION (arn:<partition>:bedrock:*::foundation-model/*, twelve of them here) being read as a bedrock:* action -- there is no such action in this template, and reading one put a data-automation-only function in the universe. What remains loose is the action pattern itself: any future action whose name begins InvokeModel or Converse would qualify regardless of what it does. Over-inclusion is the safe direction for a closure. The closure is also one-directional by design: a state that is NOT Bedrock-capable may still list TransientError legitimately (PolicyClassificationStep does, for DynamoDB and S3 transients), so nothing here detects a listing that is no longer needed."
     },
     "pyrightconfig.json::exclude": {
@@ -1347,10 +1358,10 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Two members. idp-loadprobe is the weekly load probe's stack: the load-probe schedule's build updates it in place to that run's template (creating it on first use) and probes it, so it must outlive every run for the same reasons as the review stack, and everything below holds for it name for name (its -iam pre-stack, its idp-loadprobe-<LogicalId>-<suffix> buckets, and no run prefix in any of its names). idp-ux-nightly: the name reserved for a long-lived IDP stack in the CI account, updated in place rather than created per run, and intended as the review stack for an automatic MR UX test. Without this, the stack and bucket sweeps each take it in their own way. The stack sweep deletes the stack and its -iam pre-stack once they pass IDP_STACK_STALE_AGE_SECONDS in any status it lists, UPDATE_COMPLETE and UPDATE_ROLLBACK_COMPLETE among them, and while it lists them the only thing that defers that is a retention marker, which expires. The bucket sweep empties and deletes its buckets once they pass IDP_BUCKET_STALE_AGE_SECONDS even while the stack is up, because its live-stack protection is read through a run's idp-MMDD-HHMMSS prefix (_IDP_RUN_PREFIX_RE), which that name does not carry. Those two are the only sweeps that read the set. The BDA, IAM-role and IAM-policy sweeps delete only names carrying a run prefix whose run has no surviving stack, so they pass this stack's BDA projects and blueprints, roles and managed policies over -- its BDA-as-OCR project idp-ux-nightly_OCR_StdOutput, its -iam pre-stack's idp-ux-nightly-iam-CFServiceRole and, where it deploys a bastion host, that host's idp-ux-nightlyBastionHost-Role, named with no separator, included -- and do not read the set: scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member that no name opening with it carries a run prefix, and measures on each of the three sweeps that none of those names is reaped with no run live. The BDA sweep reads the account's stacks only when a name it listed carries a run prefix, so a stack enumeration that fails reports only the run-prefixed names it left undecided, none of them this stack's. Whether a stack is meant to outlive every run is a decision about how the CI account is used, recorded nowhere else in this tree, so the premise is JUDGEMENT. The bucket sweep matches the name followed by a hyphen: the shape of every bucket name of the stack, since every bucket it has is declared, unnamed, in template.yaml, the one template it deploys that declares any, and CloudFormation names each <stack>-<LogicalId>-<suffix>, lowercased, shortening only a name that would run past S3's 63 characters; so no bucket of it is named the member alone, and the match is known to reach those names only while the member has no capital letter and is short enough for every one of them to fit whole, both of which scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member. The stack sweep matches the member and <member>-iam exactly: it asks only about top-level stacks, and any other top-level stack named <member>-<x> is a stack of its own, which spared would hold its IAM roles until somebody removed it by hand, so it is reaped once it passes IDP_STACK_STALE_AGE_SECONDS. Either way the set spares no lookalike such as idp-ux-nightly2.",
+      "reason": "Two members. idp-loadprobe is the weekly load probe's stack: the load-probe schedule's build updates it in place to that run's template (creating it on first use) and probes it, so it must outlive every run for the same reasons as the review stack, and everything below holds for it name for name (its -iam pre-stack, its idp-loadprobe-<LogicalId>-<suffix> buckets, and no run prefix in any of its names). idp-ux-nightly: the name reserved for a long-lived IDP stack in the CI account, updated in place rather than created per run, and intended as the review stack for an automatic MR UX test. Without this, the stack and bucket sweeps each take it in their own way. The stack sweep deletes the stack and its -iam pre-stack once they pass IDP_STACK_STALE_AGE_SECONDS in any status it lists, UPDATE_COMPLETE and UPDATE_ROLLBACK_COMPLETE among them, and while it lists them the only thing that defers that is a retention marker, which expires. The bucket sweep empties and deletes its buckets once they pass IDP_BUCKET_STALE_AGE_SECONDS even while the stack is up, because its live-stack protection is read through a run's idp-MMDD-HHMMSS prefix (_IDP_RUN_PREFIX_RE), which that name does not carry. Those two are the only sweeps that read the set. The BDA, IAM-role, IAM-policy and KMS-key sweeps delete only names carrying a run prefix whose run has no surviving stack (for a KMS key, the stack name its description carries), so they pass this stack's BDA projects and blueprints, roles, managed policies and retained KMS key over -- its BDA-as-OCR project idp-ux-nightly_OCR_StdOutput, its -iam pre-stack's idp-ux-nightly-iam-CFServiceRole and, where it deploys a bastion host, that host's idp-ux-nightlyBastionHost-Role, named with no separator, included -- and do not read the set: scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member that no name opening with it carries a run prefix, and measures on each of the four sweeps that none of those names is reaped with no run live. The BDA sweep reads the account's stacks only when a name it listed carries a run prefix, so a stack enumeration that fails reports only the run-prefixed names it left undecided, none of them this stack's. Whether a stack is meant to outlive every run is a decision about how the CI account is used, recorded nowhere else in this tree, so the premise is JUDGEMENT. The bucket sweep matches the name followed by a hyphen: the shape of every bucket name of the stack, since every bucket it has is declared, unnamed, in template.yaml, the one template it deploys that declares any, and CloudFormation names each <stack>-<LogicalId>-<suffix>, lowercased, shortening only a name that would run past S3's 63 characters; so no bucket of it is named the member alone, and the match is known to reach those names only while the member has no capital letter and is short enough for every one of them to fit whole, both of which scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member. The stack sweep matches the member and <member>-iam exactly: it asks only about top-level stacks, and any other top-level stack named <member>-<x> is a stack of its own, which spared would hold its IAM roles until somebody removed it by hand, so it is reaped once it passes IDP_STACK_STALE_AGE_SECONDS. Either way the set spares no lookalike such as idp-ux-nightly2.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/sdlc/tests/test_startup_sweep_outcomes.py",
-      "ratchetGap": "The pin bounds which names are covered, not what each one covers: every bucket named <member>-* escapes the bucket sweep at any age, the BDA, role and policy sweeps reap nothing whose name opens with the member's, none of which carries a run prefix, and the member and <member>-iam escape the stack sweep, so a leak of the long-lived stack's own -- a bucket an in-place update orphaned, the stack or its pre-stack left in DELETE_FAILED -- is reaped by none of them and is removed by hand. The stack sweep's match, two names where the bucket sweep's takes every <member>-*, leaves the opposite exposure: a top-level stack somebody names <member>-<x> is reaped once it passes that sweep's age gate, but what its deletion leaves behind under that name -- its retained buckets, empty or not, and its retained roles, since that sweep deletes with a plain DeleteStack -- is still spared, the buckets by the bucket sweep and the roles, which carry no run prefix, by the role sweep, and is removed by hand; and a stack deployed beside the member under its default name is reaped like a throwaway unless it is given a name outside idp-: a feature extension's <member>-feature-<id>, which idp-feature-cli deploy and a console install from the web UI both propose, and the <member>-VPCEndpoints stack scripts/deploy-vpc-endpoints.py deploys for a private network. Renaming a feature extension costs its update link in the web UI, which falls back to the create form and so fails for a stack that already exists, because getFeatureLaunchUrl may call DescribeStacks only on <member>-feature-*. The apigw test-VPC sweep does not consult the set, so it still takes an idp-ux-nightly*-apigw-vpc stack. A run's own teardown is not a Step 0 sweep and does not consult the set either, but idp-cli delete --force-delete-all acts only on the CloudFront distributions and response headers policy its own stack's resource list records, so it cannot reach the member's. Nor does the set protect what the stack depends on without being named for it: a run's -iam service role and permissions boundary go at that run's teardown, which first deletes every idp- role that names the boundary, so a stack deployed under a run's boundary loses its own roles with it; the region's API Gateway logging role is an account setting naming the ApiGatewayCloudWatchRole of the last stack to create one at INFO or DEBUG, and a run's teardown and the role sweep both delete a run's copy, so if the setting names one, a member running at INFO or DEBUG stops getting API Gateway logs once that copy is gone (CI deploys at WARN, which creates neither); and the idp-cli-config-* bucket a custom configuration is uploaded to goes once it passes the bucket sweep's age gate. Which Step 0 sweeps consult the set is closed over STARTUP_SWEEPS in scripts/sdlc/tests/test_startup_sweep_outcomes.py: a sweep added later fails there until it either reads the set, and is then driven against the member's resources, or is named with a one-line reason for not reading it; whether such a reason is true is a judgement no test computes, except for the BDA, role and policy sweeps, whose reasons rest on a premise that module computes for every member and measures on each of those sweeps, and a reaper outside Step 0, such as the teardown above, is outside that closure. There is no non-vacuity ratchet either: whether the member still names a deployed stack is a fact about the CI account that no offline gate can read, so this entry outlives a retired stack unless it is removed with it.",
+      "ratchetGap": "The pin bounds which names are covered, not what each one covers: every bucket named <member>-* escapes the bucket sweep at any age, the BDA, role, policy and KMS-key sweeps reap nothing whose name opens with the member's, none of which carries a run prefix, and the member and <member>-iam escape the stack sweep, so a leak of the long-lived stack's own -- a bucket an in-place update orphaned, the stack or its pre-stack left in DELETE_FAILED -- is reaped by none of them and is removed by hand. The stack sweep's match, two names where the bucket sweep's takes every <member>-*, leaves the opposite exposure: a top-level stack somebody names <member>-<x> is reaped once it passes that sweep's age gate, but what its deletion leaves behind under that name -- its retained buckets, empty or not, and its retained roles, since that sweep deletes with a plain DeleteStack -- is still spared, the buckets by the bucket sweep and the roles, which carry no run prefix, by the role sweep, and is removed by hand; and a stack deployed beside the member under its default name is reaped like a throwaway unless it is given a name outside idp-: a feature extension's <member>-feature-<id>, which idp-feature-cli deploy and a console install from the web UI both propose, and the <member>-VPCEndpoints stack scripts/deploy-vpc-endpoints.py deploys for a private network. Renaming a feature extension costs its update link in the web UI, which falls back to the create form and so fails for a stack that already exists, because getFeatureLaunchUrl may call DescribeStacks only on <member>-feature-*. The apigw test-VPC sweep does not consult the set, so it still takes an idp-ux-nightly*-apigw-vpc stack. A run's own teardown is not a Step 0 sweep and does not consult the set either, but idp-cli delete --force-delete-all acts only on the CloudFront distributions and response headers policy its own stack's resource list records, so it cannot reach the member's. Nor does the set protect what the stack depends on without being named for it: a run's -iam service role and permissions boundary go at that run's teardown, which first deletes every idp- role that names the boundary, so a stack deployed under a run's boundary loses its own roles with it; the region's API Gateway logging role is an account setting naming the ApiGatewayCloudWatchRole of the last stack to create one at INFO or DEBUG, and a run's teardown and the role sweep both delete a run's copy, so if the setting names one, a member running at INFO or DEBUG stops getting API Gateway logs once that copy is gone (CI deploys at WARN, which creates neither); and the idp-cli-config-* bucket a custom configuration is uploaded to goes once it passes the bucket sweep's age gate. Which Step 0 sweeps consult the set is closed over STARTUP_SWEEPS in scripts/sdlc/tests/test_startup_sweep_outcomes.py: a sweep added later fails there until it either reads the set, and is then driven against the member's resources, or is named with a one-line reason for not reading it; whether such a reason is true is a judgement no test computes, except for the BDA, role, policy and KMS-key sweeps, whose reasons rest on a premise that module computes for every member and measures on each of those sweeps, and a reaper outside Step 0, such as the teardown above, is outside that closure. There is no non-vacuity ratchet either: whether the member still names a deployed stack is a fact about the CI account that no offline gate can read, so this entry outlives a retired stack unless it is removed with it.",
       "memberKind": "CloudFormation stack name"
     },
     "scripts/sdlc/failure_agent.py::_ALLOWED_TOOLS": {
@@ -2698,6 +2709,67 @@
       "memberKind": "path",
       "ratchetEvidence": "scripts/tests/test_package_discovery.py"
     },
+    "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES": {
+      "kind": "exemption",
+      "memberKind": "a call site: a web UI component, an API operation it can send, and the Cognito groups for which the derivation reaches the send while the operation refuses them",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for the listed roles of one call site, on every page that renders the component",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a call the static derivation reaches for a role that the UI does not actually send for that role, and its text says what stops it: a role flag passed to a child as a prop (readOnly={!isAdmin}), a gate computed in a helper (documentActionGates, decideEditMode), React state that only a gated control sets, or a hook argument nulled for the role. Those are the shapes ui_page_operations.py is documented as not following, so they cannot be computed there; each member was read in the code and the deciding condition is named in its reason. Why JUDGEMENT: whether a send is reachable through props, helpers and state is the question the derivation stops short of. The gate fails on a mismatch no entry records and on a recorded role the derivation no longer measures, so a member cannot outlive its call or absorb a new one.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS": {
+      "kind": "exemption",
+      "memberKind": "a call site: a web UI component, an API operation it sends, and the Cognito groups that are meant to use the page and are refused, with the page it is measured on",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for the listed roles of one call site, while the bug it records is open",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is an open bug: a role the UI means to use the page (linked from its side navigation, Home, Jobs results or a breadcrumb) sends an operation the API refuses it, the text says what the user sees, and the value names the GitHub issue that owns it (test_every_open_finding_names_a_tracking_issue). Recording it is what lets the gate land without fixing the bug, so it is a carve-out. Why JUDGEMENT: that a role is meant to use a page, and what the refusal looks like, was read from the code; the gate computes only that the send is reachable and refused. test_every_open_finding_is_measured_on_its_page requires each member on its recorded page, and a fix makes its roles stop being measured, which fails until the member is deleted.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS",
+        "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS": {
+      "kind": "exemption",
+      "memberKind": "a (page path, Cognito group) pair: a route the group can open that its side navigation does not link, whose own calls refuse the group",
+      "turnsOff": "test_every_mismatch_is_recorded's failure for every mismatch of one page and group that no call-site entry records",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a page of refusals: the route sets no guard that excludes the group, and the page reads or sends operations that refuse it on load or as its purpose, which its text names; its value also names the GitHub issue that owns it. Part of the premise is computed per member: test_a_page_entry_is_one_its_role_is_not_linked_to requires that the group reaches the page and that its side navigation, as ui_page_operations.py reads navigation.tsx, does not link it, so a page the group is meant to use cannot be recorded here and has its refusals recorded per call site instead. Why JUDGEMENT for the rest: that the page refuses the group as a whole rather than at one control was read from the code. Call-site entries take precedence, and a member shielding no remaining mismatch fails.",
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "ratchetGap": "The navigation reading follows only href values it can evaluate as constants, so a link built at run time (a row's href, an Inbox message's link) is not seen: a page reached only that way satisfies the not-linked premise. What a member shields is pinned only as a page and group, not as a list of operations, which leaves both directions open: a new refused call on a recorded page is absorbed rather than reported, and the refusal a member's text and tracking issue name can be fixed while another refused call keeps the member alive, so its text and issue outlive what they describe.",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
+      ]
+    },
+    "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE": {
+      "kind": "fixture",
+      "memberKind": "the measured site of one open finding: component, operation, group, page and the tail of its call chain",
+      "turnsOff": "nothing. It names the Skip All Reviews by profile case and requires the derivation to measure it through the dialog that sends it; it makes the gate stricter, never looser.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Discovered by name: SKIP is in the discovery vocabulary, and here it is the name of the feature, Skip All Reviews by profile. Registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. Why JUDGEMENT: the chain is what the live derivation measured when the gate was written; test_the_skip_by_profile_case_is_measured_through_its_dialog fails if it stops being measured that way, and the constant goes with its OPEN_FINDINGS member when the bug is fixed.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
+      "crossReferences": [
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
+      ]
+    },
     "scripts/tests/test_prefix_mapping_call_sites.py::SCOPE_BEARING": {
       "kind": "enforced-universe",
       "memberKind": "one of the four deploy artifacts that resolves a configuration prefix mapping assignment",
@@ -2863,17 +2935,6 @@
       "crossReferences": [
         "ruff.toml::extend-exclude"
       ]
-    },
-    "scripts/tests/test_repo_quality_review_skill.py::CLINE_EXEMPT": {
-      "kind": "exemption",
-      "turnsOff": "the 'every .claude skill has a .cline symlink' check",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "staleness",
-      "reason": "Each row carries its own reason. The live tiers drive real stacks; ux-test-stories.md is Claude Code only, because its pair mode starts a claude --mcp-config session and its unattended runs go through run_in_background. The comment states outright that this is a judgement about another assistant's capabilities and that adding a symlink to shorten the list would invert the decision. The cleanest JUDGEMENT case in the repo.",
-      "memberKind": "path",
-      "ratchetEvidence": "scripts/tests/test_repo_quality_review_skill.py"
     },
     "scripts/tests/test_repo_walk_guards_prune_local_work.py::REPO_WALKING_GATES": {
       "kind": "enforced-universe",
@@ -3141,7 +3202,7 @@
       ],
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_ux_story_relay.py",
-      "reason": "The suite derives every mutation src/ui/src declares and fails on one that is in neither MUTATION_CONTROLS, which names the shipped controls that send it and checks that each is still in its file and refused by the guard, nor this list, so a mutation the UI gains reaches the relay's owners as an unaccounted one. Three members, RejectReviewItem, RenewReviewLease and UpdateChatSessionTitle, each of which the UI declares among its operations and sends from no component or hook; the same suite checks per member that no file outside src/ui/src/graphql calls it, so a caller added later fails there and the mutation has to move to MUTATION_CONTROLS with its control.",
+      "reason": "The suite derives every mutation src/ui/src declares and fails on one that is in neither MUTATION_CONTROLS, which names the shipped controls that send it and checks that each is still in its file and refused by the guard, nor this list, so a mutation the UI gains reaches the relay's owners as an unaccounted one. Two members, RenewReviewLease and UpdateChatSessionTitle, each of which the UI declares among its operations and sends from no component or hook; the same suite checks per member that no file outside src/ui/src/graphql calls it, so a caller added later fails there and the mutation has to move to MUTATION_CONTROLS with its control.",
       "memberKind": "GraphQL mutation name"
     },
     "scripts/ux_runner/agent.py::CHILD_ENV_ALLOWLIST": {
@@ -3182,6 +3243,17 @@
       "crossReferences": [
         "scripts/ux_runner/tool_profiles.py::EXPERT_ALLOWED_TOOLS"
       ]
+    },
+    "scripts/ux_runner/tool_profiles.py::SCREEN_REVIEW_ALLOWED_TOOLS": {
+      "kind": "capability",
+      "turnsOff": "nothing in any gate; it is the sandbox the advisory screen review of the translated web UI runs its Claude Code session inside, granting five chrome-devtools-mcp tools that navigate, wait, hover, snapshot and screenshot, and none that gives input",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_ux_runner_agent.py",
+      "reason": "A capability grant, not a gate exemption: it is what a screen-review session may do, and it withholds rather than excuses. Registered so the vocabulary match on the name is accounted for rather than silently dropped. A subset of EXPERT_ALLOWED_TOOLS with every input tool and the recorder removed, because the review relay's commit guard knows a control only by its English name and these screens are French or pseudo-locale. Closed over DEVTOOLS_TOOLS_AT_PIN: every tool the pinned chrome-devtools-mcp serves is either granted here or denied by name in SCREEN_REVIEW_DISALLOWED_TOOLS, so a tool added by a version bump fails the closure until somebody decides which. Same shape as EXPERT_ALLOWED_TOOLS.",
+      "memberKind": "tool name"
     },
     "scripts/ux_runner/tool_profiles.py::STORY_ALLOWED_TOOLS": {
       "kind": "capability",
@@ -3264,7 +3336,7 @@
       "issues": [
         1529
       ],
-      "reason": "Whether a model id can be invoked in GovCloud is a fact about live Bedrock that this tree cannot compute, and the preset header admits a model only after a real Converse call succeeds in us-gov-west-1. Per member: amazon.nova-pro-v1:0 and amazon.nova-lite-v1:0 are the in-region Nova ids the preset already pinned for classification, extraction and confidence under the header's 2026-07-17 Converse verification; us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0 is the GovCloud inference profile the preset's chat comment records as verified with Converse, including tool use, on the same date (the bare anthropic. id is rejected for on-demand use). test_the_verified_list_is_exactly_what_the_preset_pins asserts this set equals the set the raw preset pins in both directions, so an id cannot be allowed here without being shipped, and a dropped id leaves no dead allowance. What it cannot check is that a newly added id was actually verified; that remains the reviewer's judgement on this entry."
+      "reason": "The preset header records successful Bedrock Runtime Converse calls in us-gov-west-1 on 2026-12-02 for us-gov.anthropic.claude-sonnet-5-5 (classification) and us-gov.anthropic.claude-haiku-5-5 (extraction and the other model-backed stages). Both profiles reported 20,802 cache-write tokens on the first synthetic request with a default cachePoint and 20,802 cache-read tokens on an identical second request. test_the_verified_list_is_exactly_what_the_preset_pins asserts exact equality between this set and the raw preset's model IDs. Reviewers confirm live Converse evidence for each new member."
     },
     "scripts/tests/test_classification_flat_keys_ui_parity.py::_NON_FINITE_PAGE_LIMITS": {
       "kind": "enforced-universe",
@@ -3289,7 +3361,7 @@
       "issues": [
         1555
       ],
-      "reason": "Four members, each with its own reason beside it in the constant. status_reason is a Document attribute the summarization Lambda sets when the stage fails, which the prompt names as where the generic wrapper message shows up; assessment_incomplete is a ProcessingIssue code the prompt names as a non-fatal example; log_group and log_stream are keys of search_cloudwatch_logs results that the evidence template asks the model to quote in full. Whether an identifier in prose is data or a tool reference is a reading of the sentence, not a property of the tree, so it is JUDGEMENT. test_no_non_tool_identifier_is_stale fails on a member no shipped prompt contains, and test_no_non_tool_identifier_is_a_tool fails if a member collides with a registered tool or parameter name."
+      "reason": "Five members, each with its own reason beside it in the constant. status_reason is a Document attribute the summarization Lambda sets when the stage fails, which the prompt names as where the generic wrapper message shows up; assessment_incomplete is a ProcessingIssue code the prompt names as a non-fatal example; log_group and log_stream are keys of search_cloudwatch_logs results that the evidence template asks the model to quote in full; BDA_AssembleDocumentStep is the name of a Step Functions state, the last of the BDA branch, which the prompt names so the model can match it against an execution's history. Whether an identifier in prose is data or a tool reference is a reading of the sentence, not a property of the tree, so it is JUDGEMENT. test_no_non_tool_identifier_is_stale fails on a member no shipped prompt contains, and test_no_non_tool_identifier_is_a_tool fails if a member collides with a registered tool or parameter name."
     },
     "scripts/tests/test_test_set_label_writers.py::ALLOWED": {
       "kind": "exemption",
@@ -3370,7 +3442,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Chat history is stored under PK=sessionId and the owner registry is keyed by sessionId by design, so these sites cannot carry a user term; what makes them the caller's own is claim_chat_session deciding whose the id is before they run. Whether that call precedes each site on every path is read from the handler, not computed, so it is a judgement per file, written beside the entry. What IS computed per member: the named guard file must define or call claim_chat_session (test_each_entry_names_a_guard_that_decides_ownership), and the site count is pinned at the number audited when the entry was written.",
+      "reason": "Chat history is stored under PK=sessionId and the owner registry is keyed by sessionId by design, and the Document Knowledge Base resolver records each Bedrock session it starts as a knowledge-base#<id> row of that same registry, so these sites cannot carry a user term; what makes them the caller's own is claim_chat_session deciding whose the id is before they run. Whether that call precedes each site on every path is read from the handler, not computed, so it is a judgement per file, written beside the entry. What IS computed per member: the named guard file must define or call claim_chat_session (test_each_entry_names_a_guard_that_decides_ownership), and the site count is pinned at the number audited when the entry was written.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_session_keyed_storage.py"
     },
@@ -3594,6 +3666,19 @@
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ],
       "reason": "Each member names the case in which checkov's Terraform implementation fails and the CloudFormation one passes (CKV_AWS_173 also fails a key with no environment, CKV_AWS_99 requires KMS modes and keys), which the review recorded on the template did not consider, so carrying the skip would hide a finding nobody accepted. Why JUDGEMENT: the difference is a reading of two implementations. Together with SUPPRESSION_EQUIVALENTS it must account for every checkov rule the translated tree suppresses, disjointly, and a member nothing suppresses fails as stale, in test_every_checkov_rule_the_tree_suppresses_is_decided_once."
+    },
+    "scripts/tests/feature_edges.yaml::ux_gap": {
+      "kind": "exemption",
+      "memberKind": "an edge of the cross-feature map, by name",
+      "turnsOff": "test_every_uncovered_ui_edge_says_why's failure for one UI edge that no story names the docs of and that cites no story or flow",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one edge's own ux_gap text, saying why no first-time-user story or MR UX flow exercises that integration: an extension's pages the story catalogue and the flows do not open, or a host page whose only matching flow walks another feature on the same screen. Whether a story or flow walks an integration is a reading of its steps against the screens, which nothing here computes, so the premise is JUDGEMENT and the reason is written on the member rather than in this entry.",
+      "ratchet": "count-pinned",
+      "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
+      "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
+      "crossReferences": []
     }
   }
 }

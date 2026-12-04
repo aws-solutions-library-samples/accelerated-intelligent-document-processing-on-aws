@@ -883,3 +883,108 @@ def test_the_raised_condition_agrees_with_the_rule(mod, attributes, raised):
             mod.dynamodb.meta.client.exceptions.ConditionalCheckFailedException
         ):
             mod.dynamodb.Table(TRACKING).update_item(**write)
+
+
+# --------------------------------------------------------------------------
+# completeSectionReview on a production document
+# --------------------------------------------------------------------------
+
+
+def complete(mod, user="alice", groups=("Reviewer",), **arguments):
+    return mod.handler(
+        event("completeSectionReview", user, list(groups), sectionId="1", **arguments),
+        None,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("how", FINISHERS)
+@pytest.mark.parametrize(
+    "caller",
+    [("alice", ("Reviewer",)), ("root", ("Admin",))],
+    ids=["owner", "admin"],
+)
+def test_a_finished_review_cannot_be_completed_again(mod, how, caller):
+    """Completing a finished review again would overwrite its reviewed result and
+    re-stamp it as reviewed by the caller; it is closed, as for its siblings."""
+    before = finish(mod, how)
+    user, groups = caller
+    with (
+        patch.object(mod, "complete_section_review") as worker,
+        pytest.raises(ValueError, match=FINISHED_MESSAGE),
+    ):
+        complete(mod, user, groups, editedData='{"total": "999"}')
+    worker.assert_not_called()
+    assert row(mod) == before
+
+
+@pytest.mark.unit
+def test_a_reviewer_who_does_not_own_the_review_cannot_complete_it(mod, caplog):
+    claim(mod, "alice")
+    before = row(mod)
+    with (
+        patch.object(mod, "complete_section_review") as worker,
+        caplog.at_level("WARNING"),
+        pytest.raises(PermissionError, match="review owner"),
+    ):
+        complete(mod, "bob", editedData='{"total": "999"}')
+    worker.assert_not_called()
+    assert row(mod) == before
+    assert "Denied" in caplog.text
+
+
+@pytest.mark.unit
+def test_a_document_that_does_not_exist_is_reported_as_not_found(mod):
+    """Existence is decided before ownership, as in saveSectionReviewEdits: a key
+    naming no document is a missing object, not an authorization refusal."""
+    with pytest.raises(ValueError, match="not found"):
+        mod.handler(
+            {
+                **event("completeSectionReview", "alice", ["Reviewer"], sectionId="1"),
+                "arguments": {"objectKey": "run-3/missing.pdf", "sectionId": "1"},
+            },
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_an_unclaimed_review_cannot_be_completed_by_a_reviewer(mod):
+    with (
+        patch.object(mod, "complete_section_review") as worker,
+        pytest.raises(PermissionError, match="review owner"),
+    ):
+        complete(mod, "alice")
+    worker.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "caller",
+    [("alice", ("Reviewer",)), ("root", ("Admin",))],
+    ids=["owner", "admin"],
+)
+def test_the_owner_or_an_admin_completes_an_open_review(mod, caller):
+    claim(mod, "alice")
+    user, groups = caller
+    with patch.object(mod, "complete_section_review", return_value={}) as worker:
+        complete(mod, user, groups)
+    worker.assert_called_once()
+
+
+@pytest.mark.unit
+def test_a_finished_test_set_review_copy_still_takes_a_correction(mod):
+    """A Test Studio review copy is how a reviewed label is corrected into the set's
+    next version after its review finished. That path is governed by the set's
+    assignee rule and recorded in the label's own trail, so it is not refused here."""
+    finish(mod, "completeSectionReview")
+    mod.dynamodb.Table(TRACKING).update_item(
+        Key=KEY,
+        UpdateExpression="SET TestSetId = :t",
+        ExpressionAttributeValues={":t": "ts-1"},
+    )
+    with (
+        patch.object(mod, "_assert_test_set_assignee"),
+        patch.object(mod, "complete_section_review", return_value={}) as worker,
+    ):
+        complete(mod, "root", ("Admin",), editedData='{"total": "1"}')
+    worker.assert_called_once()

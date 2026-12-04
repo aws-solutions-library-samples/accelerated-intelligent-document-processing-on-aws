@@ -358,6 +358,9 @@ SCOPE_PATTERNS = (
     "assert_document_in_scope",
     "assert_profile_in_scope",
     "refuse_if_scoped",
+    # The test-run form: each named run's recorded profile through
+    # `assert_profile_in_scope`, for the operations that take test run ids.
+    "assert_test_runs_in_scope",
 )
 
 # --- Function URL route checks (S6-S9) ---------------------------------------
@@ -1529,10 +1532,14 @@ SCOPE_KEYED_WORDS: dict[str, frozenset[str]] = {
 #: A version or revision word names a configuration profile's version unless the
 #: name also says whose version it is: `versionId` (an S3 object version),
 #: `baseRevision` (the revision an edit was based on), `testSetVersion`,
-#: `installedVersion` (a feature's). The rule is "a version qualified by another
-#: noun is that noun's version"; these are the qualifying nouns the API uses. A
-#: name with the word `profile` or `config` is a profile whatever else it says.
-SCOPE_VERSION_OF_OTHER_THING_WORDS = frozenset({"id", "base", "test", "installed"})
+#: `installedVersion` (a feature's), `dmnVersion` (the DMN specification's, which
+#: selects the XML form a routing table is written in). The rule is "a version
+#: qualified by another noun is that noun's version"; these are the qualifying
+#: nouns the API uses. A name with the word `profile` or `config` is a profile
+#: whatever else it says.
+SCOPE_VERSION_OF_OTHER_THING_WORDS = frozenset(
+    {"id", "base", "test", "installed", "dmn"}
+)
 _NAME_WORDS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
 _VERSION_WORDS = frozenset({"version", "versions", "revision"})
 

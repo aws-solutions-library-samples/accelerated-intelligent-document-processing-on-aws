@@ -27,6 +27,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
+from idp_common.run_plan.restart import layout_of
+
 from . import keys, status_object
 from . import notify as notify_module
 from .bulk_models import (
@@ -40,8 +42,10 @@ from .bulk_models import (
 )
 from .exceptions import ReviewValidationError
 from .legacy_skip import tracking_key
-from .models import ManualRequest, ReviewItemRecord
+from .models import ManualRequest, ReviewItemRecord, presentation
+from .results import document_results
 from .review_skip import in_scope, is_test_studio
+from .routing import current_definition
 from .statuses import (
     FINISHED_HITL_STATUSES,
     LIVE_ITEM_STATES,
@@ -228,7 +232,9 @@ class SendToReviewService:
                 prior_hitl_status=row.get("HITLStatus"),
                 prior_hitl_completed=row.get("HITLCompleted"),
             ),
+            placed_layout=layout_of(document),
             history_count=1,
+            **presentation(current_definition(self.store, default)),
         )
         history = self.store.history_txn_item(
             key,
@@ -270,6 +276,7 @@ class SendToReviewService:
                 machine_ref=None,
                 final_ref=None,
                 now=now,
+                results=document_results(document, self.store),
             )
             active = self._activate(record, document, now)
         except Exception:  # noqa: BLE001 — undone below, reported as FAILED

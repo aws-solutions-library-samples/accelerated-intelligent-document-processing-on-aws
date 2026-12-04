@@ -20,7 +20,7 @@ import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, screen, fireEvent } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 interface ListedVersion {
   versionName: string;

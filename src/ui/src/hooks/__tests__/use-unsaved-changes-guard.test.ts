@@ -109,6 +109,54 @@ describe('useUnsavedChangesGuard', () => {
     expect(confirm).toHaveBeenCalledTimes(1);
   });
 
+  it('confirms with the latest message, without subscribing again when it changes', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const addListener = vi.spyOn(document, 'addEventListener');
+    const { rerender } = renderHook(({ message }) => useUnsavedChangesGuard(true, message), {
+      initialProps: { message: 'discard?' },
+    });
+    rerender({ message: 'discard now?' });
+
+    clickAnchor('#/documents');
+
+    expect(confirm).toHaveBeenCalledWith('discard now?');
+    expect(addListener.mock.calls.filter(([type]) => type === 'click')).toHaveLength(1);
+  });
+
+  it('asks again on every link click after each one is declined', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const events = [clickAnchor('#/documents'), clickAnchor('#/documents'), clickAnchor('#/test-studio')];
+
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+  });
+
+  it('holds the tab open on every close or reload attempt, not only the first', () => {
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const attempts = [0, 1, 2].map(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+
+    expect(attempts).toEqual([true, true, true]);
+  });
+
+  it('guards again when the edits are saved and then edited once more', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { rerender } = renderHook(({ dirty }) => useUnsavedChangesGuard(dirty, 'discard?'), { initialProps: { dirty: true } });
+    clickAnchor('#/documents');
+    rerender({ dirty: false });
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(false);
+    rerender({ dirty: true });
+
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('stops guarding once unmounted', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { unmount } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));

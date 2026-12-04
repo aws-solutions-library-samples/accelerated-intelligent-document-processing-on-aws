@@ -24,6 +24,7 @@ from idp_common.config.schema_constants import (
 )
 from idp_common.models import Document
 from idp_common.rule_validation.models import PolicyClass, PolicyClassificationResult
+from idp_common.utils.ocr_markup import without_handwriting_markup
 from idp_common.utils.transient_errors import reraise_if_transient
 
 logger = logging.getLogger(__name__)
@@ -139,6 +140,10 @@ class PolicyClassificationService:
         matched = []
         if not page_text:
             return matched
+
+        # Match the page text as it reads with ocr.mark_handwriting off: without
+        # the handwriting markers and legend that setting adds.
+        page_text = without_handwriting_markup(page_text)
 
         for policy_class in self.policy_classes:
             if policy_class.policy_type in already_matched:
@@ -360,7 +365,7 @@ class PolicyClassificationService:
         generated_at = result_data.get("generated_at", "N/A")
 
         # Match orchestrator markdown format
-        md = f"""# Rule Validation Summary: {doc_id}
+        md = f"""# Policy Rule Validation Summary: {doc_id}
 
 ## Status: {status}
 

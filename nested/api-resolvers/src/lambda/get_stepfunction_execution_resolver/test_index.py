@@ -363,17 +363,62 @@ def scoped_caller(monkeypatch):
             else []
         }
         _store = dict(store or {})
-        table.get_item.side_effect = lambda Key: (
+        table.get_item.side_effect = lambda Key, **_kwargs: (
             {"Item": _store[Key["PK"]]} if Key["PK"] in _store else {}
         )
         resource = MagicMock()
         resource.Table.return_value = table
         monkeypatch.setattr(index, "_dynamodb", resource)
         monkeypatch.setenv("USERS_TABLE_NAME", "IDP-UsersTable")
+        monkeypatch.setenv("TRACKING_TABLE", "IDP-TrackingTable")
         index._user_scope_cache.clear()
         return table
 
     return _configure
+
+
+@pytest.mark.unit
+class TestTestRunVisibility:
+    """A Test Studio run document's execution is refused to a Viewer or Reviewer."""
+
+    @staticmethod
+    def _run_document_store():
+        return {
+            "doc#acme/statement.pdf": {"PK": "doc#acme/statement.pdf"},
+            # The key's first folder names a test run with a record.
+            "testrun#acme": {"PK": "testrun#acme"},
+        }
+
+    @pytest.mark.parametrize(
+        "groups", [["Viewer"], ["Reviewer"], ["Viewer", "Reviewer"]]
+    )
+    def test_refused_to_a_role_without_test_studio(self, sfn, scoped_caller, groups):
+        scoped_caller([], store=self._run_document_store())
+        with pytest.raises(PermissionError, match="outside your configuration scope"):
+            index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        sfn.get_execution_history.assert_not_called()
+
+    @pytest.mark.parametrize("groups", [["Admin"], ["Author"], ["Annotator"]])
+    def test_served_to_a_role_with_test_studio(self, sfn, scoped_caller, groups):
+        scoped_caller([], store=self._run_document_store())
+        result = index.lambda_handler(_event(_execution_arn(), groups=groups), None)
+        assert result["status"] == "SUCCEEDED"
+
+    def test_an_upload_is_served_to_a_viewer(self, sfn, scoped_caller):
+        scoped_caller([], store={"doc#acme/statement.pdf": {"PK": "x"}})
+        result = index.lambda_handler(_event(_execution_arn()), None)
+        assert result["status"] == "SUCCEEDED"
+
+    def test_an_execution_naming_no_document_is_refused_to_a_viewer(
+        self, sfn, scoped_caller
+    ):
+        scoped_caller([])
+        sfn.describe_execution.return_value = {
+            **_describe_response(),
+            "input": json.dumps({"document": {"config_version": "default"}}),
+        }
+        with pytest.raises(PermissionError):
+            index.lambda_handler(_event(_execution_arn()), None)
 
 
 @pytest.mark.unit
@@ -403,6 +448,24 @@ class TestExecutionBelongsToThisStack:
 
         sfn.describe_execution.assert_not_called()
         sfn.get_execution_history.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "owner",
+        [
+            "arn:aws:states:us-west-2:210987654321",  # another account
+            "arn:aws:states:eu-west-1:123456789012",  # another Region
+            "arn:aws-us-gov:states:us-west-2:123456789012",  # another partition
+            "arn:aws:lambda:us-west-2:123456789012",  # another service
+        ],
+    )
+    def test_rejects_this_state_machine_name_under_another_owner(self, sfn, owner):
+        """Only the name segment used to be compared, so these reached Step Functions."""
+        arn = f"{owner}:execution:{THIS_SM}:11111111-2222-3333-4444-555555555555"
+
+        with pytest.raises(PermissionError):
+            index.lambda_handler(_event(arn), None)
+
+        sfn.describe_execution.assert_not_called()
 
     def test_rejects_when_state_machine_arn_is_unset(self, sfn, monkeypatch):
         """With nothing to compare against, deny rather than fall back to IAM."""
@@ -610,6 +673,36 @@ class TestDenialShape:
 
         assert result["status"] == "ERROR"
         assert "Failed to retrieve execution details" in result["error"]
+
+    def test_an_aws_error_is_not_reported_verbatim(self, sfn, monkeypatch, caplog):
+        """The result carries a request id, not the SDK text naming the role."""
+        from botocore.exceptions import ClientError
+
+        monkeypatch.delenv("USERS_TABLE_NAME", raising=False)
+        role = "arn:aws:sts::123456789012:assumed-role/IDP-GetStepFunctionRole/fn"
+        sfn.describe_execution.side_effect = ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDeniedException",
+                    "Message": f"User: {role} is not authorized",
+                }
+            },
+            "DescribeExecution",
+        )
+        context = MagicMock(aws_request_id="req-1234")
+
+        with caplog.at_level("ERROR"):
+            result = index.lambda_handler(_event(_execution_arn()), context)
+
+        assert result["status"] == "ERROR"
+        assert role not in result["error"]
+        assert "AccessDenied" not in result["error"]
+        assert "req-1234" in result["error"]
+        # The detail is kept for the operator, under the id the caller was given.
+        assert any(
+            role in r.getMessage() and "req-1234" in r.getMessage()
+            for r in caplog.records
+        )
 
 
 # ============================================================================
@@ -1438,8 +1531,8 @@ class TestACaughtFailureOnASucceededExecutionReadsFailed:
             if with_exit:
                 history.add("TaskStateExited", name="EvaluationStep")
             failing_state_name = "EvaluationStep"
-        history.add("TaskStateEntered", name="RecordEvaluationFailure").add(
-            "TaskStateExited", name="RecordEvaluationFailure"
+        history.add("TaskStateEntered", name="RecordEvaluationFailureStep").add(
+            "TaskStateExited", name="RecordEvaluationFailureStep"
         ).add("ExecutionSucceeded")
         return history, failing_state_name
 
@@ -1465,7 +1558,7 @@ class TestACaughtFailureOnASucceededExecutionReadsFailed:
         """The #1139 shape at step scope: the state the `Catch` moved into succeeded."""
         history, _ = self._caught_then_recovered("LambdaFunctionTimedOut", True)
         steps = parse_execution_history(history.events)
-        handler = next(s for s in steps if s["name"] == "RecordEvaluationFailure")
+        handler = next(s for s in steps if s["name"] == "RecordEvaluationFailureStep")
         assert handler["status"] == "SUCCEEDED"
 
     def test_the_execution_carries_no_top_level_error(self):

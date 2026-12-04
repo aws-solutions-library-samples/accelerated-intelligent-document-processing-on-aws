@@ -42,7 +42,9 @@ model_id = idp_config.extraction.model
 defaults, runs Pydantic validation, and applies enhanced checks (valid model
 IDs, max-token limits, required prompt placeholders, schema-field warnings, a
 warning when `classification.fallback_class` is neither `unclassified` nor a
-configured class, and
+configured class, a warning when `extraction.agentic.enabled: true` is overridden
+by a simple `extraction.mode` (`_validate_agentic_flag_against_mode`, which reads the
+flag with the migration's `_coerce_bool`), and
 model/feature-compatibility guards). The model-ID check, `_validate_model_ids`,
 covers every model field `_CATALOG_MODEL_FIELDS` lists, each classification call
 the active strategy makes, the per-class model overrides, and the `model` a field
@@ -312,9 +314,14 @@ to compare, so this gate says nothing about it.
 | `prefix_mappings.py` | Config prefix mappings — which profile a document processes under, decided by its Input-bucket prefix. See [Config prefix mappings](#config-prefix-mappings--prefix_mappingspy). |
 | `tenants.py` | Tenant declarations — the prefix subtrees and profile pattern of each tenant, and the boundary checks over mappings, scopes and ingest. See [Tenant declarations](#tenant-declarations--tenantspy). |
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
+| `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
+| `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
+| `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
+| `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
+| `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
 | `retired_models.py` | `RETIRED_MODELS` / `is_retired()` — the single registry of Bedrock models past their end-of-life date. See [Retired models](#retired-models). |
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
-| `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`. See [Class ids](#class-ids). |
+| `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
 | `class_settings.py` | `carry_forward_authored_settings()` — preserve a class's hand-authored class-level `x-aws-idp-*` keys when a generator (Discovery, BDA blueprint optimization) regenerates that class. See [Regenerating a class](#regenerating-a-class). |
 | `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`). |
 | `schema_utils.py` | `deref_schema()` — resolve a local `#/$defs/<name>` `$ref` against a class schema. See [Dereferencing `$ref` subschemas](#dereferencing-ref-subschemas). |
@@ -404,7 +411,9 @@ re-discovery replaces it rather than duplicating it, and sanitizes the
 `class_name_hint` before injecting it into the prompt),
 `bda/bda_blueprint_service.py` (blueprint create, lookup, and orphan-cleanup
 prefixes — all three must agree), `bda/blueprint_optimizer.py`,
-`discovery/multi_document_discovery.py` (reports the id that was saved).
+`discovery/discovery_agent.py` (`discovered_class_name`, the type name reported
+for a multi-document cluster; `save_to_config` reports the saved `$id` instead, and
+nothing for a schema with no id). The length of a saved class id is not bounded here.
 The Web UI's `SchemaBuilder.tsx` enforces the same pattern for hand-authored
 classes.
 
@@ -621,9 +630,28 @@ Four decisions worth knowing before changing this code:
   revision history and the revision picker.
 
 `_record_revisions()` skips the cut entirely when the saved configuration equals
-what was already stored. Every deployment re-saves `default` and each managed
+the published revision's. Every deployment re-saves `default` and each managed
 profile, so without that check a few no-op upgrades would evict a user's real
 history from the retention window.
+
+The baseline is the published revision's stored body validated on its own
+(`_published_configuration()`), not the head the save replaces, and
+`save_configuration()` uses the same comparison to decide whether a save must
+record a revision or raise `RevisionNotRecordedError`. The head is the baseline
+only when that body cannot be read: history is disabled, the body has expired (the
+head then stands in for it only if it is that revision anyway), or the read failed.
+The two can differ because a release can change what a stored head reads as. The
+head leaves out an empty value while empty is its default
+(`_omit_rollback_hostile_defaults`) and a revision body holds it as `null`, so after
+a release makes the default a value the head reads that value and the revision
+documents run reads empty. Compared with the head, the deployment's re-save of such
+a profile would change nothing, rewrite the head, record no revision and leave
+`head_matches_published()` False; `record_resolution_against_default()` for a custom
+profile would do the same, and every later deployment would then decline to record
+it. Compared with the revision, each records one. A setting a release adds reads as
+its default on both sides, so it records nothing. Nor does a number in a class that
+the head stores and reads back as a string, which with the head as the baseline
+would make some shipped presets record an identical revision on every deployment.
 
 Retention keeps the last `CONFIG_REVISION_CAP` (default 20) revisions per profile,
 plus the published revision and anything labeled or pinned by a test run. A
@@ -641,13 +669,60 @@ holds `config_library/` and `samples/` under the same rule, so sparing
 still expire.
 
 `restore_revision()` is forward-only: it saves the chosen revision as a *new*
-revision rather than rewinding the counter, so history is never rewritten.
+revision rather than rewinding the counter, so history is never rewritten. It
+returns the number of the revision it cut, or the published one when the restored
+configuration is what the profile already runs.
+
+`delete_revision()` refuses the published revision and any revision a
+configuration prefix mapping pins (`ValueError`, naming the prefixes), and reads
+the mapping list fail-closed: a mapping left pinning a deleted revision would fail
+every document arriving under its prefix.
+
+### Profile writes are conditional on what was read
+
+Every profile save is a read-modify-write of the whole head item, so every head
+write is conditional (`_head_put_condition`) on the attributes it copies from the
+head it replaces: `UpdatedAt`, `IsActive`, the revision counters and the BDA link.
+A put whose copy has gone stale fails and is retried with the newer values, so a
+concurrent revision cut's `LatestRevision` increment is never rolled back (which
+would hand the same revision number out twice), and an activation or a BDA link
+made meanwhile is kept.
+
+On top of that, `save_configuration(..., expected_head=token)` refuses the write
+with `ConfigurationConflictError` when the profile changed after the caller's
+`read_profile_token(profile)`. Read the token *before* the configuration the write
+is computed from. `handle_update_custom_configuration()` and `restore_revision()`
+do this themselves and, on a conflict, run again against the newer configuration,
+so the change is re-applied to it and the `write_guard` judges the configuration
+actually replaced; after a bounded number of attempts the error propagates. The
+discovery merges (`ClassesDiscovery._merge_and_save_class`,
+`RulesDiscovery._save_rules_to_config`) and the discovery Replace clear do the
+same. The two discovery merges also hold the profile's discovery save lease
+(`idp_common.discovery.save_lease`), so concurrent discovery jobs save one at a
+time; the conditional write remains for the writers that do not take the lease.
+On a conflict they wait `sleep_before_conflict_retry(attempt)` between attempts (full-jitter
+exponential backoff, capped per wait) and give up after `DISCOVERY_SAVE_ATTEMPTS`,
+failing the job with the conflict. `save_raw_configuration()` accepts `expected_head` and `created_by` for such
+callers. A writer that passes no token keeps last-writer-wins on the body, though
+not on the copied attributes.
+
+`profile_write_refusal(profile)` answers why a caller who is not an Admin may not
+write a profile (`default`, a stack-managed profile, or one with no head, since
+writing it would create it), or `None`. The UI API resolvers call it on every route
+that writes a profile; the manager itself does not, because IAM callers (the CLI,
+the SDK, the stack's custom resource) are not role-checked. The rule itself is
+`admin_only_write_reason(profile, exists=..., managed=...)`, and
+`list_config_versions()` reports it for each listed profile as `adminOnlyWrite`,
+which the web UI's Discovery profile pickers read to offer a non-Admin only the
+profiles they may write.
 
 ### Whether a profile is stack-managed
 
 `IDPConfig.managed` is stored as the profile head's `Managed` attribute, not in the
-compressed body, and the profile listing (`list_config_versions()`) reads only the
-attribute. `get_raw_configuration()` drops every head attribute, so a caller that
+compressed body. The profile listing (`list_config_versions()`) reads the attribute
+and parses it as the validated read does; for a head without the attribute it reads
+the head in full, so its `managed` agrees with `profile_write_refusal()`.
+`get_raw_configuration()` drops every head attribute, so a caller that
 reads a profile raw and saves it back passes a body with no `managed` at all. The
 rules that keep that from changing the flag:
 
@@ -843,6 +918,230 @@ from the value the same configuration hashes to now. The curve keys are unaffect
 anything that compares *stored* index fingerprints must treat a mismatch on a
 pre-normalization revision as "unknown" rather than "changed".
 
+## Review routing — the `routing` section
+
+`IDPConfig.routing` (`routing_models.RoutingConfig`) holds a profile's review routing
+table: the routing rules the Review Routing step evaluates after policy rule
+validation to decide whether a document is held in a review queue. The user-facing
+description is
+[docs/review-routing.md](../../../../docs/review-routing.md); the evaluation is in
+[`review_queues`](../review_queues/README.md#routing-both-processing-modes) and
+[`decision_tables`](../decision_tables/README.md).
+
+**The shape.** A `RoutingTable` holds ordered `RoutingRule`s and a
+`RoutingDefaultOutcome`. A routing rule has `id`, `label`, `enabled`, `conditions`
+(`RoutingCondition`: `input`, `path`, `aggregate`, `test`), `actions` and `reason`.
+The default outcome has `actions` and `reason`.
+
+- `actions` is a list of `RoutingAction` (`type`, `queue`). `ACTION_REVIEW_QUEUE`
+  (`"review_queue"`) is the one action type: it sends the document to the review
+  queue that `queue` names. An empty list means the document is not reviewed.
+- `review_queue_of(actions)` is the one reader of "which queue": the queue of the
+  first `review_queue` action, `""` when there is none. `queue_actions(queue)` is
+  its inverse, `[RoutingAction(queue=queue)]` for a queue id and `[]` for `""`. The
+  DMN mapping (and through it the routing step) and `routing_references` use them,
+  so nothing else reads the list itself.
+- `reason` is what the reviewer reads. See
+  [The reason](#the-reason--routing_reasonpy).
+
+**The models carry no validation of their own beyond types.** `RoutingConfig` has
+one validator, which reads `max_consecutive_placements` as a whole number and clamps
+it to 1–10. `stage`, `hit_policy`, `engine`, `aggregate` and the action `type` are
+plain strings, not `Literal` types, so a revision written by newer code still loads.
+Everything else (limits, input names, tests, paths, actions, reasons, queues) is
+checked at the write boundary, not in the model, for the reason the gating-hook
+check gives: a revision a document is pinned to must always load, even when a queue
+it names has since been deleted or a field has left a class schema.
+
+**Defaults.** A configuration with no `routing` section gets one table,
+`review-routing`, holding the built-in routing rules (`builtin_rules()`), in this
+order: `builtin-extraction-failed`, `builtin-confidence-alerts` and
+`builtin-missing-required`. Each has the Default queue as its one action and a
+reason (`BUILTIN_EXTRACTION_FAILED_REASON`, `BUILTIN_CONFIDENCE_REASON`,
+`BUILTIN_MISSING_REQUIRED_REASON`), and the default outcome has no action and no
+reason. The failed extraction comes first: such a section has no fields, so its
+required fields are missing too, and the first routing rule that matches gives the
+reviewer the reason. The same values, the reasons included, are in
+`system_defaults/base-routing.yaml`; the gate described under
+[`system_defaults/` and the models must describe the same settings](#system_defaults-and-the-models-must-describe-the-same-settings)
+compares the section whole. At run time a configuration with no table is evaluated
+with the built-in one (`routing_step.routing_table`).
+
+**Validation at the write boundary.** `ConfigurationManager._validate_routing` runs
+from every save path of `handle_update_custom_configuration`, and only when the
+write itself carries `routing`. A save that does not mention the section is not
+refused over a stored table that went stale, so an Author can still save the rest of
+a profile after a queue was deleted. Reset-to-default and `restore_revision` do not
+run it: both copy something that was valid when it was saved. It does two things,
+in this order:
+
+1. `refuse_single_outcome_shape(delta["routing"])`, on the section **as the write
+   carries it**. A routing rule that holds an `outcome` key, and a `default_outcome`
+   that holds `kind` or `queue`, are refused with the form to write instead. The
+   check has to read the raw section: the models drop a key they do not define, so
+   by the time the configuration is an `IDPConfig` such a routing rule has no
+   action and would be saved as "not reviewed" without a word.
+2. `routing_validation.validate_routing(config, queue_lookup=…)`, on the
+   configuration about to be saved. It checks, in order:
+   1. the limits (one table; routing rules per table; conditions per routing rule;
+      the id pattern; the byte sizes of label, path, test and the serialised
+      section);
+   2. `stage`, `hit_policy` (`FIRST`) and that `engine` is registered in
+      `decision_tables.ENGINES`;
+   3. the actions of the default outcome and of every routing rule: each action's
+      `type` is `review_queue`, an outcome holds at most one action, and that
+      action names a queue whose id has the queue-id form;
+   4. the reason of the default outcome and of every routing rule (below);
+   5. each condition: the input is in the catalogue, it has a path exactly where the
+      catalogue needs one, the aggregate fits the input, and the test parses
+      (`decision_tables.sfeel`) with literals that fit the input's type;
+   6. a `field_value` path exists in the class schema it names (or in at least one
+      class when it names none), a policy rule id or policy type exists in the
+      Policy Schema, and a `class_present` class is a class of the profile, compared
+      without regard to case;
+   7. with a `queue_lookup`, every queue an action names exists and is a production
+      queue. A disabled queue is accepted; the routing step falls back to the
+      Default queue. The configuration resolver passes a lookup, and so does an SDK
+      or CLI upload to a stack that has a review table. Without one, queue ids are
+      checked for their form only.
+
+It raises `ConfigurationValidationError` naming the table, the routing rule, and the
+input, the action or the reason placeholder. The web UI's Routing Rules tab reads
+the same limits and input catalogue from a generated file
+(`scripts/generate_run_step_catalog.py` writes `routing-inputs.json`), so the form
+and the server agree.
+
+**The input catalogue.** `ROUTING_INPUTS` is a tuple of `RoutingInput` (`name`,
+`label`, `type`, `needs_path`, `is_list`, `path_kind`, `path_optional`, `choices`).
+`path_kind` says what a path names: a field (`PATH_FIELD`), a policy rule id
+(`PATH_POLICY_RULE`), a policy type (`PATH_POLICY_TYPE`) or a class (`PATH_CLASS`).
+`choices` are the values a guided control offers for an input with a fixed set of
+them: `VERDICT_CHOICES` for `policy_rule_verdict` (the verdicts of
+`rule_validation.orchestrator.VERDICTS`, restated because importing
+`rule_validation` loads the solver) and `MODE_CHOICES` for `processing_mode`.
+`policy_input(name)` is true for an input that reads a result of policy rule
+validation. `class_present` (`PATH_CLASS`, boolean) is true when a processed
+section has the class its path names; it is the condition for a package that lacks
+a document it should contain.
+
+### The reason — `routing_reason.py`
+
+A reason is text with placeholders in braces. `parse_reason(text)` returns its
+`Placeholder`s in the order written (`text` as written, `kind`, and `input` and
+`path` or `index`), and raises `ReasonSyntaxError` with the problem and the
+character it is at. `render_reason(text, resolve)` replaces each placeholder with
+`format_value(resolve(placeholder))`.
+
+| Written | Kind | Stands for |
+|---|---|---|
+| `{input}` or `{input:path}` | `input` | A routing input, as a condition names it. The path is everything after the first `:`, so `{field_value:Invoice:Total}` reads `field_value` with the path `Invoice:Total` |
+| `{condition_N.value}` (N from 1 to 99) | `condition_value` | What the routing rule's N-th condition compares with |
+| `{confidence_threshold}` | `confidence_threshold` | The profile's confidence threshold |
+| `{{`, `}}` | — | A literal `{`, `}` |
+
+A `{` or `}` that is none of these is a syntax error, and so are an empty
+placeholder and an empty input or path beside the colon. Spaces around a token and
+its parts are ignored.
+
+Rendering is one pass over the text, so what a value holds is never read as a
+placeholder or an escape. `format_value` writes `None`, an empty string and an empty
+list as `ABSENT` (`(no value)`), a boolean as `yes` or `no`, a whole number without
+a fraction (an `int`, a `float` or a `Decimal`), a list as its first
+`MAX_LIST_ITEMS` items and how many more there are, and anything else as compact
+JSON. Each value is cut to `MAX_VALUE_BYTES` and the whole text to
+`MAX_RENDERED_REASON_BYTES` (`cut_bytes` cuts between two characters and ends the
+text with `ELLIPSIS`).
+
+`format_prompt` (`idp_common.bedrock`) is not used for this: it leaves an unknown
+token in the text, has no marker for an absent value and no escape for a brace, and
+lives in a package that builds a client when it is imported. This module imports the
+standard library only, because the save validation and the routing Lambda both load
+it.
+
+At save, `validate_routing` refuses a reason that is longer than `MAX_REASON_BYTES`,
+that belongs to an outcome with no `review_queue` action (nobody would read it),
+that does not parse, or that holds more than `MAX_REASON_PLACEHOLDERS` placeholders.
+Each placeholder is then checked as a condition would be: the input exists, it has a
+path exactly where the catalogue needs one, and the field, policy rule id, policy
+type or class the path names exists. `{condition_N.value}` is refused in the default
+outcome's reason, and when the routing rule has fewer than N conditions.
+
+### Warnings — `routing_warnings`
+
+`routing_validation.routing_warnings(config)` returns what a configuration's
+`routing` section will not do although a save of it is accepted. It answers only
+when policy rule validation does not run for the configuration
+(`feature_flags.policy_rule_validation_enabled` is false: the step is off, or the
+profile has no policies): one warning for each **enabled** routing rule whose
+conditions test a policy rule result, one for each whose reason only shows one, and
+one for a default outcome's reason that does. It is pure and never raises.
+
+`handle_update_custom_configuration(..., warnings=[...])` adds them to the list the
+caller passes, on the save-as-default path, both save-as-version paths and the
+ordinary update; reset-to-default adds none. Its return value stays the success
+flag. It collects on **every** save, not only one that carries `routing`, because
+turning policy rule validation off is what makes a stored routing rule stop
+matching. The configuration resolver returns the list as `warnings` of
+`updateConfiguration`, the SDK as `ConfigUploadResult.warnings`, after the
+validation warnings, and `idp-cli config-upload` prints the whole list once, in its
+`Warnings:` block on standard output. A warning names the table and
+`rule '<id>'` in the form a refusal does.
+
+### The Review Routing switch
+
+`hitl.enabled` is the switch, and `feature_flags.review_routing_enabled(config)` is
+its one reader: the routing step, `review_queues.routing` and `step_enabled` all call
+it. It is false for `None` and for a configuration that does not set the key, which
+is the model default and the value in `system_defaults/base-confidence.yaml`. Both
+stay off, so a revision a document is pinned to, and a stack that is upgraded, read
+as they did.
+
+A new stack gets the switch on from the stack-deployment custom resource
+(`src/lambda/update_configuration`, `seed_review_routing`), which decides it for
+each profile it is about to save. The first of these that applies decides:
+
+1. The supplied configuration (the preset or the custom configuration, read before
+   it is merged with the system defaults) sets the switch: it is left.
+2. The profile is stored already: its value is written, so an update carries what
+   the profile has.
+3. This is the stack's first deployment (a Create with no stored `default`) and the
+   stack has a review table (the `HITLTableName` property, empty on a headless
+   stack): on.
+4. The stored `default` profile has a value: it is written, so a profile a
+   deployment adds starts as `default` is.
+5. Otherwise it is left at the system default, off.
+
+A profile created later starts from `default` (`saveAsVersion`), so it takes
+`default`'s value unless the save sets the key. The test deployments that process
+documents unattended upload `scripts/sdlc/config/review-routing-off.yaml` to the
+`default` profile after the stack is deployed.
+
+### Who may change it, pinned reads and queue references
+
+**Who may change it.** `handle_update_custom_configuration` and `restore_revision`
+take a `write_guard` (`WriteGuard = Callable[[Optional[IDPConfig], IDPConfig, str],
+None]`), called before every save with the configuration before the write, the
+configuration about to be saved and the profile. The configuration resolver passes a
+guard that raises `PermissionError` when the `routing` section differs and the caller
+is not an Admin. The library has no notion of roles: a caller that passes no guard
+(the CLI and SDK, which are authorised by IAM) is not role-checked, and the
+validation above runs either way.
+
+**Pinned reads.** The routing step and the apply-review step read the configuration
+at the revision the document is pinned to (see
+[Reading a pinned revision](#reading-a-pinned-revision)), so a routing rule saved
+while a document is in flight, or in review, does not change how that document is
+routed. `testRoutingTable` with no table of its own reads the same pinned
+configuration. A pinned revision is resolved against `default` as the head is
+(#1955), so a revision that holds no `routing` section, such as one saved before
+routing tables existed, routes with the table `default` holds: the built-in one
+unless an Admin changed `default`'s.
+
+**Queue references.** `routing_references.find_queue_references(queue_id, …)` reads a
+page of profiles and returns the routing rules (and default outcomes) that send
+documents to the queue, from each profile's published revision and, when it differs,
+from its newest revision. It is what `getReviewQueueReferences` returns.
+
 ## Config prefix mappings — `prefix_mappings.py`
 
 An S3 prefix in the Input bucket to a Configuration Profile, so the *destination*
@@ -1009,6 +1308,44 @@ from the document's own pin (`SOURCE_DOCUMENT_PIN`), and never carries one onto 
 mapping-supplied profile. That is the same hazard `resolve_config_assignment` guards
 internally when it clears the metadata's revision on a profile change, and passing one
 through at the call site would reintroduce it there.
+
+## Config attribute mappings — `attribute_mappings.py`
+
+A caller-supplied document attribute (`idp_common.document_attributes`) and value to a
+Configuration Profile (#1851). User-facing guide:
+[docs/configuration-profiles.md](../../../../docs/configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute).
+
+**Weighed as upload metadata, never above it.** `resolve_config_assignment(...,
+attributes=, attribute_mappings=)` takes the document's attributes and the mapping
+list. When `metadata_profile` names nothing, the matching enabled mappings
+(`find_matches`, typed and list-aware through `attribute_lookup.document_matches`)
+become the claim in the metadata slot, and every later rule (prefix-mapping
+precedence, scope) applies to it unchanged. Matches naming different
+`(profile, revision)` pairs refuse the document (`rejected`, `conflict`); a match naming
+a missing profile refuses it (`unresolvable`). Internal producers are exempt. A claim
+that wins records `source = "attribute-mapping"` and `mapping_attribute = <key>`. With
+no attributes or no mappings the result is identical to a call without them, and the
+existing prefix-mapping suite passes unchanged.
+
+**The scope block covers the claim.** As the requested `metadata_profile` is checked
+even where a mapping overrides it, so is every profile a matching attribute mapping
+would claim. `scripts/tests/test_prefix_mapping_call_sites.py` requires every call
+site to pass `attributes` and `attribute_mappings`, so the upload resolver, the dry
+run, the MCP `process` tool and the reprocess service all scope-check the claim; the
+ingest path and the upload resolver read the mappings only for a document that has
+attributes.
+
+**Storage.** `AttributeMappingStore` is `PrefixMappingStore` with a different entry
+type, through the class attributes `INDEX_KEY`, `ENTRIES_ATTRIBUTE`, `HISTORY_HEAD`,
+`HISTORY_PREFIX`, `MAX_ENTRIES` and the `_normalize`/`_sort`/`_identity` hooks: one item,
+`ConfigAttrMap#__index`, its own change log under `ConfigAttrMapHistory#`, the same
+optimistic concurrency and transactional history, at most 200 entries. An entry's
+identity is `attribute_lookup.lookup_key(key, value)`, so values are typed and
+NFC-normalised. An attribute mapping does not pin a revision: `normalize_entry` keeps
+only the declared fields, so a `configRevision` on a stored entry is dropped and the
+claim reaches `resolve_config_assignment` unpinned, like upload metadata naming only a
+profile. The profile-delete guard
+in the configuration resolver refuses while an attribute mapping names the profile.
 
 ## Tenant declarations — `tenants.py`
 
@@ -1209,7 +1546,7 @@ one GovCloud uses.
 `was_offered` decides one thing only — whether a `pricing.yaml` row must be
 retained. A model this solution never made selectable cannot appear in anyone's
 cost report, so it needs no rate, and inventing one would breach the "never invent
-model facts" rule in `.claude/skills/add-model.md`.
+model facts" rule in `.claude/skills/add-model/SKILL.md`.
 
 ## Adding or changing a model
 
@@ -1217,7 +1554,7 @@ Model defaults and inference fields live in `models.py`, and model/feature
 compatibility is enforced in `merge_utils.py`. Adding a selectable Bedrock model
 touches many other files too (template enums, pricing, UI, the bedrock client,
 docs) — follow the checklist in
-[.claude/skills/documentation.md](../../../../.claude/skills/documentation.md).
+[.claude/skills/documentation/SKILL.md](../../../../.claude/skills/documentation/SKILL.md).
 
 Removing one that has reached **end of life** is the reverse walk of that
 checklist, with one exception: the model keeps its `pricing.yaml` entry, its

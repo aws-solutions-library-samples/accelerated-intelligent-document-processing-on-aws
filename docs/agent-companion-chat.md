@@ -24,7 +24,7 @@ The Agent Companion Chat provides an intelligent conversational interface throug
 - **Session Persistence**: Conversations are saved and resume where you left off
 - **Sample Prompts**: Pre-defined queries to help you get started quickly
 - **Privacy Controls**: Optional Code Intelligence with user consent for external services
-- **CLI & SDK Access**: Use the same agents from the terminal via `idp-cli chat` or programmatically via `IDPClient.chat` — see [IDP CLI chat command](./idp-cli.md#chat)
+- **CLI & SDK Access**: Use the Analytics and Error Analyzer agents from the terminal via `idp-cli chat` (which can also include the Code Intelligence and External MCP agents, with a flag for each) or programmatically via `IDPClient.chat` — see [IDP CLI chat command](./idp-cli.md#chat)
 
 Updated Demo Video: 
 https://github.com/user-attachments/assets/c48b9e48-e0d4-457c-8c95-8cdb7a9d332b
@@ -107,7 +107,7 @@ never used in the same conversation:
   at the same time on the same conversation, for example in another browser tab:
   an opt-in agent checks again just before it runs. Within the turn that produced the result, an
   opt-in agent that had already been made available answers that it is not
-  available in this conversation instead of running.
+  available once those results have been returned, instead of running.
 - Turning on either opt-in in such a conversation starts a new conversation, with
   empty memory, and a short notice above the chat input says why. A message sent
   with an opt-in on to such a conversation through the API is handled the same
@@ -123,6 +123,19 @@ its last write, so it expires first, and memory past its expiry is not loaded ev
 before DynamoDB deletes it: a conversation resumed after both have expired starts
 with neither its memory nor the record. Memory written before this behaviour was
 introduced carries no expiry.
+
+The same agent selection and the same within-turn rule apply wherever the
+orchestrator is built: the Agent Analysis page (`submitAgentQuery`, where
+selecting an opt-in agent is the opt-in to it; see
+[Agent Analysis](agent-analysis.md#agent-selection)), `idp-cli chat`, which
+includes the Code Intelligence Agent and External MCP agents only with
+`--enable-code-intelligence` and `--enable-external-mcp-agents` respectively, and
+the SDK's `client.chat.send_message`, which includes neither. None of them
+includes the Quick Start agent. Those routes keep no
+record on `ChatSessionOwnersTable`: a `submitAgentQuery` job is a single turn with
+no conversation memory, the CLI starts a new session on every run, and the SDK
+includes no opt-in agent, so the rule is applied for as long as the orchestrator
+lives.
 
 ### Data Storage and Retention
 
@@ -459,9 +472,23 @@ For detailed instructions on integrating custom MCP agents, see the [Custom MCP 
 ### Accessing the Feature
 
 1. Log in to the GenAI IDP Web UI
-2. Navigate to the **Agent Chat** section in the main navigation
+2. Open **Assistants › Agent Chat** in the side navigation
 3. The chat interface opens with a welcome message and sample prompts
 4. Start typing your question or click a sample prompt to begin
+
+**Who sees it.** The side navigation shows **Agent Chat** (in the **Assistants**
+section) to Admins only. The `sendAgentChatMessage` operation itself allows the
+Admin, Author and Viewer groups (see [rbac.md](rbac.md)), so an Author or a Viewer
+who opens the page's route can still chat; only the navigation link is Admin-only.
+
+**Setting up the system is Quick Start's job.** Agent Chat answers questions about
+your documents, analytics, errors and the codebase; it does not author schemas,
+create configuration versions or change configuration. When you ask for that, the
+orchestrator tells you it is handled by the separate **Quick Start** assistant, which
+an Admin opens with the **Quick Start** button at the top of the side navigation (see
+[Quick Start](quick-start.md)). Both chat routes, the REST mutation and the streaming
+Function URL, refuse a Quick Start turn from anyone who is not an Admin, and from
+everyone on a deployment with `EnableQuickStartWidget=false`.
 
 ### Your First Conversation
 
@@ -687,9 +714,15 @@ Agent: "You can add validation by including criteria in your config..."
 
 ## Configuration
 
-**Supported Models**:
+**Supported Models**: the configuration editor offers every model in the
+`agents.chat_companion.model_id` enum of the configuration schema in
+`patterns/unified/template.yaml`, in its `us.`, `eu.` and `global.` forms. Common
+choices:
 - `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Default - fast and inexpensive for conversational use)
 - `us.anthropic.claude-sonnet-4-6` (Best for complex reasoning)
+- `us.anthropic.claude-sonnet-5`
+- `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (legacy from 2026-10-08, end of life 2027-04-08)
 - `us.amazon.nova-pro-v1:0` (AWS native option)
 - `us.amazon.nova-lite-v1:0` (Lightweight option)

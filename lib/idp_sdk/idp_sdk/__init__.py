@@ -38,6 +38,7 @@ from .exceptions import (
     IDPStackError,
     IDPTimeoutError,
     IDPValidationError,
+    ReprocessRefusedError,
 )
 from .models import (
     # Assessment models
@@ -46,6 +47,9 @@ from .models import (
     AssessmentFieldGeometry,
     AssessmentGeometryResult,
     AssessmentMetrics,
+    AttributeIndexBackfillResult,
+    AttributeLookupDocument,
+    AttributeLookupResult,
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
@@ -120,8 +124,13 @@ from .models import (
     Pattern,
     # Publish models
     PublishResult,
+    ReprocessOption,
+    ReprocessStepOption,
     RerunStep,
     ReviewInfo,
+    ReviewPolicyFailure,
+    ReviewQueueDefinition,
+    ReviewQueuePage,
     # Search models
     SearchCitation,
     SearchDocumentReference,
@@ -159,7 +168,7 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.15"
+__version__ = "0.6.17.dev1"
 
 from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
 
@@ -176,6 +185,7 @@ __all__ = [
     "IDPValidationError",
     "IDPResourceNotFoundError",
     "IDPTimeoutError",
+    "ReprocessRefusedError",
     # Terraform: the latest-module pointer beside a template URL
     "default_terraform_pointer_url",
     # Enums
@@ -216,11 +226,16 @@ __all__ = [
     # Document models
     "DocumentStatus",
     "ReviewInfo",
+    "ReviewPolicyFailure",
     "ReviewStatus",
+    "ReviewQueueDefinition",
+    "ReviewQueuePage",
     "DocumentUploadResult",
     "DocumentDownloadResult",
     "DocumentRerunResult",
     "DocumentReprocessResult",
+    "ReprocessOption",
+    "ReprocessStepOption",
     "DocumentDeletionResult",
     "DocumentMetadata",
     "DocumentInfo",
@@ -241,6 +256,9 @@ __all__ = [
     "AssessmentGeometryResult",
     "AssessmentFieldGeometry",
     "AssessmentMetrics",
+    "AttributeIndexBackfillResult",
+    "AttributeLookupDocument",
+    "AttributeLookupResult",
     # Search models
     "SearchResult",
     "SearchCitation",

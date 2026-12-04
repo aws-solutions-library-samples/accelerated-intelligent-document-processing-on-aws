@@ -42,6 +42,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import codebuild_deployment as cbd  # noqa: E402
 
+# Stack-tests that have their own driver script and Make target. They are listed so
+# `make stacktest-list` shows every `stacktest-*` entry point, but this runner does
+# not run them: the name is not accepted as a positional argument.
+OWN_DRIVER_TESTS = (
+    (
+        "continuum",
+        "AWS Continuum penetration test of a throwaway stack "
+        "(scripts/sdlc/continuum_pentest.py; bills per task-hour, needs MAX_TASK_HOURS)",
+    ),
+)
+
 
 def _tests_by_suffix():
     return {p.stack_suffix: p for p in cbd.PROBE_VARIANTS}
@@ -52,6 +63,9 @@ def _print_list():
     for p in cbd.PROBE_VARIANTS:
         vpc = " [requires VPC]" if p.requires_vpc else ""
         print(f"  {p.stack_suffix:12s} {p.name}{vpc}")
+    print("\nWith their own driver (run only through make, not by this script):\n")
+    for suffix, description in OWN_DRIVER_TESTS:
+        print(f"  {suffix:12s} {description}")
     print(
         "\nRun one with:  make stacktest-<name> [STACK_NAME=...] "
         "[VPC_ID=... SUBNET_IDS=... LAMBDA_SG_ID=... APIGW_VPCE_ID=...]"

@@ -12,24 +12,29 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from datetime import datetime
 
 import boto3
 import botocore.exceptions
+from idp_common.api_adapter import caller_safe_error_message, caller_safe_error_summary
 from idp_common.agents.analytics import get_analytics_config
 from idp_common.config_scope import unscoped_is_denied
+from idp_common.agents.common.caller_context import (
+    caller_claims_from_identity,
+    caller_scope,
+)
+from idp_common.agents.common.chat_text import visible_chat_text
 from idp_common.agents.common.config import configure_logging
 from idp_common.agents.factory import agent_factory
 from idp_common.chat_session_agents import (
     SESSION_DATA_RESULTS_EVENT,
     SESSION_REPLACED_EVENT,
-    SessionAgentGate,
     needs_new_session,
-    opt_in_of,
+    orchestrator_selection,
     requested_opt_ins,
-    select_orchestrator_agent_ids,
 )
 from idp_common.chat_session_owner import (
     claim_chat_session,
@@ -57,6 +62,29 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 # Sub-agent streaming is always enabled
+
+# An AWS error code named in an exception's text: ``ThrottlingException``,
+# ``AccessDeniedException``. The code says what kind of failure it was; the rest of
+# the text is what names the role, the account and the resource.
+_AWS_ERROR_CODE = re.compile(r"\b([A-Z][A-Za-z]*(?:Exception|Error))\b")
+
+
+def _caller_error_details(error) -> str:
+    """The ``technicalDetails`` a chat error frame may carry for ``error``.
+
+    An exception is described by :func:`caller_safe_error_summary`. A string (a
+    stop reason, a sub-agent's reported error) is described by the AWS error code
+    it names, or not at all. The full text is logged where the error is caught.
+    """
+    if isinstance(error, BaseException):
+        summary = caller_safe_error_summary(error)
+        if not summary.startswith("an unexpected "):
+            return summary
+        error = str(error)
+    match = _AWS_ERROR_CODE.search(str(error or ""))
+    if match:
+        return f"an AWS call returned {match.group(1)}"
+    return "the details are in the server log"
 
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE")
 _CHAT_SESSIONS_TABLE = os.environ.get("CHAT_SESSIONS_TABLE")
@@ -333,13 +361,16 @@ def _persist_chat_turn(
                     "ExpiresAfter": expires_after,
                 }
             )
-        last_message = prompt[:100] + "..." if len(prompt) > 100 else prompt
+        visible = visible_chat_text(prompt)
+        last_message = visible[:100] + "..." if len(visible) > 100 else visible
         # Count only the messages THIS call stored.
         stored_count = (1 if persist_user_message else 0) + (1 if assistant_text else 0)
         existing = sessions_table.get_item(
             Key={"userId": user_id, "sessionId": session_id}
         ).get("Item")
         if existing:
+            if not last_message:
+                last_message = existing.get("lastMessage", "")
             if stored_count:
                 sessions_table.update_item(
                     Key={"userId": user_id, "sessionId": session_id},
@@ -355,7 +386,7 @@ def _persist_chat_turn(
                     },
                 )
         else:
-            title = prompt.strip()
+            title = visible or "Quick Start"
             if len(title) > 50:
                 title = title[:47] + "..."
             sessions_table.put_item(
@@ -694,7 +725,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                             "errorInfo": {
                                 "errorType": "service_unavailable",
                                 "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                "technicalDetails": error_str,
+                                "technicalDetails": _caller_error_details(error_str),
                                 "retryRecommended": True,
                                 "retryDelaySeconds": 30,
                                 "actionRecommendations": [
@@ -711,7 +742,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                         "errorInfo": {
                             "errorType": "agent_error",
                             "message": "An error occurred while processing your request.",
-                            "technicalDetails": error_str,
+                            "technicalDetails": _caller_error_details(error_str),
                             "retryRecommended": True,
                             "retryDelaySeconds": 10,
                             "actionRecommendations": [
@@ -838,7 +869,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                                 "errorInfo": {
                                     "errorType": "service_unavailable",
                                     "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                    "technicalDetails": error_message,
+                                    "technicalDetails": _caller_error_details(error_message),
                                     "actionRecommendations": [
                                         "Wait a moment and try your request again",
                                         "The service may be experiencing high demand"
@@ -852,7 +883,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                             "errorInfo": {
                                 "errorType": "service_unavailable",
                                 "message": "The AI service is temporarily unavailable. Please try again in a moment.",
-                                "technicalDetails": error_message,
+                                "technicalDetails": _caller_error_details(error_message),
                                 "actionRecommendations": [
                                     "Wait a moment and try your request again",
                                     "The service may be experiencing high demand"
@@ -1169,7 +1200,7 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                     "errorInfo": {
                         "errorType": "service_error",
                         "message": "The AI service encountered an error. Please try again.",
-                        "technicalDetails": str(e),
+                        "technicalDetails": _caller_error_details(e),
                         "retryRecommended": True,
                         "retryDelaySeconds": 30,
                         "actionRecommendations": [
@@ -1181,7 +1212,9 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                     }
                 })
         else:
-            error_content = f"Service temporarily unavailable: {str(e)}"
+            error_content = "Service temporarily unavailable: " + caller_safe_error_message(
+                e, operation="agent chat"
+            )
         
         # Publish structured error message
         try:
@@ -1211,9 +1244,13 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
                 })
             except Exception:
                 # Fall back to generic error
-                error_content = f"Error: {str(e)}"
+                error_content = "Error: " + caller_safe_error_message(
+                    e, operation="agent chat"
+                )
         else:
-            error_content = f"Error: {str(e)}"
+            error_content = "Error: " + caller_safe_error_message(
+                e, operation="agent chat"
+            )
         
         # Publish error message
         try:
@@ -1231,6 +1268,19 @@ async def stream_agent_response(appsync_client, orchestrator, prompt, session_id
 
 
 def handler(event, context):
+    """Run one agent chat turn on behalf of the caller the transport verified.
+
+    The caller's claims are recorded for the whole turn (``caller_scope``), so the
+    agents' tools answer within that user's authority: the document, log and trace
+    reads apply the same configuration-profile scope and Test Studio rule as the
+    REST API operations returning the same data. An event with no ``identity``
+    records no caller, and those tools then refuse.
+    """
+    with caller_scope(caller_claims_from_identity(event.get("identity"))):
+        return _handle_turn(event, context)
+
+
+def _handle_turn(event, context):
     """
     Process agent chat messages with streaming.
     
@@ -1366,20 +1416,14 @@ def handler(event, context):
                 "Quick Start mode requested but Quick-Start-Agent not registered; "
                 "falling back to the chat agent list"
             )
-        if not use_direct_quick_start:
-            # Opt-in agents only when the request opts in to their kind, and
-            # never in a session holding data-agent results.
-            agent_ids = select_orchestrator_agent_ids(
-                all_agents, opt_ins=opt_ins, holds_data_results=holds
-            )
-        # Shared by the orchestrator's tools for this turn: the first data-agent
-        # result flags the session and closes the opt-in agents for the rest of
-        # the turn too.
-        session_gate = SessionAgentGate(
+        # Opt-in agents only when the request opts in to their kind, and never
+        # in a session holding data-agent results. The gate is shared by the
+        # orchestrator's tools for this turn: the first data-agent result flags
+        # the session and closes the opt-in agents for the rest of the turn too.
+        selected_agent_ids, session_gate = orchestrator_selection(
+            all_agents,
+            opt_ins=opt_ins,
             holds_data_results=holds,
-            opt_in_agent_ids=[
-                agent["agent_id"] for agent in all_agents if opt_in_of(agent)
-            ],
             record=_data_results_recorder(session_id, owner_sub),
             # Another turn on this session may record a data result after the
             # read above; the gate reads the flag again before an opt-in agent
@@ -1390,6 +1434,8 @@ def handler(event, context):
                 else None
             ),
         )
+        if not use_direct_quick_start:
+            agent_ids = selected_agent_ids
 
         if use_direct_quick_start:
             logger.info("Quick Start mode: running Quick-Start-Agent directly with memory")
@@ -1492,7 +1538,10 @@ def handler(event, context):
         }
         
     except Exception as e:
-        logger.error(f"Error in agent chat processor: {str(e)}")
+        # Logged in full under the request id; the caller is given only the id.
+        caller_message = caller_safe_error_message(
+            e, operation="agent chat", context=context
+        )
         
         # Try to publish error message to frontend
         try:
@@ -1506,7 +1555,7 @@ def handler(event, context):
                         publish_stream_update(
                             None,
                             session_id,
-                            f"Error: {str(e)}", 
+                            f"Error: {caller_message}",
                             "assistant_error", 
                             str(uuid.uuid4()), 
                             False
@@ -1519,5 +1568,5 @@ def handler(event, context):
         
         return {
             "statusCode": 500,
-            "body": str(e)
+            "body": caller_message
         }

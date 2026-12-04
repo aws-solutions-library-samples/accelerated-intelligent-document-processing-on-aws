@@ -385,13 +385,13 @@ def test_an_abort_whose_document_keeps_changing_is_not_reported_done(
         calls.append(kwargs)
         raise DynamoDBError("The conditional request failed", CONDITIONAL_CHECK_FAILED)
 
-    monkeypatch.setattr(workflow.document_service, "update_document", refused)
+    monkeypatch.setattr(workflow.document_service, "mark_aborted", refused)
 
     result = _abort(stack, key)
 
     assert result["abortedCount"] == 0 and result["failedCount"] == 1, result
     assert "changed while being aborted" in result["errors"][0], result
-    assert calls == [{"expected_status": Status.QUEUED}] * 2, calls
+    assert [c["expected_status"] for c in calls] == [Status.QUEUED] * 2, calls
 
 
 @pytest.mark.parametrize("failing", ["claim_for_execution", "get_document"])
@@ -698,3 +698,259 @@ def test_an_abort_in_the_window_is_stopped_when_the_post_start_write_fails(
     assert execution["status"] == "ABORTED"
     assert _status(stack, key) == "ABORTED"
     assert _active(stack) == 1
+
+
+# --- A document held at the malware gate -------------------------------------
+#
+# MALWARE_SCANNING is abortable like QUEUED: no execution, and no message on the
+# queue yet. Its verdict can admit it (MALWARE_SCANNING -> QUEUED) and the
+# processor can then start it, both after the abort has read it, so the abort's
+# write is conditional on the status it read, and it follows the document as it
+# moves.
+
+
+def _hold(stack, key):
+    """Record a document the way the queue sender holds one at the gate."""
+    document = Document(
+        id=key,
+        input_key=key,
+        status=Status.MALWARE_SCANNING,
+        queued_time="2026-10-25T03:17:30+00:00",
+    )
+    document.malware_scan_version_id = "v:vid"
+    stack["workflow"].document_service.create_document(document)
+    return _queue(stack, key, record=False)
+
+
+def _item(stack, key):
+    return stack["tracking"].get_item(Key={"PK": f"doc#{key}", "SK": "none"})["Item"]
+
+
+def _reupload(stack, key, version="v:v2"):
+    """A same-key re-upload while scanning is on: a fresh row, held for v2."""
+    document = Document(
+        id=key,
+        input_key=key,
+        status=Status.MALWARE_SCANNING,
+        queued_time="2026-10-25T03:18:00+00:00",
+    )
+    document.malware_scan_version_id = version
+    stack["workflow"].document_service.create_document(document)
+
+
+def _reupload_after_first_read(stack, monkeypatch, key):
+    workflow = stack["workflow"]
+    real = workflow.document_service.get_document
+    done = []
+
+    def get_document(object_key, **kwargs):
+        document = real(object_key, **kwargs)
+        if not done:
+            done.append(_reupload(stack, key))
+        return document
+
+    monkeypatch.setattr(workflow.document_service, "get_document", get_document)
+
+
+def _admit(stack, key):
+    """The queue sender's clean-verdict compare-and-set, against the real table."""
+    stack["workflow"].document_service.update_document_status(
+        key,
+        Status.QUEUED,
+        condition_expression="attribute_exists(PK) AND #ObjectStatus = :scanning",
+        extra_attributes={":scanning": Status.MALWARE_SCANNING.value},
+    )
+
+
+def test_a_document_held_at_the_malware_gate_can_be_aborted(stack, monkeypatch):
+    key = "held/abort.pdf"
+    _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.mark_aborted
+    calls = []
+
+    def mark_aborted(object_key, **kwargs):
+        calls.append(kwargs)
+        return real(object_key, **kwargs)
+
+    monkeypatch.setattr(workflow.document_service, "mark_aborted", mark_aborted)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 1, result
+    assert _status(stack, key) == "ABORTED"
+    # Conditional on the document still being held, and on the upload read.
+    assert [(c["expected_status"], c["malware_scan_version_id"]) for c in calls] == [
+        (Status.MALWARE_SCANNING, "v:vid")
+    ], calls
+    assert _executions(stack) == []
+    item = _item(stack, key)
+    # The explicit marker Reprocess refuses on, and the held version kept.
+    assert item["MalwareAbortedBeforeVerdict"] is True
+    assert item["MalwareScanVersionId"] == "v:vid"
+    assert "MalwareScanTime" not in item
+
+
+def test_a_verdict_that_admits_after_the_aborts_read_is_still_aborted(
+    stack, monkeypatch
+):
+    """The verdict admitted the document between the abort's read and its write.
+
+    The held-status write is refused, the abort re-reads QUEUED, and aborts it as
+    a queued document; the queue message the admission sent is then skipped.
+    """
+    key = "held/admitted-under-the-abort.pdf"
+    record = _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.get_document
+    admitted = []
+
+    def get_document(object_key, **kwargs):
+        document = real(object_key, **kwargs)
+        if not admitted:
+            admitted.append(_admit(stack, key))
+        return document
+
+    monkeypatch.setattr(workflow.document_service, "get_document", get_document)
+
+    assert _abort(stack, key)["abortedCount"] == 1
+    assert _status(stack, key) == "ABORTED"
+
+    assert stack["processor"].process_message(record) == (True, record["messageId"])
+    assert _executions(stack) == []
+    assert _active(stack) == 0
+
+
+def test_a_held_document_admitted_and_started_under_the_abort_is_stopped(
+    stack, monkeypatch
+):
+    """Admitted and started before the abort's write: held, queued, then running."""
+    key = "held/started-under-the-abort.pdf"
+    record = _hold(stack, key)
+    workflow = stack["workflow"]
+    real = workflow.document_service.get_document
+    reads = []
+
+    def get_document(object_key, **kwargs):
+        document = real(object_key, **kwargs)
+        reads.append(document.status)
+        if len(reads) == 1:
+            _admit(stack, key)
+        elif len(reads) == 2:
+            stack["processor"].process_message(record)
+        return document
+
+    monkeypatch.setattr(workflow.document_service, "get_document", get_document)
+
+    result = _abort(stack, key)
+
+    assert reads == [Status.MALWARE_SCANNING, Status.QUEUED, Status.RUNNING], reads
+    assert result["abortedCount"] == 1, result
+    (execution,) = _executions(stack)
+    assert execution["status"] == "ABORTED"
+    assert _status(stack, key) == "ABORTED"
+
+
+def test_a_held_document_that_keeps_changing_is_not_reported_aborted(
+    stack, monkeypatch
+):
+    workflow = stack["workflow"]
+    DynamoDBError = workflow.DynamoDBError  # noqa: N806
+    CONDITIONAL_CHECK_FAILED = workflow.CONDITIONAL_CHECK_FAILED  # noqa: N806
+    key = "held/keeps-changing.pdf"
+    _hold(stack, key)
+    calls = []
+
+    def refused(document, **kwargs):
+        calls.append(kwargs)
+        raise DynamoDBError("The conditional request failed", CONDITIONAL_CHECK_FAILED)
+
+    monkeypatch.setattr(workflow.document_service, "mark_aborted", refused)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 0 and result["failedCount"] == 1, result
+    assert [c["expected_status"] for c in calls] == [Status.MALWARE_SCANNING] * 3
+
+
+def test_a_reupload_under_a_held_abort_is_not_stamped_with_the_old_version(
+    stack, monkeypatch
+):
+    """v1 held; the abort reads v1; v2 replaces the row; then the abort writes.
+
+    A write-back of the document read would stamp the v2 row ABORTED with v1's
+    version, so v1's clean verdict would match it and record a verdict for bytes
+    it never scanned. The abort is refused instead, and v2 keeps waiting at the
+    gate for its own verdict, exactly as uploaded.
+    """
+    key = "held/reuploaded-under-the-abort.pdf"
+    _hold(stack, key)
+    _reupload_after_first_read(stack, monkeypatch, key)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 0, result
+    assert "re-uploaded" in result["errors"][0], result
+    item = _item(stack, key)
+    assert item["ObjectStatus"] == "MALWARE_SCANNING"
+    assert item["MalwareScanVersionId"] == "v:v2"
+    assert "MalwareAbortedBeforeVerdict" not in item
+    assert "MalwareScanTime" not in item
+
+
+def test_a_reupload_under_a_running_abort_is_not_stamped_aborted(stack, monkeypatch):
+    """The same race on a running document: its write was unconditional."""
+    key = "running/reuploaded-under-the-abort.pdf"
+    document = Document(
+        id=key,
+        input_key=key,
+        status=Status.RUNNING,
+        queued_time="2026-10-25T03:17:30+00:00",
+    )
+    document.malware_scan_version_id = "v:vid"
+    stack["workflow"].document_service.create_document(document)
+    _reupload_after_first_read(stack, monkeypatch, key)
+
+    result = _abort(stack, key)
+
+    assert result["abortedCount"] == 0, result
+    item = _item(stack, key)
+    assert item["ObjectStatus"] == "MALWARE_SCANNING"
+    assert item["MalwareScanVersionId"] == "v:v2"
+
+
+def test_the_abort_write_is_conditional_on_the_version_it_read(stack):
+    """The request the resolver sends, read off the botocore client."""
+    key = "held/condition.pdf"
+    _hold(stack, key)
+    requests = []
+    events = stack["workflow"].document_service.client.table.meta.client.meta.events
+    events.register(
+        "provide-client-params.dynamodb.UpdateItem",
+        lambda params, **_: requests.append(dict(params)),
+    )
+
+    assert _abort(stack, key)["abortedCount"] == 1
+
+    (request,) = requests
+    condition = request["ConditionExpression"]
+    names = request["ExpressionAttributeNames"]
+    values = request["ExpressionAttributeValues"]
+    assert "#MalwareScanVersionId = :ReadVersionId" in condition
+    assert names["#MalwareScanVersionId"] == "MalwareScanVersionId"
+    assert values[":ReadVersionId"] == "v:vid"
+    assert "#ObjectStatus = :ExpectedObjectStatus" in condition
+    assert values[":ExpectedObjectStatus"] == "MALWARE_SCANNING"
+    # A targeted write: the version is compared, never written back.
+    assert "#MalwareScanVersionId =" not in request["UpdateExpression"]
+
+
+def test_a_queued_abort_writes_no_malware_marker(stack):
+    key = "queued/no-marker.pdf"
+    _queue(stack, key)
+
+    assert _abort(stack, key)["abortedCount"] == 1
+
+    item = _item(stack, key)
+    assert item["ObjectStatus"] == "ABORTED"
+    assert "MalwareAbortedBeforeVerdict" not in item
