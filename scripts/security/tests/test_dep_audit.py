@@ -1416,6 +1416,37 @@ class TestAllowlistExpiry:
         assert self._run(tmp_path, monkeypatch, "Dec 6", dt.date(2026, 12, 4)) == 2
         assert "not YYYY-MM-DD" in capsys.readouterr().err
 
+    def test_the_json_report_lists_the_expiring_entries(self, tmp_path, monkeypatch):
+        import datetime as dt
+
+        out = tmp_path / "r.json"
+        _manifests(tmp_path, monkeypatch)
+        _osv(
+            monkeypatch,
+            {"PyPI|pillow|12.3.0": ["GHSA-aaaa"]},
+            {"GHSA-aaaa": _advisory("HIGH")},
+            allowlist={"GHSA-aaaa": {**self.ENTRY, "expires": "2026-12-08"}},
+        )
+        monkeypatch.setattr(dep_audit, "today", lambda: dt.date(2026, 12, 6))
+        assert dep_audit.main(["--no-generate", "--json", str(out)]) == 0
+        rows = json.loads(out.read_text())["expiring_allowlist"]
+        assert [(r["key"], r["expires"]) for r in rows] == [("GHSA-aaaa", "2026-12-08")]
+
+    def test_every_ash_twin_carries_the_same_expiry(self):
+        import yaml
+
+        ash = yaml.safe_load(
+            (dep_audit.REPO_ROOT / ".ash" / ".ash.yaml").read_text(encoding="utf-8")
+        )
+        twins = {
+            s["rule_id"]: s.get("expiration")
+            for s in ash["global_settings"]["suppressions"]
+            if s.get("rule_id")
+        }
+        for entry in dep_audit.load_allowlist().values():
+            if entry.get("expires"):
+                assert twins.get(entry["id"]) == entry["expires"], entry["id"]
+
     def test_every_committed_expiry_parses(self):
         for entry in dep_audit.load_allowlist().values():
             dep_audit.entry_expiry(entry)

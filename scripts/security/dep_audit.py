@@ -35,8 +35,9 @@ USAGE
 
 Exits 1 when un-allowlisted findings remain at/above the threshold, or when an
 allowlist entry matched no finding at all (a dead entry pre-approves its
-advisory id the day it comes back, so it must be deleted), or when a finding's
-only allowlist entry has passed its ``expires`` date, 0 otherwise,
+advisory id the day it comes back, so it must be deleted), or when a finding at
+or above the threshold is matched only by an allowlist entry past its ``expires``
+date, 0 otherwise,
 and **2 whenever the audit could not actually be performed** — an audit that did
 not run must never look like an audit that passed. Exit 2 covers: OSV unreachable,
 a required tool missing from PATH (``REQUIRED_TOOLS``), the generator failing, and
@@ -749,7 +750,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     ]
 
     expiring = [
-        {"key": key, "expires": date.isoformat(), **allowlist[key]}
+        {**allowlist[key], "key": key, "expires": date.isoformat()}
         for key, date in sorted(expiry.items())
         if date is not None and 0 <= (date - now).days <= EXPIRY_WARNING_DAYS
     ]
@@ -859,7 +860,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             f"\n❌ {len(gating)} dependency finding(s) at/above {args.severity}.\n"
             "   Fix by bumping the pin (and regenerating the lockfile), or — if the\n"
             "   advisory is genuinely not reachable here — add an entry with a\n"
-            f"   specific justification to {ALLOWLIST.relative_to(REPO_ROOT)}.",
+            f"   specific justification to {ALLOWLIST.relative_to(REPO_ROOT)}.\n"
+            "   An EXPIRED entry means doing what its reason says and deleting it,\n"
+            "   not moving its date.",
         )
         return 1
 

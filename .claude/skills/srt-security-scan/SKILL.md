@@ -44,8 +44,10 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
 - **Give a holding-position entry an `expires` date** (`"expires": "YYYY-MM-DD"`):
   a fix that exists but is still inside `src/ui/.npmrc`'s release-age window, or
   any reason that promises a revisit. The entry suppresses through that date and
-  its advisory gates again the day after; every run lists entries due within three
-  days. Leave it off an entry whose reason is a lasting judgement (unreachable code,
+  its advisory gates again the day after (at or above the threshold); every run
+  lists entries due within three days. Pick a working day with room to act, mirror
+  the date as `expiration` on the `.ash/.ash.yaml` twin, and when it expires do what
+  the reason says and delete the entry rather than moving the date. Leave it off an entry whose reason is a lasting judgement (unreachable code,
   an OSV range artifact).
 - **Read the `UNMAPPED ADVISORIES` section; it never fails the build.** It lists
   unreviewed GitHub advisories with no package mapping whose summary names a pinned
