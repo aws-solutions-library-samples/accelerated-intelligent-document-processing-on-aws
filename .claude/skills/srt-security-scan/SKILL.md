@@ -37,8 +37,9 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   `scripts/security/dep_audit_allowlist.json`, with a real justification
   (`{"id": "GHSA-…", "package": "…", "reason": "…"}`). Prefer bumping the pin;
   allowlist only when the advisory is genuinely unreachable, and say why.
-- **Exit 2 means the audit could not run** (OSV unreachable) — that is not a
-  pass. Exit 1 is findings, 0 is clean.
+- **Exit 2 means the audit could not run** (OSV unreachable, a missing tool, an
+  empty manifest, or an allowlist `expires` that is not `YYYY-MM-DD`) — that is
+  not a pass. Exit 1 is findings, 0 is clean.
 - **An allowlist entry that matched no finding is exit 1 too.** Delete it, and its
   twin in `.ash/.ash.yaml`; it would otherwise pre-approve the id if it came back.
 - **Give a holding-position entry an `expires` date** (`"expires": "YYYY-MM-DD"`):

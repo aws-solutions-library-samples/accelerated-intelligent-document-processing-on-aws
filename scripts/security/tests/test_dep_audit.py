@@ -1438,14 +1438,23 @@ class TestAllowlistExpiry:
         ash = yaml.safe_load(
             (dep_audit.REPO_ROOT / ".ash" / ".ash.yaml").read_text(encoding="utf-8")
         )
-        twins = {
-            s["rule_id"]: s.get("expiration")
+        # Compared both ways, and as strings: an unquoted YAML date loads as a
+        # date, and a bare mismatch should still name the advisory and both sides.
+        ash_side = {
+            (s["rule_id"], str(s["expiration"]))
             for s in ash["global_settings"]["suppressions"]
-            if s.get("rule_id")
+            if str(s.get("rule_id", "")).startswith(("GHSA-", "CVE-", "PYSEC-"))
+            and s.get("expiration") is not None
         }
-        for entry in dep_audit.load_allowlist().values():
-            if entry.get("expires"):
-                assert twins.get(entry["id"]) == entry["expires"], entry["id"]
+        gating_side = {
+            (e["id"], str(e["expires"]))
+            for e in dep_audit.load_allowlist().values()
+            if e.get("expires")
+        }
+        assert ash_side == gating_side, (
+            f"only in .ash/.ash.yaml: {sorted(ash_side - gating_side)}; "
+            f"only in dep_audit_allowlist.json: {sorted(gating_side - ash_side)}"
+        )
 
     def test_every_committed_expiry_parses(self):
         for entry in dep_audit.load_allowlist().values():

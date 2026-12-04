@@ -42,7 +42,8 @@ and **2 whenever the audit could not actually be performed** — an audit that d
 not run must never look like an audit that passed. Exit 2 covers: OSV unreachable,
 a required tool missing from PATH (``REQUIRED_TOOLS``), the generator failing, and
 either manifest coming back with no packages (an empty manifest audits clean,
-which is this gate's most dangerous failure mode — see ``REQUIRED_TOOLS``).
+which is this gate's most dangerous failure mode — see ``REQUIRED_TOOLS``), and
+an allowlist ``expires`` value that is not ``YYYY-MM-DD``.
 
 KNOWN LIMITS
 ------------
@@ -563,6 +564,16 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     args = ap.parse_args(list(argv) if argv is not None else None)
 
+    # Read before any generation or network call, so a typo in the committed
+    # allowlist is reported in a second, not after the full OSV pass.
+    allowlist = load_allowlist()
+    try:
+        expiry = {key: entry_expiry(e) for key, e in allowlist.items()}
+    except ValueError as exc:
+        print(f"\n❌ {exc}. Fix {ALLOWLIST.relative_to(REPO_ROOT)}.", file=sys.stderr)
+        return 2
+    now = today()
+
     if not args.no_generate:
         absent = missing_tools()
         if absent:
@@ -666,13 +677,6 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         )
         return 2
 
-    allowlist = load_allowlist()
-    try:
-        expiry = {key: entry_expiry(e) for key, e in allowlist.items()}
-    except ValueError as exc:
-        print(f"\n❌ {exc}. Fix {ALLOWLIST.relative_to(REPO_ROOT)}.", file=sys.stderr)
-        return 2
-    now = today()
     threshold = RANK[args.severity]
     gating: List[Dict[str, Any]] = []
     suppressed: List[Dict[str, Any]] = []
