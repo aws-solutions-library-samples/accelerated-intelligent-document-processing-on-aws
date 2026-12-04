@@ -6,7 +6,7 @@
  * in the chat and in Quick Start, so the agent always receives English. Quick Start's heading
  * and placeholder read French, and so does the notice that opting in started a new
  * conversation, which the chat state holds as a token. Under `en` the same renders read today's
- * English.
+ * English. The English checks also cover the discovery count reported to Quick Start.
  */
 import React, { useEffect } from 'react';
 import { act, screen, waitFor } from '@testing-library/react';
@@ -97,6 +97,8 @@ const choosePromptAndSend = async (id: string): Promise<string> => {
 beforeEach(() => {
   state.chat.sendMessage.mockReset();
   state.chat.sendMessage.mockResolvedValue(undefined);
+  state.versions.fetchVersions.mockReset();
+  state.versions.fetchVersions.mockResolvedValue(null);
 });
 afterEach(() => {
   window.localStorage.clear();
@@ -137,7 +139,6 @@ describe('Agent Chat and Quick Start under en', () => {
     { clustersFound: 0, expected: 2 },
     { clustersFound: 3, expected: 3 },
   ])('counts $expected types when discovery reports $clustersFound clusters', async ({ clustersFound, expected }) => {
-    state.versions.fetchVersions.mockResolvedValueOnce(null);
     renderWithIntl(page('quick_start'));
 
     const onComplete = vi.mocked(useQuickStartUpload).mock.lastCall?.[0]?.onComplete;
@@ -153,7 +154,7 @@ describe('Agent Chat and Quick Start under en', () => {
     });
 
     expect(state.chat.sendMessage).toHaveBeenCalledWith(
-      expect.stringContaining(`inferred ${expected} document type(s): Invoice,`),
+      expect.stringContaining(`inferred ${expected} document type(s), including Invoice.`),
       SEND_OPTIONS,
     );
   });
