@@ -134,6 +134,24 @@ describe('priceMetering', () => {
     expect(contextTotals.Extraction).not.toBeCloseTo(0.0045, 6);
   });
 
+  // The context is the first part of a stored metering key, so it is data. A
+  // context named after an `Object.prototype` key must be summed like any other:
+  // on a plain object, `contextTotals[name] ?? 0` starts from the inherited member
+  // and the subtotal becomes a string (`constructor`, `toString`) or is lost
+  // (`__proto__`, whose assignment of a string is ignored).
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])('sums a context named %s into its own subtotal', (context) => {
+    const { contextTotals, totalCost } = priceMetering(
+      { [`${context}/textract/detect_document_text`]: { pages: 4 }, 'OCR/textract/detect_document_text': { pages: 2 } },
+      PRICING,
+      DECLARED,
+    );
+    expect(Object.keys(contextTotals)).toEqual([context, 'OCR']);
+    expect(Object.prototype.hasOwnProperty.call(contextTotals, context)).toBe(true);
+    expect(contextTotals[context]).toBeCloseTo(0.006, 12);
+    expect(contextTotals.OCR).toBeCloseTo(0.003, 12);
+    expect(totalCost).toBeCloseTo(0.009, 12);
+  });
+
   it('totals the subtotals', () => {
     const { contextTotals, totalCost } = priceMetering(STORED_WITH_CACHE_DETAILS, PRICING, DECLARED);
     expect(totalCost).toBeCloseTo(0.2295, 12);
