@@ -169,8 +169,9 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
   beside the first.
 * A **revision** is `{"workflowId" | "ruleSetId", "revision": <n>, "status":
   "draft" | "approved" | "retired", "source": "manual" | "designer" | "import", "author",
-  "approver", "approvedAt", "parentRevision", "stateMachineArn", "definition" |
-  "ruleSet"}`.
+  "approver", "approvedAt", "parentRevision", "stateMachineArn", "approvedBindings",
+  "definition" | "ruleSet"}`. `approvedBindings` is `{}` except on an approved workflow
+  revision that binds action targets (see [`approveRevision`](#approverevision)).
 * A **case** is `{"caseId", "workflow": {"id", "revision"}, "ruleSet": {"id",
   "revision"}, "status": "running" | "waiting" | "closed" | "failed", "identifiers": {…},
   "startedAt", "closedAt", "verdict"}`.
@@ -277,6 +278,14 @@ again once the task is answered or expires.
 Request `{"input": {"caseId": "c-01JF…"}}`. The response is a case with its `verdict` once
 the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt",
 "dueAt", "taskId"}]`) while it is waiting.
+
+An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
+captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
+case's message is `captured` and has no `messageId`). An `agent` step records
+`agent_output` (`{model, inputTokens, outputTokens, output, readsUsed, attempts,
+metering}`), or an `error` event with the code `AgentOutputInvalid` when its answer did
+not match its schema after a retry. A `decision_evaluated` event whose inputs may have
+read an agent step's output carries `agentValuesRead`, the ids of those agent steps.
 
 Each event carries a one-line `summary` for the case timeline. The summary of the
 `case_started` event names the claim and the policy when the case has the identifiers
@@ -400,16 +409,29 @@ person in the Admin group can call it. For a workflow it compiles the revision, 
 its state machine `<StackName>-wf-<workflowId>-r<n>` (or updates it, when an earlier
 approval created it and then failed), and then marks the revision approved and live.
 For a rule set it marks the revision approved and live. It returns the approved revision,
-with `approver`, `approvedAt` and, for a workflow, `stateMachineArn`. The previously live
-revision stays approved, because running cases pin it.
+with `approver`, `approvedAt` and, for a workflow, `stateMachineArn` and
+`approvedBindings`. The previously live revision stays approved, because running cases
+pin it.
+
+`approvedBindings` is the allowlist of the revision's action targets,
+`{"<targetId>": {"kind": "sqs", "arn": "arn:aws:sqs:…"}}`, one entry per key of the
+definition's `bindings`. It is written in the same conditional write that approves the
+revision and never changes afterwards, and an `action` step sends only to a target
+whose binding matches its entry (see
+[Action steps](workflows-design.md#action-steps)).
 
 It answers `Conflict` when:
 
 * the revision is not a draft, or has problems;
-* the revision uses a step this release does not run (`collect_set`, `action`,
-  `agent`, a `cases` lookup, a decision with `forEach`, or a `human_task` inside a fork
-  branch). There is no flag that approves such a revision. `run_profile`, `human_task`
-  and `wait_document` steps run;
+* the revision uses a step this release does not run (`collect_set`, an `action`
+  whose target is an `https` binding, a `cases` lookup, a decision with `forEach`, or a
+  `human_task` or `agent` step inside a fork branch). There is no flag that approves
+  such a revision. `run_profile`, `human_task`, `wait_document` and `agent` steps run,
+  and so do `action` steps to SQS targets;
+* a binding names an SQS queue in another partition, Region or account than the
+  stack's;
+* an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
+  one inference profile the step function's role may invoke;
 * the revision's `source` is `designer`. Such a revision needs a passing calibration run
   newer than the revision, and calibration is not available yet, so it cannot be
   approved in this release. A `manual` revision is not subject to this rule;

@@ -59,6 +59,7 @@ EVENT_TYPES = frozenset(
         "wait_started",
         "wait_resolved",
         "action_sent",
+        "agent_output",
         "accumulator_applied",
         "verdict",
         "verdict_confirmed",
@@ -228,6 +229,10 @@ def fold(
             context["answers"][step] = copy.deepcopy(data.get("answers") or {})
         elif kind == "accumulator_applied":
             context["accumulators"].update(copy.deepcopy(data.get("after") or {}))
+        elif kind == "agent_output":
+            # Provenance only: the output itself reaches the context through the
+            # step's export, which is recorded as context_exported.
+            context.setdefault("agentOutputs", []).append(step)
         elif kind == "verdict":
             context["verdict"] = copy.deepcopy(data)
         elif kind == "verdict_reversed" and context["verdict"] is not None:
@@ -306,7 +311,11 @@ def summarize(event: Mapping[str, Any]) -> str:
             return "The awaited document arrived, matched by its extracted identifier"
         return "The awaited document arrived"
     if kind == "action_sent":
+        if data.get("captured"):
+            return f"Captured {title} (a test case sends nothing)"
         return f"Sent {title}"
+    if kind == "agent_output":
+        return f"A model drafted {title}"
     if kind == "accumulator_applied":
         return "Updated the policy's running totals"
     if kind == "verdict":

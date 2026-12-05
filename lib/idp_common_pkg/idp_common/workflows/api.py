@@ -279,6 +279,9 @@ class Api:
     #: A boto3 ``stepfunctions`` client: ``answerTask`` resumes the execution with
     #: ``SendTaskSuccess``.
     task_callbacks: Optional[Any] = None
+    #: The stack's ``WorkflowsAgentModelId``: approval refuses an agent step that names
+    #: another model, which the step function's role may not invoke. Empty to skip.
+    agent_model_id: str = ""
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -683,6 +686,15 @@ class Api:
                     + "; ".join(list(unshipped.values())[:5])
                     + ". A revision that uses them cannot be approved yet"
                 )
+            outbound = _outbound_problems(
+                definition,
+                getattr(self.state_machines, "arn_prefix", "") or "",
+                self.agent_model_id,
+            )
+            if outbound:
+                raise Conflict(
+                    "this revision cannot be approved: " + "; ".join(outbound[:5])
+                )
             if rev["source"] == "designer":
                 raise Conflict(
                     "a designer-sourced revision is approved only after a passing "
@@ -715,6 +727,11 @@ class Api:
                 approver=principal.actor(),
                 expected_updated_at=rev["updatedAt"],
                 state_machine_arn=arn,
+                **(
+                    {"approved_bindings": _approved_bindings(rev["definition"])}
+                    if kind == "workflow"
+                    else {}
+                ),
             )
         except DefinitionConflict as error:
             raise Conflict(str(error)) from error
@@ -1348,3 +1365,33 @@ def map_store_error(error: Exception) -> WorkflowApiError:
     if isinstance(error, (CaseError, DefinitionError, PolicyError)):
         return BadRequest(str(error))
     raise error
+
+
+def _outbound_problems(definition: Any, arn_prefix: str, agent_model_id: str) -> list:
+    """Why approval refuses a revision's action targets or agent models: a queue
+    outside this stack's account or Region, or a model the step function's role may
+    not invoke (``actions``, ``agent_steps``)."""
+    from .actions import binding_problems
+    from .models import AgentStep, _walk
+
+    problems = binding_problems(definition, arn_prefix=arn_prefix)
+    if agent_model_id:
+        for step in _walk(definition.steps):
+            if (
+                isinstance(step, AgentStep)
+                and step.model
+                and step.model != agent_model_id
+            ):
+                problems.append(
+                    f"agent step {step.id!r} names model {step.model!r}; this stack's "
+                    f"agent steps may use only {agent_model_id!r} "
+                    "(WorkflowsAgentModelId)"
+                )
+    return problems
+
+
+def _approved_bindings(document: Mapping[str, Any]) -> dict[str, Any]:
+    from .actions import approved_bindings
+    from .models import WorkflowDefinition
+
+    return approved_bindings(WorkflowDefinition.model_validate(document))

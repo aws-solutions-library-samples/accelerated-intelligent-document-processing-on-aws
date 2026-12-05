@@ -227,18 +227,33 @@ class ActionStep(_Step):
     """Sends a message to a target bound in the approved revision (M2)."""
 
     type: Literal["action"]
+    #: A key of the definition's ``bindings``.
     target: str = Field(pattern=ID_PATTERN)
     payload: Expression
     payload_schema: Optional[SchemaRef] = Field(default=None, alias="payloadSchema")
+
+
+#: A dotted path into the case context that an agent step may read (no JSONata).
+CONTEXT_PATH = r"^[A-Za-z_][A-Za-z0-9_-]{0,63}(\.[A-Za-z0-9_-]{1,64}){0,9}$"
+#: A Bedrock inference profile id: geography, provider, model, optional version.
+AGENT_MODEL_ID = (
+    r"^(us|eu|apac|jp|au|ca|us-gov|global)\.[a-z0-9-]+\.[a-z0-9.-]+(:[0-9]+)?$"
+)
 
 
 class AgentStep(_Step):
     """A Bedrock call with a declared prompt, context paths and output schema (M2)."""
 
     type: Literal["agent"]
-    prompt: str = Field(min_length=1)
-    reads: list[str] = Field(min_length=1)
+    #: The instruction. ``{{ path }}`` places the value of one of ``reads``.
+    prompt: str = Field(min_length=1, max_length=20000)
+    #: The context paths whose values are sent to the model, and nothing else.
+    reads: list[Annotated[str, Field(pattern=CONTEXT_PATH)]] = Field(
+        min_length=1, max_length=20
+    )
     output: SchemaRef
+    #: An inference profile id. Empty means the stack's ``WorkflowsAgentModelId``.
+    model: str = Field(default="", pattern=r"^$|" + AGENT_MODEL_ID)
 
 
 class AccumulateStep(_Step):
@@ -293,6 +308,9 @@ EXECUTABLE_STEP_TYPES = frozenset(
         "run_profile",
         "human_task",
         "wait_document",
+        # ``action`` steps run to SQS targets only (``unshipped_steps``).
+        "action",
+        "agent",
     }
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
@@ -335,6 +353,47 @@ def _questionnaire(value: Any) -> Any:
         return spec_from_input(value)
     except ReviewValidationError as error:
         raise ValueError(error.message) from None
+
+
+#: An SQS queue ARN (a FIFO queue's name ends ``.fifo``).
+SQS_QUEUE_ARN = (
+    r"^arn:aws[a-z-]*:sqs:[a-z0-9-]+:\d{12}:"
+    r"([A-Za-z0-9_-]{1,75}\.fifo|[A-Za-z0-9_-]{1,80})$"
+)
+#: An EventBridge API destination ARN.
+API_DESTINATION_ARN = (
+    r"^arn:aws[a-z-]*:events:[a-z0-9-]+:\d{12}:api-destination/[A-Za-z0-9._-]{1,64}"
+    r"(/[A-Za-z0-9-]{1,64})?$"
+)
+
+
+class SqsBinding(_Strict):
+    """An SQS queue an ``action`` step may send to."""
+
+    kind: Literal["sqs"]
+    queue_arn: str = Field(pattern=SQS_QUEUE_ARN, alias="queueArn")
+
+
+class HttpsBinding(_Strict):
+    """An HTTPS endpoint behind an EventBridge API destination. Validated; this release
+    does not send to one, and approval refuses a revision whose action uses one."""
+
+    kind: Literal["https"]
+    api_destination_arn: str = Field(
+        pattern=API_DESTINATION_ARN, alias="apiDestinationArn"
+    )
+
+
+Binding = Annotated[Union[SqsBinding, HttpsBinding], Field(discriminator="kind")]
+
+
+def binding_arn(binding: Any) -> str:
+    """The ARN a binding names, whatever its kind."""
+    return (
+        binding.queue_arn
+        if isinstance(binding, SqsBinding)
+        else binding.api_destination_arn
+    )
 
 
 class TaskType(_Strict):
@@ -396,6 +455,11 @@ class WorkflowDefinition(_Strict):
     #: Human task types by id; a ``human_task`` step names one as ``taskType``.
     task_types: dict[Annotated[str, Field(pattern=ID_PATTERN)], TaskType] = Field(
         default_factory=dict, alias="taskTypes"
+    )
+    #: The targets ``action`` steps send to, by id; an action step names one as
+    #: ``target``. Only an approved revision's bindings are ever sent to.
+    bindings: dict[Annotated[str, Field(pattern=ID_PATTERN)], Binding] = Field(
+        default_factory=dict, max_length=20
     )
     #: The step a refer goes to when a step names none. Empty means the runtime's built-in
     #: ``refer`` verdict.
@@ -666,7 +730,31 @@ def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
             out[step.id] = f"step {step.id!r} looks up {step.service}"
         elif isinstance(step, DecisionStep) and step.for_each:
             out[step.id] = f"step {step.id!r} uses forEach"
+    _unshipped_actions_and_agents(definition, out)
     return out
+
+
+def _unshipped_actions_and_agents(
+    definition: WorkflowDefinition, out: dict[str, str]
+) -> None:
+    """An action to a target that is not an SQS queue, and an agent step inside a fork
+    (the join does not merge the ``agentOutputs`` provenance a branch writes)."""
+    for fork in _walk(definition.steps):
+        if isinstance(fork, ForkStep):
+            for branch in fork.branches:
+                for inner in _walk(branch.steps):
+                    if isinstance(inner, AgentStep) and inner.id not in out:
+                        out[inner.id] = (
+                            f"step {inner.id!r} is an agent step inside fork {fork.id!r}"
+                        )
+    for step in _walk(definition.steps):
+        if step.id in out or not isinstance(step, ActionStep):
+            continue
+        binding = definition.bindings.get(step.target)
+        if binding is not None and binding.kind != "sqs":
+            out[step.id] = (
+                f"step {step.id!r} sends to {binding.kind} target {step.target!r}"
+            )
 
 
 def _check_expressions(definition: WorkflowDefinition, problems: list[str]) -> None:
@@ -756,6 +844,93 @@ def _check_task_types(definition: WorkflowDefinition, problems: list[str]) -> No
             )
 
 
+#: ``{{ path }}`` in an agent step's prompt.
+PROMPT_PLACEHOLDER = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
+#: The context key the runtime writes after each agent step: the ids of the agent
+#: steps whose output the case holds, in the order they ran.
+AGENT_OUTPUTS_KEY = "agentOutputs"
+#: Property names a Bedrock tool's input schema accepts.
+_TOOL_PROPERTY = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
+
+
+def _resolve_schema(definition: WorkflowDefinition, ref: SchemaRef) -> Any:
+    return (
+        ref.schema_
+        if ref.schema_ is not None
+        else definition.schemas.get(ref.ref or "")
+    )
+
+
+def _schema_problems(schema: Any) -> list[str]:
+    from jsonschema import Draft202012Validator
+    from jsonschema.exceptions import SchemaError
+
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as error:
+        return [f"is not a valid JSON Schema ({error.message[:200]})"]
+    return []
+
+
+def _check_actions_and_agents(
+    definition: WorkflowDefinition, problems: list[str]
+) -> None:
+    for step in _walk(definition.steps):
+        if step.export is not None and AGENT_OUTPUTS_KEY in (
+            static_export_keys(step.export.as_) or []
+        ):
+            problems.append(
+                f"step {step.id!r} exports {AGENT_OUTPUTS_KEY}, which the runtime writes"
+            )
+        if isinstance(step, ActionStep):
+            if step.target not in definition.bindings:
+                problems.append(
+                    f"step {step.id!r} names target {step.target!r}, which is not one "
+                    "of this definition's bindings"
+                )
+            if step.payload_schema is not None:
+                schema = _resolve_schema(definition, step.payload_schema)
+                if schema is not None:
+                    problems.extend(
+                        f"step {step.id!r} payloadSchema {p}"
+                        for p in _schema_problems(schema)
+                    )
+        elif isinstance(step, AgentStep):
+            dupes = sorted({r for r in step.reads if step.reads.count(r) > 1})
+            if dupes:
+                problems.append(f"step {step.id!r} reads {', '.join(dupes)} twice")
+            for name in PROMPT_PLACEHOLDER.findall(step.prompt):
+                if name not in step.reads:
+                    problems.append(
+                        f"step {step.id!r} prompt places {{{{ {name} }}}}, which is not "
+                        "one of the step's reads"
+                    )
+            schema = _resolve_schema(definition, step.output)
+            if schema is None:
+                continue
+            found = _schema_problems(schema)
+            if found:
+                problems.extend(f"step {step.id!r} output {p}" for p in found)
+                continue
+            if not isinstance(schema, dict) or schema.get("type") != "object":
+                problems.append(
+                    f"step {step.id!r} output must be an object schema "
+                    '({"type": "object", ...}): the model answers with a tool input'
+                )
+                continue
+            bad = sorted(
+                k
+                for k in (schema.get("properties") or {})
+                if not _TOOL_PROPERTY.match(k)
+            )
+            if bad:
+                problems.append(
+                    f"step {step.id!r} output property names {', '.join(map(repr, bad))} "
+                    "are not accepted by Bedrock tool use (letters, digits, _ . -, at "
+                    "most 64)"
+                )
+
+
 def validate_definition(definition: WorkflowDefinition) -> list[str]:
     """Problems a schema cannot catch. An empty list means the definition is usable."""
     from .dmn_guard import check_models
@@ -840,6 +1015,7 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
             problems.append(f"schema {ref.ref!r} is missing")
 
     _check_task_types(definition, problems)
+    _check_actions_and_agents(definition, problems)
 
     _check_expressions(definition, problems)
     _check_forks(definition.steps, problems)

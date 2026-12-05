@@ -226,6 +226,11 @@ class StepRunner:
     #: A ``correlation.WaitRegistrar``, for ``wait_document`` steps; None on a stack
     #: that cannot correlate documents.
     waits: Any = None
+    #: An ``actions.ActionSender``, for ``action`` steps; None where the stack sends
+    #: nothing.
+    actions: Any = None
+    #: An ``agent_steps.AgentCaller``, for ``agent`` steps; None without a model.
+    agents: Any = None
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -248,6 +253,10 @@ class StepRunner:
         terminal = kind in ("refer", "info_not_found", "error")
         #: The task token of a ``.waitForTaskToken`` state (a human task).
         self._task_token = str(event.get("taskToken") or "")
+        #: The agent steps whose output the context holds (``agentOutputs``).
+        self._agent_outputs = (
+            context.get("agentOutputs") if isinstance(context, Mapping) else None
+        )
         try:
             self._record_exports(
                 case_id,
@@ -408,6 +417,8 @@ class StepRunner:
         return result
 
     def _record_decision(self, case_id, step_id, step, inputs, event, result) -> None:
+        from .agent_steps import agent_values_read
+
         names = list(step.get("decisions") or []) or list(step.get("required") or [])
         self.cases.append_event(
             case_id,
@@ -425,6 +436,7 @@ class StepRunner:
                     "decisionNames": names or list(result["output"]),
                     "reason": result.get("reason", ""),
                     "missing": result.get("missing") or [],
+                    **agent_values_read(step, getattr(self, "_agent_outputs", None)),
                 }
             ),
         )
@@ -992,3 +1004,27 @@ def _wait_document(self, case, step_id, step, args) -> dict[str, Any]:
 
 #: ``wait_document`` waits for a task token too (``correlation``).
 _KINDS["wait_document"] = _wait_document
+
+
+def _action_kind(runner, case, step_id, step, args) -> dict[str, Any]:
+    from .actions import OutboundRefused, run_action_step
+
+    try:
+        return run_action_step(runner, case, step_id, step, args)
+    except OutboundRefused as refused:
+        raise StepRefusal(refused.reason) from refused
+
+
+def _agent_kind(runner, case, step_id, step, args) -> dict[str, Any]:
+    from .actions import OutboundRefused
+    from .agent_steps import run_agent_step
+
+    try:
+        return run_agent_step(runner, case, step_id, step, args)
+    except OutboundRefused as refused:
+        raise StepRefusal(refused.reason) from refused
+
+
+#: ``action`` and ``agent`` steps (``actions``, ``agent_steps``).
+_KINDS["action"] = _action_kind
+_KINDS["agent"] = _agent_kind

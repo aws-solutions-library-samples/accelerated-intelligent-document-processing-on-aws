@@ -332,8 +332,12 @@ class DefinitionStore:
         approver: Mapping[str, str],
         expected_updated_at: str,
         state_machine_arn: Optional[str] = None,
+        approved_bindings: Optional[Mapping[str, Any]] = None,
     ) -> dict[str, Any]:
         """Mark a draft approved and make it live, in one transaction.
+
+        ``approved_bindings`` (``{targetId: {kind, arn}}``) is the allowlist the step
+        function checks an action's target against; it is written once, here.
 
         Conditional on the revision still being the draft it was when the caller read it
         (status ``draft``, the same ``updatedAt``) and on META still pointing its draft at
@@ -350,6 +354,7 @@ class DefinitionStore:
             "UpdateExpression": (
                 "SET #s = :approved, approver = :who, approvedAt = :now"
                 + (", stateMachineArn = :arn" if state_machine_arn else "")
+                + (", approvedBindings = :bindings" if approved_bindings else "")
             ),
             "ConditionExpression": "#s = :draft AND updatedAt = :seen",
             "ExpressionAttributeNames": {"#s": "status"},
@@ -360,6 +365,7 @@ class DefinitionStore:
                 ":now": now,
                 ":seen": expected_updated_at,
                 **({":arn": state_machine_arn} if state_machine_arn else {}),
+                **({":bindings": dict(approved_bindings)} if approved_bindings else {}),
             },
         }
         meta_update = {
@@ -460,6 +466,7 @@ class DefinitionStore:
             "updatedAt": item.get("updatedAt", ""),
             "parentRevision": int(item.get("parentRevision") or 0) or None,
             "stateMachineArn": item.get("stateMachineArn"),
+            "approvedBindings": dict(item.get("approvedBindings") or {}),
             "retiredAt": item.get("retiredAt"),
             "problems": list(item.get("problems") or []),
             "report": json.loads(item["report"]) if item.get("report") else {},

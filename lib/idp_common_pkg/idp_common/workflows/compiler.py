@@ -376,6 +376,8 @@ class _Compiler:
         return [f"({rewrite(step.export.as_, scope.var)})", "{" + restore + "}"]
 
     def _lambda_step(self, scope: _Scope, step: Any, next_: str) -> None:
+        from .models import AGENT_OUTPUTS_KEY, ActionStep, AgentStep
+
         c = scope.ctx
         result = "$states.result.output"
         ok_parts: list[str] = self._merge_export(scope, step)
@@ -438,6 +440,33 @@ class _Compiler:
                 "enteredTime": _jsonata("$states.context.State.EnteredTime"),
             }
             ok_parts += _document_parts(c, step)
+        elif isinstance(step, ActionStep):
+            kind = "action"
+            args = {
+                "payload": _jsonata(_guarded(f"({rewrite(step.payload, scope.var)})")),
+                # Shared by a retried invoke, new on a second visit: the step function
+                # keys its idempotency on it.
+                "enteredTime": _jsonata("$states.context.State.EnteredTime"),
+            }
+        elif isinstance(step, AgentStep):
+            kind = "agent"
+            # Exactly the declared paths, evaluated here, so the data a model sees is
+            # what the definition says.
+            args = _jsonata(
+                "{'reads': {"
+                + ", ".join(
+                    f"{_literal(path)}: ({_guarded(_context_path(c, path))})"
+                    for path in step.reads
+                )
+                + "}}"
+            )
+            held = f"{c}.{AGENT_OUTPUTS_KEY}"
+            ok_parts.append(
+                "{"
+                + f"{_literal(AGENT_OUTPUTS_KEY)}: $append($exists({held}) ? {held} "
+                + f": [], [{_literal(step.id)}])"
+                + "}"
+            )
         else:  # pragma: no cover - the caller dispatches only these kinds
             raise CompileError(f"step {step.id!r}: no task for {step.type}")
         ok_parts += always
@@ -466,6 +495,13 @@ class _Compiler:
         )
         # The next task records this step's export under this step's id.
         scope.states[step.id].setdefault("Assign", {})[scope.last] = step.id
+        if isinstance(step, DecisionStep):
+            # Which agent steps' exports this decision may read, for its trace.
+            from .agent_steps import agent_sources
+
+            sources = agent_sources(self.definition, step)
+            if sources:
+                scope.states[step.id]["Arguments"]["step"]["agentSources"] = sources
         scope.states[route] = {
             "Type": "Choice",
             "Comment": f"Route on the outcome of {step.id}",
@@ -835,6 +871,11 @@ class _Compiler:
             "StartAt": "Start",
             "States": states,
         }
+
+
+def _context_path(c: str, path: str) -> str:
+    """A dotted context path as JSONata, each name quoted with backticks."""
+    return c + "".join(f".`{name}`" for name in path.split("."))
 
 
 def _document_parts(c: str, step: Union[RunProfileStep, WaitDocumentStep]) -> list[str]:

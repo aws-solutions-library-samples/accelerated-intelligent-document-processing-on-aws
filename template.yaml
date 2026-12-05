@@ -16761,6 +16761,9 @@ Resources:
         ConfigurationTableName: !Ref ConfigurationTable
         # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
         HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
+        # Applied to agent steps' model calls, as to the pipeline's.
+        BedrockGuardrailId: !Ref BedrockGuardrailId
+        BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
 
   # --- Step Functions State Machine ---
 
