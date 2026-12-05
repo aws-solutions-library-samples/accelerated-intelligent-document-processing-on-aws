@@ -393,6 +393,9 @@ class StackOperation:
             checksum_source="the versions index" if module_version else "its pointer",
         )
         manifest = tf.manifest_from_zip(module_zip)
+        # Finish or undo a module install an interrupted deploy left, so the
+        # installed module read next is the one main.tf was written for.
+        tf.recover_module_dir(directory)
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
         try:
@@ -410,6 +413,11 @@ class StackOperation:
         # The label stack records every parameter's value in effect, so a
         # parameter not passed keeps it, as on a CloudFormation update, and a
         # second operator deploying from another directory reads the same values.
+        # Terraform reads the module from .idp-module instead of downloading it
+        # again, so init needs no access to the module's bucket. It is staged
+        # first, main.tf is written for it (the commit point recovery reads),
+        # and only then is it swapped in.
+        module_sha256 = tf.stage_module(directory, module_zip)
         values = tf.write_root_config(
             directory,
             region=region,
@@ -422,10 +430,9 @@ class StackOperation:
             recorded=tf.label_parameter_values(stack),
             tags=tags,
             module_source=tf.LOCAL_MODULE_SOURCE,
+            module_sha256=module_sha256,
         )
-        # Terraform reads the module from here instead of downloading it again,
-        # so init needs no access to the module's bucket.
-        tf.install_module(directory, module_zip)
+        tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
             operation = "UPDATE" if backend["state_exists"] else "CREATE"

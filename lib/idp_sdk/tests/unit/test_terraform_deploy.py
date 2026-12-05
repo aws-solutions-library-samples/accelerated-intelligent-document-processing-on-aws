@@ -1502,6 +1502,148 @@ def _change(address, *actions):
     return {"address": address, "change": {"actions": list(actions)}}
 
 
+class TestInterruptedDeploy:
+    """An upgrade interrupted at any step leaves ``main.tf`` and ``.idp-module``
+    agreeing once recovered: both the old module or both the new one."""
+
+    #: Each step of an upgrade's module install, in order, interrupted so that
+    #: it does not happen. Up to and including the main.tf rewrite, main.tf
+    #: still names the old module, so recovery keeps it; from the swap on,
+    #: main.tf names the new one, so recovery rolls forward.
+    STEPS = [
+        ("extract", "old"),
+        ("stage", "old"),
+        ("rewrite main.tf", "old"),
+        ("move old aside", "new"),
+        ("move new in", "new"),
+        ("remove old", "new"),
+    ]
+
+    @staticmethod
+    def _manifest(version, retained):
+        return {**MANIFEST, "version": version, "retainedAddresses": retained}
+
+    def _deploy(self, monkeypatch, directory, data, plan=None):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        plan = plan or {"resource_changes": []}
+        monkeypatch.setattr(
+            tf.subprocess, "run", _LocalInit(directory, {SHOW_PLAN: json.dumps(plan)})
+        )
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+
+    def _interrupt(self, monkeypatch, step):
+        """Make ``step`` raise, as a kill would: nothing in the deploy catches a
+        ``BaseException`` that is not an error."""
+
+        class Interrupted(BaseException):
+            pass
+
+        if step == "extract":
+            monkeypatch.setattr(
+                zipfile.ZipFile,
+                "extractall",
+                lambda self, path: (_ for _ in ()).throw(Interrupted()),
+            )
+        elif step == "rewrite main.tf":
+            monkeypatch.setattr(
+                tf,
+                "render_main_tf",
+                lambda *a, **k: (_ for _ in ()).throw(Interrupted()),
+            )
+        elif step == "remove old":
+            real_rmtree = tf.shutil.rmtree
+
+            def rmtree(path, *a, **kw):
+                if Path(path).name.endswith(".previous"):
+                    raise Interrupted()
+                return real_rmtree(path, *a, **kw)
+
+            monkeypatch.setattr(tf.shutil, "rmtree", rmtree)
+        else:
+            # The renames of an install: .partial -> .staged, the installed
+            # module aside, the staged one in.
+            nth = {"stage": 1, "move old aside": 2, "move new in": 3}[step]
+            real_rename = Path.rename
+            count = {"n": 0}
+
+            def rename(self, dst):
+                count["n"] += 1
+                if count["n"] == nth:
+                    raise Interrupted()
+                return real_rename(self, dst)
+
+            monkeypatch.setattr(Path, "rename", rename)
+        return Interrupted
+
+    @pytest.mark.parametrize("step,expected", STEPS)
+    def test_main_tf_and_the_module_agree_after_recovery(
+        self, monkeypatch, tmp_path, no_cfn_stack, step, expected
+    ):
+        old = _module_zip(self._manifest("1.0.0", []))
+        new = _module_zip(self._manifest("2.0.0", []))
+        self._deploy(monkeypatch, tmp_path, old)
+        with monkeypatch.context() as m:
+            interrupted = self._interrupt(m, step)
+            with pytest.raises(interrupted):
+                self._deploy(m, tmp_path, new)
+
+        tf.recover_module_dir(tmp_path)
+        want = {"old": old, "new": new}[expected]
+        digest = hashlib.sha256(want).hexdigest()
+        assert tf.main_tf_module_sha256(tmp_path) == digest
+        assert tf.installed_module_sha256(tmp_path) == digest
+        installed = tmp_path / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
+        assert json.loads(installed.read_text())["version"] == (
+            "1.0.0" if expected == "old" else "2.0.0"
+        )
+        tf.check_local_module_present(tmp_path)
+        assert sorted(p.name for p in tmp_path.iterdir() if "idp-module" in p.name) == [
+            tf.LOCAL_MODULE_DIR
+        ]
+        # And the next deploy completes with both on the new module.
+        self._deploy(monkeypatch, tmp_path, new)
+        new_digest = hashlib.sha256(new).hexdigest()
+        assert tf.main_tf_module_sha256(tmp_path) == new_digest
+        assert tf.installed_module_sha256(tmp_path) == new_digest
+
+    def test_a_mismatched_module_is_refused_by_delete(self, monkeypatch, tmp_path):
+        tf.install_module(tmp_path, _module_zip(self._manifest("1.0.0", [])))
+        (tmp_path / "main.tf").write_text(
+            f"{tf.ROOT_MARKER}\n{tf.MODULE_SHA256_COMMENT}{'0' * 64}\n"
+            f'module "idp" {{\n  source = "{tf.LOCAL_MODULE_SOURCE}"\n}}\n'
+        )
+        with pytest.raises(IDPConfigurationError, match="reconcile"):
+            tf.check_local_module_present(tmp_path)
+
+    def test_the_installed_modules_retained_resources_stay_protected(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A deploy interrupted with no installed module (moved aside, the new
+        one not yet in) must not leave the next deploy reading no previous
+        manifest: a resource that module retains would lose its protection."""
+        kept = "aws_s3_bucket.logging_bucket"
+        first = _module_zip(self._manifest("1.0.0", [kept]))
+        self._deploy(monkeypatch, tmp_path, first)
+        with monkeypatch.context() as m:
+            # Interrupted before the staged module is moved in, after the
+            # installed one was moved aside.
+            interrupted = self._interrupt(m, "move new in")
+            with pytest.raises(interrupted):
+                self._deploy(m, tmp_path, _module_zip(self._manifest("2.0.0", [kept])))
+        assert not (tmp_path / tf.LOCAL_MODULE_DIR).exists()
+        # The next module drops the bucket and the plan deletes it.
+        plan = {"resource_changes": [_change(f"module.idp.{kept}", "delete")]}
+        with pytest.raises(IDPStackError, match="logging_bucket"):
+            self._deploy(
+                monkeypatch, tmp_path, _module_zip(self._manifest("3.0.0", [])), plan
+            )
+
+
 class TestRetainedResourceGuard:
     """`deploy --terraform` applies a saved plan only after checking it does not
     delete what CloudFormation would have kept."""

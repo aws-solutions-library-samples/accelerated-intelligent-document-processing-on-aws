@@ -1248,6 +1248,7 @@ def render_main_tf(
     assume_role_arn: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
     module_source: Optional[str] = None,
+    module_sha256: Optional[str] = None,
 ) -> str:
     """Root configuration: providers in the region and ``module "idp"``.
 
@@ -1255,7 +1256,10 @@ def render_main_tf(
     :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
     :func:`install_module`), and :func:`terraform_module_source` of
     ``module_url`` otherwise. With ``module_source``, a comment names
-    ``module_url``, so the file still says which module it deploys.
+    ``module_url``, so the file still says which module it deploys, and with
+    ``module_sha256`` another records the digest of the zip extracted there,
+    which :func:`recover_module_dir` reads to tell which module this ``main.tf``
+    was written for.
 
     Only variables with a value are declared and passed; every other module
     variable keeps its default. No backend block is written, so state is local
@@ -1279,6 +1283,8 @@ def render_main_tf(
             f"# The idp module is {module_url},",
             f"# checked and extracted into {module_source} by idp-cli.",
         ]
+        if module_sha256:
+            blocks.append(f"{MODULE_SHA256_COMMENT}{module_sha256}")
     blocks += [
         "",
         "terraform {",
@@ -1421,11 +1427,12 @@ def write_root_config(
     recorded: Optional[Dict[str, str]] = None,
     tags: Optional[Dict[str, str]] = None,
     module_source: Optional[str] = None,
+    module_sha256: Optional[str] = None,
 ) -> RootConfigValues:
     """Write ``main.tf`` and ``terraform.tfvars`` into ``directory``.
 
     ``assume_role_arn`` puts ``assume_role`` in both provider blocks.
-    ``module_source`` is passed to :func:`render_main_tf`.
+    ``module_source`` and ``module_sha256`` are passed to :func:`render_main_tf`.
 
     ``tags`` replaces the deployment's tags, as a CloudFormation update given
     tags replaces the stack's. An empty dict stops passing any: the ``aws``
@@ -1610,6 +1617,7 @@ def write_root_config(
             check_assume_role_arn(assume_role_arn),
             tags=values.tags,
             module_source=module_source,
+            module_sha256=module_sha256,
         )
     )
     # The values can include NoEcho parameters.
@@ -1898,34 +1906,82 @@ LOCAL_MODULE_DIR = ".idp-module"
 LOCAL_MODULE_SOURCE = f"./{LOCAL_MODULE_DIR}"
 
 
-def _module_dirs(directory: Path) -> Tuple[Path, Path, Path]:
-    """``(module, staging, aside)``: the installed module, the new one being
-    extracted, and the previous one while it is being replaced."""
+#: The line of ``main.tf`` recording the digest of the module zip it was
+#: written for, followed by the digest.
+MODULE_SHA256_COMMENT = "# idp-cli module sha256: "
+#: The file in an extracted module holding the digest of the zip it came from.
+MODULE_SHA256_FILE = ".idp-cli-module.sha256"
+_MODULE_SHA256_LINE_RE = re.compile(
+    "^" + re.escape(MODULE_SHA256_COMMENT) + r"([0-9a-f]{64})\s*$", re.MULTILINE
+)
+
+
+def _module_dirs(directory: Path) -> Tuple[Path, Path, Path, Path]:
+    """``(module, partial, staged, aside)``: the installed module, a new one
+    still being extracted, a new one fully extracted and waiting to be swapped
+    in, and the previous one while it is being replaced."""
     root = Path(directory)
     return (
         root / LOCAL_MODULE_DIR,
         root / f"{LOCAL_MODULE_DIR}.partial",
+        root / f"{LOCAL_MODULE_DIR}.staged",
         root / f"{LOCAL_MODULE_DIR}.previous",
     )
 
 
-def recover_module_dir(directory: Path) -> None:
-    """Finish or undo a module swap an interrupted run left in ``directory``.
+def _read_sha(path: Path) -> Optional[str]:
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
 
-    :func:`install_module` moves the installed module aside, moves the new one
-    into place, then removes the old one. Interrupted between the two moves, the
-    directory has no module, so the copy set aside is moved back. Otherwise a
-    left-over aside or staging directory is removed. Either way the directory
-    ends with the module it held before the interrupted run, or the new one if
-    the swap completed.
+
+def main_tf_module_sha256(directory: Path) -> Optional[str]:
+    """The module digest ``main.tf`` in ``directory`` records, if any."""
+    try:
+        text = (Path(directory) / "main.tf").read_text()
+    except OSError:
+        return None
+    match = _MODULE_SHA256_LINE_RE.search(text)
+    return match.group(1) if match else None
+
+
+def installed_module_sha256(directory: Path) -> Optional[str]:
+    """The digest of the zip the installed ``.idp-module`` was extracted from."""
+    return _read_sha(Path(directory) / LOCAL_MODULE_DIR / MODULE_SHA256_FILE)
+
+
+def recover_module_dir(directory: Path) -> None:
+    """Finish or undo a module install an interrupted run left in ``directory``,
+    so the module there is the one ``main.tf`` was written for.
+
+    A deploy stages the new module (extracts it into ``.partial``, then renames
+    that to ``.staged`` once the extraction is whole), rewrites ``main.tf`` for
+    it, and only then swaps it in: the installed module is moved aside, the
+    staged one moved into place, and the old one removed. ``main.tf`` is the
+    commit point. A staged module whose digest ``main.tf`` records is rolled
+    forward into place; any other is discarded and the installed module kept,
+    restored from aside if the swap had moved it. A half-extracted ``.partial``
+    is always discarded.
     """
-    target, staging, aside = _module_dirs(directory)
-    if aside.exists() and not target.exists():
-        aside.rename(target)
+    target, partial, staged, aside = _module_dirs(directory)
+    if partial.exists():
+        shutil.rmtree(partial)
+    if staged.exists():
+        wanted = main_tf_module_sha256(directory)
+        if wanted is not None and wanted == _read_sha(staged / MODULE_SHA256_FILE):
+            if target.exists():
+                if aside.exists():
+                    shutil.rmtree(aside)
+                target.rename(aside)
+            staged.rename(target)
+        else:
+            shutil.rmtree(staged)
     if aside.exists():
-        shutil.rmtree(aside)
-    if staging.exists():
-        shutil.rmtree(staging)
+        if target.exists():
+            shutil.rmtree(aside)
+        else:
+            aside.rename(target)
 
 
 def check_local_module_present(directory: Path) -> None:
@@ -1939,54 +1995,78 @@ def check_local_module_present(directory: Path) -> None:
         raise IDPConfigurationError(
             f"{directory}/{LOCAL_MODULE_DIR} is missing or incomplete, and main.tf "
             "names it as the module source. It holds the module this deployment "
-            "was applied with; restore it from a copy of the directory, or run "
-            "`idp-cli deploy --terraform` again from this directory with the same "
-            "module, which re-extracts it"
+            "was applied with; restore it from a copy of the directory, or "
+            "download the zip the comment at the top of main.tf names and unzip it "
+            f"into {LOCAL_MODULE_DIR}/"
+        )
+    wanted = main_tf_module_sha256(directory)
+    installed = installed_module_sha256(directory)
+    if wanted and installed and wanted != installed:
+        raise IDPConfigurationError(
+            f"main.tf was written for the module with sha256 {wanted}, but "
+            f"{LOCAL_MODULE_DIR} holds the one with sha256 {installed}; run "
+            "`idp-cli deploy --terraform` from this directory to reconcile them"
         )
 
 
-def install_module(directory: Path, data: bytes) -> Path:
-    """Extract the module zip ``data`` into ``directory``/:data:`LOCAL_MODULE_DIR`.
+def stage_module(directory: Path, data: bytes) -> str:
+    """Extract the module zip ``data`` beside the installed module, ready for
+    :func:`activate_staged_module`, and return its sha256.
 
-    ``data`` is what :func:`load_module_zip` read and checked, so Terraform runs
-    exactly those bytes rather than downloading the module a second time. The
-    previous extraction is replaced whole, so a file the new module dropped does
-    not linger. An entry naming a path outside the module directory is refused.
-
-    The new module is extracted beside the old one and swapped in by renames: the
-    old copy is moved aside, the new one moved into place, then the old one
-    removed. A run interrupted at any point leaves a state
-    :func:`recover_module_dir`, which this calls first, turns back into a
-    directory with a whole module.
+    ``data`` is what :func:`load_module_zip` read and checked. An entry naming a
+    path outside the module directory is refused. The extraction goes to
+    ``.partial`` and is renamed to ``.staged`` only once it is whole, so a staged
+    module is always complete.
     """
     recover_module_dir(directory)
-    target, staging, aside = _module_dirs(directory)
+    _, partial, staged, _ = _module_dirs(directory)
+    digest = hashlib.sha256(data).hexdigest()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            root = staging.resolve()
+            root = partial.resolve()
             for info in zf.infolist():
-                dest = (staging / info.filename).resolve()
+                dest = (partial / info.filename).resolve()
                 if dest != root and root not in dest.parents:
                     raise IDPConfigurationError(
                         f"the Terraform module zip has an entry outside the module "
                         f"directory: {info.filename}"
                     )
-            staging.mkdir(parents=True)
-            zf.extractall(staging)
+            partial.mkdir(parents=True)
+            zf.extractall(partial)
     except zipfile.BadZipFile as e:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(partial, ignore_errors=True)
         raise IDPConfigurationError("the Terraform module is not a zip file") from e
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(partial, ignore_errors=True)
         raise
-    # No cleanup from here on: whatever an interruption leaves, the next run's
-    # recover_module_dir resolves.
+    (partial / MODULE_SHA256_FILE).write_text(digest + "\n")
+    partial.rename(staged)
+    return digest
+
+
+def activate_staged_module(directory: Path) -> Path:
+    """Swap the staged module into ``directory``/:data:`LOCAL_MODULE_DIR`.
+
+    The installed module is moved aside, the staged one moved into place, then
+    the old one removed, so a file the new module dropped does not linger. No
+    step cleans up after itself: an interruption at any point leaves a state
+    :func:`recover_module_dir` resolves, rolling forward because ``main.tf``
+    has already been written for the staged module.
+    """
+    target, _, staged, aside = _module_dirs(directory)
     if target.exists():
         target.rename(aside)
-    staging.rename(target)
+    staged.rename(target)
     if aside.exists():
         shutil.rmtree(aside)
     return target
+
+
+def install_module(directory: Path, data: bytes) -> Path:
+    """:func:`stage_module` then :func:`activate_staged_module`, for a caller
+    that does not rewrite ``main.tf`` in between."""
+    stage_module(directory, data)
+    return activate_staged_module(directory)
 
 
 def needs_upgrade(directory: Path, module_url: str) -> bool:
