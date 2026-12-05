@@ -149,9 +149,19 @@ profile ahead of the active one, and a document it routes to any other profile i
 - it is [reprocessed](../configuration-profiles.md#reprocessing) under another
   profile.
 
-A route that chooses the initiating profile does redact. So to redact everything that
-lands under a prefix, point that prefix's mapping at the initiating profile rather than
-relying on activation. A document's **Config source** shows which route chose its
+A route that chooses the initiating profile runs the redaction hook, subject to the
+[supported formats](#formats). So to redact everything that lands under a prefix, point
+that prefix's mapping at the initiating profile rather than relying on activation.
+
+⚠️ **A reprocess can move a document onto the initiating profile.** A reprocess
+from the beginning that names no profile resolves the profile again: a caller
+restricted to a set of profiles keeps the document's own profile, but for anyone else
+a matching prefix mapping applies, and otherwise the active profile. So a document
+that ran under another profile, and was not redacted, is redacted when it is
+reprocessed that way while the initiating profile is active. In **Redact copy and
+stop** mode its original is then deleted. Name the profile in the Reprocess dialog to
+keep a document where it is. A reprocess from a later step does not run
+preprocessing, so it neither redacts a document nor deletes one. A document's **Config source** shows which route chose its
 profile.
 
 ## RBAC — how access works
