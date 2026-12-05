@@ -1057,3 +1057,34 @@ def test_the_request_for_information_chain(world, drafts, letter):
     assert types.index("agent_output") < types.index("task_created")
     assert types.index("task_answered") < types.index("action_sent")
     assert fold(world["runner"].cases.events(case_id))["agentOutputs"] == ["draft"]
+
+
+def test_an_output_schema_file_with_document_metadata_reaches_bedrock_stripped():
+    """A customer schema file carries $schema and $id, which Bedrock refuses in a
+    tool's input schema; the wire form drops them and the answer still validates."""
+    from idp_common.workflows.agent_steps import AgentCaller, wire_schema
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "urn:example:rfi-draft",
+        "type": "object",
+        "required": ["body"],
+        "properties": {"body": {"type": "string", "$comment": "the letter"}},
+    }
+    wire, _ = wire_schema(schema)
+    assert "$schema" not in wire and "$id" not in wire
+    assert "$comment" not in wire["properties"]["body"]
+    assert schema["$id"] == "urn:example:rfi-draft"  # the authored schema is untouched
+
+    seen = {}
+
+    class Client:
+        def invoke_model(self, **kwargs):
+            seen.update(kwargs)
+            return {"response": {}}
+
+    AgentCaller(client=Client(), model_id="m").call(
+        "m", schema, [{"text": "x"}], "draft"
+    )
+    sent = seen["tool_config"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert "$schema" not in sent and "$id" not in sent

@@ -122,6 +122,9 @@ def content(prompt: str, reads: Mapping[str, Any], problems: list[str]) -> list[
 
 
 def tool_config(schema: Mapping[str, Any], description: str) -> dict[str, Any]:
+    """The Converse tool for ``schema``, which must already be the wire form
+    (``wire_schema``): Bedrock meta-validates a tool's input schema and refuses
+    schema-document keywords such as ``$schema`` and ``$id``."""
     return {
         "tools": [
             {
@@ -138,6 +141,20 @@ def tool_config(schema: Mapping[str, Any], description: str) -> dict[str, Any]:
 def _usage(response: Mapping[str, Any]) -> tuple[int, int]:
     usage = (response.get("response") or {}).get("usage") or {}
     return int(usage.get("inputTokens") or 0), int(usage.get("outputTokens") or 0)
+
+
+def wire_schema(schema: Mapping[str, Any]) -> tuple[dict[str, Any], Any]:
+    """The step's output schema as Bedrock accepts it, and the map that restores the
+    authored property names in an answer.
+
+    A customer's schema file is an ordinary JSON Schema document, often with
+    ``$schema`` and ``$id``; the host's sanitizer strips such metadata and renames
+    properties Bedrock refuses. The answer is still validated against the authored
+    schema, after its names are restored.
+    """
+    from ..bedrock.tool_schema import sanitize_tool_schema
+
+    return sanitize_tool_schema(dict(schema))
 
 
 @dataclass
@@ -162,6 +179,7 @@ class AgentCaller:
         blocks: list[dict[str, Any]],
         description: str,
     ) -> dict[str, Any]:
+        wire, _ = wire_schema(schema)
         with _quiet("idp_common.bedrock.client"):
             return self.client.invoke_model(
                 model_id=model,
@@ -171,7 +189,7 @@ class AgentCaller:
                 top_p=None,
                 max_retries=self.max_retries,
                 context=METERING_CONTEXT,
-                tool_config=tool_config(schema, description),
+                tool_config=tool_config(wire, description),
             )
 
 
@@ -241,6 +259,10 @@ def run_agent_step(
         tokens_out += used_out
         metering = merge_metering_data(metering, response.get("metering") or {})
         answer = caller.client.extract_tool_use_from_response(response, TOOL_NAME)
+        if isinstance(answer, dict):
+            from ..bedrock.tool_schema import restore_names
+
+            answer = restore_names(answer, wire_schema(schema)[1])
         if not isinstance(answer, dict):
             problems = [f"the answer was not a call to {TOOL_NAME!r}"]
             continue
