@@ -592,8 +592,9 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: src/workflows_api/
-      Architectures:
-        - !Ref LambdaArchitecture
+      # No Architectures: the IDP common base layer is built for x86_64, Lambda's
+      # default, as every other layer-carrying function in the solution assumes.
+      # (On arm64 the layer's compiled pydantic_core fails to import.)
       MemorySize: 512
       Timeout: 30
       Role: !GetAtt WorkflowsApiFunctionRole.Arn
