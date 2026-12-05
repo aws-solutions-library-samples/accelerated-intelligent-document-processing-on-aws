@@ -164,7 +164,12 @@ public final class DmnEvaluator {
       }
       Map<String, Object> response = new LinkedHashMap<>();
       response.put("ok", true);
-      response.put("model", Map.of("namespace", model.getNamespace(), "name", model.getName()));
+      // Ordered, so the response is byte-for-byte the same on every run: Map.of iterates in
+      // an order that varies between JVM instances.
+      Map<String, Object> described = new LinkedHashMap<>();
+      described.put("name", model.getName());
+      described.put("namespace", model.getNamespace());
+      response.put("model", described);
       response.put("decisions", decisionResults);
       response.put("trace", trace.events);
       response.put("messages", messages(result.getMessages()));
@@ -306,7 +311,10 @@ public final class DmnEvaluator {
       return value.toString();
     }
     // Ranges, functions and anything else FEEL can produce: described, not executed.
-    return Map.of("$feel", value.getClass().getSimpleName(), "text", String.valueOf(value));
+    Map<String, Object> described = new LinkedHashMap<>();
+    described.put("$feel", value.getClass().getSimpleName());
+    described.put("text", String.valueOf(value));
+    return described;
   }
 
   /** Records each decision, table and business knowledge model evaluated. */
