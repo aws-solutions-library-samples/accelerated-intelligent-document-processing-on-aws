@@ -53,7 +53,11 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   within the current major once their checks pass, opens direct-dependency bumps
   for review, and posts the rest to Slack. It never writes the allowlist; an entry
   it proposes there is yours to judge. Read its open `dep-steward/*` pull requests
-  before bumping by hand.
+  before bumping by hand. It does nothing until its one-time setup is done (a
+  GitHub App and three secrets in the `dep-steward` environment, listed at the top
+  of the workflow); until then its publish job prints `SKIPPED`, so no
+  `dep-steward/*` pull request means nothing has run, not that nothing needed
+  fixing.
 - Two gotchas worth knowing before you chase a finding:
   - An advisory with **no `fixed` event** and an open-ended range matches *every*
     version. Check the reported `last known affected range` — the fix may have

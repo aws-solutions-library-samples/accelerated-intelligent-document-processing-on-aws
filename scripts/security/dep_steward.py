@@ -82,6 +82,10 @@ DEP_SECTIONS = (
 #: The inclusive ones ("through 6.0.4") name the last vulnerable release instead,
 #: which says nothing about whether a fix exists.
 FIX_NAMING_OPS = {"before", "prior to", "<"}
+#: Every version bound a summary states. ``unmapped_floor`` reads only the first,
+#: so a summary with several ("before 7.1.0, and 7.1.x before 7.1.9") may need a
+#: higher fix than the one read, and its bump is left for a person.
+_BOUNDS = re.compile(r"\b(?:before|prior to|through|up to|<=?)\s+v?\d", re.I)
 
 Fetcher = Callable[[str], Dict[str, Any]]
 
@@ -140,7 +144,9 @@ def candidates(report: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     merged: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 
-    def add(f: Dict[str, Any], source: str, floors: List[str]) -> None:
+    def add(
+        f: Dict[str, Any], source: str, floors: List[str], ambiguous: bool = False
+    ) -> None:
         key = (f["ecosystem"], f["package"], f["version"])
         c = merged.setdefault(
             key,
@@ -152,8 +158,10 @@ def candidates(report: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "severity": "",
                 "sources": [],
                 "advisories": [],
+                "ambiguous": False,
             },
         )
+        c["ambiguous"] = c["ambiguous"] or ambiguous
         if f["id"] not in c["ids"]:
             c["ids"].append(f["id"])
         if source not in c["sources"]:
@@ -174,8 +182,14 @@ def candidates(report: Dict[str, Any]) -> List[Dict[str, Any]]:
             add(f, "below threshold", list(f["fixed_in"]))
     for f in (report.get("unmapped") or {}).get("findings", []):
         if f.get("severity") in UNMAPPED_SEVERITIES:
-            floor = unmapped_floor(f.get("summary", ""))
-            add(f, "unmapped", [floor] if floor else [])
+            summary = f.get("summary", "")
+            floor = unmapped_floor(summary)
+            add(
+                f,
+                "unmapped",
+                [floor] if floor else [],
+                ambiguous=len(_BOUNDS.findall(summary)) > 1,
+            )
     return [merged[k] for k in sorted(merged)]
 
 
@@ -363,6 +377,8 @@ def plan_items(
         for lock_path, pkg_json in homes:
             rel = str(lock_path.relative_to(root))
             item = {**base, "lockfile": rel}
+            if floor is not None:
+                item["floor"] = ".".join(map(str, floor))
             age = release_age_days(lock_path.parent / ".npmrc")
             if floor is None:
                 if later is not None:
@@ -370,8 +386,9 @@ def plan_items(
                         {
                             "class": "human",
                             "to": ".".join(map(str, later)),
-                            "reason": f"the fix needs a new major ({line_range(later)}); "
-                            "upgrade the package that depends on it",
+                            "reason": "the fix is only on a later release line "
+                            f"({line_range(later)}); upgrade the package that "
+                            "depends on it",
                         }
                     )
                 else:
@@ -429,6 +446,14 @@ def plan_items(
                         "override_key": f"{c['package']}@{line_range(current)}",
                     }
                 )
+                if c["ambiguous"]:
+                    item.update(
+                        {
+                            "class": "review",
+                            "reason": "the advisory states more than one range; "
+                            "check the fixed version by hand",
+                        }
+                    )
             items.append(item)
     return items
 
@@ -464,22 +489,73 @@ def apply_direct(pkg_json: Dict[str, Any], item: Dict[str, Any]) -> bool:
     return changed
 
 
-def npm_lock(directory: Path) -> None:
+def npm_lock(directory: Path, age_days: int) -> None:
+    """Relock under the repository's release-age policy, stated on the command
+    line because most trees carry no ``.npmrc`` of their own: without it a relock
+    there could pull any transitive release published minutes ago."""
     subprocess.run(  # nosec B603 B607 - fixed argv, no lifecycle scripts
-        ["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit"],
+        [
+            "npm",
+            "install",
+            "--package-lock-only",
+            "--ignore-scripts",
+            "--no-audit",
+            f"--min-release-age={age_days}",
+        ],
         cwd=directory,
         check=True,
     )
+
+
+def lock_snapshot(lock: Dict[str, Any]) -> Dict[str, set]:
+    out: Dict[str, set] = {}
+    for key, value in (lock.get("packages") or {}).items():
+        if key:
+            out.setdefault(key.split("node_modules/")[-1], set()).add(
+                value.get("version", "")
+            )
+    return out
+
+
+def unplanned_moves(
+    before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
+) -> List[str]:
+    """``package@version`` the relock brought in that the plan did not name.
+
+    A planned package may land on any release of its line at or above its
+    floor; every other package may only stay as it was or drop out.
+    """
+    old, new = lock_snapshot(before), lock_snapshot(after)
+    names = {it["package"]: it for it in planned}
+    moved = []
+    for name, versions in sorted(new.items()):
+        for version in sorted(versions - old.get(name, set())):
+            it = names.get(name)
+            v = parse_version(version)
+            floor = parse_version(it.get("floor") or it["to"]) if it else None
+            current = parse_version(it["from"]) if it else None
+            if (
+                it is None
+                or v is None
+                or floor is None
+                or current is None
+                or v < floor
+                or line_of(v) != line_of(current)
+            ):
+                moved.append(f"{name}@{version}")
+    return moved
 
 
 def apply_items(
     items: List[Dict[str, Any]],
     klass: str,
     root: Path = REPO_ROOT,
-    lock: Callable[[Path], None] = npm_lock,
+    lock: Callable[[Path, int], None] = npm_lock,
 ) -> None:
     """Apply every item of ``klass``, one lockfile at a time, demoting to
-    ``human`` any whose change could not be placed or did not take."""
+    ``human`` any whose change could not be placed or did not take, and an
+    ``auto`` one whose relock moved a package the plan did not name to
+    ``review``."""
     by_lock: Dict[str, List[Dict[str, Any]]] = {}
     for it in items:
         if it["class"] == klass:
@@ -491,7 +567,8 @@ def apply_items(
         pkg_json = json.loads(original[0])
         placed = []
         for it in group:
-            ok = (apply_override if klass == "auto" else apply_direct)(pkg_json, it)
+            direct = is_direct(pkg_json, it["package"]) or "override_key" not in it
+            ok = (apply_direct if direct else apply_override)(pkg_json, it)
             if ok:
                 placed.append(it)
             else:
@@ -506,7 +583,7 @@ def apply_items(
             encoding="utf-8",
         )
         try:
-            lock(lock_path.parent)
+            lock(lock_path.parent, release_age_days(lock_path.parent / ".npmrc"))
             relocked = json.loads(lock_path.read_text(encoding="utf-8"))
         except (subprocess.CalledProcessError, ValueError) as exc:
             relocked, failure = None, f"npm could not relock: {exc}"
@@ -529,6 +606,22 @@ def apply_items(
                         or "the relock still resolves the vulnerable version",
                     }
                 )
+            continue
+        extra = (
+            unplanned_moves(json.loads(original[1]), relocked, placed)
+            if klass == "auto" and relocked is not None
+            else []
+        )
+        if extra:
+            pkg_path.write_text(original[0], encoding="utf-8")
+            lock_path.write_bytes(original[1])
+            for it in placed:
+                it.update(
+                    {
+                        "class": "review",
+                        "reason": "the relock also moved " + ", ".join(extra[:5]),
+                    }
+                )
 
 
 # --------------------------------------------------------------------------- #
@@ -539,7 +632,7 @@ def apply_items(
 def markdown(items: List[Dict[str, Any]]) -> str:
     titles = {
         "auto": "Merged when every check passes (transitive, same major)",
-        "review": "Needs a person to merge (direct dependency)",
+        "review": "Needs a person to merge",
         "human": "Needs a person to decide (nothing applied)",
     }
     out: List[str] = []
@@ -574,9 +667,35 @@ def markdown(items: List[Dict[str, Any]]) -> str:
 
 
 def verify(
-    items: List[Dict[str, Any]], patched: Dict[str, Any], klass: str
+    items: List[Dict[str, Any]],
+    patched: Dict[str, Any],
+    klass: str,
+    root: Path = REPO_ROOT,
 ) -> List[str]:
-    """Items of ``klass`` whose package@version the patched tree still reports."""
+    """Items of ``klass`` the patched tree has not fixed.
+
+    Read from the patched lockfile first: the vulnerable version must be gone
+    and every copy on its line at or above the planned floor. That is what an
+    unmapped item can be checked by at all, because the audit only reports one
+    when its unmapped pass runs. A finding the patched report still carries is
+    reported too.
+    """
+    left = []
+    for it in items:
+        if it["class"] != klass or not it.get("lockfile"):
+            continue
+        path = root / it["lockfile"]
+        lock = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        current = parse_version(it["from"])
+        floor = parse_version(it.get("floor") or it.get("to") or "")
+        versions = lock_versions(lock, it["package"])
+        on_line = [
+            v
+            for v in (parse_version(x) for x in versions)
+            if v and current and line_of(v) == line_of(current)
+        ]
+        if it["from"] in versions or not floor or any(v < floor for v in on_line):
+            left.append(f"{it['package']}@{it['from']} in {it['lockfile']}")
     still = {
         (f["package"], f["version"])
         for kind in ("gating", "below_threshold", "allowlisted")
@@ -586,11 +705,12 @@ def verify(
         (f["package"], f["version"])
         for f in (patched.get("unmapped") or {}).get("findings", [])
     }
-    return sorted(
-        f"{it['package']}@{it['from']}"
+    left += [
+        f"{it['package']}@{it['from']} (still reported)"
         for it in items
         if it["class"] == klass and (it["package"], it["from"]) in still
-    )
+    ]
+    return sorted(set(left))
 
 
 def attention_key(items: List[Dict[str, Any]]) -> str:
@@ -628,10 +748,35 @@ AUTO_PATHS = re.compile(r"(^|/)package(-lock)?\.json$")
 GOOD_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
 
-def _run(*argv: str, cwd: Path = REPO_ROOT) -> str:
-    return subprocess.run(  # nosec B603 - fixed argv from this module
-        list(argv), cwd=cwd, check=True, capture_output=True, text=True
-    ).stdout
+def _run(
+    *argv: str,
+    cwd: Path = REPO_ROOT,
+    env: Optional[Dict[str, str]] = None,
+    secrets: Tuple[str, ...] = (),
+) -> str:
+    """Run argv. With ``secrets``, a failure raises an error naming only the
+    command's first two words and its exit code, with every secret scrubbed
+    from stderr: ``CalledProcessError`` prints its whole argv and environment
+    is not something a traceback should be trusted with."""
+    try:
+        return subprocess.run(  # nosec B603 - fixed argv from this module
+            list(argv),
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env} if env else None,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        if not secrets:
+            raise
+        err = exc.stderr or ""
+        for secret in secrets:
+            if secret:
+                err = err.replace(secret, "***")
+        raise RuntimeError(
+            f"`{' '.join(argv[:2])}` failed with exit {exc.returncode}: {err.strip()}"
+        ) from None
 
 
 def _set_output(key: str, value: str) -> None:
@@ -641,24 +786,29 @@ def _set_output(key: str, value: str) -> None:
             fh.write(f"{key}={value}\n")
 
 
-def _authed_git() -> Tuple[str, ...]:
-    """``git`` carrying ``GH_TOKEN`` for this one command only.
+def git_auth_env() -> Tuple[Dict[str, str], Tuple[str, ...]]:
+    """(environment, secrets) that authenticate one git command with GH_TOKEN.
 
-    The checkout stores no credential (``persist-credentials: false``), so the
-    token is never written to ``.git/config`` where any later process could read
-    it; it is passed as a per-command header instead.
+    The header travels in ``GIT_CONFIG_*`` variables (git 2.31 or later), never in
+    argv, where ``ps`` and an exception message would show it, and never in
+    ``.git/config`` (the checkout sets ``persist-credentials: false``). The
+    token action masks the token it mints but not this base64 form of it, so the
+    form is masked here before it is used.
     """
     import base64
 
     token = os.environ.get("GH_TOKEN", "")
     if not token:
-        return ("git",)
+        return {}, ()
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    return (
-        "git",
-        "-c",
-        f"http.https://github.com/.extraheader=AUTHORIZATION: basic {basic}",
-    )
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::add-mask::{basic}")
+    env = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+    }
+    return env, (token, basic)
 
 
 def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> str:
@@ -676,7 +826,11 @@ def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> 
         else "Bump vulnerable direct npm dependencies (review)"
     )
     _run("git", "commit", "-m", title)
-    _run(*_authed_git(), "push", "--force", "origin", f"HEAD:refs/heads/{branch}")
+    env, secrets = git_auth_env()
+    _run(
+        "git", "push", "--force", "origin", f"HEAD:refs/heads/{branch}",
+        env=env, secrets=secrets,
+    )  # fmt: skip
     body = (
         "Opened by the dependency steward (`scripts/security/dep_steward.py`) from "
         "the daily dependency audit.\n\n"
@@ -708,7 +862,9 @@ def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> 
 def required_contexts(base: str) -> List[str]:
     """Every check a pull request into ``base`` produces that could be required,
     derived from the workflows the same way the branch-protection check does."""
-    sys.path.insert(0, str(REPO_ROOT / "scripts" / "sdlc"))
+    sdlc = str(REPO_ROOT / "scripts" / "sdlc")
+    if sdlc not in sys.path:
+        sys.path.insert(0, sdlc)
     import check_branch_protection as cbp
 
     return sorted(
@@ -827,7 +983,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     a.add_argument("--class", dest="klass", choices=("auto", "review"), required=True)
     v = sub.add_parser("verify")
     v.add_argument("--plan", required=True)
-    v.add_argument("--report", required=True)
+    v.add_argument("--report")
     v.add_argument("--class", dest="klass", choices=("auto", "review"), required=True)
     n = sub.add_parser("notify")
     n.add_argument("--plan")
@@ -900,7 +1056,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.cmd == "verify":
         items = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-        patched = json.loads(Path(args.report).read_text(encoding="utf-8"))
+        patched = (
+            json.loads(Path(args.report).read_text(encoding="utf-8"))
+            if args.report
+            else {}
+        )
         left = verify(items, patched, args.klass)
         for entry in left:
             print(f"❌ still vulnerable after the patch: {entry}")

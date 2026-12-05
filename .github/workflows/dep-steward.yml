@@ -67,7 +67,6 @@ jobs:
     outputs:
       has_auto: ${{ steps.apply.outputs.has_auto }}
       has_review: ${{ steps.apply.outputs.has_review }}
-      has_human: ${{ steps.apply.outputs.has_human }}
       attention_key: ${{ steps.apply.outputs.attention_key }}
     steps:
       - name: Checkout develop

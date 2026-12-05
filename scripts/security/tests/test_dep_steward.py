@@ -188,7 +188,7 @@ class TestClassification:
         lock = _tree(tmp_path, "parse5", "7.3.0")
         meta = _meta(**{"8.1.1": "2026-01-01"})
         [item] = _plan(tmp_path, _finding("parse5", "7.3.0", ["8.1.1"]), lock, meta)
-        assert item["class"] == "human" and "new major" in item["reason"]
+        assert item["class"] == "human" and "later release line" in item["reason"]
         assert "override_key" not in item and "allowlist_proposal" not in item
 
     def test_a_fix_inside_the_age_window_proposes_an_expiring_entry(self, tmp_path):
@@ -265,14 +265,84 @@ class TestApplying:
         dep_steward.apply_override(pkg, dict(self.ITEM))
         assert json.dumps(pkg) == once
 
-    def _relock(self, version):
-        def lock(directory):
+    def _relock(self, version, extra=None, ages=None):
+        def lock(directory, age_days):
+            if ages is not None:
+                ages.append(age_days)
             path = directory / "package-lock.json"
             data = json.loads(path.read_text())
             data["packages"]["node_modules/cross-spawn"]["version"] = version
+            for name, v in (extra or {}).items():
+                data["packages"][f"node_modules/{name}"] = {"version": v}
             path.write_text(json.dumps(data))
 
         return lock
+
+    def test_the_relock_runs_under_the_policy_release_age(self, tmp_path):
+        """A tree with no .npmrc of its own still relocks under the repo policy."""
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        (lock.parent / ".npmrc").unlink()
+        ages = []
+        items = [{**self.ITEM, "lockfile": "ui/package-lock.json"}]
+        dep_steward.apply_items(
+            items, "auto", root=tmp_path, lock=self._relock("7.1.0", ages=ages)
+        )
+        assert ages == [dep_steward.release_age_days(dep_steward.POLICY_NPMRC)]
+        assert ages[0] > 0
+
+    def test_npm_is_told_the_release_age(self, monkeypatch, tmp_path):
+        seen = []
+        monkeypatch.setattr(
+            dep_steward.subprocess, "run", lambda argv, **kw: seen.append(argv)
+        )
+        dep_steward.npm_lock(tmp_path, 7)
+        assert "--min-release-age=7" in seen[0]
+        assert "--ignore-scripts" in seen[0]
+
+    def test_an_unplanned_package_move_sends_the_lockfile_to_review(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        before = (lock.parent / "package.json").read_text(), lock.read_text()
+        items = [{**self.ITEM, "floor": "7.1.0", "lockfile": "ui/package-lock.json"}]
+        dep_steward.apply_items(
+            items,
+            "auto",
+            root=tmp_path,
+            lock=self._relock("7.1.0", extra={"left-pad": "9.9.9"}),
+        )
+        assert items[0]["class"] == "review"
+        assert "left-pad@9.9.9" in items[0]["reason"]
+        assert ((lock.parent / "package.json").read_text(), lock.read_text()) == before
+
+    def test_a_planned_package_landing_above_its_floor_is_not_unplanned(self):
+        before = {"packages": {"node_modules/cross-spawn": {"version": "7.0.6"}}}
+        after = {
+            "packages": {"node_modules/cross-spawn": {"version": "7.1.3"}},
+        }
+        planned = [{**self.ITEM, "floor": "7.1.0"}]
+        assert dep_steward.unplanned_moves(before, after, planned) == []
+        after["packages"]["node_modules/cross-spawn"]["version"] = "8.0.0"
+        assert dep_steward.unplanned_moves(before, after, planned) == [
+            "cross-spawn@8.0.0"
+        ]
+
+    def test_a_dropped_dependency_is_not_unplanned(self):
+        before = {
+            "packages": {
+                "node_modules/cross-spawn": {"version": "7.0.6"},
+                "node_modules/cssesc": {"version": "3.0.0"},
+            }
+        }
+        after = {"packages": {"node_modules/cross-spawn": {"version": "7.1.0"}}}
+        assert dep_steward.unplanned_moves(before, after, [dict(self.ITEM)]) == []
+
+    def test_a_demoted_override_is_applied_by_the_review_pass(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        items = [{**self.ITEM, "class": "review", "lockfile": "ui/package-lock.json"}]
+        dep_steward.apply_items(
+            items, "review", root=tmp_path, lock=self._relock("7.1.0")
+        )
+        pkg = json.loads((lock.parent / "package.json").read_text())
+        assert pkg["overrides"] == {"cross-spawn@^7.0.0": "^7.1.0"}
 
     def test_a_relock_that_takes_keeps_the_change(self, tmp_path):
         lock = _tree(tmp_path, "cross-spawn", "7.0.6")
@@ -353,11 +423,76 @@ class TestNotification:
         assert dep_steward.attention_key([a, b]) == dep_steward.attention_key([b, a])
         assert dep_steward.attention_key([a]) != dep_steward.attention_key([a, b])
 
-    def test_verify_names_an_applied_item_the_patched_tree_still_has(self):
-        items = [{"class": "auto", "package": "x", "from": "1.0.0"}]
-        patched = {"gating": [{"package": "x", "version": "1.0.0"}]}
-        assert dep_steward.verify(items, patched, "auto") == ["x@1.0.0"]
-        assert dep_steward.verify(items, {}, "auto") == []
+
+@pytest.mark.unit
+class TestVerify:
+    """An unmapped item is invisible to a report audited without the unmapped
+    pass, so verification reads the patched lockfile itself."""
+
+    def _item(self, **kw):
+        return {
+            "class": "auto",
+            "package": "cross-spawn",
+            "from": "7.0.6",
+            "to": "7.1.0",
+            "floor": "7.1.0",
+            "lockfile": "ui/package-lock.json",
+            "sources": ["unmapped"],
+            **kw,
+        }
+
+    def _set(self, lock, *versions):
+        data = {"packages": {"": {}}}
+        for i, v in enumerate(versions):
+            key = "node_modules/cross-spawn"
+            data["packages"][key if i == 0 else f"node_modules/x/{key}"] = {
+                "version": v
+            }
+        lock.write_text(json.dumps(data))
+
+    def test_a_fixed_lockfile_passes_with_no_report(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        self._set(lock, "7.1.2")
+        assert dep_steward.verify([self._item()], {}, "auto", root=tmp_path) == []
+
+    def test_the_vulnerable_version_still_locked_fails_with_no_report(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        self._set(lock, "7.1.2", "7.0.6")
+        assert dep_steward.verify([self._item()], {}, "auto", root=tmp_path)
+
+    def test_a_copy_below_the_floor_on_the_line_fails(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        self._set(lock, "7.1.2", "7.0.9")
+        assert dep_steward.verify([self._item()], {}, "auto", root=tmp_path)
+
+    def test_a_finding_the_patched_report_still_has_fails(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        self._set(lock, "7.1.2")
+        patched = {"gating": [{"package": "cross-spawn", "version": "7.0.6"}]}
+        assert dep_steward.verify([self._item()], patched, "auto", root=tmp_path)
+
+
+@pytest.mark.unit
+def test_a_summary_with_several_ranges_is_left_for_review(tmp_path):
+    lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+    report = {
+        "unmapped": {
+            "findings": [
+                {
+                    "id": "GHSA-u",
+                    "ecosystem": "npm",
+                    "package": "cross-spawn",
+                    "version": "7.0.6",
+                    "severity": "HIGH",
+                    "summary": "cross-spawn before 7.1.0, and 7.1.x before 7.1.9, "
+                    "allows injection",
+                }
+            ]
+        }
+    }
+    meta = _meta(**{"7.1.0": "2026-01-01", "7.1.9": "2026-01-01"})
+    [item] = _plan(tmp_path, report, lock, meta)
+    assert item["class"] == "review" and "more than one range" in item["reason"]
 
 
 class _FakeGh:
@@ -368,7 +503,7 @@ class _FakeGh:
         self.view = view or {}
         self.existing = list(existing)
 
-    def __call__(self, *argv, cwd=None):
+    def __call__(self, *argv, **_kw):
         self.calls.append(argv)
         if argv[:3] == ("gh", "pr", "view"):
             return json.dumps(self.view)
@@ -543,14 +678,65 @@ class TestTheWriteTokenIsNotExposed:
                 for key, value in (step.get("with") or {}).items():
                     assert "outputs.token" not in str(value), (job, step.get("name"))
 
-    def test_the_push_carries_the_token_per_command(self, monkeypatch):
-        monkeypatch.setenv("GH_TOKEN", "ghs_example")
-        argv = dep_steward._authed_git()
-        assert argv[0] == "git" and argv[1] == "-c"
-        assert argv[2].startswith("http.https://github.com/.extraheader=AUTHORIZATION")
-
     def test_the_helper_dependency_is_pinned_by_hash(self):
         req = SCRIPT_DIR / "requirements-dep-steward.txt"
         text = req.read_text(encoding="utf-8")
         assert "==" in text and "--hash=sha256:" in text
         assert "requirements-dep-steward.txt" in WORKFLOW.read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+class TestTheTokenStaysOutOfArgvAndLogs:
+    TOKEN = "ghs_EXAMPLEtokenEXAMPLEtoken"
+
+    def test_the_credential_travels_in_the_environment_not_argv(self, monkeypatch):
+        monkeypatch.setenv("GH_TOKEN", self.TOKEN)
+        env, secrets = dep_steward.git_auth_env()
+        assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+        assert env["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic ")
+        assert self.TOKEN in secrets and len(secrets) == 2
+
+    def test_the_push_argv_carries_no_credential(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GH_TOKEN", self.TOKEN)
+        calls = []
+
+        def fake(*argv, cwd=None, env=None, secrets=()):
+            calls.append((argv, env or {}))
+            return "[]" if argv[:3] == ("gh", "pr", "list") else "x/pull/1"
+
+        monkeypatch.setattr(dep_steward, "_run", fake)
+        patch = tmp_path / "p.patch"
+        patch.write_text("diff\n")
+        dep_steward.open_pr("auto", patch, [], "develop")
+        _env, secrets = dep_steward.git_auth_env()
+        [(argv, env)] = [c for c in calls if "push" in c[0]]
+        assert not any(s in " ".join(argv) for s in secrets)
+        assert env.get("GIT_CONFIG_VALUE_0", "").endswith(secrets[1])
+
+    def test_the_base64_form_is_masked_in_actions(self, monkeypatch, capsys):
+        monkeypatch.setenv("GH_TOKEN", self.TOKEN)
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        _env, secrets = dep_steward.git_auth_env()
+        assert f"::add-mask::{secrets[1]}" in capsys.readouterr().out
+
+    def test_a_failing_authed_command_never_shows_the_credential(self, monkeypatch):
+        monkeypatch.setenv("GH_TOKEN", self.TOKEN)
+        env, secrets = dep_steward.git_auth_env()
+        script = (
+            "import os, sys; "
+            "sys.stderr.write('fatal: ' + os.environ['GIT_CONFIG_VALUE_0'] + '"
+            " and ' + os.environ['GH_TOKEN']); sys.exit(128)"
+        )
+        with pytest.raises(RuntimeError) as err:
+            dep_steward._run(
+                sys.executable,
+                "-c",
+                script,
+                secrets[1],
+                env={**env, "GH_TOKEN": self.TOKEN},
+                secrets=secrets,
+            )
+        text = str(err.value) + repr(err.value) + str(err.value.__cause__)
+        assert "exit 128" in text
+        assert all(s not in text for s in secrets)
+        assert err.value.__suppress_context__
