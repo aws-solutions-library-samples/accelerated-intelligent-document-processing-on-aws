@@ -506,6 +506,17 @@ Resources:
                 Resource: 
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-*'
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-*/index/*'
+              # Account-wide listing for the Terraform test drivers' leftover sweep
+              # (Sweeper in scripts/sdlc/terraform_migration_test.py, which the
+              # upgrade driver's preflight also runs). ListTables and ListUserPools
+              # take no resource ARN, so they cannot be scoped to idp-*; they return
+              # names and ids only and grant no access to any table's or pool's data.
+              # The sweep filters the result to this run's own names.
+              - Effect: Allow
+                Action:
+                  - dynamodb:ListTables
+                  - cognito-idp:ListUserPools
+                Resource: '*'
               # Step Functions
               - Effect: Allow
                 Action:
