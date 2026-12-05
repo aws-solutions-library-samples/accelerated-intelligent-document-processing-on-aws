@@ -28,7 +28,7 @@
     "@testing-library/react": "^14.3.1",
     "@testing-library/user-event": "^14.5.2",
     "aws-amplify": "^6.16.2",
-    "axios": "^1.20.0",
+    "axios": "^1.21.1",
     "brace-expansion": "^2.1.7",
     "chart.js": "^4.5.0",
     "dompurify": "^3.5.0",

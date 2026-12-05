@@ -1,0 +1,369 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# Dependency steward: fix what the dependency audit would fail on, before it does.
+#
+# Daily, after the GitLab nightly, this runs `scripts/security/dep_audit.py` on
+# `develop` and hands its report to `scripts/security/dep_steward.py`, which plans
+# a version bump for every finding that has one. That includes the audit's
+# *unmapped* advisories (published, not yet tied to a package), which are the
+# gate's future failures. No model is involved: the plan is a set of rules the
+# script's tests pin.
+#
+#   - Transitive npm bumps within the current major are opened as one pull
+#     request and merged once every check on it passes.
+#   - Direct-dependency bumps are opened as a second pull request and left for a
+#     person.
+#   - Anything else (a new major, no fixed release yet, a fix still inside the
+#     release-age window, a Python pin) is posted to Slack, with a proposed
+#     allowlist entry where waiting is the remedy. Nothing writes the allowlist.
+#
+# Slack hears from this only when a person is needed, and not again for a set it
+# has already posted.
+#
+# ⚠️ TRUST BOUNDARY. Only the `publish` job holds a write credential, and only
+# inside the `dep-steward` environment, whose deployment-branch rule must allow
+# `develop` alone: that is what keeps a branch someone pushes from minting the
+# token. The credential is a GitHub App installation token (one hour, scoped to
+# contents and pull requests on this repository), not a personal token. The
+# default GITHUB_TOKEN cannot do this job: a pull request it opens does not run
+# the CI it would have to wait for. The `plan` and `test` jobs that run npm hold
+# no secret and run no install scripts. The merge refuses a pull request whose
+# head moved, whose checks are not all green, or whose diff touches anything
+# but package.json and package-lock.json files.
+#
+# One-time setup (nothing below works until it is done; without the App secrets
+# the publish job prints SKIPPED and exits 0):
+#   1. A GitHub App with repository permissions Contents: write, Pull requests:
+#      write, Checks: read, Commit statuses: read; installed on this repository.
+#   2. Environment `dep-steward`, deployment branches limited to `develop`.
+#   3. Environment secrets DEP_STEWARD_APP_CLIENT_ID, DEP_STEWARD_APP_PRIVATE_KEY
+#      and DEP_STEWARD_SLACK_WEBHOOK_URL.
+#
+# Not a gate: it never runs on a pull request, so it produces no context branch
+# protection could require.
+name: Dependency Steward
+
+on:
+  schedule:
+    # The GitLab nightly starts at 04:03 UTC and is done by about 05:30.
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-steward
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan dependency fixes
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      has_auto: ${{ steps.apply.outputs.has_auto }}
+      has_review: ${{ steps.apply.outputs.has_review }}
+      attention_key: ${{ steps.apply.outputs.attention_key }}
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      # Exit 1 (findings) is the input this job exists for; exit 2 means the
+      # audit did not run, which must not be planned from.
+      - name: Audit dependencies
+        env:
+          # Read-only, for the unmapped-advisory pass the plan depends on.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          python3 scripts/security/dep_audit.py --json "$RUNNER_TEMP/report.json" || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::the audit could not run; nothing planned"
+            exit 1
+          fi
+
+      - name: Plan and apply
+        id: apply
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/steward"
+          mkdir -p "$out"
+          # Pinned by hash; the job that holds the write token installs nothing,
+          # so the check list it waits for is derived here.
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes \
+            -r scripts/security/requirements-dep-steward.txt
+          "$RUNNER_TEMP/venv/bin/python" scripts/security/dep_steward.py required \
+            --out "$out/required.json"
+          python3 scripts/security/dep_steward.py plan \
+            --report "$RUNNER_TEMP/report.json" --out "$out/plan.json"
+          python3 scripts/security/dep_steward.py apply --plan "$out/plan.json" --class auto
+          git diff > "$out/auto.patch"
+          git checkout -- .
+          python3 scripts/security/dep_steward.py apply --plan "$out/plan.json" --class review
+          git diff > "$out/review.patch"
+          git checkout -- .
+          cp "$RUNNER_TEMP/report.json" "$out/"
+
+      - name: Upload plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dep-steward
+          path: ${{ runner.temp }}/steward/
+          retention-days: 14
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.has_auto == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Download plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dep-steward
+          path: ${{ runner.temp }}/steward
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
+
+      - name: Apply the transitive bumps
+        run: git apply "$RUNNER_TEMP/steward/auto.patch"
+
+      - name: Audit the patched tree
+        run: |
+          rc=0
+          python3 scripts/security/dep_audit.py --no-unmapped \
+            --json "$RUNNER_TEMP/patched.json" || rc=$?
+          [ "$rc" -ne 2 ] || { echo "::error::the audit could not run"; exit 1; }
+          python3 scripts/security/dep_steward.py verify --class auto \
+            --plan "$RUNNER_TEMP/steward/plan.json" --report "$RUNNER_TEMP/patched.json"
+
+      - name: UI tests
+        run: |
+          if git diff --quiet -- src/ui/package-lock.json; then
+            echo "src/ui is unchanged by the patch; the pull request's CI covers the rest"
+            exit 0
+          fi
+          cd src/ui
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx vitest run
+
+  publish:
+    needs: [plan, test]
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.has_review == 'true' ||
+       (needs.plan.outputs.has_auto == 'true' && needs.test.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    environment: dep-steward
+    # The default token only reads the pull request's checks while waiting; every
+    # write goes through the App token.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      auto_pr: ${{ steps.auto.outputs.pr }}
+      review_pr: ${{ steps.review.outputs.pr }}
+    steps:
+      - name: Check the App is configured
+        id: app
+        env:
+          CLIENT_ID: ${{ secrets.DEP_STEWARD_APP_CLIENT_ID }}
+        run: |
+          if [ -z "$CLIENT_ID" ]; then
+            echo "SKIPPED: DEP_STEWARD_APP_CLIENT_ID is not set in the dep-steward"
+            echo "environment, so no pull request is opened. See the setup steps at"
+            echo "the top of this workflow."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint an App token
+        id: token
+        if: steps.app.outputs.configured == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DEP_STEWARD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEP_STEWARD_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Anonymous and credential-free: the token never reaches .git/config. The
+      # one push passes it per command (dep_steward.py `git_auth_env`).
+      - name: Checkout develop
+        if: steps.app.outputs.configured == 'true'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download plan
+        if: steps.app.outputs.configured == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dep-steward
+          path: ${{ runner.temp }}/steward
+
+      - name: Set the commit author
+        if: steps.app.outputs.configured == 'true'
+        env:
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Open the review pull request
+        id: review
+        if: steps.app.outputs.configured == 'true' && needs.plan.outputs.has_review == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          python3 scripts/security/dep_steward.py open-pr --class review \
+            --plan "$RUNNER_TEMP/steward/plan.json" --patch "$RUNNER_TEMP/steward/review.patch"
+
+      - name: Open the transitive pull request
+        id: auto
+        if: >-
+          steps.app.outputs.configured == 'true' &&
+          needs.plan.outputs.has_auto == 'true' && needs.test.result == 'success'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          python3 scripts/security/dep_steward.py open-pr --class auto \
+            --plan "$RUNNER_TEMP/steward/plan.json" --patch "$RUNNER_TEMP/steward/auto.patch"
+
+      # Waiting outlasts the App token's hour, so it reads with the default
+      # token and a fresh App token is minted for the merge itself.
+      - name: Wait for the checks
+        if: steps.auto.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/security/dep_steward.py merge --check-only \
+            --deadline-minutes 100 --pr "${{ steps.auto.outputs.pr }}" \
+            --plan "$RUNNER_TEMP/steward/plan.json" \
+            --required-file "$RUNNER_TEMP/steward/required.json"
+
+      - name: Mint a token for the merge
+        id: merge_token
+        if: steps.auto.outputs.pr != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DEP_STEWARD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEP_STEWARD_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Merge
+        if: steps.auto.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ steps.merge_token.outputs.token }}
+        run: |
+          python3 scripts/security/dep_steward.py merge --deadline-minutes 0 \
+            --pr "${{ steps.auto.outputs.pr }}" --plan "$RUNNER_TEMP/steward/plan.json" \
+            --required-file "$RUNNER_TEMP/steward/required.json"
+
+  notify:
+    needs: [plan, test, publish]
+    if: >-
+      always() &&
+      (needs.plan.result == 'failure' || needs.test.result == 'failure' ||
+       needs.publish.result == 'failure' ||
+       needs.plan.outputs.attention_key != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: dep-steward
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Download plan
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dep-steward
+          path: ${{ runner.temp }}/steward
+
+      - name: Decide whether this was already posted
+        id: state
+        env:
+          FAILED: >-
+            ${{ needs.plan.result == 'failure' || needs.test.result == 'failure' ||
+                needs.publish.result == 'failure' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/notified"
+          echo "posted" > "$RUNNER_TEMP/notified/marker"
+          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
+
+      # A set of items already posted is not posted again; a failure always is.
+      - name: Look up the last post
+        id: seen
+        if: steps.state.outputs.failed != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/notified
+          key: dep-steward-notified-${{ needs.plan.outputs.attention_key }}
+          lookup-only: true
+
+      - name: Post to Slack
+        if: steps.state.outputs.failed == 'true' || steps.seen.outputs.cache-hit != 'true'
+        env:
+          DEP_STEWARD_SLACK_WEBHOOK_URL: ${{ secrets.DEP_STEWARD_SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          FAILED: ${{ steps.state.outputs.failed }}
+          REVIEW_PR: ${{ needs.publish.outputs.review_pr }}
+          AUTO_PR: ${{ needs.publish.outputs.auto_pr }}
+        run: |
+          note="Run: $RUN_URL"
+          [ "$FAILED" != "true" ] || note="The steward run failed. $note"
+          [ -z "$REVIEW_PR" ] || note="$note | review PR #$REVIEW_PR"
+          [ -z "$AUTO_PR" ] || [ "$FAILED" != "true" ] || note="$note | unmerged PR #$AUTO_PR"
+          plan="$RUNNER_TEMP/steward/plan.json"
+          python3 scripts/security/dep_steward.py notify --note "$note" \
+            $( [ -f "$plan" ] && echo --plan "$plan" )
+
+      - name: Remember the post
+        if: steps.state.outputs.failed != 'true' && steps.seen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/notified
+          key: dep-steward-notified-${{ needs.plan.outputs.attention_key }}
