@@ -65,6 +65,7 @@ from .policies import (
     PolicyError,
     PolicyNotFound,
     PolicyStore,
+    entry_key,
     period_start,
 )
 from .tasks import (
@@ -304,6 +305,9 @@ class StepRunner:
         terminal = kind in ("refer", "info_not_found", "error")
         #: The task token of a ``.waitForTaskToken`` state (a human task).
         self._task_token = str(event.get("taskToken") or "")
+        #: When the state machine entered this step's state (an accumulate step's
+        #: visit); empty from a state machine compiled before it was passed.
+        self._entered_time = str(event.get("enteredTime") or "")
         #: The agent steps whose output the context holds (``agentOutputs``).
         self._agent_outputs = (
             context.get("agentOutputs") if isinstance(context, Mapping) else None
@@ -772,7 +776,9 @@ class StepRunner:
             )
         rule_set, terms_of = self._plans(case)
         try:
-            read = self._policy_store().read(policy["policyNumber"], on, list(terms_of))
+            read = self._policy_store().read(
+                policy["policyNumber"], on, list(terms_of), case_id=case_id
+            )
         except PolicyError as error:
             raise StepRefusal(f"the running totals cannot be read: {error}") from error
         accumulators = self._totals(rule_set, policy, terms_of, read["values"])
@@ -788,6 +794,11 @@ class StepRunner:
                 "on": on,
                 "periodStart": read["periodStart"],
                 "used": {k: v["used"] for k, v in accumulators.items()},
+                # This case's own entries the totals already held, so a later
+                # accumulate step can tell its earlier visits from the ones since.
+                "caseEntries": {
+                    name: sorted(read["entries"].get(name) or {}) for name in terms_of
+                },
             },
         )
         return {
@@ -833,14 +844,23 @@ class StepRunner:
         store = self._policy_store()
         number, on = str(last["policyNumber"]), str(last["on"])
         seen = last.get("used") or {}
+        # The entries the lookup's totals already held. A lookup recorded before this
+        # was kept has none, and then every entry of the case counts as since it.
+        known = last.get("caseEntries")
+        visit = visit_of(step_id, getattr(self, "_entered_time", ""))
+        key = entry_key(case_id, visit)
         result: dict[str, Any] = {}
         for attempt in (1, 2):
             fresh = store.read(number, on, list(declared), case_id=case_id)
+            if any(key in fresh["entries"][n] for n in writes):
+                # A retried invoke of a visit that applied: report, write nothing.
+                result = {"applied": False}
+                break
             stale = sorted(
                 name
                 for name in writes
                 if Decimal(fresh["values"][name])
-                - Decimal(str(fresh["entries"].get(name) or "0"))
+                - _since_lookup(fresh["entries"][name], known, name)
                 != Decimal(str(seen.get(name, "0")))
             )
             if stale:
@@ -856,6 +876,7 @@ class StepRunner:
                     case_id,
                     {n: decimal_text(d) for n, d in writes.items()},
                     expected_versions={n: fresh["versions"][n] for n in writes},
+                    visit=visit,
                 )
                 break
             except AccumulatorConflict as error:
@@ -881,6 +902,11 @@ class StepRunner:
                 "deltas": {n: decimal_text(d) for n, d in deltas.items()},
                 "applied": bool(result.get("applied")),
                 "after": accumulators,
+                # Where the deltas went and under which entry: reverseCaseVerdict
+                # reads them back from here.
+                "policyNumber": number,
+                "on": on,
+                "entry": key,
             },
         )
         return {
@@ -1409,6 +1435,28 @@ class StepRunner:
                 mismatches=[f"the execution {status.lower().replace('_', ' ')}"],
             )
         return case_id
+
+
+def visit_of(step_id: str, entered_time: str) -> str:
+    """The visit an accumulate step's entries are keyed on (``policies.entry_key``):
+    the step id and the time its state was entered. Step Functions retries a task inside
+    the same state entry, so every retried invoke carries the same entry time, while a
+    second visit to the step (a loop back to it) enters the state again and gets a new
+    one; the step id tells apart two steps entered at the same instant in parallel
+    branches. Empty when the state machine sends no entry time (one compiled before it
+    did), which keys the entry on the bare case id, as before."""
+    return f"{step_id}#{entered_time}" if entered_time else ""
+
+
+def _since_lookup(entries: Mapping[str, Any], known: Any, name: str) -> Decimal:
+    """The sum of a case's entries in one total that its last accumulator lookup did not
+    already see. ``known`` is the lookup's ``caseEntries``; None (a lookup recorded
+    before it was kept) counts every entry of the case."""
+    seen_keys = set((known or {}).get(name) or []) if known is not None else set()
+    return sum(
+        (Decimal(str(d)) for k, d in entries.items() if k not in seen_keys),
+        start=Decimal(0),
+    )
 
 
 def _routed(step: Mapping[str, Any], args: Mapping[str, Any]) -> list[Any]:

@@ -2366,8 +2366,10 @@ operations:
     enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
     args: { input: {} }
     note: >-
-      confirmCaseVerdict confirms a provisional verdict's accumulator deltas. The group list is build_operations' Cognito groups for this
-      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+      confirmCaseVerdict records that the system of record accepted a case's verdict and changes no running total; the record is
+      part of the case's audit history, so only an Admin (or the verdict-confirmer service role on the IAM route) may write it. The
+      group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions
+      (docs/workflows-api.md).
   reverseCaseVerdict:
     groups: [Admin]
     kind: mutation
@@ -2375,8 +2377,9 @@ operations:
     enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
     args: { input: {} }
     note: >-
-      reverseCaseVerdict reverses a confirmed verdict's accumulator deltas. The group list is build_operations' Cognito groups for this
-      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+      reverseCaseVerdict takes a case's accumulator deltas off the running totals that other cases of the same policy read, so only
+      an Admin may call it and no service role may. The group list is build_operations' Cognito groups for this operation; it is
+      not narrowed by allowedConfigVersions (docs/workflows-api.md).
   evaluateDecision:
     groups: [Admin, Author]
     kind: read

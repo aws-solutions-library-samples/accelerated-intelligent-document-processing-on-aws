@@ -300,6 +300,165 @@ def test_accumulating_needs_a_prior_read_and_refers_on_stale_totals(world):
     ) in emitted(lines)
 
 
+# --- accumulate: one entry per visit (R6) ---------------------------------------------
+
+
+def _accumulate(runner, case_id, deltas, step_id, entered):
+    return _step(
+        runner, case_id, "accumulate", {}, deltas, step_id=step_id, enteredTime=entered
+    )
+
+
+def _limit_entries(runner, case_id):
+    return runner.policies.read("HPM-1", "2026-03-04", ["limit"], case_id=case_id)[
+        "entries"
+    ]["limit"]
+
+
+def test_two_accumulate_steps_in_one_case_both_apply(world):
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    first = _accumulate(runner, case_id, {"limit": "100"}, "apply-1", "t1")
+    second = _accumulate(runner, case_id, {"limit": "50"}, "apply-2", "t2")
+    assert first["output"]["applied"] is True
+    # Keyed per case, the second step was skipped as if it were a retry of the first.
+    assert second["status"] == "ok" and second["output"]["applied"] is True
+    assert second["output"]["accumulators"]["limit"]["used"] == "150"
+    assert runner.policies.read("HPM-1", "2026-03-04", ["limit"])["values"] == {
+        "limit": "150"
+    }
+    assert _limit_entries(runner, case_id) == {
+        f"{case_id}#apply-1#t1": "100",
+        f"{case_id}#apply-2#t2": "50",
+    }
+    applied = [
+        e["output"]
+        for e in runner.cases.events(case_id)
+        if e["type"] == "accumulator_applied"
+    ]
+    assert [a["entry"] for a in applied] == [
+        f"{case_id}#apply-1#t1",
+        f"{case_id}#apply-2#t2",
+    ]
+    assert {(a["policyNumber"], a["on"]) for a in applied} == {("HPM-1", "2026-03-04")}
+
+
+def test_a_retried_invoke_of_one_visit_applies_once(world, monkeypatch):
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    assert _accumulate(runner, case_id, {"limit": "100"}, "apply", "t1")["output"][
+        "applied"
+    ]
+    # Another case moves the total before the retry: the retry still recognises its
+    # own write instead of refusing it as stale, and writes nothing.
+    other = _case(runner)
+    _read_totals(runner, other)
+    assert _accumulate(runner, other, {"limit": "7"}, "apply", "o1")["status"] == "ok"
+    calls = []
+    real = runner.policies.apply
+    monkeypatch.setattr(
+        runner.policies, "apply", lambda *a, **k: calls.append(1) or real(*a, **k)
+    )
+    again = _accumulate(runner, case_id, {"limit": "100"}, "apply", "t1")
+    assert again["status"] == "ok" and again["output"]["applied"] is False
+    assert calls == []  # recognised before any write was attempted
+    assert again["output"]["accumulators"]["limit"]["used"] == "107"
+    read = runner.policies.read("HPM-1", "2026-03-04", ["limit"])
+    assert read["values"] == {"limit": "107"} and read["versions"] == {"limit": 2}
+    assert _limit_entries(runner, case_id) == {f"{case_id}#apply#t1": "100"}
+
+
+@pytest.mark.parametrize("read_again", [False, True])
+def test_a_revisited_step_applies_again(world, read_again):
+    """A loop back to the step enters its state again (a new entry time), with or
+    without reading the totals again in between; the stale check must accept both."""
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    _accumulate(runner, case_id, {"limit": "100"}, "apply", "t1")
+    if read_again:
+        _read_totals(runner, case_id)
+        lookup = [
+            e for e in runner.cases.events(case_id) if e["type"] == "lookup_result"
+        ]
+        assert lookup[-1]["output"]["caseEntries"]["limit"] == [f"{case_id}#apply#t1"]
+    again = _accumulate(runner, case_id, {"limit": "100"}, "apply", "t2")
+    assert again["status"] == "ok" and again["output"]["applied"] is True
+    assert runner.policies.read("HPM-1", "2026-03-04", ["limit"])["values"] == {
+        "limit": "200"
+    }
+    assert set(_limit_entries(runner, case_id)) == {
+        f"{case_id}#apply#t1",
+        f"{case_id}#apply#t2",
+    }
+
+
+def test_a_later_visit_still_refers_on_another_cases_write(world):
+    """Own entries are subtracted, another case's are not: the stale check still bites
+    with several entries per case."""
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    _accumulate(runner, case_id, {"limit": "100"}, "apply", "t1")
+    other = _case(runner)
+    _read_totals(runner, other)
+    _accumulate(runner, other, {"limit": "5"}, "apply", "o1")
+    stale = _accumulate(runner, case_id, {"limit": "1"}, "apply", "t2")
+    assert stale["status"] == "refer" and "stale" in stale["reason"]
+
+
+def test_a_state_machine_without_entry_times_keys_on_the_case_as_before(world):
+    """A revision approved before entry times were passed sends none: the entry is the
+    bare case id, so that case applies once in all, exactly the earlier behaviour."""
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    assert _step(runner, case_id, "accumulate", {}, {"limit": "10"})["output"][
+        "applied"
+    ]
+    second = _step(runner, case_id, "accumulate", {}, {"limit": "5"}, step_id="two")
+    assert second["output"]["applied"] is False
+    assert _limit_entries(runner, case_id) == {case_id: "10"}
+
+
+@pytest.mark.parametrize("lookup_kept_entries", [False, True])
+def test_a_legacy_entry_is_counted_as_the_cases_own_by_the_stale_check(
+    world, lookup_kept_entries
+):
+    """An entry written by the code that keyed per case (the bare case id), read
+    either by a lookup recorded before ``caseEntries`` existed, or by one after."""
+    runner, _ = world
+    case_id = _case(runner)
+    _read_totals(runner, case_id)
+    if not lookup_kept_entries:
+        # The lookup as the earlier code recorded it: no caseEntries.
+        events = runner.cases.events(case_id)
+        lookup = next(e for e in events if e["type"] == "lookup_result")
+        item = runner.cases.table.get_item(
+            Key={"PK": f"CASE#{case_id}", "SK": f"EV#{lookup['seq']:08d}"}
+        )["Item"]
+        del item["output"]["caseEntries"]
+        runner.cases.table.put_item(Item=item)
+    read = runner.policies.read("HPM-1", "2026-03-04", ["limit"])
+    runner.policies.apply(
+        "HPM-1",
+        "2026-03-04",
+        case_id,
+        {"limit": "30"},
+        expected_versions=read["versions"],
+    )
+    if lookup_kept_entries:
+        _read_totals(runner, case_id)
+    out = _accumulate(runner, case_id, {"limit": "5"}, "later", "t9")
+    assert out["status"] == "ok" and out["output"]["applied"] is True
+    assert _limit_entries(runner, case_id) == {
+        case_id: "30",
+        f"{case_id}#later#t9": "5",
+    }
+
+
 def test_two_conflicts_refer(world, monkeypatch):
     runner, _ = world
     case_id = _case(runner)

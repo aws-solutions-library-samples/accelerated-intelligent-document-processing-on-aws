@@ -8,11 +8,21 @@
 * ``POLICY#<policyNumber>`` / ``META``: one policy record, as an owner confirmed it;
 * ``ACC#<policyNumber>#<insuredId>#<periodStart>`` / ``<name>``: one running total.
 
-A running total is a decimal string with a ``version``, and ``entries`` mapping each case
-that changed it to its delta. ``apply`` writes every delta of one case in one
-transaction, conditional on each total's version and on the case not having applied
-already, so two cases racing on the same total cannot both read the old value, and a
-retried case cannot apply twice. ``reverse`` removes a case's deltas the same way.
+A running total is a decimal string with a ``version``, and ``entries`` mapping each
+**visit** of an accumulate step that changed it to its delta. An entry's key is
+``<caseId>#<stepId>#<enteredTime>`` (``entry_key``): ``enteredTime`` is when the state
+machine entered the step's state, which a retried invoke of that state shares and a
+later visit of the same step does not, so one case can apply at several accumulate
+steps, or at one step reached again, and a retried invoke still applies once. An entry
+whose key is the bare case id was written either by a state machine compiled before
+visits were keyed, which sends no ``enteredTime``, or by the code that keyed entries per
+case; it counts as the case's, exactly like the others.
+
+``apply`` writes every delta of one visit in one transaction, conditional on each total's
+version and on the visit not having applied already, so two cases racing on the same
+total cannot both read the old value, and a retried invoke cannot apply twice.
+``reverse`` removes every entry of a case (all its visits, legacy ones included) the same
+way.
 
 Periods are policy years: the period containing a date starts on the anniversary of the
 policy start date on or before it. A policy that starts on 29 February has its
@@ -150,6 +160,24 @@ def validate_policy(record: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def entry_key(case_id: str, visit: str = "") -> str:
+    """The ``entries`` key of one visit of a case: ``<caseId>#<visit>``, or the bare case
+    id when there is no visit (a state machine compiled before visits were keyed)."""
+    if not case_id or "#" in case_id:
+        raise PolicyError(f"case id {case_id!r} is not usable")
+    return f"{case_id}#{visit}" if visit else case_id
+
+
+def case_entries(entries: Optional[Mapping[str, Any]], case_id: str) -> dict[str, str]:
+    """The entries of one case, legacy ones (keyed by the bare case id) included."""
+    prefix = f"{case_id}#"
+    return {
+        str(key): str(delta)
+        for key, delta in (entries or {}).items()
+        if key == case_id or str(key).startswith(prefix)
+    }
+
+
 def _low_level(entry: Mapping[str, Any], table_name: str) -> dict[str, Any]:
     """A transaction entry for the table's own client.
 
@@ -250,8 +278,9 @@ class PolicyStore:
         self, policy_number: str, on: str, names: list[str], *, case_id: str = ""
     ) -> dict[str, Any]:
         """The totals named, for the policy year containing ``on``. A total never written
-        is ``"0"`` with version 0. With ``case_id``, ``entries`` gives that case's delta in
-        each total (None where it has none), so a caller can tell its own write apart."""
+        is ``"0"`` with version 0. With ``case_id``, ``entries`` gives that case's entries in
+        each total (``{entry key: delta}``, empty where it has none), so a caller can tell
+        its own writes apart."""
         policy = self.get_policy(policy_number)
         period = period_start(policy["startDate"], on)
         out: dict[str, Any] = {"periodStart": period, "values": {}, "versions": {}}
@@ -266,8 +295,9 @@ class PolicyStore:
             )
             out["versions"][name] = int(item["version"]) if item else 0
             if case_id:
-                entry = ((item or {}).get("entries") or {}).get(case_id)
-                out["entries"][name] = str(entry) if entry is not None else None
+                out["entries"][name] = case_entries(
+                    (item or {}).get("entries"), case_id
+                )
         return out
 
     def apply(
@@ -278,11 +308,14 @@ class PolicyStore:
         deltas: Mapping[str, Any],
         *,
         expected_versions: Mapping[str, int],
+        visit: str = "",
     ) -> dict[str, Any]:
-        """Add a case's deltas, all or none. Idempotent per case: a case that applied
-        already returns the totals without changing them."""
+        """Add one visit's deltas, all or none. Idempotent per visit (``entry_key``): a
+        visit that applied already returns the totals without changing them. Without
+        ``visit`` the key is the bare case id, so the case applies once in all."""
         from botocore.exceptions import ClientError
 
+        key_of_entry = entry_key(case_id, visit)
         policy = self.get_policy(policy_number)
         period = period_start(policy["startDate"], on)
         if not deltas:
@@ -294,7 +327,7 @@ class PolicyStore:
             item = self.table.get_item(
                 Key=self._acc_key(policy, period, name), ConsistentRead=True
             ).get("Item")
-            if item and case_id in (item.get("entries") or {}):
+            if item and key_of_entry in (item.get("entries") or {}):
                 return {
                     "periodStart": period,
                     "after": self.read(policy_number, on, list(deltas))["values"],
@@ -321,7 +354,10 @@ class PolicyStore:
                             "Key": key,
                             "UpdateExpression": "SET #v = :value, version = :next, entries.#c = :delta",
                             "ConditionExpression": "version = :version AND attribute_not_exists(entries.#c)",
-                            "ExpressionAttributeNames": {"#v": "value", "#c": case_id},
+                            "ExpressionAttributeNames": {
+                                "#v": "value",
+                                "#c": key_of_entry,
+                            },
                             "ExpressionAttributeValues": {
                                 ":value": after[name],
                                 ":next": version + 1,
@@ -339,7 +375,7 @@ class PolicyStore:
                                 **key,
                                 "value": after[name],
                                 "version": 1,
-                                "entries": {case_id: format(amount, "f")},
+                                "entries": {key_of_entry: format(amount, "f")},
                                 **self._item_fields(),
                             },
                             "ConditionExpression": "attribute_not_exists(PK)",
@@ -365,28 +401,43 @@ class PolicyStore:
     def reverse(
         self, policy_number: str, on: str, case_id: str, names: list[str]
     ) -> dict[str, Any]:
-        """Remove a case's deltas from the named totals. Idempotent."""
+        """Remove every entry of a case (all its visits, and a legacy entry keyed by the
+        bare case id) from the named totals, in one transaction. Idempotent: a total
+        holding none of the case's entries is left alone. ``reversed`` says whether anything
+        changed, and ``totals`` names each total changed, with the amount taken off and the
+        entry keys removed."""
         from botocore.exceptions import ClientError
 
         policy = self.get_policy(policy_number)
         period = period_start(policy["startDate"], on)
+        if len(names) > MAX_TRANSACTION_ITEMS:
+            raise PolicyError(f"at most {MAX_TRANSACTION_ITEMS} accumulators per case")
         transact = []
+        changed: dict[str, dict[str, Any]] = {}
         for name in names:
             key = self._acc_key(policy, period, name)
             item = self.table.get_item(Key=key, ConsistentRead=True).get("Item")
-            if not item or case_id not in (item.get("entries") or {}):
+            own = case_entries((item or {}).get("entries"), case_id)
+            if not item or not own:
                 continue
             version = int(item["version"])
-            value = _decimal(item["value"], name) - _decimal(
-                item["entries"][case_id], name
+            taken = sum(
+                (_decimal(delta, name) for delta in own.values()), start=Decimal(0)
             )
+            value = _decimal(item["value"], name) - taken
+            keys = sorted(own)
+            names_of = {f"#c{i}": k for i, k in enumerate(keys)}
             transact.append(
                 {
                     "Update": {
                         "Key": key,
-                        "UpdateExpression": "SET #v = :value, version = :next REMOVE entries.#c",
-                        "ConditionExpression": "version = :version AND attribute_exists(entries.#c)",
-                        "ExpressionAttributeNames": {"#v": "value", "#c": case_id},
+                        "UpdateExpression": "SET #v = :value, version = :next REMOVE "
+                        + ", ".join(f"entries.{n}" for n in names_of),
+                        "ConditionExpression": "version = :version AND "
+                        + " AND ".join(
+                            f"attribute_exists(entries.{n})" for n in names_of
+                        ),
+                        "ExpressionAttributeNames": {"#v": "value", **names_of},
                         "ExpressionAttributeValues": {
                             ":value": format(value, "f"),
                             ":next": version + 1,
@@ -395,6 +446,7 @@ class PolicyStore:
                     }
                 }
             )
+            changed[name] = {"amount": format(taken, "f"), "entries": keys}
         if transact:
             try:
                 self.table.meta.client.transact_write_items(
@@ -411,4 +463,4 @@ class PolicyStore:
                         "an accumulator changed concurrently"
                     ) from error
                 raise
-        return {"periodStart": period, "reversed": bool(transact)}
+        return {"periodStart": period, "reversed": bool(changed), "totals": changed}

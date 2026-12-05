@@ -513,6 +513,13 @@ class _Compiler:
         )
         # The next task records this step's export under this step's id.
         scope.states[step.id].setdefault("Assign", {})[scope.last] = step.id
+        if isinstance(step, AccumulateStep):
+            # The visit the step function keys the step's entries on: a retried invoke
+            # of this state shares it, a later visit to the step does not. It sits
+            # beside ``args`` rather than in it, because ``args`` is the deltas object.
+            scope.states[step.id]["Arguments"]["enteredTime"] = _jsonata(
+                "$states.context.State.EnteredTime"
+            )
         if isinstance(step, DecisionStep):
             # Which agent steps' exports this decision may read, for its trace.
             from .agent_steps import agent_sources

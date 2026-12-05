@@ -329,10 +329,14 @@ def summarize(event: Mapping[str, Any]) -> str:
         if amount.get("value") is not None:
             return f"Verdict: {label}, {amount.get('value')} {amount.get('currency', '')}".rstrip()
         return f"Verdict: {label}"
-    if kind == "verdict_confirmed":
-        return "Verdict confirmed by the claim system"
-    if kind == "verdict_reversed":
-        return "Verdict reversed by the claim system"
+    if kind in ("verdict_confirmed", "verdict_reversed"):
+        who = (
+            "the claim system"
+            if (event.get("actor") or {}).get("kind") == "service"
+            else "an administrator"
+        )
+        done = "confirmed" if kind == "verdict_confirmed" else "reversed"
+        return f"Verdict {done} by {who}"
     if kind == "error":
         return f"Error in {title}: {data.get('code', 'unknown')}"
     return kind
@@ -566,6 +570,110 @@ class CaseStore:
                 ) from error
             raise
         return self._event_out(event)
+
+    def append_event_once(
+        self,
+        case_id: str,
+        event_type: str,
+        *,
+        marker: str,
+        actor: Mapping[str, str],
+        output: Optional[Mapping[str, Any]] = None,
+        verdict_status: str = "",
+        unless: str = "",
+        attempts: int = 3,
+    ) -> Optional[dict[str, Any]]:
+        """Append one event at most once per case, keyed by ``marker``, a META attribute.
+
+        The event, the sequence counter and the marker are written in one transaction,
+        conditional on the counter not having moved and the marker being absent, so two
+        concurrent callers cannot both record it and a crash cannot leave the marker
+        without the event. Returns the event, or None when the marker was already set.
+        ``verdict_status`` is also written into META's verdict summary as ``status``.
+        ``unless`` names another marker that must be absent too; CaseError when it is set.
+        Raises ConcurrentEvent when other events keep landing between the read and the
+        write."""
+        if event_type not in EVENT_TYPES:
+            raise CaseError(f"unknown event type {event_type!r}")
+        from botocore.exceptions import ClientError
+
+        key = {"PK": f"CASE#{case_id}", "SK": META}
+        for _ in range(max(1, attempts)):
+            meta = self.table.get_item(Key=key, ConsistentRead=True).get("Item")
+            if not meta:
+                raise CaseNotFound(case_id)
+            if meta.get(marker) is not None:
+                return None
+            if unless and meta.get(unless) is not None:
+                raise CaseError(f"the case's {unless} is set")
+            current = int(meta.get("seq") or 0)
+            seq = current + 1
+            at = now_iso()
+            event = {
+                "PK": f"CASE#{case_id}",
+                "SK": event_sk(seq),
+                "seq": seq,
+                "type": event_type,
+                "stepId": "",
+                "title": "",
+                "at": at,
+                "actor": dict(actor),
+                "inputsUsed": {},
+                "output": dict(output or {}),
+                "ref": "",
+            }
+            if meta.get("expiresAt") is not None:
+                event["expiresAt"] = int(meta["expiresAt"])
+            sets = ["seq = :next", "#m = :mark"]
+            names = {"#m": marker}
+            values: dict[str, Any] = {
+                ":next": seq,
+                ":mark": {"at": at, "by": dict(actor), "seq": seq},
+            }
+            if verdict_status and isinstance(meta.get("verdict"), Mapping):
+                sets.append("verdict.#vs = :vs")
+                names["#vs"] = "status"
+                values[":vs"] = verdict_status
+            condition = "attribute_not_exists(#m) AND " + (
+                "seq = :seq" if "seq" in meta else "attribute_not_exists(seq)"
+            )
+            if unless:
+                condition += " AND attribute_not_exists(#u)"
+                names["#u"] = unless
+            if "seq" in meta:
+                values[":seq"] = current
+            client = self.table.meta.client
+            try:
+                client.transact_write_items(
+                    TransactItems=[
+                        {
+                            "Update": {
+                                "TableName": self.table.name,
+                                "Key": key,
+                                "UpdateExpression": "SET " + ", ".join(sets),
+                                "ConditionExpression": condition,
+                                "ExpressionAttributeNames": names,
+                                "ExpressionAttributeValues": _dynamo(values),
+                            }
+                        },
+                        {
+                            "Put": {
+                                "TableName": self.table.name,
+                                "Item": _dynamo(event),
+                                "ConditionExpression": "attribute_not_exists(SK)",
+                            }
+                        },
+                    ]
+                )
+            except ClientError as error:
+                if (
+                    error.response.get("Error", {}).get("Code")
+                    != "TransactionCanceledException"
+                ):
+                    raise
+                continue  # the counter moved, or the marker was set: read again
+            return self._event_out(event)
+        raise ConcurrentEvent(f"events of {case_id} kept landing; try again")
 
     def set_status(self, case_id: str, status: str, **fields: Any) -> None:
         if status not in CASE_STATUSES:
