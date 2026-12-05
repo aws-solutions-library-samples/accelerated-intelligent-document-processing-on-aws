@@ -5868,7 +5868,19 @@ class ClassificationService:
         one section, while the same segments listed the other way round were
         split. See :meth:`_page_owners`, which decides each page on its own.
         Across windows the earlier window still wins.
+
+        **A segment with no pages is dropped, with a warning.** It holds nothing
+        to classify or extract, and the page-order sort below reads each
+        segment's first page.
         """
+        empty = sum(not s.page_ids for segments in window_segments for s in segments)
+        if empty:
+            logger.warning(
+                "Skipping %d segment(s) that cover no page of the document", empty
+            )
+            window_segments = [
+                [s for s in segments if s.page_ids] for segments in window_segments
+            ]
         if len(window_segments) == 1:
             overlapping = self._pages_claimed_twice(window_segments[0])
             if not overlapping:
