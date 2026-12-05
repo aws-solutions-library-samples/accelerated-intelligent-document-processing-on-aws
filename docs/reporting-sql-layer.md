@@ -308,6 +308,17 @@ No column double-counts, so `SUM()` never over-reports. Reading a
 *single* row's `invocations` is still wrong: a zero means "counted on a
 sibling row", not "idle".
 
+`est_bedrock_cost` is `NULL` when the row used Bedrock tokens the pricing
+cannot price: the model has no pricing entry, or its entry has no usable
+input or output token price (the unit is not listed, or its price is not
+valid). That is the same unpriced-versus-free distinction the `metering`
+table draws, and the rollup logs an ERROR naming the entry. `SUM()` skips the
+`NULL`, so a total is the priced part only (and `NULL` when no row in it
+is priced, which `COALESCE(SUM(...), 0)` turns back into 0); find the gap with
+`WHERE est_bedrock_cost IS NULL AND bedrock_tokens_in + bedrock_tokens_out > 0`.
+Hours written before this behaviour shipped store `0.0` for such a row, and
+partitions are not rewritten.
+
 ⚠️ **One grouping under-reports, and it is the obvious one to reach for.**
 Because `Duration` and `Invocations` are AWS/Lambda metrics with no
 custom dimensions (§10.5), a function's whole compute cost sits on its

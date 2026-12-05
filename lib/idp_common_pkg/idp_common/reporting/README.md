@@ -493,7 +493,7 @@ than raw metering:
 - `metering_docs_hourly` — hourly doc/pages/runs rollup, hour × config_version (`n_docs`, `sum_pages`, `n_runs`), aggregated via MAX-per-doc to avoid fanning `number_of_pages` out by service/unit rows
 - `metering_docs_daily` — daily doc/pages/runs rollup, day × config_version (`n_docs`, `sum_pages`, `n_runs`), where `n_docs` is a doc-hours count (a doc processed across two hours counts twice)
 - `n_docs` counts documents and `n_runs` counts runs — one run is one `(document_id, timestamp)` pair, so a reprocessed document raises `n_runs` only. `SUM(n_runs)` is exact over any set of rows; `SUM(n_docs)` is an upper bound on distinct documents
-- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra
+- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra. `est_bedrock_cost` is NULL (unpriced) for a row whose Bedrock tokens have no usable rate — no pricing entry for the model, or no valid input or output token price on it — rather than 0.0; a side with no tokens costs nothing at any rate (`_bedrock_side_cost` in `src/lambda/data_mart_rollup/index.py`)
 
 See [`docs/reporting-sql-layer.md`](../../../../docs/reporting-sql-layer.md)
 for the tier picker (`<2h → raw`, `2-24h → hourly`, `>24h → daily`),
