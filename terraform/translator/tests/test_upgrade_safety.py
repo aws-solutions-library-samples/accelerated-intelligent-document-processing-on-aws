@@ -1515,6 +1515,17 @@ def test_a_move_out_of_a_stack_the_previous_release_counted_is_keyed_by_it():
     assert placed == {(): [("aws_x.q", "module.new[0].aws_x.q")]}
 
 
+def test_a_renamed_stack_moves_as_a_call_whatever_either_release_counted():
+    """A renamed stack is one move of the whole call, ``module.old`` to
+    ``module.new``, which Terraform applies to every instance (measured on
+    Terraform 1.7.5 with both called with ``count``: the plan is empty). Its
+    ends are in the same (root) module, so the previous calls do not key it."""
+    move = ("module.old", "module.new")
+    for previous_calls in (None, {("old",): True}, {("old",): False}):
+        placed = moved.place_moves([move], {("new",)}, previous_calls)
+        assert placed == {(): [move]}
+
+
 def test_a_chain_through_an_earlier_address_is_keyed_one_way_at_both_ends():
     """A destination that is the source of a later move is not in the current
     tree; both blocks must spell it alike, as the previous release keyed it."""
