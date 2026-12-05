@@ -322,6 +322,122 @@ class DefinitionStore:
             key=lambda m: m["id"],
         )
 
+    def approve(
+        self,
+        kind: str,
+        item_id: str,
+        revision: int,
+        *,
+        approver: Mapping[str, str],
+        expected_updated_at: str,
+        state_machine_arn: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Mark a draft approved and make it live, in one transaction.
+
+        Conditional on the revision still being the draft it was when the caller read it
+        (status ``draft``, the same ``updatedAt``) and on META still pointing its draft at
+        it, so two approvals cannot both win and an edit made after the caller compiled
+        the draft cannot be approved under the compiled state machine. The previously
+        live revision stays approved: cases pin their revision.
+        """
+        from botocore.exceptions import ClientError
+
+        pk = f"{KINDS[kind]}#{item_id}"
+        now = now_iso()
+        rev_update: dict[str, Any] = {
+            "Key": {"PK": pk, "SK": rev_sk(revision)},
+            "UpdateExpression": (
+                "SET #s = :approved, approver = :who, approvedAt = :now"
+                + (", stateMachineArn = :arn" if state_machine_arn else "")
+            ),
+            "ConditionExpression": "#s = :draft AND updatedAt = :seen",
+            "ExpressionAttributeNames": {"#s": "status"},
+            "ExpressionAttributeValues": {
+                ":approved": "approved",
+                ":draft": "draft",
+                ":who": dict(approver),
+                ":now": now,
+                ":seen": expected_updated_at,
+                **({":arn": state_machine_arn} if state_machine_arn else {}),
+            },
+        }
+        meta_update = {
+            "Key": {"PK": pk, "SK": "META"},
+            "UpdateExpression": "SET liveRevision = :rev, updatedAt = :now REMOVE draftRevision",
+            "ConditionExpression": "draftRevision = :rev",
+            "ExpressionAttributeValues": {":rev": revision, ":now": now},
+        }
+        self._transact(
+            [{"Update": rev_update}, {"Update": meta_update}],
+            ClientError,
+            f"revision {revision} of {item_id!r} is no longer the draft that was read",
+        )
+        return self.get_revision(kind, item_id, revision)
+
+    def retire(
+        self, kind: str, item_id: str, revision: int, *, by: Mapping[str, str]
+    ) -> dict[str, Any]:
+        """Retire an approved revision: no new case starts on it. Cases already running
+        on it continue. If it was live, the workflow or rule set has no live revision."""
+        from botocore.exceptions import ClientError
+
+        pk = f"{KINDS[kind]}#{item_id}"
+        now = now_iso()
+        meta = self._meta(kind, item_id) or {}
+        entries: list[dict[str, Any]] = [
+            {
+                "Update": {
+                    "Key": {"PK": pk, "SK": rev_sk(revision)},
+                    "UpdateExpression": "SET #s = :retired, retiredBy = :who, retiredAt = :now",
+                    "ConditionExpression": "#s = :approved",
+                    "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": {
+                        ":retired": "retired",
+                        ":approved": "approved",
+                        ":who": dict(by),
+                        ":now": now,
+                    },
+                }
+            }
+        ]
+        if int(meta.get("liveRevision") or 0) == revision:
+            entries.append(
+                {
+                    "Update": {
+                        "Key": {"PK": pk, "SK": "META"},
+                        "UpdateExpression": "SET updatedAt = :now REMOVE liveRevision",
+                        "ConditionExpression": "liveRevision = :rev",
+                        "ExpressionAttributeValues": {":rev": revision, ":now": now},
+                    }
+                }
+            )
+        self._transact(
+            entries,
+            ClientError,
+            f"revision {revision} of {item_id!r} is not approved, or changed concurrently",
+        )
+        return self.get_revision(kind, item_id, revision)
+
+    def _transact(
+        self, entries: list[dict[str, Any]], client_error: Any, conflict: str
+    ) -> None:
+        client = self.table.meta.client
+        try:
+            client.transact_write_items(
+                TransactItems=[
+                    {op: {**body, "TableName": self.table.name}}
+                    for entry in entries
+                    for op, body in entry.items()
+                ]
+            )
+        except client_error as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "TransactionCanceledException"
+            ):
+                raise DefinitionConflict(conflict) from error
+            raise
+
     @staticmethod
     def _revision_out(
         item: Mapping[str, Any], with_document: bool = True
@@ -343,6 +459,7 @@ class DefinitionStore:
             "updatedAt": item.get("updatedAt", ""),
             "parentRevision": int(item.get("parentRevision") or 0) or None,
             "stateMachineArn": item.get("stateMachineArn"),
+            "retiredAt": item.get("retiredAt"),
             "problems": list(item.get("problems") or []),
             "report": json.loads(item["report"]) if item.get("report") else {},
         }

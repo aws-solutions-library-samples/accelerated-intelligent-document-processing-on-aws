@@ -134,9 +134,9 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | S2 |
 | `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | S2 |
 | `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | S2 |
-| `approveRevision` | Approve a draft: compile, create its state machine, make it live | Admin, workflow owner | none | Planned (S3) |
-| `retireRevision` | Stop new cases on a revision | Admin | none | Planned (S3) |
-| `startCase` | Start a case | Admin, Author | `case-starter` | S2 |
+| `approveRevision` | Approve a draft: compile, create its state machine, make it live | Admin | none | S3 |
+| `retireRevision` | Stop new cases on a revision | Admin | none | S3 |
+| `startCase` | Start a case, and its execution when the revision is approved | Admin, Author | `case-starter` | S2; executes from S3 |
 | `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | S2 |
 | `getCaseState` | A case's state at an event, by replay | Admin, Author, Viewer | `case-starter` | S2 |
 | `listCases` | Cases of a workflow, newest first | Admin, Author, Viewer | none | S2 |
@@ -176,12 +176,27 @@ Response:
 
 ```json
 {"caseId": "c-01JF…", "workflow": {"id": "pet-reimbursement", "revision": 3},
- "ruleSet": {"id": "hpm-complete", "revision": 2}, "status": "running",
+ "ruleSet": null, "status": "running",
+ "executionArn": "arn:<partition>:states:…:execution:<stack>-wf-pet-reimbursement-r3:c-01JF…",
  "created": true}
 ```
 
-The rule set is resolved at start, from the policy the inputs name (policy → policy form →
-rule set). The case pins both revisions for its whole life.
+On an approved revision, `startCase` starts an execution of the revision's state machine,
+named after the case id, and returns its ARN. If the execution cannot start, the case is
+recorded with an `error` event and returned with `status: "failed"`; no case is left
+`running` with nothing running it. A test case on a draft revision is recorded and does
+not execute. A test case on an approved revision executes like any other case, including
+its accumulator writes.
+
+The case's rule set is bound when its policy lookup runs (policy → its rule set, the
+pinned revision or the rule set's live revision), and `getCase` shows it from then on.
+The case pins its workflow revision and its rule set revision for its whole life.
+
+A case's `status` is `running` while its execution runs, `closed` once it has a verdict
+(every path of a state machine ends in one, including the built-in `refer` and
+`info_not_found` verdicts), and `failed` when its execution could not start, or failed,
+timed out or was aborted without reaching a verdict. `waiting` is reserved for the steps
+that wait for a person or a document, which ship later.
 
 ### `getCase`
 
@@ -249,10 +264,35 @@ problems is still stored; it cannot be approved until it has none.
 `validateDraft` takes the same input and returns `{"problems": ["…"]}` without storing
 anything.
 
-`approveRevision` takes `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`. It runs
-the apply described in the design: compile, create the state machine, then the
-configuration the revision declares. It returns the approved revision. Only a signed-in
-person can call it.
+### `approveRevision`
+
+Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`. Only a signed-in
+person in the Admin group can call it. For a workflow it compiles the revision, creates
+its state machine `<StackName>-wf-<workflowId>-r<n>` (or updates it, when an earlier
+approval created it and then failed), and then marks the revision approved and live.
+For a rule set it marks the revision approved and live. It returns the approved revision,
+with `approver`, `approvedAt` and, for a workflow, `stateMachineArn`. The previously live
+revision stays approved, because running cases pin it.
+
+It answers `Conflict` when:
+
+* the revision is not a draft, or has problems;
+* the revision uses a step this release does not run (`run_profile`, `human_task`,
+  `wait_document`, `collect_set`, `action`, `agent`, a `cases` lookup, or a decision
+  with `forEach`). There is no flag that approves such a revision;
+* the revision's `source` is `designer`. Such a revision needs a passing calibration run
+  newer than the revision, and calibration is not available yet, so it cannot be
+  approved in this release. A `manual` revision is not subject to this rule;
+* the state machine's name would be longer than Step Functions' 80 characters;
+* Step Functions refuses the state machine, or another approval or an edit of the draft
+  won the race. Approval is one conditional write, so two approvals cannot both succeed.
+
+### `retireRevision`
+
+Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`, Admin only. It marks
+an approved revision `retired` and returns it. If the revision was live, the workflow or
+rule set has no live revision afterwards. `startCase` refuses a retired revision; cases
+already running on it continue. A revision that is not approved answers `Conflict`.
 
 ## Errors
 

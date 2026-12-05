@@ -274,10 +274,13 @@ Step = Annotated[
 ForkBranch.model_rebuild()
 
 #: Step types the runtime executes in this release. The others validate, so a definition can
-#: be authored ahead of them, but approval refuses a revision that uses one.
+#: be authored ahead of them, but approval refuses a revision that uses one, and the
+#: compiler turns one into a refer.
 EXECUTABLE_STEP_TYPES = frozenset(
-    {"run_profile", "decision", "switch", "fork", "lookup", "accumulate", "verdict"}
+    {"decision", "switch", "fork", "lookup", "accumulate", "verdict"}
 )
+#: Services a ``lookup`` step can read in this release (``cases`` ships later).
+EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})
 
 
 class Requirements(_Strict):
@@ -351,6 +354,16 @@ class Term(_Strict):
         return self
 
 
+#: An accumulator name: a word, as the policy service stores it.
+ACCUMULATOR_NAME = r"^[a-z][a-z0-9_]{0,63}$"
+
+
+class AccumulatorDeclaration(_Strict):
+    """A running total a policy keeps per policy year, whose plan amount is a money term."""
+
+    term: str = Field(pattern=ID_PATTERN)
+
+
 class UnmappedClause(_Strict):
     section: str
     quote: str = ""
@@ -370,6 +383,12 @@ class RuleSet(_Strict):
     declarations_override: list[str] = Field(
         default_factory=list, alias="declarationsOverride"
     )
+    #: Running totals by accumulator name. The plan amount is the named money term (or
+    #: the policy's declaration of it, when the term is in ``declarationsOverride``); the
+    #: policy service stores the amount used; remaining is derived, never stored.
+    accumulators: dict[
+        Annotated[str, Field(pattern=ACCUMULATOR_NAME)], AccumulatorDeclaration
+    ] = Field(default_factory=dict)
     unmapped: list[UnmappedClause] = Field(default_factory=list)
 
 
@@ -393,6 +412,224 @@ def _targets(step: Any) -> list[tuple[str, str]]:
         if step.default:
             out.append(("default", step.default))
     return out
+
+
+#: Context keys the runtime owns. No export may write them.
+RESERVED_CONTEXT_KEYS = frozenset({"caseId", "workflow", "ruleSet", "verdict"})
+#: Context keys the runtime writes as steps run (``decisions.<stepId>`` after a decision,
+#: ``accumulators`` after an accumulate, ``ruleSet`` after a policy lookup).
+RUNTIME_CONTEXT_KEYS = frozenset({"decisions", "accumulators", "ruleSet"})
+#: Step types whose export may read ``$output``: the ones that produce a result.
+STEPS_WITH_OUTPUT = frozenset(
+    {
+        "run_profile",
+        "decision",
+        "human_task",
+        "wait_document",
+        "collect_set",
+        "lookup",
+        "action",
+        "agent",
+        "accumulate",
+    }
+)
+#: Expression-valued fields of a step, by attribute name.
+_EXPRESSION_FIELDS = (
+    "document",
+    "inputs",
+    "for_each",
+    "context",
+    "args",
+    "payload",
+    "deltas",
+    "amount",
+    "reasons",
+)
+
+
+def expression_body(expression: str) -> str:
+    """The JSONata between ``{%`` and ``%}``."""
+    return expression.strip()[2:-2]
+
+
+def _blank_literals(text: str) -> str:
+    """``text`` with string literals, backtick names and comments replaced by spaces, so a
+    scan for ``$name`` finds references only."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" and c != "`" else 1
+            out.append(" " * (min(j, n - 1) - i + 1))
+            i = j + 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(" " * (j - i))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def references(expression: str, name: str) -> bool:
+    """Whether a JSONata expression reads the variable ``$name``."""
+    return bool(
+        re.search(
+            r"\$" + re.escape(name) + r"(?![A-Za-z0-9_])",
+            _blank_literals(expression_body(expression)),
+        )
+    )
+
+
+def static_export_keys(expression: str) -> Optional[list[str]]:
+    """The keys an export writes, when it is ``$merge([$context, {'k': …, …}])`` with
+    literal keys; None for any other shape, whose keys are known only at run time."""
+    body = expression_body(expression)
+    code = _blank_literals(body)
+    match = re.fullmatch(
+        r"\s*\$merge\(\s*\[\s*\$context\s*,\s*(\{.*\})\s*\]\s*\)\s*", code, re.DOTALL
+    )
+    if not match:
+        return None
+    start, end = match.span(1)
+    keys: list[str] = []
+    depth, expect_key, i = 0, False, start
+    while i < end:
+        c = code[i]
+        if expect_key and not body[i].isspace() and body[i] != "}":
+            quote = body[i]
+            if quote not in "'\"":
+                return None
+            j = i + 1
+            while j < end and body[j] != quote:
+                j += 2 if body[j] == "\\" else 1
+            key = body[i + 1 : j]
+            if "\\" in key or not code[j + 1 : end].lstrip().startswith(":"):
+                return None
+            keys.append(key)
+            expect_key = False
+            i = j + 1
+            continue
+        if c in "{[(":
+            depth += 1
+            expect_key = depth == 1 and c == "{"
+        elif c in "}])":
+            depth -= 1
+        elif depth == 1 and c == ",":
+            expect_key = True
+        i += 1
+    return keys
+
+
+def step_expressions(step: Any) -> list[tuple[str, str]]:
+    """Every (field, JSONata expression) a step carries."""
+    out = [
+        (field, getattr(step, field))
+        for field in _EXPRESSION_FIELDS
+        if isinstance(getattr(step, field, None), str)
+    ]
+    if step.export is not None:
+        out.append(("export.as", step.export.as_))
+    if isinstance(step, SwitchStep):
+        out.extend((f"cases[{case.name}].when", case.when) for case in step.cases)
+    return out
+
+
+def sequence_writes(steps: list[Any]) -> tuple[set[str], list[str]]:
+    """Top-level context keys a sequence (and the forks in it) writes, and the ids of
+    steps whose export keys cannot be read statically."""
+    keys: set[str] = set()
+    dynamic: list[str] = []
+    for step in _walk(steps):
+        if step.export is not None:
+            found = static_export_keys(step.export.as_)
+            if found is None:
+                dynamic.append(step.id)
+            else:
+                keys.update(found)
+        if isinstance(step, AccumulateStep):
+            keys.add("accumulators")
+        if isinstance(step, LookupStep) and step.service == "policy":
+            keys.add("ruleSet")
+    return keys, dynamic
+
+
+def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
+    """Step id to why that step cannot run in this release. Empty when every step can."""
+    out: dict[str, str] = {}
+    for step in _walk(definition.steps):
+        if step.type not in EXECUTABLE_STEP_TYPES:
+            out[step.id] = f"step {step.id!r} is a {step.type} step"
+        elif (
+            isinstance(step, LookupStep)
+            and step.service not in EXECUTABLE_LOOKUP_SERVICES
+        ):
+            out[step.id] = f"step {step.id!r} looks up {step.service}"
+        elif isinstance(step, DecisionStep) and step.for_each:
+            out[step.id] = f"step {step.id!r} uses forEach"
+    return out
+
+
+def _check_expressions(definition: WorkflowDefinition, problems: list[str]) -> None:
+    for step in _walk(definition.steps):
+        for field, expression in step_expressions(step):
+            if references(expression, "states"):
+                problems.append(
+                    f"step {step.id!r} {field} reads $states, which is not part of the "
+                    "definition language; use $context, $input or $output"
+                )
+            if references(expression, "output") and (
+                field != "export.as" or step.type not in STEPS_WITH_OUTPUT
+            ):
+                problems.append(
+                    f"step {step.id!r} {field} reads $output, which only the export of "
+                    "a step with a result can read"
+                )
+        if step.export is not None:
+            keys = static_export_keys(step.export.as_) or []
+            reserved = sorted(set(keys) & RESERVED_CONTEXT_KEYS)
+            if reserved:
+                problems.append(
+                    f"step {step.id!r} exports {', '.join(reserved)}, which the runtime owns"
+                )
+
+
+def _check_forks(steps: list[Any], problems: list[str]) -> None:
+    for step in steps:
+        if not isinstance(step, ForkStep):
+            continue
+        names = [branch.name for branch in step.branches]
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            problems.append(f"fork {step.id!r} has two branches named {name!r}")
+        owner: dict[str, str] = {}
+        for branch in step.branches:
+            keys, dynamic = sequence_writes(branch.steps)
+            for sid in dynamic:
+                problems.append(
+                    f"fork {step.id!r} branch {branch.name!r}: step {sid!r} exports with "
+                    "an expression whose keys are not literal; inside a fork write "
+                    "$merge([$context, {'key': …}]) so the join knows what each branch writes"
+                )
+            if "decisions" in keys:
+                problems.append(
+                    f"fork {step.id!r} branch {branch.name!r} exports decisions, which "
+                    "the runtime writes"
+                )
+            for key in sorted(keys - {"decisions"}):
+                if key in owner:
+                    problems.append(
+                        f"fork {step.id!r}: branches {owner[key]!r} and {branch.name!r} "
+                        f"both write {key!r}; the join merges branch exports, so each key "
+                        "has one writer"
+                    )
+                else:
+                    owner[key] = branch.name
+            _check_forks(branch.steps, problems)
 
 
 def validate_definition(definition: WorkflowDefinition) -> list[str]:
@@ -467,6 +704,8 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
         if ref and ref.ref and ref.ref not in definition.schemas:
             problems.append(f"schema {ref.ref!r} is missing")
 
+    _check_expressions(definition, problems)
+    _check_forks(definition.steps, problems)
     problems.extend(finding.message for finding in check_models(definition.models))
     return problems
 
@@ -481,6 +720,17 @@ def validate_rule_set(
     for name in rule_set.declarations_override:
         if name not in rule_set.terms:
             problems.append(f"declarationsOverride names {name!r}, which is not a term")
+    for name, declaration in rule_set.accumulators.items():
+        term = rule_set.terms.get(declaration.term)
+        if term is None:
+            problems.append(
+                f"accumulator {name!r} names term {declaration.term!r}, which is not a term"
+            )
+        elif term.type != "money":
+            problems.append(
+                f"accumulator {name!r} names term {declaration.term!r}, which is "
+                f"{term.type}; an accumulator's plan amount is a money term"
+            )
     if requires is not None:
         for name, type_ in requires.terms.items():
             term = rule_set.terms.get(name)

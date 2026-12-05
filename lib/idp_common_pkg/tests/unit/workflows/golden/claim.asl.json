@@ -1,0 +1,976 @@
+{
+  "Comment": "idp-wf-claim-r1: workflow claim 1.0.0, compiled from idp-workflow/1",
+  "QueryLanguage": "JSONata",
+  "StartAt": "Start",
+  "States": {
+    "Start": {
+      "Type": "Pass",
+      "Comment": "The case context, as the case store folded it at case start",
+      "Assign": {
+        "context": "{% $states.input %}"
+      },
+      "Next": "policy"
+    },
+    "policy": {
+      "Type": "Task",
+      "Comment": "Find the policy",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "policy",
+        "kind": "lookup",
+        "step": {
+          "id": "policy",
+          "title": "Find the policy",
+          "type": "lookup",
+          "service": "policy"
+        },
+        "args": "{% $exists(({'policyNumber': $context.inputs.policy_number})) ? ({'policyNumber': $context.inputs.policy_number}) : null %}",
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "policy.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "policy.route",
+      "Assign": {
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'policy': $states.result.output}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'ruleSet': $states.result.output.ruleSet}]) : $context %}"
+      }
+    },
+    "policy.route": {
+      "Type": "Choice",
+      "Comment": "Route on the outcome of policy",
+      "Choices": [
+        {
+          "Condition": "{% $states.input.status = 'ok' %}",
+          "Next": "gather"
+        },
+        {
+          "Condition": "{% $states.input.status = 'not_found' %}",
+          "Next": "InfoNotFound"
+        },
+        {
+          "Condition": "{% $states.input.status = 'info_not_found' %}",
+          "Next": "InfoNotFound"
+        }
+      ],
+      "Default": "Refer"
+    },
+    "policy.error": {
+      "Type": "Task",
+      "Comment": "Record the error in policy before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "policy",
+        "kind": "error",
+        "step": {
+          "type": "lookup"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "gather": {
+      "Type": "Parallel",
+      "Comment": "gather",
+      "Branches": [
+        {
+          "StartAt": "gather.b0.start",
+          "States": {
+            "gather.b0.start": {
+              "Type": "Pass",
+              "Comment": "Branch totals of gather: a context of its own",
+              "Assign": {
+                "ctx_1": "{% $context %}"
+              },
+              "Next": "totals"
+            },
+            "totals": {
+              "Type": "Task",
+              "Comment": "totals",
+              "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+              "Arguments": {
+                "caseId": "{% $ctx_1.caseId %}",
+                "stepId": "totals",
+                "kind": "lookup",
+                "step": {
+                  "id": "totals",
+                  "type": "lookup",
+                  "service": "accumulator"
+                },
+                "args": "{% $exists(({'policyNumber': $ctx_1.policy.policyNumber, 'on': $ctx_1.inputs.date_of_service})) ? ({'policyNumber': $ctx_1.policy.policyNumber, 'on': $ctx_1.inputs.date_of_service}) : null %}",
+                "context": "{% $ctx_1 %}",
+                "exportKeys": [
+                  "totals"
+                ]
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException",
+                    "TransientError"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 6,
+                  "BackoffRate": 2.0,
+                  "JitterStrategy": "FULL"
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "totals.error",
+                  "Output": "{% {'error': $states.errorOutput} %}"
+                }
+              ],
+              "Next": "totals.route",
+              "Assign": {
+                "ctx_1": "{% $states.result.status = 'ok' ? $merge([$ctx_1, ($merge([$ctx_1, {'totals': $states.result.output.accumulators}])), {'caseId': $ctx_1.caseId, 'ruleSet': $ctx_1.ruleSet, 'verdict': $ctx_1.verdict, 'workflow': $ctx_1.workflow}]) : $ctx_1 %}"
+              }
+            },
+            "totals.route": {
+              "Type": "Choice",
+              "Comment": "Route on the outcome of totals",
+              "Choices": [
+                {
+                  "Condition": "{% $states.input.status = 'ok' %}",
+                  "Next": "gather.b0.end"
+                },
+                {
+                  "Condition": "{% $states.input.status = 'not_found' %}",
+                  "Next": "gather.b0.infonf"
+                },
+                {
+                  "Condition": "{% $states.input.status = 'info_not_found' %}",
+                  "Next": "gather.b0.infonf"
+                }
+              ],
+              "Default": "gather.b0.refer"
+            },
+            "totals.error": {
+              "Type": "Task",
+              "Comment": "Record the error in totals before referring",
+              "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+              "Arguments": {
+                "caseId": "{% $ctx_1.caseId %}",
+                "stepId": "totals",
+                "kind": "error",
+                "step": {
+                  "type": "lookup"
+                },
+                "args": {
+                  "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+                },
+                "context": "{% $ctx_1 %}",
+                "exportKeys": [
+                  "totals"
+                ]
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException",
+                    "TransientError"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 6,
+                  "BackoffRate": 2.0,
+                  "JitterStrategy": "FULL"
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "gather.b0.refer",
+                  "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+                }
+              ],
+              "Next": "gather.b0.refer"
+            },
+            "gather.b0.infonf": {
+              "Type": "Fail",
+              "Comment": "Ends the case from inside a fork branch",
+              "Error": "Workflow.InfoNotFound",
+              "Cause": "{% $string($states.input) %}"
+            },
+            "gather.b0.refer": {
+              "Type": "Fail",
+              "Comment": "Ends the case from inside a fork branch",
+              "Error": "Workflow.Refer",
+              "Cause": "{% $string($states.input) %}"
+            },
+            "gather.b0.end": {
+              "Type": "Pass",
+              "Comment": "What branch totals writes",
+              "Output": "{% {'exports': $sift($ctx_1, function($v, $k) { $k in ['totals'] })} %}",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "gather.b1.start",
+          "States": {
+            "gather.b1.start": {
+              "Type": "Pass",
+              "Comment": "Branch cover of gather: a context of its own",
+              "Assign": {
+                "ctx_2": "{% $context %}"
+              },
+              "Next": "cover"
+            },
+            "cover": {
+              "Type": "Task",
+              "Comment": "cover",
+              "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+              "Arguments": {
+                "caseId": "{% $ctx_2.caseId %}",
+                "stepId": "cover",
+                "kind": "decision",
+                "step": {
+                  "id": "cover",
+                  "type": "decision",
+                  "model": "ruleset:claim-assessment",
+                  "decisions": [
+                    "Coverage"
+                  ],
+                  "required": [
+                    "Coverage"
+                  ]
+                },
+                "args": "{% $exists(({'Category': $ctx_2.inputs.category})) ? ({'Category': $ctx_2.inputs.category}) : null %}",
+                "context": "{% $ctx_2 %}",
+                "exportKeys": [
+                  "coverage"
+                ]
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException",
+                    "TransientError"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 6,
+                  "BackoffRate": 2.0,
+                  "JitterStrategy": "FULL"
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "cover.error",
+                  "Output": "{% {'error': $states.errorOutput} %}"
+                }
+              ],
+              "Next": "cover.route",
+              "Assign": {
+                "ctx_2": "{% $states.result.status = 'ok' ? $merge([$ctx_2, ($merge([$ctx_2, {'coverage': $states.result.output.Coverage}])), {'caseId': $ctx_2.caseId, 'ruleSet': $ctx_2.ruleSet, 'verdict': $ctx_2.verdict, 'workflow': $ctx_2.workflow}, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) : $merge([$ctx_2, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) %}"
+              }
+            },
+            "cover.route": {
+              "Type": "Choice",
+              "Comment": "Route on the outcome of cover",
+              "Choices": [
+                {
+                  "Condition": "{% $states.input.status = 'ok' %}",
+                  "Next": "gather.b1.end"
+                },
+                {
+                  "Condition": "{% $states.input.status = 'info_not_found' %}",
+                  "Next": "gather.b1.infonf"
+                }
+              ],
+              "Default": "gather.b1.refer"
+            },
+            "cover.error": {
+              "Type": "Task",
+              "Comment": "Record the error in cover before referring",
+              "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+              "Arguments": {
+                "caseId": "{% $ctx_2.caseId %}",
+                "stepId": "cover",
+                "kind": "error",
+                "step": {
+                  "type": "decision"
+                },
+                "args": {
+                  "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+                },
+                "context": "{% $ctx_2 %}",
+                "exportKeys": [
+                  "coverage"
+                ]
+              },
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException",
+                    "TransientError"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 6,
+                  "BackoffRate": 2.0,
+                  "JitterStrategy": "FULL"
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "gather.b1.refer",
+                  "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+                }
+              ],
+              "Next": "gather.b1.refer"
+            },
+            "gather.b1.infonf": {
+              "Type": "Fail",
+              "Comment": "Ends the case from inside a fork branch",
+              "Error": "Workflow.InfoNotFound",
+              "Cause": "{% $string($states.input) %}"
+            },
+            "gather.b1.refer": {
+              "Type": "Fail",
+              "Comment": "Ends the case from inside a fork branch",
+              "Error": "Workflow.Refer",
+              "Cause": "{% $string($states.input) %}"
+            },
+            "gather.b1.end": {
+              "Type": "Pass",
+              "Comment": "What branch cover writes",
+              "Output": "{% {'exports': $sift($ctx_2, function($v, $k) { $k in ['coverage'] }), 'decisions': $sift($ctx_2.decisions, function($v, $k) { $k in ['cover'] })} %}",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Assign": {
+        "context": "{% $merge([$context, $states.result[0].exports, $states.result[1].exports, {'decisions': $merge([$context.decisions, $states.result[0].decisions, $states.result[1].decisions])}]) %}"
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "Workflow.InfoNotFound"
+          ],
+          "Next": "InfoNotFound",
+          "Output": "{% $parse($states.errorOutput.Cause) %}"
+        },
+        {
+          "ErrorEquals": [
+            "Workflow.Refer"
+          ],
+          "Next": "Refer",
+          "Output": "{% $parse($states.errorOutput.Cause) %}"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "gather.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "route"
+    },
+    "gather.error": {
+      "Type": "Task",
+      "Comment": "Record the error in gather before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "gather",
+        "kind": "error",
+        "step": {
+          "type": "fork"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "route": {
+      "Type": "Choice",
+      "Comment": "route",
+      "Choices": [
+        {
+          "Condition": "{% $boolean($context.coverage.covered = true) %}",
+          "Next": "assess",
+          "Assign": {
+            "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}"
+          }
+        }
+      ],
+      "Default": "decline",
+      "Assign": {
+        "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}"
+      }
+    },
+    "assess": {
+      "Type": "Task",
+      "Comment": "assess",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "assess",
+        "kind": "decision",
+        "step": {
+          "id": "assess",
+          "type": "decision",
+          "model": "ruleset:claim-assessment",
+          "decisions": [
+            "Payable amount"
+          ],
+          "required": [
+            "Payable amount"
+          ]
+        },
+        "args": "{% $exists(({'Billed amount': $context.inputs.billed, 'Deductible remaining': $context.totals.deductible.remaining, 'Reimbursement rate': $context.policy.terms.reimbursement_rate, 'Limit remaining': $context.totals.limit.remaining})) ? ({'Billed amount': $context.inputs.billed, 'Deductible remaining': $context.totals.deductible.remaining, 'Reimbursement rate': $context.policy.terms.reimbursement_rate, 'Limit remaining': $context.totals.limit.remaining}) : null %}",
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "assess.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "assess.route",
+      "Assign": {
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'payable': $states.result.output.'Payable amount'}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) : $merge([$context, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) %}"
+      }
+    },
+    "assess.route": {
+      "Type": "Choice",
+      "Comment": "Route on the outcome of assess",
+      "Choices": [
+        {
+          "Condition": "{% $states.input.status = 'ok' %}",
+          "Next": "apply"
+        },
+        {
+          "Condition": "{% $states.input.status = 'info_not_found' %}",
+          "Next": "InfoNotFound"
+        }
+      ],
+      "Default": "Refer"
+    },
+    "assess.error": {
+      "Type": "Task",
+      "Comment": "Record the error in assess before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "assess",
+        "kind": "error",
+        "step": {
+          "type": "decision"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "apply": {
+      "Type": "Task",
+      "Comment": "apply",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "apply",
+        "kind": "accumulate",
+        "step": {
+          "id": "apply",
+          "next": "approve",
+          "type": "accumulate"
+        },
+        "args": "{% $exists(({'deductible': $context.decisions.assess.'Deductible applied', 'limit': $context.payable, 'wellness': '0'})) ? ({'deductible': $context.decisions.assess.'Deductible applied', 'limit': $context.payable, 'wellness': '0'}) : null %}",
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "apply.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "apply.route",
+      "Assign": {
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, {'accumulators': $merge([$context.accumulators, $states.result.output.accumulators])}]) : $context %}"
+      }
+    },
+    "apply.route": {
+      "Type": "Choice",
+      "Comment": "Route on the outcome of apply",
+      "Choices": [
+        {
+          "Condition": "{% $states.input.status = 'ok' %}",
+          "Next": "approve"
+        }
+      ],
+      "Default": "Refer"
+    },
+    "apply.error": {
+      "Type": "Task",
+      "Comment": "Record the error in apply before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "apply",
+        "kind": "error",
+        "step": {
+          "type": "accumulate"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "approve": {
+      "Type": "Task",
+      "Comment": "Verdict approve",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "approve",
+        "kind": "verdict",
+        "step": {
+          "id": "approve",
+          "type": "verdict",
+          "verdict": "approve",
+          "label": "Approve"
+        },
+        "args": {
+          "amount": "{% $exists(($context.payable)) ? ($context.payable) : null %}",
+          "reasons": "{% $exists(([{'text': 'Covered under the policy'}])) ? ([{'text': 'Covered under the policy'}]) : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "approve.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "Closed"
+    },
+    "approve.error": {
+      "Type": "Task",
+      "Comment": "Record the error in approve before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "approve",
+        "kind": "error",
+        "step": {
+          "type": "verdict"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "decline": {
+      "Type": "Task",
+      "Comment": "Verdict decline",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "decline",
+        "kind": "verdict",
+        "step": {
+          "id": "decline",
+          "type": "verdict",
+          "verdict": "decline"
+        },
+        "args": {},
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "decline.error",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "Closed"
+    },
+    "decline.error": {
+      "Type": "Task",
+      "Comment": "Record the error in decline before referring",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "decline",
+        "kind": "error",
+        "step": {
+          "type": "verdict"
+        },
+        "args": {
+          "error": "{% $exists($states.input.error) ? $states.input.error : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the error could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Refer"
+    },
+    "Refer": {
+      "Type": "Task",
+      "Comment": "Built-in refer verdict",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "",
+        "kind": "refer",
+        "step": {
+          "verdict": "refer"
+        },
+        "args": {
+          "reason": "{% $exists($states.input.reason) ? $states.input.reason : 'the case was referred' %}",
+          "missing": "{% $exists($states.input.missing) ? $states.input.missing : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Unrecorded",
+          "Output": "{% {'error': $states.errorOutput} %}"
+        }
+      ],
+      "Next": "Closed"
+    },
+    "InfoNotFound": {
+      "Type": "Task",
+      "Comment": "Built-in information-not-found verdict",
+      "Resource": "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps",
+      "Arguments": {
+        "caseId": "{% $context.caseId %}",
+        "stepId": "",
+        "kind": "info_not_found",
+        "step": {
+          "verdict": "info_not_found"
+        },
+        "args": {
+          "reason": "{% $exists($states.input.reason) ? $states.input.reason : null %}",
+          "missing": "{% $exists($states.input.missing) ? $states.input.missing : null %}"
+        },
+        "context": "{% $context %}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 6,
+          "BackoffRate": 2.0,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Refer",
+          "Output": "{% {'reason': 'the information-not-found verdict could not be recorded: ' & $states.errorOutput.Error} %}"
+        }
+      ],
+      "Next": "Closed"
+    },
+    "Closed": {
+      "Type": "Succeed",
+      "Comment": "The case has a verdict"
+    },
+    "Unrecorded": {
+      "Type": "Fail",
+      "Comment": "Even the refer verdict could not be recorded",
+      "Error": "Workflow.Unrecorded",
+      "Cause": "the refer verdict could not be recorded in the case store"
+    }
+  }
+}

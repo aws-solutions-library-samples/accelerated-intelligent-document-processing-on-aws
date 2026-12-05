@@ -1,0 +1,259 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Shared fixtures for the runtime tests: moto tables, a claim workflow that uses every
+executable step type, its rule set and policy, an engine that answers with the DMN
+engine's recorded responses, and a stub Step Functions client."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Optional
+
+from botocore.exceptions import ClientError
+
+from idp_common.decision_tables.kie import KieEngine
+
+from .conftest import golden, model
+
+STEP_FUNCTION_ARN = "arn:${Partition}:lambda:${Region}:${AccountId}:function:${StackName}-workflow-steps"
+ARN_PREFIX = "arn:aws-test:states:us-east-1:111122223333:stateMachine:"
+
+
+def make_table(resource: Any, name: str, gsi: bool = False) -> Any:
+    attrs = [
+        {"AttributeName": "PK", "AttributeType": "S"},
+        {"AttributeName": "SK", "AttributeType": "S"},
+    ]
+    kwargs: dict[str, Any] = dict(
+        TableName=name,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=attrs,
+        BillingMode="PAY_PER_REQUEST",
+    )
+    if gsi:
+        attrs += [
+            {"AttributeName": "wfIndexPk", "AttributeType": "S"},
+            {"AttributeName": "wfIndexSk", "AttributeType": "S"},
+        ]
+        kwargs["GlobalSecondaryIndexes"] = [
+            {
+                "IndexName": "WorkflowCases",
+                "KeySchema": [
+                    {"AttributeName": "wfIndexPk", "KeyType": "HASH"},
+                    {"AttributeName": "wfIndexSk", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "KEYS_ONLY"},
+            }
+        ]
+    return resource.create_table(**kwargs)
+
+
+def rule_set() -> dict[str, Any]:
+    cite = {"section": "2.1", "page": 3}
+    return {
+        "schema": "idp-ruleset/1",
+        "id": "hpm",
+        "policyForm": "HPM-COMPLETE-2026",
+        "terms": {
+            "deductible_annual": {"type": "money", "value": "100.00", "cite": cite},
+            "annual_limit": {"type": "money", "value": "15000.00", "cite": cite},
+            "reimbursement_rate": {"type": "percent", "value": "90", "cite": cite},
+        },
+        "dmn": {"claim-assessment": model("payable.dmn")},
+        "declarationsOverride": ["deductible_annual"],
+        "accumulators": {
+            "deductible": {"term": "deductible_annual"},
+            "limit": {"term": "annual_limit"},
+        },
+    }
+
+
+def policy(**overrides: Any) -> dict[str, Any]:
+    record = {
+        "policyNumber": "HPM-1",
+        "insured": {"id": "pet-1", "name": "Biscuit"},
+        "holder": {"name": "A. Holder"},
+        "startDate": "2026-01-01",
+        "endDate": "2026-12-31",
+        "status": "active",
+        "policyFormId": "HPM-COMPLETE-2026",
+        "declarations": {"deductible_annual": "250.00"},
+        "ruleSet": {"id": "hpm", "revision": 1},
+    }
+    record.update(overrides)
+    return record
+
+
+def claim_definition() -> dict[str, Any]:
+    """A small definition with every executable step type: lookup (policy and
+    accumulator), fork, decision, switch with an export, accumulate and verdict."""
+    return {
+        "schema": "idp-workflow/1",
+        "id": "claim",
+        "name": "Claim",
+        "identifiers": ["policy_number"],
+        "steps": [
+            {
+                "id": "policy",
+                "type": "lookup",
+                "title": "Find the policy",
+                "service": "policy",
+                "args": "{% {'policyNumber': $input.policy_number} %}",
+                "export": {"as": "{% $merge([$context, {'policy': $output}]) %}"},
+            },
+            {
+                "id": "gather",
+                "type": "fork",
+                "branches": [
+                    {
+                        "name": "totals",
+                        "steps": [
+                            {
+                                "id": "totals",
+                                "type": "lookup",
+                                "service": "accumulator",
+                                "args": "{% {'policyNumber': $context.policy.policyNumber, 'on': $input.date_of_service} %}",
+                                "export": {
+                                    "as": "{% $merge([$context, {'totals': $output.accumulators}]) %}"
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "name": "cover",
+                        "steps": [
+                            {
+                                "id": "cover",
+                                "type": "decision",
+                                "model": "ruleset:claim-assessment",
+                                "decisions": ["Coverage"],
+                                "required": ["Coverage"],
+                                "inputs": "{% {'Category': $input.category} %}",
+                                "export": {
+                                    "as": "{% $merge([$context, {'coverage': $output.Coverage}]) %}"
+                                },
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                "id": "route",
+                "type": "switch",
+                "cases": [
+                    {
+                        "name": "covered",
+                        "when": "{% $context.coverage.covered = true %}",
+                        "then": "assess",
+                    }
+                ],
+                "default": "decline",
+                "export": {"as": "{% $merge([$context, {'routed': true}]) %}"},
+            },
+            {
+                "id": "assess",
+                "type": "decision",
+                "model": "ruleset:claim-assessment",
+                "decisions": ["Payable amount"],
+                "required": ["Payable amount"],
+                "inputs": "{% {'Billed amount': $input.billed, 'Deductible remaining': $context.totals.deductible.remaining, 'Reimbursement rate': $context.policy.terms.reimbursement_rate, 'Limit remaining': $context.totals.limit.remaining} %}",
+                "export": {
+                    "as": "{% $merge([$context, {'payable': $output.'Payable amount'}]) %}"
+                },
+            },
+            {
+                "id": "apply",
+                "type": "accumulate",
+                "deltas": "{% {'deductible': $context.decisions.assess.'Deductible applied', 'limit': $context.payable, 'wellness': '0'} %}",
+                "next": "approve",
+            },
+            {
+                "id": "approve",
+                "type": "verdict",
+                "verdict": "approve",
+                "label": "Approve",
+                "amount": "{% $context.payable %}",
+                "reasons": "{% [{'text': 'Covered under the policy'}] %}",
+            },
+            {"id": "decline", "type": "verdict", "verdict": "decline"},
+        ],
+    }
+
+
+CLAIM_INPUTS = {
+    "policy_number": "HPM-1",
+    "date_of_service": "2026-03-04",
+    "billed": "640",
+    "category": "dental_illness",
+}
+
+
+class GoldenEngine:
+    """Answers each engine request with the recorded response for the decisions it asks
+    for (the engine's own golden files), and keeps the requests."""
+
+    def __init__(self, by_decisions: Optional[dict[tuple[str, ...], str]] = None):
+        self.by_decisions = by_decisions or {
+            ("Coverage",): "coverage-dental",
+            ("Payable amount",): "claim-b-complete",
+        }
+        self.requests: list[dict] = []
+        self.fail_with: Optional[Exception] = None
+
+    def __call__(self, request: dict) -> dict:
+        self.requests.append(request)
+        if self.fail_with is not None:
+            raise self.fail_with
+        name = self.by_decisions[tuple(request.get("decisions") or ())]
+        return copy.deepcopy(golden(name)["response"])
+
+    def engine(self) -> KieEngine:
+        return KieEngine(invoke=self)
+
+
+class StubStepFunctions:
+    """The four Step Functions calls the runtime makes, in memory."""
+
+    def __init__(self) -> None:
+        self.machines: dict[str, dict[str, Any]] = {}
+        self.executions: list[dict[str, Any]] = []
+        self.calls: list[str] = []
+        self.fail_start: Optional[str] = None
+
+    @staticmethod
+    def _error(code: str, operation: str) -> ClientError:
+        return ClientError({"Error": {"Code": code, "Message": code}}, operation)
+
+    def describe_state_machine(self, stateMachineArn: str) -> dict[str, Any]:
+        self.calls.append("describe")
+        if stateMachineArn not in self.machines:
+            raise self._error("StateMachineDoesNotExist", "DescribeStateMachine")
+        return dict(self.machines[stateMachineArn])
+
+    def create_state_machine(self, *, name: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("create")
+        arn = ARN_PREFIX + name
+        self.machines[arn] = {"stateMachineArn": arn, "name": name, **kwargs}
+        return {"stateMachineArn": arn}
+
+    def update_state_machine(self, *, stateMachineArn: str, **kwargs: Any) -> dict:
+        self.calls.append("update")
+        self.machines[stateMachineArn].update(kwargs)
+        return {}
+
+    def start_execution(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append("start")
+        if self.fail_start:
+            raise self._error(self.fail_start, "StartExecution")
+        self.executions.append(kwargs)
+        return {
+            "executionArn": kwargs["stateMachineArn"].replace(
+                ":stateMachine:", ":execution:"
+            )
+            + ":"
+            + kwargs["name"]
+        }

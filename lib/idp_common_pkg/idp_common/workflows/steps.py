@@ -1,0 +1,802 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""What the workflows step function does for each Lambda-backed state (SPEC section 5.1).
+
+A compiled state machine invokes one function for every ``decision``, ``lookup``,
+``accumulate`` and ``verdict`` step, for the built-in ``refer`` and ``info_not_found``
+verdicts, and to record an error before a refer. ``StepRunner.run`` takes the event the
+compiler builds (``caseId``, ``stepId``, ``kind``, ``step``, ``args``, ``context``, and
+``exportKeys`` inside a fork branch) and answers ``{"status", "output", …}``, where status
+is ``ok``, ``refer``, ``info_not_found`` or ``not_found``. The state machine routes on it.
+
+Every step's result is written to the case store before the function returns. Exports are
+evaluated in Step Functions, so before each step the function compares the context it was
+given with the fold of the case's events and records a ``context_exported`` event for each
+top-level key that differs; replaying the case store therefore gives the execution's
+context at every step. Inside a fork branch it compares only the keys that branch writes,
+because a sibling branch's writes are in the case store but not in this branch's context.
+
+Amounts are decimal text in every output (``"486"``, ``"100.00"``): JSONata numbers are
+binary floats, so a definition moves amounts and never computes them; arithmetic belongs
+to DMN. A step that receives a binary float with a fraction where an amount belongs refers
+the case rather than round it.
+
+Nothing here logs a value from a case: only the step id, the kind and the outcome.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from typing import Any, Optional
+
+from .cases import CaseStore, fold, now_iso
+from .decision import evaluate_decision_step
+from .definitions import DefinitionNotFound, DefinitionStore
+from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet
+from .policies import (
+    AccumulatorConflict,
+    PolicyError,
+    PolicyNotFound,
+    PolicyStore,
+    period_start,
+)
+
+logger = logging.getLogger(__name__)
+
+SYSTEM = {"kind": "system", "id": "workflow-runtime"}
+_DECIMAL_TEXT = re.compile(r"^-?\d+(\.\d+)?$")
+_DECIMAL_TERMS = ("money", "percent", "number")
+_MISSING = object()
+
+
+class VerdictRefused(Exception):
+    """A verdict step could not write its verdict as given. Raised, not returned: a
+    verdict task goes straight to the end, so the state machine's Catch must see it."""
+
+
+class StepRefusal(Exception):
+    """The step cannot do its work as given: the case refers (or ends in
+    ``info_not_found`` when ``missing`` names what was absent)."""
+
+    def __init__(
+        self, reason: str, *, missing: Optional[list[dict[str, str]]] = None
+    ) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.missing = missing or []
+
+    def result(self) -> dict[str, Any]:
+        status = "info_not_found" if self.missing else "refer"
+        return {
+            "status": status,
+            "output": {},
+            "reason": self.reason,
+            "missing": self.missing,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Values
+# ---------------------------------------------------------------------------
+
+
+def decimal_text(value: Decimal) -> str:
+    return format(value, "f")
+
+
+def wire(value: Any) -> Any:
+    """A value as the step returns it: every Decimal as decimal text."""
+    if isinstance(value, Decimal):
+        return decimal_text(value)
+    if isinstance(value, Mapping):
+        return {k: wire(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [wire(v) for v in value]
+    return value
+
+
+def plain(value: Any) -> Any:
+    """A stored record as JSON: integral Decimals as int, others as decimal text."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else decimal_text(value)
+    if isinstance(value, Mapping):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    return value
+
+
+def storable(value: Any) -> Any:
+    """A context value as the case store accepts it: a binary float becomes the Decimal
+    of its shortest representation (the store refuses floats)."""
+    if isinstance(value, float):
+        return (
+            Decimal(repr(value))
+            if value == value and abs(value) != float("inf")
+            else str(value)
+        )
+    if isinstance(value, Mapping):
+        return {k: storable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [storable(v) for v in value]
+    return value
+
+
+def _comparable(value: Any) -> Any:
+    value = storable(value)
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, Decimal)):
+        return Decimal(value)
+    if isinstance(value, Mapping):
+        return {k: _comparable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_comparable(v) for v in value]
+    return value
+
+
+def amount(value: Any, name: str) -> Decimal:
+    """An amount from a step's arguments: decimal text, an int, or a Decimal. A float with
+    a fraction, or anything else, is refused."""
+    if isinstance(value, bool):
+        raise StepRefusal(f"{name} is not an amount")
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, int):
+        return Decimal(value)
+    if isinstance(value, float):
+        if value == value and value.is_integer():
+            return Decimal(int(value))
+        raise StepRefusal(
+            f"{name} is a binary floating-point number; compute amounts in a DMN decision "
+            "and pass its decimal text"
+        )
+    if isinstance(value, str) and _DECIMAL_TEXT.match(value.strip()):
+        return Decimal(value.strip())
+    raise StepRefusal(f"{name} is not a decimal amount")
+
+
+def engine_values(value: Any, path: str = "inputs") -> Any:
+    """A decision context as the engine takes it: decimal text becomes a Decimal (as in
+    ``evaluateDecision``); an integral float an int; a float with a fraction refers."""
+    if isinstance(value, float):
+        return amount(value, path)
+    if isinstance(value, str) and _DECIMAL_TEXT.match(value):
+        try:
+            return Decimal(value)
+        except InvalidOperation:  # pragma: no cover - the pattern admits only decimals
+            return value
+    if isinstance(value, Mapping):
+        return {k: engine_values(v, f"{path}.{k}") for k, v in value.items()}
+    if isinstance(value, list):
+        return [engine_values(v, f"{path}[{i}]") for i, v in enumerate(value)]
+    return value
+
+
+def resolved_terms(rule_set: RuleSet, policy: Mapping[str, Any]) -> dict[str, Any]:
+    """Each term's value for this policy: the policy's declaration replaces a term the rule
+    set lists in ``declarationsOverride``. Decimal terms are decimal text."""
+    declarations = policy.get("declarations") or {}
+    out: dict[str, Any] = {}
+    for name, term in rule_set.terms.items():
+        value = term.value
+        if name in rule_set.declarations_override and name in declarations:
+            value = declarations[name]
+        if term.type in _DECIMAL_TERMS:
+            value = decimal_text(amount(plain(value), f"term {name}"))
+        out[name] = plain(value)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The runner
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class StepRunner:
+    cases: CaseStore
+    definitions: DefinitionStore
+    policies: Optional[PolicyStore] = None
+    #: A ``KieEngine`` (or anything with its ``evaluate_model``).
+    engine: Any = None
+    _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
+        default_factory=dict, repr=False
+    )
+
+    def run(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        case_id = str(event["caseId"])
+        step_id = str(event.get("stepId") or "")
+        kind = str(event.get("kind") or "")
+        step = dict(event.get("step") or {})
+        args = event.get("args")
+        context = event.get("context") or {}
+        handler = _KINDS.get(kind)
+        if handler is None:
+            raise ValueError(f"unknown step kind {kind!r}")
+        # Revisions are read once per step, never across invocations: a revision's
+        # status can change (approved, then retired) between two steps.
+        self._revisions = {}
+        case = self.cases.get_case(case_id)
+        events = self.cases.events(case_id)
+        terminal = kind in ("refer", "info_not_found", "error")
+        try:
+            self._record_exports(
+                case_id, step_id, events, context, event.get("exportKeys")
+            )
+        except Exception:  # noqa: BLE001 - a terminal records its verdict regardless
+            if not terminal:
+                raise
+            logger.error(
+                "workflow step %s (%s): exports not recorded",
+                step_id,
+                kind,
+                exc_info=True,
+            )
+        if kind not in ("error", "refer", "info_not_found"):
+            self.cases.append_event(
+                case_id,
+                "step_started",
+                actor=SYSTEM,
+                step_id=step_id,
+                title=str(step.get("title") or ""),
+                output={"kind": kind},
+            )
+        try:
+            result = handler(self, case, step_id, step, args)
+        except StepRefusal as refusal:
+            if kind in ("verdict", "refer", "info_not_found"):
+                raise VerdictRefused(refusal.reason) from refusal
+            result = refusal.result()
+            if kind == "decision":
+                self._record_decision(case_id, step_id, step, {}, {}, result)
+        logger.info(
+            "workflow step %s (%s): %s", step_id or kind, kind, result["status"]
+        )
+        return result
+
+    # --- exports -------------------------------------------------------------------
+
+    def _record_exports(
+        self,
+        case_id: str,
+        step_id: str,
+        events: list[dict[str, Any]],
+        context: Mapping[str, Any],
+        keys: Optional[list[str]],
+    ) -> None:
+        folded = fold(events)
+        names = list(context) if keys is None else [k for k in keys if k in context]
+        changed = {
+            name: context[name]
+            for name in names
+            if name not in RESERVED_CONTEXT_KEYS
+            and _comparable(context[name]) != _comparable(folded.get(name, _MISSING))
+        }
+        if changed:
+            self.cases.append_event(
+                case_id,
+                "context_exported",
+                actor=SYSTEM,
+                step_id="",
+                output={"values": storable(changed), "observedBy": step_id},
+            )
+
+    # --- reads ----------------------------------------------------------------------
+
+    def _revision(self, kind: str, item_id: str, revision: int) -> dict[str, Any]:
+        key = (kind, item_id, int(revision))
+        if key not in self._revisions:
+            self._revisions[key] = self.definitions.get_revision(
+                kind, item_id, int(revision)
+            )
+        return self._revisions[key]
+
+    def _rule_set(self, case: Mapping[str, Any]) -> tuple[Optional[RuleSet], dict]:
+        bound = case.get("ruleSet") or {}
+        if not bound.get("id"):
+            return None, {}
+        rev = self._revision("ruleSet", bound["id"], int(bound["revision"]))
+        return RuleSet.model_validate(rev["ruleSet"]), dict(bound)
+
+    def _policy_store(self) -> PolicyStore:
+        if self.policies is None:
+            raise StepRefusal("the policy service is not available on this stack")
+        return self.policies
+
+    def _policy(self, step_id: str, args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the args of {step_id} did not evaluate to an object")
+        number = args.get("policyNumber")
+        if not isinstance(number, str) or not number.strip():
+            raise StepRefusal(
+                "the policy number is missing",
+                missing=[{"item": "policyNumber", "required_by": step_id}],
+            )
+        return dict(args), self._policy_store().get_policy(number.strip())
+
+    # --- kinds ----------------------------------------------------------------------
+
+    def _decision(self, case, step_id, step, args) -> dict[str, Any]:
+        model_ref = str(step.get("model") or "")
+        match = RULESET_REF.match(model_ref)
+        if match:
+            rule_set, bound = self._rule_set(case)
+            if rule_set is None:
+                raise StepRefusal(
+                    f"{step_id} reads the rule set's model {match.group(1)!r}, and the "
+                    "case has no rule set: look up the policy first"
+                )
+            models, model_name = dict(rule_set.dmn), match.group(1)
+            if model_name not in models:
+                raise StepRefusal(
+                    f"rule set {bound['id']} revision {bound['revision']} has no model "
+                    f"{model_name!r}"
+                )
+        else:
+            workflow = case["workflow"]
+            definition = self._revision(
+                "workflow", workflow["id"], int(workflow["revision"])
+            )
+            models, model_name = (
+                dict(definition["definition"].get("models") or {}),
+                model_ref,
+            )
+            if model_name not in models:
+                raise StepRefusal(f"the workflow has no model {model_name!r}")
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the inputs of {step_id} did not evaluate to an object")
+        inputs = engine_values(dict(args))
+        outcome = evaluate_decision_step(
+            models=models,
+            inputs=inputs,
+            required=list(step.get("required") or []),
+            decisions=list(step.get("decisions") or []) or None,
+            model_name=model_name,
+            model_ref=model_ref,
+            engine=self.engine,
+        )
+        outputs = wire(outcome.outputs)
+        result = {
+            "status": outcome.status,
+            "output": outputs,
+            "reason": outcome.reason,
+            "missing": outcome.missing,
+        }
+        self._record_decision(
+            case["caseId"], step_id, step, inputs, outcome.event, result
+        )
+        return result
+
+    def _record_decision(self, case_id, step_id, step, inputs, event, result) -> None:
+        names = list(step.get("decisions") or []) or list(step.get("required") or [])
+        self.cases.append_event(
+            case_id,
+            "decision_evaluated",
+            actor=SYSTEM,
+            step_id=step_id,
+            title=str(step.get("title") or ""),
+            inputs_used=storable(inputs),
+            output=storable(
+                {
+                    "model": step.get("model", ""),
+                    **dict(event),
+                    "outcome": result["status"],
+                    "outputs": result["output"],
+                    "decisionNames": names or list(result["output"]),
+                    "reason": result.get("reason", ""),
+                    "missing": result.get("missing") or [],
+                }
+            ),
+        )
+
+    def _lookup(self, case, step_id, step, args) -> dict[str, Any]:
+        service = step.get("service")
+        if service == "policy":
+            return self._lookup_policy(case, step_id, args)
+        if service == "accumulator":
+            return self._lookup_accumulators(case, step_id, args)
+        raise StepRefusal(f"lookup of {service!r} is not available in this release")
+
+    def _not_found(self, case_id: str, step_id: str, service: str) -> dict[str, Any]:
+        self.cases.append_event(
+            case_id,
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={"service": service, "found": False},
+        )
+        return {
+            "status": "not_found",
+            "output": {},
+            "reason": "the policy was not found",
+        }
+
+    def _lookup_policy(self, case, step_id, args) -> dict[str, Any]:
+        case_id = case["caseId"]
+        try:
+            _, policy = self._policy(step_id, args)
+        except PolicyNotFound:
+            return self._not_found(case_id, step_id, "policy")
+        reference = policy.get("ruleSet") or {}
+        resolved: Optional[dict[str, Any]] = None
+        terms: dict[str, Any] = {}
+        if reference.get("id"):
+            rule_set_id = str(reference["id"])
+            revision = reference.get("revision")
+            try:
+                if not revision:
+                    revision = self.definitions.get("ruleSet", rule_set_id)[
+                        "liveRevision"
+                    ]
+                if not revision:
+                    raise StepRefusal(
+                        f"the policy's rule set {rule_set_id} has no approved revision"
+                    )
+                rev = self._revision("ruleSet", rule_set_id, int(revision))
+            except DefinitionNotFound as error:
+                raise StepRefusal(
+                    f"the policy's rule set {rule_set_id} does not exist"
+                ) from error
+            if rev["status"] != "approved":
+                raise StepRefusal(
+                    f"the policy's rule set {rule_set_id} revision {revision} is "
+                    f"{rev['status']}, not approved"
+                )
+            resolved = {"id": rule_set_id, "revision": int(revision)}
+            terms = resolved_terms(RuleSet.model_validate(rev["ruleSet"]), policy)
+        bound = case.get("ruleSet") or {}
+        if bound.get("id") and bound != resolved:
+            raise StepRefusal(
+                f"the case is bound to rule set {bound['id']} revision "
+                f"{bound.get('revision')}, and this policy names another"
+            )
+        self.cases.append_event(
+            case_id,
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={"service": "policy", "found": True, "ruleSet": resolved},
+        )
+        if resolved and not bound.get("id"):
+            self.cases.update_meta(case_id, ruleSet=resolved)
+        output = {**plain(policy), "ruleSet": resolved, "terms": terms}
+        return {"status": "ok", "output": output}
+
+    def _plans(self, case) -> tuple[Optional[RuleSet], dict[str, str]]:
+        """Accumulator name to the term that holds its plan amount."""
+        rule_set, _ = self._rule_set(case)
+        if rule_set is None:
+            return None, {}
+        return rule_set, {name: d.term for name, d in rule_set.accumulators.items()}
+
+    def _totals(
+        self,
+        rule_set: Optional[RuleSet],
+        policy: Mapping[str, Any],
+        terms_of: Mapping[str, str],
+        used: Mapping[str, Any],
+    ) -> dict[str, dict[str, str]]:
+        terms = resolved_terms(rule_set, policy) if rule_set is not None else {}
+        out = {}
+        for name, used_value in used.items():
+            plan = Decimal(terms[terms_of[name]])
+            spent = Decimal(str(used_value))
+            out[name] = {
+                "plan": decimal_text(plan),
+                "used": decimal_text(spent),
+                "remaining": decimal_text(plan - spent),
+            }
+        return out
+
+    def _lookup_accumulators(self, case, step_id, args) -> dict[str, Any]:
+        case_id = case["caseId"]
+        try:
+            request, policy = self._policy(step_id, args)
+        except PolicyNotFound:
+            return self._not_found(case_id, step_id, "policy")
+        on = request.get("on")
+        if not isinstance(on, str) or not on:
+            raise StepRefusal(
+                "the date the totals are read on is missing",
+                missing=[{"item": "on", "required_by": step_id}],
+            )
+        rule_set, terms_of = self._plans(case)
+        try:
+            read = self._policy_store().read(policy["policyNumber"], on, list(terms_of))
+        except PolicyError as error:
+            raise StepRefusal(f"the running totals cannot be read: {error}") from error
+        accumulators = self._totals(rule_set, policy, terms_of, read["values"])
+        self.cases.append_event(
+            case_id,
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={
+                "service": "accumulator",
+                "found": True,
+                "policyNumber": policy["policyNumber"],
+                "on": on,
+                "periodStart": read["periodStart"],
+                "used": {k: v["used"] for k, v in accumulators.items()},
+            },
+        )
+        return {
+            "status": "ok",
+            "output": {
+                "periodStart": read["periodStart"],
+                "accumulators": accumulators,
+            },
+        }
+
+    def _accumulate(self, case, step_id, step, args) -> dict[str, Any]:
+        case_id = case["caseId"]
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the deltas of {step_id} did not evaluate to an object")
+        deltas = {
+            str(name): amount(value, f"delta {name}") for name, value in args.items()
+        }
+        last = next(
+            (
+                e["output"]
+                for e in reversed(self.cases.events(case_id))
+                if e["type"] == "lookup_result"
+                and e["output"].get("service") == "accumulator"
+                and e["output"].get("found")
+            ),
+            None,
+        )
+        if last is None:
+            raise StepRefusal(
+                f"{step_id} has no running totals to apply to: no accumulator lookup "
+                "ran before it"
+            )
+        rule_set, terms_of = self._plans(case)
+        undeclared = sorted(
+            n for n, d in deltas.items() if n not in terms_of and d != 0
+        )
+        if undeclared:
+            raise StepRefusal(
+                "the rule set declares no accumulator named " + ", ".join(undeclared)
+            )
+        declared = {n: d for n, d in deltas.items() if n in terms_of}
+        writes = {n: d for n, d in declared.items() if d != 0}
+        store = self._policy_store()
+        number, on = str(last["policyNumber"]), str(last["on"])
+        seen = last.get("used") or {}
+        result: dict[str, Any] = {}
+        for attempt in (1, 2):
+            fresh = store.read(number, on, list(declared), case_id=case_id)
+            stale = sorted(
+                name
+                for name in writes
+                if Decimal(fresh["values"][name])
+                - Decimal(str(fresh["entries"].get(name) or "0"))
+                != Decimal(str(seen.get(name, "0")))
+            )
+            if stale:
+                raise StepRefusal(
+                    "the running totals changed after this case read them ("
+                    + ", ".join(stale)
+                    + "), so the deltas were computed from stale values"
+                )
+            try:
+                result = store.apply(
+                    number,
+                    on,
+                    case_id,
+                    {n: decimal_text(d) for n, d in writes.items()},
+                    expected_versions={n: fresh["versions"][n] for n in writes},
+                )
+                break
+            except AccumulatorConflict as error:
+                if attempt == 2:
+                    raise StepRefusal(
+                        "the running totals changed concurrently twice; refer for a "
+                        "person to apply them"
+                    ) from error
+        used = {
+            n: (result.get("after") or {}).get(n, fresh["values"][n]) for n in declared
+        }
+        policy = store.get_policy(number)
+        accumulators = self._totals(rule_set, policy, terms_of, used)
+        period = result.get("periodStart") or period_start(policy["startDate"], on)
+        self.cases.append_event(
+            case_id,
+            "accumulator_applied",
+            actor=SYSTEM,
+            step_id=step_id,
+            title=str(step.get("title") or ""),
+            output={
+                "periodStart": period,
+                "deltas": {n: decimal_text(d) for n, d in deltas.items()},
+                "applied": bool(result.get("applied")),
+                "after": accumulators,
+            },
+        )
+        return {
+            "status": "ok",
+            "output": {
+                "periodStart": period,
+                "applied": bool(result.get("applied")),
+                "accumulators": accumulators,
+            },
+        }
+
+    def _close(
+        self, case: Mapping[str, Any], step_id: str, verdict: dict[str, Any]
+    ) -> dict[str, Any]:
+        case_id = case["caseId"]
+        existing = fold(self.cases.events(case_id))["verdict"]
+        if existing:
+            return {"status": "ok", "output": plain(existing)}
+        workflow = case.get("workflow") or {}
+        rule_set = case.get("ruleSet") or {}
+        verdict.update(
+            {
+                "workflow": f"{workflow.get('id')}@{workflow.get('revision')}",
+                "ruleSet": f"{rule_set['id']}@{rule_set['revision']}"
+                if rule_set.get("id")
+                else None,
+                "case": case_id,
+            }
+        )
+        verdict = storable(verdict)
+        self.cases.append_event(
+            case_id, "verdict", actor=SYSTEM, step_id=step_id, output=verdict
+        )
+        self.cases.set_status(
+            case_id,
+            "closed",
+            closedAt=now_iso(),
+            verdict={
+                "verdict": verdict["verdict"],
+                "label": verdict.get("label", ""),
+                "amount": verdict.get("amount"),
+            },
+        )
+        return {"status": "ok", "output": plain(verdict)}
+
+    def _verdict(self, case, step_id, step, args) -> dict[str, Any]:
+        args = dict(args or {}) if isinstance(args, Mapping) else {}
+        value = args.get("amount")
+        money = None
+        if value is not None:
+            money = {
+                "value": decimal_text(amount(value, "the verdict amount")),
+                "currency": str(step.get("currency") or "USD"),
+            }
+        return self._close(
+            case,
+            step_id,
+            {
+                "verdict": str(step.get("verdict") or ""),
+                "label": str(step.get("label") or ""),
+                "amount": money,
+                "reasons": _reasons(args.get("reasons")),
+                "missing": [],
+            },
+        )
+
+    def _refer(self, case, step_id, step, args) -> dict[str, Any]:
+        args = dict(args or {}) if isinstance(args, Mapping) else {}
+        reason = str(args.get("reason") or "the case was referred")
+        return self._close(
+            case,
+            step_id,
+            {
+                "verdict": "refer",
+                "label": "Referred to a person",
+                "amount": None,
+                "reasons": [{"text": reason}],
+                "missing": _missing(args.get("missing")),
+            },
+        )
+
+    def _info_not_found(self, case, step_id, step, args) -> dict[str, Any]:
+        args = dict(args or {}) if isinstance(args, Mapping) else {}
+        reason = args.get("reason")
+        return self._close(
+            case,
+            step_id,
+            {
+                "verdict": "info_not_found",
+                "label": "Information not found",
+                "amount": None,
+                "reasons": [{"text": str(reason)}] if reason else [],
+                "missing": _missing(args.get("missing")),
+            },
+        )
+
+    def _error(self, case, step_id, step, args) -> dict[str, Any]:
+        error = (args or {}).get("error") if isinstance(args, Mapping) else None
+        error = error if isinstance(error, Mapping) else {}
+        code = str(error.get("Error") or "States.Unknown")[:128]
+        message = str(error.get("Cause") or "")
+        try:
+            cause = json.loads(message)
+            if isinstance(cause, Mapping):
+                message = str(cause.get("errorMessage") or cause.get("errorType") or "")
+        except ValueError:
+            pass
+        self.cases.append_event(
+            case["caseId"],
+            "error",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={
+                "code": code,
+                "message": message[:500],
+                "stepType": step.get("type", ""),
+            },
+        )
+        return {
+            "status": "refer",
+            "output": {},
+            "reason": f"step {step_id} failed ({code})",
+        }
+
+    # --- execution status -------------------------------------------------------------
+
+    def execution_ended(self, detail: Mapping[str, Any]) -> Optional[str]:
+        """An execution that failed, timed out or was aborted: the case it ran is marked
+        failed with an ``error`` event, unless it already has a verdict. Returns the case
+        id it marked, or None."""
+        case_id = str(detail.get("name") or "")
+        status = str(detail.get("status") or "")
+        try:
+            case = self.cases.get_case(case_id)
+        except LookupError:
+            return None
+        if case["status"] in ("closed", "failed"):
+            return None
+        self.cases.append_event(
+            case_id,
+            "error",
+            actor=SYSTEM,
+            output={
+                "code": f"Execution{status.title().replace('_', '')}",
+                "message": str(detail.get("error") or "")[:128],
+            },
+        )
+        self.cases.set_status(case_id, "failed", closedAt=now_iso())
+        return case_id
+
+
+def _reasons(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [{"text": value}]
+    if isinstance(value, Mapping):
+        return [dict(value)]
+    if isinstance(value, list):
+        return [{"text": v} if isinstance(v, str) else v for v in value]
+    return [{"text": str(value)}]
+
+
+def _missing(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    return [
+        {"item": str(m.get("item", "")), "required_by": str(m.get("required_by", ""))}
+        for m in value
+        if isinstance(m, Mapping)
+    ]
+
+
+_KINDS = {
+    "decision": StepRunner._decision,
+    "lookup": StepRunner._lookup,
+    "accumulate": StepRunner._accumulate,
+    "verdict": StepRunner._verdict,
+    "refer": StepRunner._refer,
+    "info_not_found": StepRunner._info_not_found,
+    "error": StepRunner._error,
+}

@@ -118,7 +118,7 @@ def test_the_cognito_route_runs_an_operation_with_input_as_json_text(handler):
             "ResourceNotFound",
         ),
         ("startCase", {"input": {}}, ("Author",), ValueError),
-        ("approveRevision", {"input": {}}, ("Admin",), "UnknownOperation"),
+        ("listTasks", {"input": {}}, ("Admin",), "UnknownOperation"),
         ("getCase", {"input": "{not json"}, ("Viewer",), ValueError),
     ],
 )
@@ -206,3 +206,26 @@ def test_a_policy_round_trips_through_the_cognito_route(handler):
         )
     )
     assert acc == {"periodStart": "2026-01-15", "values": {"limit_used": "0"}}
+
+
+def test_the_runtime_is_wired_when_the_stack_provides_it(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    for name, value in {
+        "CASES_TABLE": "cases",
+        "WORKFLOWS_TABLE": "workflows",
+        "POLICIES_TABLE": "policies",
+        "STACK_NAME": "idp",
+        "STATE_MACHINE_ARN_PREFIX": "arn:aws:states:us-east-1:111122223333:stateMachine:",
+        "STATE_MACHINE_ROLE_ARN": "arn:aws:iam::111122223333:role/wf",
+        "STATE_MACHINE_LOG_GROUP_ARN": "arn:aws:logs:us-east-1:111122223333:log-group:g:*",
+        "WORKFLOW_STEPS_FUNCTION_ARN": "arn:aws:lambda:us-east-1:111122223333:function:s",
+        "WORKFLOW_TRACING": "true",
+    }.items():
+        monkeypatch.setenv(name, value)
+    with mock_aws():
+        spec = importlib.util.spec_from_file_location("workflows_api_wired", HANDLER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        machines = module._API.state_machines
+        assert machines.name_for("claim", 2) == "idp-wf-claim-r2"
+        assert machines.tracing is True and machines.log_group_arn.endswith(":*")

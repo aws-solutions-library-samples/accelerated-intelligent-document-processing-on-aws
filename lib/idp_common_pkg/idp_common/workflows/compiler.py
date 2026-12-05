@@ -1,0 +1,743 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Compile an ``idp-workflow/1`` revision to Amazon States Language (SPEC section 5.1).
+
+One revision becomes one Step Functions STANDARD state machine with
+``QueryLanguage: JSONata``. ``compile`` is a pure function: it reads the definition and
+returns the ASL as a dict, and it calls nothing.
+
+**Bindings.** The definition language has three variables, and the compiler rewrites
+exactly those three, nothing else:
+
+* ``$context`` is the case context, held in a Step Functions variable named ``context``
+  (inside a fork branch, a variable of the branch's own, because Step Functions refuses an
+  inner scope that assigns an outer scope's variable);
+* ``$input`` is the workflow input, ``$context.inputs``;
+* ``$output``, in an export only, is the step's result, ``$states.result.output``.
+
+``$states`` is not part of the definition language, and ``models.validate_definition``
+refuses a definition that reads it.
+
+**Data flow.** Every Lambda-backed step is a ``Task`` that invokes one step function with
+the case id, the step id and kind, the step's definition (its expressions removed: Step
+Functions would evaluate them), the step's evaluated expressions as ``args``, and the
+context. The function answers ``{"status", "output", …}``. The task's ``Assign`` applies
+the step's export when the status is ``ok`` (always as ``$merge([$context, export])``, so
+an export can add or replace top-level keys but never remove one, and never the keys the
+runtime owns), and a ``Choice`` routes on the status. The step function records the
+exports it sees (``context_exported``) before each step, so replaying the case store gives
+the execution's context. See ``docs/workflows-design.md``.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Optional, Union
+
+from .models import (
+    JSONATA,
+    RESERVED_CONTEXT_KEYS,
+    AccumulateStep,
+    DecisionStep,
+    ForkStep,
+    LookupStep,
+    SwitchStep,
+    VerdictStep,
+    WorkflowDefinition,
+    _blank_literals,
+    expression_body,
+    sequence_writes,
+    unshipped_steps,
+)
+
+#: Errors a Lambda invoke raises that succeed on retry, plus the name the step function
+#: re-raises a transient cause under (``idp_common.utils.transient_errors``).
+TRANSIENT_ERRORS = [
+    "Lambda.ServiceException",
+    "Lambda.AWSLambdaException",
+    "Lambda.SdkClientException",
+    "Lambda.TooManyRequestsException",
+    "TransientError",
+]
+RETRY = [
+    {
+        "ErrorEquals": TRANSIENT_ERRORS,
+        "IntervalSeconds": 2,
+        "MaxAttempts": 6,
+        "BackoffRate": 2.0,
+        "JitterStrategy": "FULL",
+    }
+]
+
+MAX_STATE_MACHINE_NAME = 80
+REFER = "Refer"
+INFO_NOT_FOUND = "InfoNotFound"
+CLOSED = "Closed"
+UNRECORDED = "Unrecorded"
+#: Errors a fork branch raises to end the case from inside the branch.
+BRANCH_REFER = "Workflow.Refer"
+BRANCH_INFO_NOT_FOUND = "Workflow.InfoNotFound"
+
+_TOKEN = re.compile(r"\$(context|input|output)(?![A-Za-z0-9_])")
+
+
+class CompileError(ValueError):
+    """A definition the compiler cannot turn into a state machine."""
+
+
+def state_machine_name(stack_name: str, workflow_id: str, revision: int) -> str:
+    """``<stack>-wf-<workflowId>-r<n>``. Raises CompileError past Step Functions' 80."""
+    name = f"{stack_name}-wf-{workflow_id}-r{int(revision)}"
+    if len(name) > MAX_STATE_MACHINE_NAME:
+        raise CompileError(
+            f"the state machine name {name!r} is {len(name)} characters; Step Functions "
+            f"allows {MAX_STATE_MACHINE_NAME}. Use a shorter workflow id"
+        )
+    return name
+
+
+def rewrite(expression: str, context_var: str = "context") -> str:
+    """The JSONata of a definition expression with its bindings rewritten, undelimited."""
+    body = expression_body(expression)
+    code = _blank_literals(body)
+    out, last = [], 0
+    for match in _TOKEN.finditer(code):
+        out.append(body[last : match.start()])
+        name = match.group(1)
+        if name == "context":
+            out.append(f"${context_var}")
+        elif name == "input":
+            out.append(f"${context_var}.inputs")
+        else:
+            out.append("$states.result.output")
+        last = match.end()
+    out.append(body[last:])
+    return "".join(out).strip()
+
+
+def _jsonata(text: str) -> str:
+    return "{% " + text + " %}"
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _list(values: list[str]) -> str:
+    return "[" + ", ".join(_literal(v) for v in values) + "]"
+
+
+def _guarded(text: str) -> str:
+    """An expression that is null rather than undefined when its value is absent."""
+    return f"$exists({text}) ? {text} : null"
+
+
+def _strip_expressions(value: Any) -> Any:
+    """The step definition with every JSONata string removed: Step Functions evaluates
+    any ``{% … %}`` string in ``Arguments``, and the evaluated values travel in ``args``."""
+    if isinstance(value, dict):
+        return {
+            k: _strip_expressions(v)
+            for k, v in value.items()
+            if not (isinstance(v, str) and JSONATA.match(v))
+            and not (k == "export" and isinstance(v, dict))
+        }
+    if isinstance(value, list):
+        return [_strip_expressions(v) for v in value]
+    return value
+
+
+@dataclass
+class _Scope:
+    """One sequence of states: the top level, or one fork branch."""
+
+    var: str
+    states: dict[str, Any]
+    ids: set[str]
+    top: bool = True
+    #: Prefix for the branch's own states (``<fork>.b<i>``); empty at the top level.
+    prefix: str = ""
+    #: Where a branch's last step goes.
+    end: str = ""
+    #: Context keys this branch writes, which the step function records; None at top.
+    keys: Optional[list[str]] = None
+    fails: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def ctx(self) -> str:
+        return f"${self.var}"
+
+
+class _Compiler:
+    def __init__(
+        self, definition: WorkflowDefinition, step_function_arn: str, name: str
+    ):
+        self.definition = definition
+        self.arn = step_function_arn
+        self.name = name
+        self.branches = 0
+        self.top = _Scope(
+            var="context", states={}, ids={s.id for s in definition.steps}
+        )
+        self.unshipped = unshipped_steps(definition)
+
+    # --- targets ----------------------------------------------------------------
+
+    def _builtin(self, name: str) -> str:
+        states = self.top.states
+        if name in states:
+            return name
+        if name == CLOSED:
+            states[CLOSED] = {"Type": "Succeed", "Comment": "The case has a verdict"}
+        elif name == UNRECORDED:
+            states[UNRECORDED] = {
+                "Type": "Fail",
+                "Comment": "Even the refer verdict could not be recorded",
+                "Error": "Workflow.Unrecorded",
+                "Cause": "the refer verdict could not be recorded in the case store",
+            }
+        elif name == REFER:
+            states[REFER] = {}  # reserve the name before building (Catch targets)
+            states[REFER] = self._task(
+                self.top,
+                step_id="",
+                kind="refer",
+                step={"verdict": "refer"},
+                args={
+                    "reason": _jsonata(
+                        "$exists($states.input.reason) ? $states.input.reason : "
+                        "'the case was referred'"
+                    ),
+                    "missing": _jsonata(_guarded("$states.input.missing")),
+                },
+                comment="Built-in refer verdict",
+                next_=self._builtin(CLOSED),
+                catch_next=self._builtin(UNRECORDED),
+            )
+        elif name == INFO_NOT_FOUND:
+            states[INFO_NOT_FOUND] = {}
+            states[INFO_NOT_FOUND] = self._task(
+                self.top,
+                step_id="",
+                kind="info_not_found",
+                step={"verdict": "info_not_found"},
+                args={
+                    "reason": _jsonata(_guarded("$states.input.reason")),
+                    "missing": _jsonata(_guarded("$states.input.missing")),
+                },
+                comment="Built-in information-not-found verdict",
+                next_=self._builtin(CLOSED),
+                catch_next=self._builtin(REFER),
+                catch_output=_jsonata(
+                    "{'reason': 'the information-not-found verdict could not be "
+                    "recorded: ' & $states.errorOutput.Error}"
+                ),
+            )
+        return name
+
+    def _branch_fail(self, scope: _Scope, which: str) -> str:
+        name = f"{scope.prefix}.{'refer' if which == BRANCH_REFER else 'infonf'}"
+        if name not in scope.states:
+            scope.states[name] = {
+                "Type": "Fail",
+                "Comment": "Ends the case from inside a fork branch",
+                "Error": which,
+                "Cause": _jsonata("$string($states.input)"),
+            }
+        return name
+
+    def _refer(self, scope: _Scope, step: Any = None, *, explicit: bool = True) -> str:
+        if explicit and step is not None:
+            target = getattr(step, "on_refer", "") or step.on_error
+            if target:
+                return target
+        if not scope.top:
+            return self._branch_fail(scope, BRANCH_REFER)
+        refer = self.definition.refer
+        if refer and (step is None or refer != step.id):
+            return refer
+        return self._builtin(REFER)
+
+    def _error(self, scope: _Scope, step: Any) -> str:
+        if step.on_error:
+            return step.on_error
+        if not scope.top:
+            return self._branch_fail(scope, BRANCH_REFER)
+        refer = self.definition.refer
+        target = next((s for s in self.definition.steps if s.id == refer), None)
+        # Only a terminal refer step: a refer step that can itself fail onward could
+        # route a recurring error back into a loop.
+        if isinstance(target, VerdictStep) and refer != step.id:
+            return refer
+        return self._builtin(REFER)
+
+    def _info_not_found(self, scope: _Scope) -> str:
+        if not scope.top:
+            return self._branch_fail(scope, BRANCH_INFO_NOT_FOUND)
+        return self._builtin(INFO_NOT_FOUND)
+
+    # --- states -------------------------------------------------------------------
+
+    def _task(
+        self,
+        scope: _Scope,
+        *,
+        step_id: str,
+        kind: str,
+        step: Mapping[str, Any],
+        args: Union[str, Mapping[str, Any]],
+        comment: str,
+        next_: str,
+        catch_next: str,
+        catch_output: Optional[str] = None,
+        assign: Optional[str] = None,
+    ) -> dict[str, Any]:
+        arguments: dict[str, Any] = {
+            "caseId": _jsonata(f"{scope.ctx}.caseId"),
+            "stepId": step_id,
+            "kind": kind,
+            "step": dict(step),
+            "args": args,
+            "context": _jsonata(scope.ctx),
+        }
+        if scope.keys is not None:
+            arguments["exportKeys"] = list(scope.keys)
+        state: dict[str, Any] = {
+            "Type": "Task",
+            "Comment": comment,
+            "Resource": self.arn,
+            "Arguments": arguments,
+            "Retry": copy.deepcopy(RETRY),
+            "Catch": [
+                {
+                    "ErrorEquals": ["States.ALL"],
+                    "Next": catch_next,
+                    "Output": catch_output
+                    or _jsonata("{'error': $states.errorOutput}"),
+                }
+            ],
+            "Next": next_,
+        }
+        if assign:
+            state["Assign"] = {scope.var: _jsonata(assign)}
+        return state
+
+    def _error_recorder(self, scope: _Scope, step: Any) -> str:
+        name = f"{step.id}.error"
+        fallback = (
+            self._builtin(REFER)
+            if scope.top
+            else self._branch_fail(scope, BRANCH_REFER)
+        )
+        scope.states[name] = self._task(
+            scope,
+            step_id=step.id,
+            kind="error",
+            step={"type": step.type},
+            args={"error": _jsonata(_guarded("$states.input.error"))},
+            comment=f"Record the error in {step.id} before referring",
+            next_=self._error(scope, step),
+            catch_next=fallback,
+            catch_output=_jsonata(
+                "{'reason': 'the error could not be recorded: ' & $states.errorOutput.Error}"
+            ),
+        )
+        return name
+
+    def _merge_export(self, scope: _Scope, step: Any) -> list[str]:
+        """The parts merged into the context when a step's export applies."""
+        if step.export is None:
+            return []
+        c = scope.ctx
+        restore = ", ".join(
+            f"{_literal(k)}: {c}.{k}" for k in sorted(RESERVED_CONTEXT_KEYS)
+        )
+        return [f"({rewrite(step.export.as_, scope.var)})", "{" + restore + "}"]
+
+    def _lambda_step(self, scope: _Scope, step: Any, next_: str) -> None:
+        c = scope.ctx
+        result = "$states.result.output"
+        ok_parts: list[str] = self._merge_export(scope, step)
+        always: list[str] = []
+        statuses: list[tuple[str, str]] = [("ok", next_)]
+        if isinstance(step, DecisionStep):
+            kind, args = (
+                "decision",
+                _jsonata(_guarded(f"({rewrite(step.inputs, scope.var)})")),
+            )
+            always.append(
+                "{'decisions': $merge(["
+                + f"{c}.decisions, "
+                + "{"
+                + f"{_literal(step.id)}: {result}"
+                + "}])}"
+            )
+            statuses.append(("info_not_found", self._info_not_found(scope)))
+        elif isinstance(step, LookupStep):
+            kind, args = (
+                "lookup",
+                _jsonata(_guarded(f"({rewrite(step.args, scope.var)})")),
+            )
+            if step.service == "policy":
+                ok_parts.append("{'ruleSet': " + f"{result}.ruleSet" + "}")
+            statuses.append(
+                ("not_found", step.on_not_found or self._info_not_found(scope))
+            )
+            statuses.append(("info_not_found", self._info_not_found(scope)))
+        elif isinstance(step, AccumulateStep):
+            kind, args = (
+                "accumulate",
+                _jsonata(_guarded(f"({rewrite(step.deltas, scope.var)})")),
+            )
+            ok_parts.append(
+                "{'accumulators': $merge(["
+                + f"{c}.accumulators, {result}.accumulators"
+                + "])}"
+            )
+        else:  # pragma: no cover - the caller dispatches only these kinds
+            raise CompileError(f"step {step.id!r}: no task for {step.type}")
+        ok_parts += always
+        assign = None
+        if ok_parts or always:
+            ok = f"$merge([{', '.join([c, *ok_parts])}])" if ok_parts else c
+            other = f"$merge([{', '.join([c, *always])}])" if always else c
+            assign = (
+                ok if ok == other else f"$states.result.status = 'ok' ? {ok} : {other}"
+            )
+        route = f"{step.id}.route"
+        scope.states[step.id] = self._task(
+            scope,
+            step_id=step.id,
+            kind=kind,
+            step=_strip_expressions(
+                step.model_dump(
+                    by_alias=True, exclude_none=True, exclude_defaults=True, mode="json"
+                )
+            ),
+            args=args,
+            comment=step.title or step.id,
+            next_=route,
+            catch_next=self._error_recorder(scope, step),
+            assign=assign,
+        )
+        scope.states[route] = {
+            "Type": "Choice",
+            "Comment": f"Route on the outcome of {step.id}",
+            "Choices": [
+                {
+                    "Condition": _jsonata(f"$states.input.status = {_literal(s)}"),
+                    "Next": t,
+                }
+                for s, t in statuses
+            ],
+            "Default": self._refer(scope, step),
+        }
+
+    def _verdict(self, scope: _Scope, step: VerdictStep) -> None:
+        args: dict[str, Any] = {}
+        for name in ("amount", "reasons"):
+            expression = getattr(step, name)
+            if expression:
+                args[name] = _jsonata(_guarded(f"({rewrite(expression, scope.var)})"))
+        scope.states[step.id] = self._task(
+            scope,
+            step_id=step.id,
+            kind="verdict",
+            step=_strip_expressions(
+                step.model_dump(
+                    by_alias=True, exclude_none=True, exclude_defaults=True, mode="json"
+                )
+            ),
+            args=args,
+            comment=step.title or f"Verdict {step.verdict}",
+            next_=self._builtin(CLOSED),
+            catch_next=self._error_recorder(scope, step),
+        )
+
+    def _switch(self, scope: _Scope, step: SwitchStep) -> None:
+        assign = None
+        parts = self._merge_export(scope, step)
+        if parts:
+            assign = {
+                scope.var: _jsonata(f"$merge([{', '.join([scope.ctx, *parts])}])")
+            }
+        choices = []
+        for case in step.cases:
+            rule: dict[str, Any] = {
+                "Condition": _jsonata(f"$boolean({rewrite(case.when, scope.var)})"),
+                "Next": case.then,
+            }
+            if assign:
+                rule["Assign"] = dict(assign)
+            choices.append(rule)
+        if step.default:
+            default = step.default
+        else:
+            default = f"{step.id}.nomatch"
+            scope.states[default] = {
+                "Type": "Pass",
+                "Comment": f"No case of {step.id} holds",
+                "Output": {
+                    "status": "refer",
+                    "reason": f"no case of switch {step.id} holds",
+                },
+                "Next": self._refer(scope, step, explicit=False),
+            }
+        state: dict[str, Any] = {
+            "Type": "Choice",
+            "Comment": step.title or step.id,
+            "Choices": choices,
+            "Default": default,
+        }
+        if assign:
+            state["Assign"] = dict(assign)
+        scope.states[step.id] = state
+
+    def _fork(self, scope: _Scope, step: ForkStep, next_: str) -> None:
+        branches = []
+        results = []
+        for index, branch in enumerate(step.branches):
+            self.branches += 1
+            keys, _ = sequence_writes(branch.steps)
+            keys.discard("decisions")
+            decision_ids = [
+                s.id for s in _walk_steps(branch.steps) if isinstance(s, DecisionStep)
+            ]
+            inner = _Scope(
+                var=f"ctx_{self.branches}",
+                states={},
+                ids={s.id for s in branch.steps},
+                top=False,
+                prefix=f"{step.id}.b{index}",
+                keys=sorted(keys),
+            )
+            inner.end = f"{inner.prefix}.end"
+            start = f"{inner.prefix}.start"
+            inner.states[start] = {
+                "Type": "Pass",
+                "Comment": f"Branch {branch.name} of {step.id}: a context of its own",
+                "Assign": {inner.var: _jsonata(scope.ctx)},
+                "Next": branch.steps[0].id,
+            }
+            self._sequence(inner, branch.steps)
+            inner.states = _ordered(inner.states, branch.steps, first=[start])
+            out = []
+            if keys:
+                out.append(
+                    f"'exports': $sift({inner.ctx}, function($v, $k) "
+                    + "{ $k in "
+                    + _list(sorted(keys))
+                    + " })"
+                )
+            if decision_ids:
+                out.append(
+                    f"'decisions': $sift({inner.ctx}.decisions, function($v, $k) "
+                    + "{ $k in "
+                    + _list(decision_ids)
+                    + " })"
+                )
+            inner.states[inner.end] = {
+                "Type": "Pass",
+                "Comment": f"What branch {branch.name} writes",
+                "Output": _jsonata("{" + ", ".join(out) + "}") if out else {},
+                "End": True,
+            }
+            branches.append({"StartAt": start, "States": inner.states})
+            results.append(f"$states.result[{index}]")
+        c = scope.ctx
+        merged = (
+            f"$merge([{c}, "
+            + ", ".join(f"{r}.exports" for r in results)
+            + ", {'decisions': $merge(["
+            + ", ".join([f"{c}.decisions", *(f"{r}.decisions" for r in results)])
+            + "])}])"
+        )
+        after = next_
+        if step.export is not None:
+            after = f"{step.id}.export"
+            parts = self._merge_export(scope, step)
+            scope.states[after] = {
+                "Type": "Pass",
+                "Comment": f"The export of {step.id}, over the joined context",
+                "Assign": {scope.var: _jsonata(f"$merge([{', '.join([c, *parts])}])")},
+                "Next": next_,
+            }
+        parse = _jsonata("$parse($states.errorOutput.Cause)")
+        scope.states[step.id] = {
+            "Type": "Parallel",
+            "Comment": step.title or step.id,
+            "Branches": branches,
+            "Assign": {scope.var: _jsonata(merged)},
+            "Catch": [
+                {
+                    "ErrorEquals": [BRANCH_INFO_NOT_FOUND],
+                    "Next": self._info_not_found(scope),
+                    "Output": parse,
+                },
+                {
+                    "ErrorEquals": [BRANCH_REFER],
+                    "Next": self._refer(scope, step),
+                    "Output": parse,
+                },
+                {
+                    "ErrorEquals": ["States.ALL"],
+                    "Next": self._error_recorder(scope, step),
+                    "Output": _jsonata("{'error': $states.errorOutput}"),
+                },
+            ],
+            "Next": after,
+        }
+
+    def _unshipped(self, scope: _Scope, step: Any) -> None:
+        scope.states[step.id] = {
+            "Type": "Pass",
+            "Comment": f"{step.type} steps do not run in this release",
+            "Output": {
+                "status": "refer",
+                "reason": f"{self.unshipped[step.id]}, which this release does not run",
+            },
+            "Next": self._refer(scope, step, explicit=False),
+        }
+
+    def _sequence(self, scope: _Scope, steps: list[Any]) -> None:
+        for index, step in enumerate(steps):
+            following = steps[index + 1].id if index + 1 < len(steps) else scope.end
+            next_ = step.next or following
+            if step.id in self.unshipped:
+                self._unshipped(scope, step)
+            elif isinstance(step, VerdictStep):
+                self._verdict(scope, step)
+            elif isinstance(step, SwitchStep):
+                self._switch(scope, step)
+            elif isinstance(step, ForkStep):
+                self._fork(scope, step, next_)
+            else:
+                self._lambda_step(scope, step, next_)
+
+    def compile(self) -> dict[str, Any]:
+        start = {
+            "Type": "Pass",
+            "Comment": "The case context, as the case store folded it at case start",
+            "Assign": {"context": _jsonata("$states.input")},
+            "Next": self.definition.steps[0].id,
+        }
+        self.top.states["Start"] = start
+        self._sequence(self.top, self.definition.steps)
+        states = _ordered(self.top.states, self.definition.steps, first=["Start"])
+        return {
+            "Comment": (
+                f"{self.name}: workflow {self.definition.id} "
+                f"{self.definition.version}, compiled from idp-workflow/1"
+            ),
+            "QueryLanguage": "JSONata",
+            "StartAt": "Start",
+            "States": states,
+        }
+
+
+_SUFFIXES = ("", ".route", ".nomatch", ".export", ".error")
+_LAST = (REFER, INFO_NOT_FOUND, CLOSED, UNRECORDED)
+
+
+def _ordered(
+    states: dict[str, Any], steps: list[Any], *, first: list[str]
+) -> dict[str, Any]:
+    """States in reading order: the start, each step with its helpers, then the rest."""
+    names = [n for n in first if n in states]
+    for step in steps:
+        names += [step.id + s for s in _SUFFIXES if step.id + s in states]
+    rest = [n for n in states if n not in names and n not in _LAST]
+    names += rest + [n for n in _LAST if n in states]
+    return {name: states[name] for name in names}
+
+
+def _walk_steps(steps: list[Any]):
+    for step in steps:
+        yield step
+        if isinstance(step, ForkStep):
+            for branch in step.branches:
+                yield from _walk_steps(branch.steps)
+
+
+def compile(  # noqa: A001 - the module's one verb
+    definition: Union[WorkflowDefinition, Mapping[str, Any]],
+    *,
+    step_function_arn: str,
+    state_machine_name: str,
+) -> dict[str, Any]:
+    """The ASL of one revision. Pure: the same definition always gives the same ASL."""
+    if not isinstance(definition, WorkflowDefinition):
+        definition = WorkflowDefinition.model_validate(definition)
+    return _Compiler(definition, step_function_arn, state_machine_name).compile()
+
+
+# ---------------------------------------------------------------------------
+# Structure
+# ---------------------------------------------------------------------------
+
+
+def _targets(state: Mapping[str, Any]) -> list[str]:
+    out = [state["Next"]] if "Next" in state else []
+    if state.get("Type") == "Choice":
+        out += [rule["Next"] for rule in state.get("Choices", [])]
+        if "Default" in state:
+            out.append(state["Default"])
+    out += [catch["Next"] for catch in state.get("Catch", [])]
+    return out
+
+
+def structural_problems(asl: Mapping[str, Any]) -> list[str]:
+    """What is structurally wrong with an ASL document: a missing start, a transition to a
+    state outside its scope, an unreachable state, a state with no way out, a duplicate
+    or over-long state name. Empty when none. JSONata is not checked."""
+    problems: list[str] = []
+    seen: dict[str, int] = {}
+
+    def scope(body: Mapping[str, Any], where: str) -> None:
+        states = body.get("States") or {}
+        start = body.get("StartAt")
+        if start not in states:
+            problems.append(f"{where}StartAt {start!r} is not a state")
+        for name, state in states.items():
+            seen[name] = seen.get(name, 0) + 1
+            if len(name) > 80:
+                problems.append(f"{where}state name {name!r} is over 80 characters")
+            kind = state.get("Type")
+            ends = kind in ("Succeed", "Fail") or state.get("End") is True
+            if not ends and not _targets(state):
+                problems.append(f"{where}state {name!r} has no Next and does not end")
+            if kind != "Choice" and "Next" in state and state.get("End"):
+                problems.append(f"{where}state {name!r} has both Next and End")
+            for target in _targets(state):
+                if target not in states:
+                    problems.append(
+                        f"{where}state {name!r} goes to {target!r}, which is not in its scope"
+                    )
+            for index, branch in enumerate(state.get("Branches") or []):
+                scope(branch, f"{where}{name} branch {index}: ")
+        reachable, todo = set(), [start]
+        while todo:
+            current = todo.pop()
+            if current in reachable or current not in states:
+                continue
+            reachable.add(current)
+            todo.extend(_targets(states[current]))
+        for name in states:
+            if name not in reachable:
+                problems.append(f"{where}state {name!r} is unreachable")
+
+    scope(asl, "")
+    problems.extend(
+        f"state name {name!r} is used {n} times" for name, n in seen.items() if n > 1
+    )
+    return problems
+
+
+def dumps(asl: Mapping[str, Any]) -> str:
+    """The ASL as Step Functions receives it."""
+    return json.dumps(asl, ensure_ascii=False, separators=(",", ":"))
