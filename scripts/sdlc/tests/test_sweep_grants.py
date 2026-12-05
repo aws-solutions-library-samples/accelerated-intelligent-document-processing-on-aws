@@ -1,8 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The CI CodeBuild role must allow every call the Terraform drivers' leftover
-sweep makes that no idp-* resource scope can cover.
+"""The CI CodeBuild role must allow the six leftover-sweep calls named below,
+which no idp-* resource scope can cover: two account-wide listings and the four
+calls that delete a leftover user pool. Other sweep calls are not pinned here.
 
 The weekly Terraform-upgrade run's preflight failed because the role's DynamoDB
 grant was scoped to ``table/idp-*``, which ``ListTables`` (no resource ARN)
