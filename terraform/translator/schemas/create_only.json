@@ -174,6 +174,10 @@
    "AliasName"
   ],
   "AWS::KMS::Key": [],
+  "AWS::Lambda::Alias": [
+   "FunctionName",
+   "Name"
+  ],
   "AWS::Lambda::EventInvokeConfig": [
    "FunctionName",
    "Qualifier"
@@ -211,6 +215,13 @@
   "AWS::Lambda::Url": [
    "Qualifier",
    "TargetFunctionArn"
+  ],
+  "AWS::Lambda::Version": [
+   "CodeSha256",
+   "Description",
+   "FunctionName",
+   "ProvisionedConcurrencyConfig",
+   "RuntimePolicy"
   ],
   "AWS::Logs::LogGroup": [
    "LogGroupName"

@@ -45,10 +45,11 @@ Parameters:
       carries DmnEngineBuildHash
   DmnEngineBuildHash:
     Type: String
-    AllowedPattern: "^[0-9a-f]{16}$"
     Description: >-
-      Content hash of the engine source. The built jar is stored under it, so a deploy
-      with unchanged source rebuilds nothing and a rollback finds the previous jar
+      Content hash of the engine source (16 hex characters). The built jar is stored
+      under it, so a deploy with unchanged source rebuilds nothing and a rollback finds
+      the previous jar. The build custom resource refuses any other shape; the template
+      does not, because an untranslated publish token must still pass offline checks
   LambdaArchitecture:
     Type: String
     Default: arm64
@@ -66,7 +67,6 @@ Resources:
   EngineArtifactBucket:
     Type: AWS::S3::Bucket
     # checkov:skip=CKV_AWS_18: "Holds only build output this stack writes and reads; no data"
-    # checkov:skip=CKV_AWS_21: "Objects are content-addressed and never overwritten"
     Metadata:
       cfn_nag:
         rules_to_suppress:
@@ -89,6 +89,14 @@ Resources:
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
+      # Jars are written once and removed by the build custom resource when the
+      # version that used them is replaced; this only clears failed uploads.
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
 
   EngineArtifactBucketPolicy:
     Type: AWS::S3::BucketPolicy
