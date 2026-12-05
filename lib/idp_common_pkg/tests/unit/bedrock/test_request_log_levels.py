@@ -8,17 +8,27 @@ extracted values in later steps), so they must not reach the logs at INFO, which
 a stack reaches whenever LogLevel or a handler's own default says INFO. The model
 and the inference settings stay at INFO, because they say which call was made
 without saying what was in it.
+
+A model's output carries the document too, so when it cannot be parsed the error
+line says so without quoting it, and the output itself is logged at DEBUG only.
+The extraction site is pinned in test_extraction_service.py's invalid-JSON test.
 """
 
+import asyncio
+import json
 import logging
 import re
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from idp_common.bedrock.client import BedrockClient
+from idp_common.evaluation.service import EvaluationService
+from idp_common.evaluation.stickler_backend.comparators import compare_llm
+from idp_common.models import Section
+from idp_common.rule_validation.service import RuleValidationService
 
 pytestmark = pytest.mark.unit
 
@@ -131,3 +141,115 @@ def test_no_handler_pins_the_bedrock_logger_to_a_fixed_default():
         f"os.environ.get('BEDROCK_LOG_LEVEL', os.environ.get('LOG_LEVEL', 'INFO')) "
         f"in {offenders}"
     )
+
+
+SECRET_OUTPUT = "Claimant Jane Example earns 91,000 a year"
+
+
+def _levels_quoting(caplog, secret: str) -> set[str]:
+    return {r.levelname for r in caplog.records if secret in r.getMessage()}
+
+
+def _converse_text(text: str) -> dict:
+    return {"response": {"output": {"message": {"content": [{"text": text}]}}}}
+
+
+@pytest.mark.parametrize(
+    ("model_text", "error_line"),
+    [
+        pytest.param(
+            f"not json: {SECRET_OUTPUT}",
+            "Error parsing LLM response as JSON",
+            id="unparsable",
+        ),
+        pytest.param(
+            # A score that is not a number; the document text rides along in a
+            # field the comparator does not read.
+            json.dumps(
+                {"match": True, "score": "high", "reason": "r", "note": SECRET_OUTPUT}
+            ),
+            "Unexpected error processing LLM response",
+            id="unusable",
+        ),
+    ],
+)
+def test_the_llm_comparator_logs_unparsed_output_at_debug_only(
+    caplog, model_text, error_line
+):
+    with caplog.at_level(logging.DEBUG):
+        matched, _score, reason = compare_llm(
+            expected="Net 30",
+            actual="30 days net",
+            llm_config={"model": "test-model"},
+            bedrock_invoker=lambda **_: _converse_text(model_text),
+        )
+    assert matched is False
+    assert reason is not None and error_line in reason
+    assert _levels_quoting(caplog, SECRET_OUTPUT) == {"DEBUG"}
+
+
+def test_evaluation_logs_unparsed_extraction_output_at_debug_only(caplog):
+    config = {
+        "classes": [
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$id": "invoice",
+                "x-aws-idp-document-type": "Invoice",
+                "type": "object",
+                "properties": {
+                    "invoice_number": {
+                        "type": "string",
+                        "x-aws-idp-evaluation-method": "EXACT",
+                    }
+                },
+            }
+        ]
+    }
+    service = EvaluationService(region="us-west-2", config=config, max_workers=1)
+    section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+    with caplog.at_level(logging.DEBUG):
+        service.evaluate_section(
+            section=section,
+            expected_results={"invoice_number": "INV-1"},
+            actual_results={"raw_output": SECRET_OUTPUT},
+        )
+    assert any("unparsed raw_output" in r.getMessage() for r in caplog.records)
+    assert _levels_quoting(caplog, SECRET_OUTPUT) == {"DEBUG"}
+
+
+def test_rule_validation_logs_an_unparsed_response_at_debug_only(caplog):
+    config = {
+        "rule_validation": {
+            "fact_extraction": {
+                "model": "us.amazon.nova-lite-v1:0",
+                "system_prompt": "s",
+                "task_prompt": "{DOCUMENT_TEXT} {rule}",
+                "temperature": 0.0,
+                "top_k": 1,
+                "top_p": 0.1,
+                "max_tokens": 100,
+            }
+        }
+    }
+    service = RuleValidationService(region="us-west-2", config=config)
+
+    async def answer(*_args, **_kwargs):
+        return _converse_text(f"not json: {SECRET_OUTPUT}")
+
+    with (
+        patch.object(RuleValidationService, "_invoke_model_async", new=answer),
+        caplog.at_level(logging.DEBUG),
+    ):
+        asyncio.run(
+            service._process_rule_question(
+                rule="must be employed",
+                user_history="text",
+                policy_type="eligibility",
+                config=config,
+            )
+        )
+    assert any(
+        "Failed to parse the rule validation response" in r.getMessage()
+        for r in caplog.records
+    )
+    assert _levels_quoting(caplog, SECRET_OUTPUT) == {"DEBUG"}
