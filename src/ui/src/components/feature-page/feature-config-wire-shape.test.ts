@@ -25,6 +25,7 @@ vi.mock('../../api/auth-session', () => ({
 
 import { createRestClient } from '../../api/rest-client';
 import { getConfig } from '../../../../../feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
+import { getPolicyClasses } from '../../../../../feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';
 
 type Body = Record<string, unknown>;
 
@@ -104,5 +105,88 @@ describe('pii-anonymizer getConfig (Config Pairing base read)', () => {
     });
 
     await expect(getConfig('my-base')).rejects.toThrow(/not in your allowed scope/);
+  });
+});
+
+describe('sample-health-insurance-review getPolicyClasses (Rules Discovery)', () => {
+  const POLICY_CLASS = {
+    'x-aws-idp-policy-type': 'prior_authorization',
+    description: 'Prior authorization rules',
+    rule_properties: { requires_referral: { description: 'A referral is on file' } },
+  };
+  const EXPECTED = [
+    {
+      policyType: 'prior_authorization',
+      description: 'Prior authorization rules',
+      rules: [{ name: 'requires_referral', description: 'A referral is on file' }],
+    },
+  ];
+
+  it("reads the version's policy classes when Custom arrives as an object", async () => {
+    const calls = serve({
+      getConfigVersion: { success: true, Default: DEFAULT, Custom: { policy_classes: [POLICY_CLASS] } },
+    });
+
+    expect(await getPolicyClasses('claims')).toEqual(EXPECTED);
+    expect(calls).toEqual([{ field: 'getConfigVersion', args: { versionName: 'claims' } }]);
+  });
+
+  it('falls back to Default when Custom has no policy classes', async () => {
+    serve({
+      getConfigVersion: {
+        success: true,
+        Default: { ...DEFAULT, policy_classes: [POLICY_CLASS] },
+        Custom: { extraction: { model: 'base-model' } },
+      },
+    });
+
+    expect(await getPolicyClasses('claims')).toEqual(EXPECTED);
+  });
+
+  it('still accepts the declared AWSJSON string shape', async () => {
+    serve({
+      getConfigVersion: {
+        success: true,
+        Default: JSON.stringify(DEFAULT),
+        Custom: JSON.stringify({ policy_classes: [POLICY_CLASS] }),
+      },
+    });
+
+    expect(await getPolicyClasses('claims')).toEqual(EXPECTED);
+  });
+
+  it("treats the version's own empty list as overriding Default", async () => {
+    serve({
+      getConfigVersion: {
+        success: true,
+        Default: { ...DEFAULT, policy_classes: [POLICY_CLASS] },
+        Custom: { policy_classes: [] },
+      },
+    });
+
+    expect(await getPolicyClasses('claims')).toEqual([]);
+  });
+
+  it('reports a JSON string that does not hold an object', async () => {
+    serve({ getConfigVersion: { success: true, Default: DEFAULT, Custom: '[1, 2]' } });
+
+    await expect(getPolicyClasses('claims')).rejects.toThrow(/Custom is not a configuration object/);
+  });
+
+  it('reports a refusal instead of showing no policy classes', async () => {
+    serve({
+      getConfigVersion: {
+        success: false,
+        error: { type: 'Unauthorized', message: "Access denied: version 'claims' is not in your allowed scope" },
+      },
+    });
+
+    await expect(getPolicyClasses('claims')).rejects.toThrow(/not in your allowed scope/);
+  });
+
+  it('reports a malformed value instead of showing no policy classes', async () => {
+    serve({ getConfigVersion: { success: true, Default: DEFAULT, Custom: 'not json' } });
+
+    await expect(getPolicyClasses('claims')).rejects.toThrow(/Custom is not valid JSON/);
   });
 });
