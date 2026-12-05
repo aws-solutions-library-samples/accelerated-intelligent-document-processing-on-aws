@@ -15,6 +15,18 @@ import { FeatureToolsProvider, useFeatureToolsActions, useFeatureToolsState } fr
 const logger = new ConsoleLogger('FeaturesRoutes');
 
 /**
+ * Whether the page shows the stack's landing feature (`DefaultFeatureId`), which
+ * the host renders full-bleed: no breadcrumb, a version notice only when an update
+ * is available, and the subscription notices for Admins only. Every other feature
+ * keeps the full chrome.
+ */
+const useIsLandingFeature = (featureId: string | undefined): boolean => {
+  const { settings } = useSettingsContext();
+  const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || '';
+  return !!featureId && featureId === defaultFeatureId;
+};
+
+/**
  * Wrapper that pulls the current user role and stack name from context
  * and passes them to the `<FeaturePage />` renderer.
  *
@@ -26,8 +38,9 @@ const FeaturePageWrapper: React.FC = () => {
   const { groups } = useUserRole();
   const { settings } = useSettingsContext();
   const mainStackName = (settings?.StackName as string | undefined) ?? '';
-  logger.debug('FeaturePageWrapper', { featureId, mainStackName, groups });
-  return <FeaturePage groups={groups} mainStackName={mainStackName} />;
+  const landing = useIsLandingFeature(featureId);
+  logger.debug('FeaturePageWrapper', { featureId, mainStackName, groups, landing });
+  return <FeaturePage groups={groups} mainStackName={mainStackName} landing={landing} />;
 };
 
 /**
@@ -41,13 +54,15 @@ const FeaturePageWrapper: React.FC = () => {
  * re-rendering the feature that caused it.
  */
 const FeaturesLayoutShell = ({ children }: { children: React.ReactNode }): React.JSX.Element => {
+  const { featureId } = useParams<{ featureId?: string }>();
+  const landing = useIsLandingFeature(featureId);
   const state = useFeatureToolsState();
   const actions = useFeatureToolsActions();
   const tools = state?.content ?? <FeaturesToolsPanel />;
   return (
     <div>
       <GenAIIDPTopNavigation />
-      <GenAIIDPLayout tools={tools} toolsOpen={state?.toolsOpen} setToolsOpen={actions?.setToolsOpen}>
+      <GenAIIDPLayout tools={tools} toolsOpen={state?.toolsOpen} setToolsOpen={actions?.setToolsOpen} hideBreadcrumbs={landing}>
         {children}
       </GenAIIDPLayout>
     </div>

@@ -23,6 +23,7 @@ import { FEATURES_PATH_PREFIX } from '../../routes/constants';
 
 import FeatureLoader from './FeatureLoader';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
+import LandingUpdateNotice from './LandingUpdateNotice';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
@@ -55,6 +56,13 @@ export interface FeaturePageProps {
    * this unset is the normal case (no route passes it).
    */
   marketplaceUrls?: Record<string, string>;
+  /**
+   * The feature is the stack's landing page (`DefaultFeatureId`), shown
+   * full-bleed: the version notice appears only when an update is available, as
+   * one line, and the subscription notices only to Admins. Everything else, the
+   * not-installed and expired states included, is as for any other feature.
+   */
+  landing?: boolean;
 }
 
 async function getAuthToken(): Promise<string> {
@@ -80,7 +88,7 @@ async function getAuthToken(): Promise<string> {
  *   | ACTIVE      | yes, <v   | non-adm | Feature UI + UpdateAvailable (no btn) |
  *   | EXPIRED     | yes       | any     | Feature UI blurred + Renew  |
  */
-const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, mainStackName, marketplaceUrls }) => {
+const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, mainStackName, marketplaceUrls, landing = false }) => {
   const params = useParams<{ featureId?: string; '*'?: string }>();
   const featureId = featureIdOverride ?? params.featureId ?? '';
   // Everything below /features/<featureId>/ — the route is `:featureId/*` — so a
@@ -357,6 +365,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // AHEAD of the published latest, and plain inequality then invited the admin
   // to "update" backwards.
   const hasUpdate = installed.updateAvailable && !!installed.latestVersion;
+  // The landing feature is a business user's home page: the subscription notices
+  // are for the Admins who can act on them, and the version notice is a single
+  // line that appears only when there is an update.
+  const showSubscriptionNotice = !landing || isAdmin;
 
   return (
     <SpaceBetween size="l">
@@ -377,7 +389,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
             - `auto` — checks are switched off, so there is no contract to cancel
               (and `auto` is an unverified source, so it lands on the banner
               above). */}
-      {unverifiedGrant ? (
+      {!showSubscriptionNotice ? null : unverifiedGrant ? (
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
           source={entitlementSource}
@@ -405,7 +417,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           />
         )
       )}
-      {hasUpdate ? (
+      {landing ? (
+        hasUpdate && (
+          <LandingUpdateNotice
+            latestVersion={installed.latestVersion as string}
+            onUpdate={isAdmin ? handleUpdate : undefined}
+            loading={launchLoading}
+          />
+        )
+      ) : hasUpdate ? (
         <UpdateAvailableBanner
           installedVersion={installed.installedVersion}
           latestVersion={installed.latestVersion as string}

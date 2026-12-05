@@ -152,6 +152,36 @@ export interface FeatureRegistration {
   version: string;
   /** Human-readable display name (should match the registered row). */
   displayName: string;
+  /**
+   * Optional entries for the host's side navigation. When present and non-empty,
+   * the host shows a section titled with the feature's display name, first in the
+   * navigation and expanded, whose links open `/features/<featureId>/<subPath>`.
+   * The host reads it once the bundle has registered, so it appears after the
+   * feature's page has been opened in the session; the stack's landing feature
+   * (`DefaultFeatureId`) is loaded by the navigation itself, so its section is
+   * there from sign-in. Navigation only: it grants nothing.
+   */
+  nav?: FeatureNavItem[];
+}
+
+/**
+ * One entry of `FeatureRegistration.nav`.
+ */
+export interface FeatureNavItem {
+  /** Link text, shown as given (the extension translates it, if it wants to). */
+  label: string;
+  /**
+   * Where the link goes, below `/features/<featureId>/`: `''` is the feature's
+   * root, `'claims'` opens `#/features/<featureId>/claims`. Leading and trailing
+   * slashes are ignored. The link is highlighted while the current sub-path is
+   * this one or below it, the longest match winning.
+   */
+  subPath: string;
+  /**
+   * A Cloudscape icon name (`'folder'`, `'search'`, ...). The side navigation has
+   * no leading-icon slot, so the host shows it after the label.
+   */
+  icon?: string;
 }
 
 /**
