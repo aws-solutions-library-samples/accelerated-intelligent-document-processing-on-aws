@@ -31,7 +31,70 @@ DMN_NAMESPACES = frozenset(
 
 MAX_MODEL_CHARS = 512 * 1024
 _FEEL_KINDS = frozenset({"", "FEEL", "F"})
-_FEEL_EXTERNAL = re.compile(r"\bexternal\s*\{")
+#: The FEEL keyword that makes a function external (Java or PMML), in whatever form the
+#: function body takes (an inline context or a name that refers to one). Matched only
+#: outside string literals and comments, and refused there in any letter case.
+_FEEL_EXTERNAL = re.compile(r"\bexternal\b", re.IGNORECASE)
+#: ``expressionLanguage`` values that mean FEEL: empty (the default) or an OMG FEEL URI.
+_FEEL_LANGUAGE = re.compile(
+    r"^(|https?://www\.omg\.org/spec/(DMN/\d{8}/FEEL/?|FEEL/\d{8}/?))$"
+)
+#: Elements whose text is never evaluated, so prose there is not FEEL.
+_NOT_EVALUATED = frozenset({"description", "textAnnotation", "annotationEntry"})
+
+
+def feel_code(text: str) -> tuple[str, str]:
+    """``text`` with its string literals and comments blanked, and a problem when the
+    text cannot be read that way: an unterminated string or comment, or a backslash
+    outside a string (FEEL has no escape outside one). The guard looks for keywords
+    only in what is left, so a comment or a string cannot hide or fake one."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:
+                return "", "a string literal is not terminated"
+            out.append(" ")
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            out.append(" ")
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                return "", "a comment is not terminated"
+            out.append(" ")
+            i = j + 2
+        elif c == "\\":
+            return "", "a backslash outside a string literal"
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out), ""
+
+
+def _feel_findings(name: str, text: str) -> list["Finding"]:
+    code, problem = feel_code(text)
+    if problem:
+        return [
+            Finding(
+                name, "UNREADABLE_FEEL", f"a FEEL text cannot be checked: {problem}"
+            )
+        ]
+    if _FEEL_EXTERNAL.search(code):
+        return [
+            Finding(
+                name,
+                "EXTERNAL_FUNCTION",
+                "a FEEL expression declares an external function, which can call Java",
+            )
+        ]
+    return []
 
 
 @dataclass(frozen=True)
@@ -96,8 +159,37 @@ def check_model(
         return [Finding(name, "NOT_DMN", f"root element is {root.tag}")]
 
     findings: list[Finding] = []
+    skipped = {
+        id(inner)
+        for element in root.iter()
+        if _local(element.tag) in _NOT_EVALUATED
+        for inner in element.iter()
+    }
     for element in root.iter():
         local = _local(element.tag)
+        if id(element) in skipped:
+            continue
+        language = element.get("expressionLanguage")
+        if language is not None and not _FEEL_LANGUAGE.match(language):
+            findings.append(
+                Finding(
+                    name,
+                    "NON_FEEL_LANGUAGE",
+                    f'{local} has expressionLanguage="{language[:200]}"; only FEEL is evaluated',
+                )
+            )
+        # Every evaluated text is FEEL: literal expressions, decision table entries,
+        # contexts, allowed values. Checking all of them, not one element name, leaves
+        # no FEEL-bearing element the scan does not read.
+        for part in (element.text, element.tail):
+            if part and part.strip():
+                findings.extend(_feel_findings(name, part))
+        if local == "text" and len(element):
+            # KIE reads a text element's whole content; markup inside it would split
+            # one FEEL expression into parts no single scan sees whole.
+            findings.append(
+                Finding(name, "UNREADABLE_FEEL", "a FEEL text element holds markup")
+            )
         if local in ("functionDefinition", "encapsulatedLogic"):
             kind = element.get("kind", "")
             if kind not in _FEEL_KINDS:
@@ -127,14 +219,6 @@ def check_model(
                         f'import of namespace "{namespace}", which no model in this revision declares',
                     )
                 )
-        elif local == "text" and element.text and _FEEL_EXTERNAL.search(element.text):
-            findings.append(
-                Finding(
-                    name,
-                    "EXTERNAL_FUNCTION",
-                    "a FEEL expression declares an external function, which can call Java",
-                )
-            )
     return findings
 
 

@@ -5,7 +5,12 @@
 
 import pytest
 
-from idp_common.workflows.dmn_guard import check_model, check_models, decision_names
+from idp_common.workflows.dmn_guard import (
+    check_model,
+    check_models,
+    decision_names,
+    feel_code,
+)
 
 from .conftest import model
 
@@ -15,6 +20,16 @@ MALICIOUS = [
     ("malicious/java-function.dmn", "NON_FEEL_FUNCTION"),
     ("malicious/pmml-function.dmn", "NON_FEEL_FUNCTION"),
     ("malicious/external-feel.dmn", "EXTERNAL_FUNCTION"),
+    # A comment between the keyword and its body, a body named by reference, another
+    # letter case, and the keyword in a decision table entry.
+    ("malicious/external-comment.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/external-line-comment.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/external-by-reference.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/external-uppercase.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/external-in-table.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/external-xml-comment.dmn", "EXTERNAL_FUNCTION"),
+    ("malicious/non-feel-language.dmn", "NON_FEEL_LANGUAGE"),
+    ("malicious/unterminated-string.dmn", "UNREADABLE_FEEL"),
     ("malicious/foreign-import.dmn", "FOREIGN_IMPORT"),
     ("malicious/dtd.dmn", "DTD_REFUSED"),
 ]
@@ -84,3 +99,68 @@ def test_decision_names_lists_every_decision(payable_model):
         "Coverage",
         "Days since service",
     ]
+
+
+def _literal(text: str, **attributes: str) -> str:
+    extra = "".join(f' {k}="{v}"' for k, v in attributes.items())
+    return (
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'name="m" namespace="urn:test:m"><decision id="d" name="d">'
+        f'<variable id="v" name="d"/><literalExpression id="e"{extra}><text>{text}'
+        "</text></literalExpression></decision></definitions>"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"an external provider"',  # the word inside a string is data
+        'if x = "a \\" external" then 1 else 2',  # an escaped quote stays in the string
+        "1 /* external */ + 2",  # and inside a comment it is a remark
+        "externality + 1",  # a longer name is not the keyword
+    ],
+)
+def test_the_word_outside_code_is_accepted(text):
+    assert check_models({"m": _literal(text)}) == []
+
+
+def test_prose_in_a_description_or_annotation_is_not_feel():
+    xml = (
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'name="m" namespace="urn:test:m"><description>Calls no external "service</description>'
+        '<decision id="d" name="d"><variable id="v" name="d"/>'
+        '<literalExpression id="e"><text>1</text></literalExpression></decision>'
+        '<textAnnotation id="a"><text>an external rule, "quoted</text></textAnnotation>'
+        "</definitions>"
+    )
+    assert check_models({"m": xml}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("1 /* open", "UNREADABLE_FEEL"),
+        ("ex\\u0074ernal", "UNREADABLE_FEEL"),
+        ("f(1) external", "EXTERNAL_FUNCTION"),
+    ],
+)
+def test_feel_that_cannot_be_read_or_names_the_keyword_is_refused(text, code):
+    assert [f.code for f in check_models({"m": _literal(text)})] == [code]
+
+
+def test_a_feel_expression_language_is_accepted_and_another_is_not():
+    feel = "https://www.omg.org/spec/DMN/20230324/FEEL/"
+    assert check_models({"m": _literal("1", expressionLanguage=feel)}) == []
+    other = check_models({"m": _literal("1", expressionLanguage="urn:other")})
+    assert [f.code for f in other] == ["NON_FEEL_LANGUAGE"]
+
+
+def test_markup_inside_a_text_element_is_refused():
+    findings = check_models({"m": _literal("exter<b/>nal {java: {}}")})
+    assert "UNREADABLE_FEEL" in {f.code for f in findings}
+
+
+def test_feel_code_blanks_strings_and_comments():
+    code, problem = feel_code('a "s" // c\nb /* d */ c')
+    assert problem == ""
+    assert code.split() == ["a", "b", "c"]

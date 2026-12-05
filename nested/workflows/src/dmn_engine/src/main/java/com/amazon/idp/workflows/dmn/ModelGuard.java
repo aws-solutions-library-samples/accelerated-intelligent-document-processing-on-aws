@@ -39,10 +39,83 @@ public final class ModelGuard {
   /** Largest model accepted, in characters. Matches the Python reader's 512 KB bound. */
   static final int MAX_MODEL_CHARS = 512 * 1024;
 
-  /** A FEEL function body declared {@code external}: the route to Java from inside FEEL. */
-  private static final Pattern FEEL_EXTERNAL = Pattern.compile("\\bexternal\\s*\\{");
+  /**
+   * The FEEL keyword that makes a function external (Java or PMML), whatever form its body
+   * takes: an inline context or a name that refers to one. Matched only outside string literals
+   * and comments ({@link #feelCode}), in any letter case.
+   */
+  private static final Pattern FEEL_EXTERNAL =
+      Pattern.compile("\\bexternal\\b", Pattern.CASE_INSENSITIVE);
+
+  /** {@code expressionLanguage} values that mean FEEL: empty (the default) or an OMG FEEL URI. */
+  private static final Pattern FEEL_LANGUAGE =
+      Pattern.compile("^(|https?://www\\.omg\\.org/spec/(DMN/\\d{8}/FEEL/?|FEEL/\\d{8}/?))$");
+
+  /** Elements whose text is never evaluated, so prose there is not FEEL. */
+  private static final Set<String> NOT_EVALUATED =
+      Set.of("description", "textAnnotation", "annotationEntry");
 
   private static final Set<String> FEEL_KINDS = Set.of("", "FEEL", "F");
+
+  /** A FEEL text with its string literals and comments blanked, or the reason it is unreadable. */
+  record FeelCode(String code, String problem) {}
+
+  /**
+   * {@code text} with its string literals and comments blanked. The problem is set when the
+   * text cannot be read that way: an unterminated string or comment, or a backslash outside a
+   * string (FEEL has no escape outside one). Keywords are looked for only in what is left, so a
+   * comment or a string can neither hide one nor fake one. Mirrors {@code dmn_guard.feel_code}.
+   */
+  static FeelCode feelCode(String text) {
+    StringBuilder out = new StringBuilder();
+    int i = 0;
+    int n = text.length();
+    while (i < n) {
+      char c = text.charAt(i);
+      if (c == '"') {
+        int j = i + 1;
+        while (j < n && text.charAt(j) != '"') {
+          j += text.charAt(j) == '\\' ? 2 : 1;
+        }
+        if (j >= n) {
+          return new FeelCode("", "a string literal is not terminated");
+        }
+        out.append(' ');
+        i = j + 1;
+      } else if (text.startsWith("//", i)) {
+        int j = text.indexOf('\n', i);
+        out.append(' ');
+        i = j < 0 ? n : j;
+      } else if (text.startsWith("/*", i)) {
+        int j = text.indexOf("*/", i + 2);
+        if (j < 0) {
+          return new FeelCode("", "a comment is not terminated");
+        }
+        out.append(' ');
+        i = j + 2;
+      } else if (c == '\\') {
+        return new FeelCode("", "a backslash outside a string literal");
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return new FeelCode(out.toString(), "");
+  }
+
+  private static void checkFeel(String name, String text, List<Finding> findings) {
+    FeelCode code = feelCode(text);
+    if (!code.problem().isEmpty()) {
+      findings.add(
+          new Finding(name, "UNREADABLE_FEEL", "a FEEL text cannot be checked: " + code.problem()));
+    } else if (FEEL_EXTERNAL.matcher(code.code()).find()) {
+      findings.add(
+          new Finding(
+              name,
+              "EXTERNAL_FUNCTION",
+              "a FEEL expression declares an external function, which can call Java"));
+    }
+  }
 
   private ModelGuard() {}
 
@@ -102,6 +175,44 @@ public final class ModelGuard {
   private static void walk(
       String name, Element element, Set<String> revisionNamespaces, List<Finding> findings) {
     String local = element.getLocalName();
+    if (NOT_EVALUATED.contains(local)) {
+      return;
+    }
+    if (element.hasAttribute("expressionLanguage")) {
+      String language = element.getAttribute("expressionLanguage");
+      if (!FEEL_LANGUAGE.matcher(language).matches()) {
+        findings.add(
+            new Finding(
+                name,
+                "NON_FEEL_LANGUAGE",
+                local
+                    + " has expressionLanguage=\""
+                    + language.substring(0, Math.min(200, language.length()))
+                    + "\"; only FEEL is evaluated"));
+      }
+    }
+    // Every evaluated text is FEEL: literal expressions, decision table entries, contexts,
+    // allowed values. The element's own text nodes are read joined, as KIE reads a text
+    // element's content, so an XML comment or processing instruction cannot split a keyword.
+    StringBuilder own = new StringBuilder();
+    boolean hasElementChild = false;
+    NodeList parts = element.getChildNodes();
+    for (int i = 0; i < parts.getLength(); i++) {
+      Node part = parts.item(i);
+      if (part.getNodeType() == Node.TEXT_NODE || part.getNodeType() == Node.CDATA_SECTION_NODE) {
+        own.append(part.getNodeValue());
+      } else if (part.getNodeType() == Node.ELEMENT_NODE) {
+        hasElementChild = true;
+      }
+    }
+    if (!own.toString().isBlank()) {
+      checkFeel(name, own.toString(), findings);
+    }
+    if ("text".equals(local) && hasElementChild) {
+      // KIE reads a text element's whole content; markup inside it would split one FEEL
+      // expression into parts no single scan sees whole.
+      findings.add(new Finding(name, "UNREADABLE_FEEL", "a FEEL text element holds markup"));
+    }
     if ("functionDefinition".equals(local) || "encapsulatedLogic".equals(local)) {
       String kind = element.getAttribute("kind");
       if (!FEEL_KINDS.contains(kind)) {
@@ -126,15 +237,6 @@ public final class ModelGuard {
                 name,
                 "FOREIGN_IMPORT",
                 "import of namespace \"" + namespace + "\", which no model in this revision declares"));
-      }
-    } else if ("text".equals(local)) {
-      String text = element.getTextContent();
-      if (text != null && FEEL_EXTERNAL.matcher(text).find()) {
-        findings.add(
-            new Finding(
-                name,
-                "EXTERNAL_FUNCTION",
-                "a FEEL expression declares an external function, which can call Java"));
       }
     }
     NodeList children = element.getChildNodes();
