@@ -305,6 +305,8 @@ class PricingCache:
     environment. Any read failure gives None, so the cost is not emitted."""
 
     table_name: str
+    #: The configuration table's Region: the function's own (``AWS_REGION``).
+    region: Optional[str] = None
     ttl_seconds: float = 300.0
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     _map: Optional[dict[str, dict[str, float]]] = field(default=None, repr=False)
@@ -320,7 +322,7 @@ class PricingCache:
             from ..reporting.pricing import build_pricing_map
 
             pricing = ConfigurationManager(
-                table_name=self.table_name
+                table_name=self.table_name, region=self.region
             ).get_merged_pricing()
             self._map = build_pricing_map(pricing.pricing) if pricing else None
         except Exception:  # noqa: BLE001 - cost is best effort

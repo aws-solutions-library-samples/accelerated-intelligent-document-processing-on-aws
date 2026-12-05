@@ -130,7 +130,9 @@ _RUNNER = StepRunner(
     agents=_agents(),
     callbacks=TaskTokens(boto3.client("stepfunctions")),
     metrics=WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", "")),
-    pricing=PricingCache(os.environ["CONFIGURATION_TABLE"])
+    pricing=PricingCache(
+        os.environ["CONFIGURATION_TABLE"], region=os.environ.get("AWS_REGION")
+    )
     if os.environ.get("CONFIGURATION_TABLE")
     else None,
 )
