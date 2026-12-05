@@ -51,7 +51,7 @@ from .definitions import (
     DefinitionError,
     DefinitionNotFound,
     DefinitionStore,
-    validate_document,
+    validate_document_issues,
 )
 from .metrics import WorkflowMetrics, error_code, seconds_between
 from .policies import AccumulatorConflict, PolicyError, PolicyNotFound, PolicyStore
@@ -1007,11 +1007,30 @@ class Api:
     def validate_draft(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
+        from .dmn_guard import describe_models
+
         if isinstance(args.get("definition"), Mapping):
-            return {"problems": validate_document("workflow", args["definition"])}
-        if isinstance(args.get("ruleSet"), Mapping):
-            return {"problems": validate_document("ruleSet", args["ruleSet"])}
-        raise BadRequest("give a definition or a ruleSet")
+            kind, document, models_key = "workflow", args["definition"], "models"
+        elif isinstance(args.get("ruleSet"), Mapping):
+            kind, document, models_key = "ruleSet", args["ruleSet"], "dmn"
+        else:
+            raise BadRequest("give a definition or a ruleSet")
+        issues = validate_document_issues(kind, document)
+        models = document.get(models_key)
+        readable = (
+            {
+                k: v
+                for k, v in models.items()
+                if isinstance(k, str) and isinstance(v, str)
+            }
+            if isinstance(models, Mapping)
+            else {}
+        )
+        return {
+            "problems": [issue.message for issue in issues],
+            "issues": [issue.to_dict() for issue in issues],
+            "decisionModels": describe_models(readable),
+        }
 
     def _policy_store(self) -> PolicyStore:
         if self.policies is None:

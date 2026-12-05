@@ -419,6 +419,7 @@
         "idp_common/workflows/definitions.py": 86.83,
         "idp_common/workflows/dmn_guard.py": 97.18,
         "idp_common/workflows/documents.py": 89.77,
+        "idp_common/workflows/issues.py": 88.89,
         "idp_common/workflows/metrics.py": 86.3,
         "idp_common/workflows/models.py": 96.25,
         "idp_common/workflows/policies.py": 87.83,

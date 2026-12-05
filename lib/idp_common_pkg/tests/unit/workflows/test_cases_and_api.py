@@ -328,6 +328,46 @@ def test_a_draft_with_problems_is_stored_with_them(api):
     )
 
 
+def test_validate_draft_and_a_stored_draft_address_each_problem(api):
+    bad = _definition()
+    bad["steps"][0]["default"] = "nowhere"
+    checked = api.call(AUTHOR, "validateDraft", {"definition": bad})
+    assert checked["issues"] == [
+        {
+            "path": "/steps/0/default",
+            "code": "ref.unknown_step",
+            "message": checked["problems"][0],
+            "stepId": "route",
+        }
+    ]
+    assert checked["decisionModels"] == {}
+    stored = api.call(AUTHOR, "putWorkflowDraft", {"definition": bad})
+    assert stored["issues"] == checked["issues"]
+    # A revision read carries problems only: issues are not stored.
+    rev = api.call(VIEWER, "getWorkflowRevision", {"workflowId": "pet-reimbursement"})
+    assert rev["problems"] == checked["problems"]
+    assert "issues" not in rev
+
+
+def test_validate_draft_describes_a_rule_sets_models_even_with_schema_problems(api):
+    from .workflow_fixtures import rule_set
+
+    data = rule_set()
+    data["dmn"]["broken"] = "<not xml"
+    del data["policyForm"]
+    checked = api.call(AUTHOR, "validateDraft", {"ruleSet": data})
+    assert [(i["path"], i["code"]) for i in checked["issues"]] == [
+        ("/policyForm", "schema.required")
+    ]
+    models = checked["decisionModels"]
+    assert models["broken"] == {"decisions": []}
+    payable = {d["name"]: d for d in models["claim-assessment"]["decisions"]}
+    assert [i["name"] for i in payable["Deductible applied"]["inputs"]] == [
+        "Billed amount",
+        "Deductible remaining",
+    ]
+
+
 def test_flattened_steps_list_every_transfer():
     steps = flatten_steps(_definition())
     assert steps[0] == {

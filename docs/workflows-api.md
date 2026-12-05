@@ -451,11 +451,132 @@ import or a DTD) is refused with `errorType: "ModelRefused"` and the findings.
 `putRuleSetDraft` takes `{"input": {"ruleSet": { idp-ruleset/1 }, "report": {…}}}`.
 `report` is free-form: the designer attaches its validation report and clause map there.
 Each operation validates, stores a new draft revision and returns
-`{"workflowId" | "ruleSetId", "revision", "status": "draft", "problems": []}`. A draft with
-problems is still stored; it cannot be approved until it has none.
+`{"workflowId" | "ruleSetId", "revision", "status": "draft", "problems": [], "issues": []}`.
+A draft with problems is still stored; it cannot be approved until it has none. `issues`
+is described under [`validateDraft`](#validatedraft). It is computed when the draft is
+stored and returned in this response only: a revision read
+(`getWorkflowRevision`) carries `problems` and not `issues`, so an editor that opens a
+stored draft calls `validateDraft` with its document to get them.
 
-`validateDraft` takes the same input and returns `{"problems": ["…"]}` without storing
-anything.
+### `validateDraft`
+
+`validateDraft` takes the same input as the draft operations (`{"definition": {…}}` or
+`{"ruleSet": {…}}`) and stores nothing. It returns:
+
+```json
+{"problems": ["step 'route' cases[covered].then names 'nowhere', which is not a step in the same sequence"],
+ "issues": [{"path": "/steps/2/cases/0/then", "code": "ref.unknown_step",
+             "message": "step 'route' cases[covered].then names 'nowhere', which is not a step in the same sequence",
+             "stepId": "route"}],
+ "decisionModels": {"claim-assessment": {"decisions": [
+   {"name": "Payable amount", "typeRef": "number",
+    "inputs": [{"name": "Billed amount", "typeRef": "number"},
+               {"name": "Deductible remaining", "typeRef": "number"},
+               {"name": "Reimbursement rate", "typeRef": "number"},
+               {"name": "Limit remaining", "typeRef": "number"}]}]}}}
+```
+
+`problems` is the list of messages it has always been. `issues` holds one entry per
+problem, in the same order, and each `message` is the text of the corresponding problem,
+so `issues[i].message == problems[i]` always holds. An issue has these members:
+
+* `path` is an RFC 6901 JSON Pointer into the document as it was posted, such as
+  `/steps/0/model`, `/steps/3/branches/1/steps/0/next` for a step inside a fork branch,
+  or `/dmn/claim-assessment`. Object keys are escaped (`~` as `~0`, `/` as `~1`), so a
+  schema file named `out/v1.json` is `/schemas/out~1v1.json`. A problem message names a
+  schema failure by pydantic's location, which includes the step's type after the step's
+  index (`steps/0/decision/model`); that type is not a member of the document, so the
+  pointer leaves it out. When the document spells a member by its field name rather
+  than its alias (`on_error` for `onError`; both are accepted), the pointer uses the
+  spelling the document used.
+* For a member that is required and absent (`schema.required`, a missing step `type`
+  under `schema.discriminator`, and `requires.missing_term`), the pointer names where the
+  member belongs: its parent resolves and its last token does not. `""` is the whole
+  document. It is the pointer of a document that is not a JSON object, and of
+  `requires.missing_decision`, because no single model is where a missing decision
+  belongs.
+* `code` is one of the codes below. Codes are stable; the wording of `message` is not.
+* `stepId` is present when the problem belongs to a step: the innermost step the pointer
+  passes through, or for a semantic check the step the message names.
+
+Where a problem involves more than one place, the pointer names one of them:
+
+* For `id.duplicate`, it names the second step that uses the id. The other steps that
+  use it are found by `stepId`.
+* For `fork.key_conflict`, it names the writer in the later branch.
+* For `agent.duplicate_read`, it names the second occurrence of the first duplicated
+  path.
+* For `agent.output_property_name`, it names the first refused property.
+* For `task.sla_after_timeout`, it names the task type's `sla_seconds`, because the
+  step's `timeoutSeconds` may be absent and defaulted. `stepId` names the step.
+
+| Code | Meaning |
+|---|---|
+| `schema.required` | A required member is absent |
+| `schema.extra` | A member the format does not have |
+| `schema.type` | A value of the wrong JSON type |
+| `schema.enum` | A value outside the allowed literals |
+| `schema.discriminator` | A step's `type` or a binding's `kind` is absent or unknown; the pointer names the `type` or `kind` member |
+| `schema.pattern` | A string, or an object key, that does not match its pattern. For a key, the pointer names the member whose key it is |
+| `schema.length` | A string, list or object that is too short or too long |
+| `schema.range` | A number outside its bounds |
+| `schema.value` | A value a field's own rule refuses: a term's typed value, a schema reference with both or neither of `schema` and `ref`, a questionnaire |
+| `schema.invalid` | Any other schema failure |
+| `ref.unknown_step` | Names a step that is not in the same sequence, or for `refer`, not a top-level step |
+| `ref.unknown_schema` | Names a schema file that is not in `schemas` |
+| `ref.unknown_model` | Names a model that is neither one of the definition's nor `ruleset:<name>` |
+| `ref.unknown_task_type` | Names a task type that is not in `taskTypes` |
+| `ref.unknown_binding` | Names a target that is not in `bindings` |
+| `ref.unknown_term` | Names a term that is not in `terms` |
+| `id.duplicate` | A step id used more than once in the definition, branches included |
+| `flow.no_end` | The last top-level step is not a verdict or a switch and names no `next` |
+| `fork.duplicate_branch` | Two branches of one fork have the same name |
+| `fork.verdict_in_branch` | A verdict inside a fork branch |
+| `fork.dynamic_export` | An export inside a fork whose keys are not literal |
+| `fork.writes_decisions` | A fork branch exports `decisions` |
+| `fork.key_conflict` | Two branches of one fork write the same context key |
+| `value.identifier` | `correlateBy` is not an identifier name |
+| `value.queue` | A step's `queue` is not a review queue id |
+| `expr.states` | An expression reads `$states` |
+| `expr.output` | An expression reads `$output` where there is none |
+| `export.reserved_key` | An export writes a context key the runtime owns |
+| `task.no_questions` | A task type's questionnaire has no questions |
+| `task.sla_after_timeout` | A task type is due after its step's timeout |
+| `json_schema.invalid` | A JSON Schema that is not a valid 2020-12 schema |
+| `agent.duplicate_read` | An agent step reads a path twice |
+| `agent.unknown_placeholder` | A prompt places a path the step does not read |
+| `agent.output_not_object` | An agent step's output schema is not an object schema |
+| `agent.output_property_name` | An output property name Bedrock tool use refuses |
+| `accumulator.term_not_money` | An accumulator's term is not a money term |
+| `requires.missing_term` | A term the workflow template requires is absent |
+| `requires.term_type` | A term the workflow template requires has another type |
+| `requires.missing_decision` | A decision the workflow template requires is in no model |
+| `dmn.<finding>` | A DMN guard finding, at `/models/<name>` in a definition or `/dmn/<name>` in a rule set: `dmn.EMPTY_MODEL`, `dmn.MODEL_TOO_LARGE`, `dmn.DTD_REFUSED`, `dmn.NOT_XML`, `dmn.NOT_DMN`, `dmn.NON_FEEL_LANGUAGE`, `dmn.NON_FEEL_FUNCTION`, `dmn.UNREADABLE_FEEL`, `dmn.EXTERNAL_FUNCTION`, `dmn.FOREIGN_IMPORT` |
+
+The `requires.*` codes come from checking a rule set against a workflow's
+`requires`. `validateDraft` does not perform that check, because it validates one
+document on its own.
+
+The semantic checks run only on a document that passes the schema. A document with
+schema issues therefore reports those issues and none of the others.
+
+`decisionModels` describes each DMN model of the document (`models` in a definition,
+`dmn` in a rule set) by reading its XML without evaluating it. It is returned even when
+the document has issues, so an editor can bind a decision step while the draft is still
+incomplete. For each decision it gives:
+
+* `typeRef`: the decision variable's type, or its decision table's output type when the
+  table has one output. It is `""` when neither is declared.
+* `outputs`: the table's outputs, given only when there are several.
+* `inputs`: the input data the decision needs, directly or through the decisions it
+  requires, in first-use order. These are the names a decision step's `inputs` object
+  is keyed by. An input that belongs to an imported model of the same document carries
+  `model`, the name of that model.
+
+A model that is over the size bound or cannot be read is described with no decisions,
+and its issue says why. For a decision step that names `ruleset:<name>`, call
+`validateDraft` with the rule set's document, read with `getWorkflowRevision`, to get
+its `decisionModels`.
 
 ### `approveRevision`
 

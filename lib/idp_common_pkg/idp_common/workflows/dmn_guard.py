@@ -242,3 +242,101 @@ def decision_names(xml: str) -> list[str]:
         for element in root.iter()
         if _local(element.tag) == "decision" and element.get("name")
     ]
+
+
+def _href_id(href: str) -> tuple[str, str]:
+    """``(namespace, id)`` of a requirement's ``href``: ``#id`` in the same model, or
+    ``<namespace>#id`` in an imported one."""
+    namespace, _, element_id = href.partition("#")
+    return namespace, element_id
+
+
+def _type_ref(element) -> str:
+    for child in element:
+        if _local(child.tag) == "variable":
+            return child.get("typeRef", "")
+    return ""
+
+
+def describe_models(models: Mapping[str, str]) -> dict[str, dict]:
+    """What a decision step can bind to in each model, read from the XML and never
+    evaluated: every decision with its output type and the input data it needs.
+
+    ``inputs`` are the input data a decision requires directly or through the decisions
+    it requires, in first-use order: the names a decision step's ``inputs`` object is
+    keyed by. An input or decision of an imported model (``<namespace>#id``) is looked
+    up among ``models`` by namespace, and an input found there carries ``model``, the
+    name of the model that declares it. ``typeRef`` is the decision's variable type, or
+    its decision table's output type when the table has one output; ``outputs`` lists a
+    table's outputs when it has several. A model that is over the size bound or cannot
+    be read is described with no decisions; ``check_models`` reports why."""
+    parsed: dict[str, object] = {}
+    for name, xml in models.items():
+        if not isinstance(xml, str) or not xml or len(xml) > MAX_MODEL_CHARS:
+            continue
+        try:
+            parsed[name] = _parse(xml)
+        except Exception:  # noqa: BLE001 - check_model reports why
+            continue
+    by_namespace = {
+        root.get("namespace", ""): name  # type: ignore[attr-defined]
+        for name, root in parsed.items()
+    }
+    elements: dict[tuple[str, str], tuple[str, object]] = {}
+    for name, root in parsed.items():
+        for element in root.iter():  # type: ignore[attr-defined]
+            if _local(element.tag) in ("decision", "inputData") and element.get("id"):
+                elements[(name, element.get("id"))] = (name, element)
+
+    def needs(model: str, decision, seen: set) -> list[dict]:
+        out: list[dict] = []
+        for requirement in decision.iter():
+            local = _local(requirement.tag)
+            if local not in ("requiredInput", "requiredDecision"):
+                continue
+            namespace, element_id = _href_id(requirement.get("href", ""))
+            owner = by_namespace.get(namespace, "") if namespace else model
+            found = elements.get((owner, element_id))
+            if found is None or (owner, element_id) in seen:
+                continue
+            seen.add((owner, element_id))
+            target = found[1]
+            if local == "requiredInput":
+                entry = {
+                    "name": target.get("name", ""),  # type: ignore[attr-defined]
+                    "typeRef": _type_ref(target),
+                }
+                if owner != model:
+                    entry["model"] = owner
+                out.append(entry)
+            else:
+                out.extend(needs(owner, target, seen))
+        return out
+
+    described: dict[str, dict] = {}
+    for name in models:
+        root = parsed.get(name)
+        decisions = []
+        for element in root.iter() if root is not None else ():  # type: ignore[attr-defined]
+            if _local(element.tag) != "decision" or not element.get("name"):
+                continue
+            outputs = [
+                {"name": o.get("name", ""), "typeRef": o.get("typeRef", "")}
+                for table in element
+                if _local(table.tag) == "decisionTable"
+                for o in table
+                if _local(o.tag) == "output"
+            ]
+            type_ref = _type_ref(element) or (
+                outputs[0]["typeRef"] if len(outputs) == 1 else ""
+            )
+            entry = {
+                "name": element.get("name"),
+                "typeRef": type_ref,
+                "inputs": needs(name, element, {(name, element.get("id", ""))}),
+            }
+            if len(outputs) > 1:
+                entry["outputs"] = outputs
+            decisions.append(entry)
+        described[name] = {"decisions": decisions}
+    return described
