@@ -15,6 +15,7 @@ import {
   Modal,
   Header,
   Link,
+  Alert,
 } from '@cloudscape-design/components';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
@@ -22,6 +23,7 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import { listAgentJobs, deleteAgentJob, listAvailableAgents } from '../../graphql/generated';
 import { useAnalyticsContext } from '../../contexts/analytics';
 import { useFormatters } from '../../i18n/format';
+import { selectionMayRefuse } from './agent-selection';
 
 interface AvailableAgent {
   agent_id: string;
@@ -83,6 +85,7 @@ const messages = defineMessages<{
   sampleQueries: NoMessageValues;
   selectAll: NoMessageValues;
   deselectAll: NoMessageValues;
+  optInAgentsHint: NoMessageValues;
   questionLabel: NoMessageValues;
   placeholder: NoMessageValues;
   placeholderNoAgent: NoMessageValues;
@@ -165,6 +168,13 @@ const messages = defineMessages<{
     id: 'agents.queryInput.deselectAll',
     defaultMessage: 'Deselect All Agents',
     description: 'Button under the list of agents on the agents page that clears the selection, shown when every agent is selected.',
+  },
+  optInAgentsHint: {
+    id: 'agents.queryInput.optInAgentsHint',
+    defaultMessage:
+      'Code Intelligence and External MCP agents do not answer in a query in which Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.',
+    description:
+      'Note under the list of agents on the agents page, shown while the selection holds the Analytics or Error Analyzer agent together with another agent. Code Intelligence and External MCP are kinds of agent; Analytics and Error Analyzer are agent names, left in English as in the chat.',
   },
   questionLabel: {
     id: 'agents.queryInput.questionLabel',
@@ -723,6 +733,13 @@ const AgentQueryInput = ({ onSubmit, isSubmitting = false, selectedResult = null
                     <FormattedMessage {...messages.selectAll} />
                   )}
                 </Button>
+              </Box>
+            )}
+            {selectionMayRefuse(selectedAgents) && (
+              <Box padding={{ top: 's' }}>
+                <Alert type="info">
+                  <FormattedMessage {...messages.optInAgentsHint} />
+                </Alert>
               </Box>
             )}
             {hoveredAgent && (
