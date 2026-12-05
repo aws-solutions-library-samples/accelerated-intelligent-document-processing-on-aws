@@ -78,7 +78,7 @@ from .guardrail import guardrail_id_and_version_from_env
 from .model_utils import (
     BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     get_model_max_output_tokens,
-    is_certificate_verification_failure,
+    is_deterministic_transport_failure,
 )
 from .session import get_bedrock_session
 
@@ -1340,9 +1340,11 @@ def invoke_responses_api(
             # family listed alone left a connection dropped after the request was
             # sent (``ConnectionClosedError``) to fail the call on its first attempt.
             last_error = f"{type(e).__name__}: {e}"
-            # A certificate that failed verification fails the same way on every
-            # attempt, so it is terminal rather than one more connection error.
-            if is_certificate_verification_failure(e):
+            # A certificate that failed verification, a refused TLS negotiation, a
+            # missing CA bundle or a request botocore could not build fails the same
+            # way on every attempt, so it is terminal rather than one more
+            # connection error.
+            if is_deterministic_transport_failure(e):
                 client._put_metric("BedrockRequestsFailed", 1)
                 client._put_metric("BedrockNonRetryableErrors", 1)
                 raise RuntimeError(

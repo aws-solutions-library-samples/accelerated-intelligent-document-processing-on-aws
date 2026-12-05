@@ -1036,12 +1036,30 @@ The BedrockClient automatically handles common failure scenarios:
   session and, earlier, a dropped connection failed the call on its
   first attempt, and the embedding ladder retried no transport failure at all
   (#1706, #2386).
-- A TLS **certificate that failed verification** is the one exception. botocore
-  reports it with the same `SSLError` class, but it fails identically on every
-  attempt, so no ladder retries it; `model_utils.is_certificate_verification_failure`
-  is the rule, and the call counts as a non-retryable error.
+- What arrives under those bases and fails identically on every attempt is not
+  retried, and the call counts as a non-retryable error (`BedrockNonRetryableErrors`,
+  `BedrockEmbeddingNonRetryableErrors`) on its first attempt:
+  - a TLS **certificate that failed verification**, which botocore reports with the
+    same `SSLError` class as a broken session
+    (`model_utils.is_certificate_verification_failure`);
+  - a TLS negotiation the server refused — an OpenSSL reason such as
+    `WRONG_VERSION_NUMBER` (an `https` client on a plaintext port),
+    `NO_SHARED_CIPHER` or a `*_ALERT_HANDSHAKE_FAILURE` alert;
+  - a CA bundle path (`verify=` or `AWS_CA_BUNDLE`) that names no file;
+  - an `HTTPClientError` wrapping a `ValueError` or `TypeError`, which is how botocore
+    reports a request it could not build (an invalid header value, a malformed proxy
+    URL).
+
+  `model_utils.is_deterministic_transport_failure` is that rule, and it is the one
+  `utils.transient_errors` applies at the task level, so a failure the processing
+  step will not retry is not retried inside the call first. It finds the botocore
+  exception through `__cause__` too, so the agentic decorator judges an error Strands
+  raised `from` it the same way. It lives in `model_utils` because `utils` imports
+  `bedrock.model_utils` and `model_utils` imports nothing else from `idp_common` at
+  import time.
   `tests/unit/bedrock/test_transport_retry_vocabulary.py` pins the tuple to botocore's
-  checker and builds the `SSLError`s through a real `bedrock-runtime` client;
+  checker, builds the `SSLError`s through a real `bedrock-runtime` client, and runs
+  every ladder over the deterministic shapes in `tests/unit/_transport_errors.py`;
   `tests/unit/bedrock/test_retry_ladder_bounds.py` does the same for a dropped
   connection.
 - An HTTP 500, 502, 503 or 504 reply is retried whatever error code it carries, on

@@ -23,7 +23,7 @@ import urllib3.exceptions
 from idp_common.bedrock.model_utils import (
     BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     http_server_error_status,
-    is_certificate_verification_failure,
+    is_deterministic_transport_failure,
 )
 from idp_common.failed_attempt import drop_failed_attempt
 
@@ -957,9 +957,11 @@ def async_exponential_backoff_retry[T, **P](
                         log_bedrock_invocation_error(e, attempt + 1)
                         raise
                     # botocore reports a certificate that failed verification with
-                    # the same ``SSLError`` as a TLS session that broke; only the
-                    # second is transient (#2386).
-                    if is_certificate_verification_failure(e):
+                    # the same ``SSLError`` as a TLS session that broke, and a
+                    # request it could not build with the same ``HTTPClientError``
+                    # as a dropped connection; only the second of each is transient
+                    # (#2386). Judged through ``__cause__`` too, as Strands wraps it.
+                    if is_deterministic_transport_failure(e):
                         log_bedrock_invocation_error(e, attempt + 1)
                         raise
                     # A retryable exception type (Strands' ModelThrottledException,

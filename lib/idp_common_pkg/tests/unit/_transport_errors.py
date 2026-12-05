@@ -27,6 +27,7 @@ from unittest.mock import patch
 import boto3
 import botocore.exceptions
 import urllib3.connection
+import urllib3.exceptions
 from botocore.config import Config
 from botocore.httpsession import URLLib3Session
 from botocore.retries.standard import TransientRetryableChecker
@@ -115,3 +116,73 @@ def raised_by_botocore(low_level: BaseException) -> BaseException:
         except botocore.exceptions.BotoCoreError as error:
             return error
     raise AssertionError("the stubbed connection did not fail")
+
+
+#: OpenSSL's reason for an ``https`` client answered by a plaintext port, as the
+#: ``ssl`` module raises it (measured against a local plaintext socket).
+TLS_WRONG_VERSION = ssl.SSLError(
+    1, "[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1010)"
+)
+
+
+def real_invalid_header_error() -> BaseException:
+    """What a real S3 client raises for a header value it cannot send: botocore's
+    ``httpsession.send`` re-raises the ``ValueError`` as ``HTTPClientError``.
+    The connection is stubbed to fail, so nothing leaves the process."""
+    client = boto3.client(
+        "s3",
+        region_name="us-east-1",
+        # Plain HTTP: urllib3 opens an HTTPS connection before sending the headers,
+        # and a plain one only after, which is where the value is refused.
+        endpoint_url="http://s3.local",
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        config=Config(retries={"total_max_attempts": 1, "mode": "standard"}),
+    )
+
+    def connect(self, *args, **kwargs):
+        raise ConnectionRefusedError(61, "Connection refused")
+
+    with (
+        patch.object(URLLib3Session, "send", REAL_SEND),
+        patch.object(urllib3.connection.HTTPConnection, "connect", connect),
+        patch.object(urllib3.connection.HTTPSConnection, "connect", connect),
+    ):
+        try:
+            client.put_object(Bucket="b", Key="k", Body=b"x", ContentType="a\r\nb")
+        except botocore.exceptions.BotoCoreError as error:
+            assert type(error) is botocore.exceptions.HTTPClientError, error
+            return error
+    raise AssertionError("the request did not fail")
+
+
+def deterministic_transport_failures() -> dict[str, BaseException]:
+    """Transport failures under botocore's transient bases that fail the same way on
+    every attempt, by name: the shapes a real client raises (or, where noted, the
+    chain botocore builds) for a refused TLS negotiation, a missing CA bundle and a
+    request botocore could not build. ``model_utils.is_deterministic_transport_failure``
+    is the rule every Bedrock ladder and ``utils.transient_errors`` apply to them."""
+    return {
+        "SSLError (wrong version number, real client)": raised_by_botocore(
+            TLS_WRONG_VERSION
+        ),
+        "SSLError (handshake failure alert, real client)": raised_by_botocore(
+            ssl.SSLError(
+                1, "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] sslv3 alert handshake failure"
+            )
+        ),
+        # The chain botocore raises for ``verify=`` naming a missing file.
+        "SSLError (missing CA bundle)": botocore.exceptions.SSLError(
+            endpoint_url="https://bedrock.local/",
+            error=urllib3.exceptions.SSLError(
+                FileNotFoundError(2, "No such file or directory")
+            ),
+        ),
+        "HTTPClientError (invalid header value, real client)": (
+            real_invalid_header_error()
+        ),
+        # The chain botocore raises for a malformed proxy URL.
+        "HTTPClientError (malformed proxy URL)": botocore.exceptions.HTTPClientError(
+            error=ValueError("Invalid IPv6 URL")
+        ),
+    }
