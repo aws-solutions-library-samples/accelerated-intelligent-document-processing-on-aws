@@ -30,6 +30,9 @@ SAMPLES ?= samples
 TEST_SET ?=
 CONTEXT ?= starter evaluation
 PRESET ?=
+# idp-cli process reads one glob and defaults to *.pdf; set FILE_PATTERN='*.png' (or
+# another routed format) for a sample set that is not PDF.
+FILE_PATTERN ?= *.pdf
 
 # Offline runs see no AWS credentials, so a check that reached AWS would fail
 # rather than pass on whatever account the shell happens to hold.
@@ -80,9 +83,11 @@ update-config: ## Live: upload the configuration to a profile of a deployed stac
 	$(call need,STACK)
 	$(call live,$(IDP_CLI) config-upload --stack-name $(STACK) --region $(REGION) --config-file $(CONFIG) --config-profile $(CONFIG_PROFILE))
 
-process-samples: ## Live: process the documents in SAMPLES and wait for them
+process-samples: ## Live: process the documents in SAMPLES matching FILE_PATTERN and wait
 	$(call need,STACK)
-	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --config-profile $(CONFIG_PROFILE) --monitor)
+	@skipped=$$(find $(SAMPLES) -type f ! -name README.md ! -iname '$(FILE_PATTERN)' | wc -l | tr -d ' '); \
+	if [ "$$skipped" != 0 ]; then echo "Note: $$skipped file(s) in $(SAMPLES) do not match FILE_PATTERN='$(FILE_PATTERN)' and will not be processed."; fi
+	$(call live,$(IDP_CLI) process --stack-name $(STACK) --region $(REGION) --dir $(SAMPLES) --file-pattern '$(FILE_PATTERN)' --config-profile $(CONFIG_PROFILE) --monitor)
 
 evaluate: ## Live: run a Test Studio test set (TEST_SET=<id>) and wait; read it with idp-cli test-result
 	$(call need,STACK)

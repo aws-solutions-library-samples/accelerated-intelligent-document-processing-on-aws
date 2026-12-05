@@ -100,8 +100,7 @@ also tell a reader exactly what the release covers:
 | `hook-point:<point>` | an extension point | The pipeline hook point the item describes, one item per point |
 | `preset:<name>` | a capability | A configuration preset in `config_library/unified/<name>` |
 | `format:<ext>` | a capability, or a limitation | A file extension the OCR step routes: on a capability when it is processed, on a limitation when it is routed and then refused |
-| `model:<id>` | a capability | A model the deployment templates offer, without its Region prefix or variant suffix |
-| `model:<id>` | the `bedrock-model-access` prerequisite | A model the shipped system defaults call, or one a template offers, without its Region prefix or variant suffix |
+| `model:<id>` | a capability, or the `bedrock-model-access` prerequisite | On a capability, a model the deployment templates offer; on the prerequisite, a model the shipped system defaults call, or one a template offers. Either way without its Region prefix or variant suffix |
 | `context-variant:<id>` | the `bedrock-model-access` prerequisite | A context-window variant the shipped defaults call, such as `anthropic.claude-sonnet-5:1m` |
 
 ### Measure fit on sample documents

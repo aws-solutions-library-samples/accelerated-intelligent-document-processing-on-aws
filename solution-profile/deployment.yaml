@@ -211,8 +211,9 @@ prerequisites:
       Cohere Embed v4 for multi-document discovery and Titan Text Embeddings V2 for the
       knowledge base. This item's model tags give each one's base model id, which is
       what a model-availability check takes. The configuration calls most of them
-      through us. or global. cross-Region inference profiles, and calls Claude Sonnet 5,
-      Opus 4.8 and Opus 4.6 in their 1M-token context variant as well, written with a
+      through us. or global. cross-Region inference profiles. It calls Claude Sonnet 5
+      both as is and in its 1M-token context variant, and Opus 4.8 and Opus 4.6 only in
+      that variant, written with a
       :1m suffix on the profile id (for example us.anthropic.claude-sonnet-5:1m); the
       suffix is not part of the base model id, so check the base id, and the inference
       profile separately. The

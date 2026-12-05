@@ -55,7 +55,7 @@ changes something the profile states, and edit the item that states it:
 | a new Region, partition or deployment option | `deployment.yaml` |
 | an AWS service added to or removed from a template, or moved behind a parameter | `deployment.yaml` `aws_services` (`required`, `needed_by`, `alternative`) |
 | how accuracy, latency, cost or review rate is measured | `evaluation.yaml` (`how`, `measured_by`) |
-| a change to the CLI commands or config validation the build uses | `skills/idp-build/` (run `make check` in its `starter/`) |
+| a change to the CLI commands or config validation the build uses | `skills/idp-build/` (run `make check` in its `starter/`), and `deployment.yaml` `live_commands` and `offline_commands`: a command that gains an AWS call or a write must not still match an offline pattern |
 | a new question a delivery must now ask | `discovery-questions.yaml` |
 | the Capacity Planning page or the cost calculator | `sizing.yaml` |
 

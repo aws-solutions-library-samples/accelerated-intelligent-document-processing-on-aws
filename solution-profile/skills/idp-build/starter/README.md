@@ -52,7 +52,7 @@ Run that only once a person has approved the step.
 |---|---|---|
 | `make deploy` | Creates or updates the stack with this configuration | `STACK`, `ADMIN_EMAIL`, optional `REGION`, `TEMPLATE_URL` |
 | `make update-config` | Uploads the configuration as a new revision of a profile | `STACK`, optional `CONFIG_PROFILE` |
-| `make process-samples` | Processes the documents in `samples/` and waits | `STACK`, optional `SAMPLES` |
+| `make process-samples` | Processes the documents in `samples/` and waits | `STACK`, optional `SAMPLES` and `FILE_PATTERN` (one glob, default `*.pdf`) |
 | `make evaluate` | Runs a Test Studio test set and waits | `STACK`, `TEST_SET` |
 | `make delete` | Deletes the stack; data buckets and the KMS key are retained | `STACK` |
 
