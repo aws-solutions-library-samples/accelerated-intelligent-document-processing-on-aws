@@ -1150,6 +1150,7 @@ export type Mutation = {
   deleteFinetuningJob?: Maybe<Scalars['Boolean']['output']>;
   deleteInboxMessages?: Maybe<InboxMutationResult>;
   deleteReviewQueue?: Maybe<Scalars['Boolean']['output']>;
+  deleteServicePrincipal?: Maybe<Scalars['AWSJSON']['output']>;
   deleteTenant?: Maybe<TenantMutationResponse>;
   deleteTestSets: Scalars['Boolean']['output'];
   deleteTests: Scalars['Boolean']['output'];
@@ -1171,6 +1172,7 @@ export type Mutation = {
   putConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   putPolicy?: Maybe<Scalars['AWSJSON']['output']>;
   putRuleSetDraft?: Maybe<Scalars['AWSJSON']['output']>;
+  putServicePrincipal?: Maybe<Scalars['AWSJSON']['output']>;
   putTenant?: Maybe<TenantMutationResponse>;
   putWorkflowDraft?: Maybe<Scalars['AWSJSON']['output']>;
   reassignReviewItem?: Maybe<ReviewItem>;
@@ -1266,6 +1268,7 @@ export type Mutation = {
   unsubscribeFeature?: Maybe<FeatureEntitlement>;
   updateAgentChatMessage?: Maybe<AgentChatMessage>;
   updateAgentJobStatus?: Maybe<Scalars['Boolean']['output']>;
+  updateCalibrationCase?: Maybe<Scalars['AWSJSON']['output']>;
   updateChatSessionTitle?: Maybe<ChatSession>;
   updateConfigBootstrapJobStatus?: Maybe<ConfigBootstrapJob>;
   updateConfiguration?: Maybe<UpdateConfigurationResponse>;
@@ -1550,6 +1553,11 @@ export type MutationDeleteReviewQueueArgs = {
 };
 
 
+export type MutationDeleteServicePrincipalArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationDeleteTenantArgs = {
   tenantId: Scalars['String']['input'];
 };
@@ -1665,6 +1673,11 @@ export type MutationPutPolicyArgs = {
 
 
 export type MutationPutRuleSetDraftArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
+export type MutationPutServicePrincipalArgs = {
   input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
@@ -2018,6 +2031,11 @@ export type MutationUpdateAgentJobStatusArgs = {
 };
 
 
+export type MutationUpdateCalibrationCaseArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationUpdateChatSessionTitleArgs = {
   sessionId: Scalars['ID']['input'];
   title: Scalars['String']['input'];
@@ -2351,6 +2369,7 @@ export type Query = {
   getReviewQueueReferences: QueueReferencePage;
   getReviewQueuesOverview?: Maybe<ReviewQueuesOverview>;
   getReviewResult?: Maybe<Scalars['AWSJSON']['output']>;
+  getRuleSet?: Maybe<Scalars['AWSJSON']['output']>;
   getSampleDocumentUrl?: Maybe<SampleDocumentUrl>;
   getStepFunctionExecution?: Maybe<StepFunctionExecutionResponse>;
   getTask?: Maybe<Scalars['AWSJSON']['output']>;
@@ -2408,7 +2427,9 @@ export type Query = {
   listPolicies?: Maybe<Scalars['AWSJSON']['output']>;
   listReviewQueueItems?: Maybe<ReviewItemPage>;
   listReviewQueues: ReviewQueueDefinitionPage;
+  listRuleSets?: Maybe<Scalars['AWSJSON']['output']>;
   listSampleDocuments?: Maybe<SampleDocumentListResponse>;
+  listServicePrincipals?: Maybe<Scalars['AWSJSON']['output']>;
   listTasks?: Maybe<Scalars['AWSJSON']['output']>;
   listTenants?: Maybe<TenantsResponse>;
   listTestSetQueues?: Maybe<Array<TestSetQueueSummary>>;
@@ -2642,6 +2663,11 @@ export type QueryGetReviewResultArgs = {
 };
 
 
+export type QueryGetRuleSetArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type QueryGetSampleDocumentUrlArgs = {
   s3Key: Scalars['String']['input'];
 };
@@ -2842,6 +2868,16 @@ export type QueryListReviewQueueItemsArgs = {
 export type QueryListReviewQueuesArgs = {
   limit?: InputMaybe<Scalars['Int']['input']>;
   nextToken?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryListRuleSetsArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
+export type QueryListServicePrincipalsArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
 

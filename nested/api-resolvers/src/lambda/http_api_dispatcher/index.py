@@ -464,6 +464,12 @@ FIELD_ALIASES: Dict[str, str] = {
     "listCalibrationRuns": "listWorkflows",
     "listCalibrationCases": "listWorkflows",
     "approveFeatureServiceRoles": "listWorkflows",
+    "putServicePrincipal": "listWorkflows",
+    "deleteServicePrincipal": "listWorkflows",
+    "listServicePrincipals": "listWorkflows",
+    "updateCalibrationCase": "listWorkflows",
+    "listRuleSets": "listWorkflows",
+    "getRuleSet": "listWorkflows",
 }
 
 

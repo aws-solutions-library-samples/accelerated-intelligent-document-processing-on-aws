@@ -3333,6 +3333,12 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   approveFeatureServiceRoles(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  putServicePrincipal(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  deleteServicePrincipal(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  updateCalibrationCase(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 }
 
 # Documents are partitioned by who submitted them; the views are mutually
@@ -3886,6 +3892,10 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
   getWorkflowRevision(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listRuleSets(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  getRuleSet(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
   validateDraft(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   getCase(input: AWSJSON): AWSJSON
@@ -3914,6 +3924,8 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listCalibrationCases(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listServicePrincipals(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
 }
 
 type Subscription @aws_cognito_user_pools @aws_iam {

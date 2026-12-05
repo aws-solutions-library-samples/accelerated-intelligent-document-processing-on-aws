@@ -877,6 +877,17 @@
         }
       ]
     },
+    "deleteServicePrincipal": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteTenant": {
       "args": [
         {
@@ -1519,6 +1530,17 @@
           "name": "cycleId",
           "non_null": true,
           "type": "String"
+        }
+      ]
+    },
+    "getRuleSet": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2219,8 +2241,30 @@
         }
       ]
     },
+    "listRuleSets": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "listSampleDocuments": {
       "args": []
+    },
+    "listServicePrincipals": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
     },
     "listTasks": {
       "args": [
@@ -2515,6 +2559,17 @@
       ]
     },
     "putRuleSetDraft": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "putServicePrincipal": {
       "args": [
         {
           "elem_non_null": false,
@@ -3820,6 +3875,17 @@
           "name": "error",
           "non_null": false,
           "type": "String"
+        }
+      ]
+    },
+    "updateCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

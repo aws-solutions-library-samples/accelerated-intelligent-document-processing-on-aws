@@ -197,6 +197,9 @@
     "deleteReviewQueue": [
       "Admin"
     ],
+    "deleteServicePrincipal": [
+      "Admin"
+    ],
     "deleteTenant": [
       "Admin"
     ],
@@ -417,6 +420,11 @@
     "getReviewResult": [
       "Admin"
     ],
+    "getRuleSet": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "getSampleDocumentUrl": [
       "Admin",
       "Author",
@@ -614,10 +622,18 @@
     "listReviewQueues": [
       "Admin"
     ],
+    "listRuleSets": [
+      "Admin",
+      "Author",
+      "Viewer"
+    ],
     "listSampleDocuments": [
       "Admin",
       "Author",
       "Viewer"
+    ],
+    "listServicePrincipals": [
+      "Admin"
     ],
     "listTasks": [
       "Admin",
@@ -693,6 +709,9 @@
     "putRuleSetDraft": [
       "Admin",
       "Author"
+    ],
+    "putServicePrincipal": [
+      "Admin"
     ],
     "putTenant": [
       "Admin"
@@ -906,6 +925,10 @@
       "Admin"
     ],
     "updateAgentJobStatus": "IAM_ONLY",
+    "updateCalibrationCase": [
+      "Admin",
+      "Author"
+    ],
     "updateConfiguration": [
       "Admin",
       "Author"

@@ -2253,6 +2253,22 @@ operations:
     note: >-
       getWorkflowRevision returns one workflow or rule-set revision body. The group list is build_operations' Cognito groups for this
       operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listRuleSets:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listRuleSets lists every rule set with its policy form and its live and draft revision numbers, the same metadata listWorkflows gives for workflows; it returns no rule-set body. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getRuleSet:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getRuleSet returns one rule set's metadata, policy form and revision list; a revision body is read through getWorkflowRevision, which these groups already admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   putWorkflowDraft:
     groups: [Admin, Author]
     kind: mutation
@@ -2496,6 +2512,38 @@ operations:
     note: >-
       approveFeatureServiceRoles approves an extension's requested workflow service roles. The group list is build_operations' Cognito groups for this
       operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  updateCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      updateCalibrationCase edits one case of a calibration set (its expected verdict and inputs), the same authoring the other calibration operations admit; it is declared and answers UnknownOperation until calibration ships. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putServicePrincipal:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putServicePrincipal registers an IAM role that is not an extension, such as a customer system, with Workflow API service roles, which lets that role start cases or confirm verdicts on the IAM route; only an Admin may grant that, and no service role admits it (people_only). The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  deleteServicePrincipal:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      deleteServicePrincipal removes an Admin-registered principal's service roles; revoking access is the same authority as granting it, so it is Admin only and people_only. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listServicePrincipals:
+    groups: [Admin]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listServicePrincipals lists every registered role ARN with its service roles and status, extension and Admin-registered alike; the role ARNs and approvers it returns describe who can reach the IAM route, which only the Admin who manages those registrations needs. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
 
 # ============================================================================
 # Lambda Function URL endpoints — the OTHER way into the backend
