@@ -29,4 +29,6 @@ def test_a_function_with_the_base_layer_takes_the_default_architecture():
     }
     assert carriers, "expected at least one function carrying the base layer"
     for name, props in carriers.items():
-        assert "Architectures" not in props, f"{name} sets Architectures but carries the x86_64 base layer"
+        assert "Architectures" not in props, (
+            f"{name} sets Architectures but carries the x86_64 base layer"
+        )
