@@ -1,0 +1,165 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""What a ``decision`` step does with an engine's answer.
+
+A decision step names the decisions it ``required``. Each must succeed with a non-null
+result. When one does not, the case never passes on it (D-10):
+
+* the null traces back to an input value that was missing → ``info_not_found``, naming each
+  missing item and the decision that needed it;
+* anything else (a FEEL error, an engine refusal, a decision that was not evaluated) →
+  ``refer``, with the reason.
+
+The outcome carries the ``decision_evaluated`` event the case store records: each decision
+with the inputs it read, its result and the table rows it matched, so a later reprocess of
+a document cannot change what the case was decided on (D-14).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional
+
+from ..decision_tables.kie import EngineRefusal, KieEngine, ModelEvaluation
+
+Status = Literal["ok", "refer", "info_not_found"]
+
+
+@dataclass
+class DecisionStepOutcome:
+    status: Status
+    #: Decision name to result, for every decision the engine evaluated.
+    outputs: dict[str, Any] = field(default_factory=dict)
+    #: For ``info_not_found``: ``{"item": <input>, "required_by": <decision>}`` per gap.
+    missing: list[dict[str, str]] = field(default_factory=list)
+    reason: str = ""
+    #: The ``decision_evaluated`` case event.
+    event: dict[str, Any] = field(default_factory=dict)
+
+
+def _decision_events(evaluation: ModelEvaluation) -> dict[str, dict]:
+    return {
+        event["name"]: event
+        for event in evaluation.trace
+        if event.get("kind") == "decision" and "name" in event
+    }
+
+
+def _missing_inputs(
+    name: str, events: dict[str, dict], seen: Optional[set[str]] = None
+) -> list[dict[str, str]]:
+    """The input data, under decision ``name``, whose null made it null."""
+    seen = seen if seen is not None else set()
+    if name in seen:
+        return []
+    seen.add(name)
+    event = events.get(name)
+    if event is None:
+        return []
+    found: list[dict[str, str]] = []
+    for key, value in (event.get("inputs") or {}).items():
+        if value is not None:
+            continue
+        if key in events:
+            found.extend(_missing_inputs(key, events, seen))
+        else:
+            found.append({"item": key, "required_by": name})
+    return found
+
+
+def interpret(
+    evaluation: ModelEvaluation,
+    *,
+    required: list[str],
+    model: str,
+    inputs: Mapping[str, Any],
+) -> DecisionStepOutcome:
+    """Apply the required-output rules to an engine's evaluation."""
+    events = _decision_events(evaluation)
+    outputs = {name: output.result for name, output in evaluation.decisions.items()}
+    event = {
+        "type": "decision_evaluated",
+        "model": model,
+        "inputs_used": dict(inputs),
+        "decisions": [
+            {
+                "name": name,
+                "status": output.status,
+                "result": output.result,
+                "inputs": (events.get(name) or {}).get("inputs", {}),
+                "matched_rules": evaluation.matched_rules(name),
+                "messages": output.messages,
+            }
+            for name, output in evaluation.decisions.items()
+        ],
+    }
+
+    missing: list[dict[str, str]] = []
+    failures: list[str] = []
+    for name in required:
+        output = evaluation.decisions.get(name)
+        if output is None:
+            failures.append(f"required decision {name!r} was not evaluated")
+            continue
+        if output.status == "SUCCEEDED" and output.result is not None:
+            continue
+        gaps = _missing_inputs(name, events)
+        if gaps:
+            missing.extend(gap for gap in gaps if gap not in missing)
+        else:
+            detail = "; ".join(m.get("text", "") for m in output.messages) or "result is null"
+            failures.append(f"required decision {name!r} {output.status.lower()}: {detail}")
+
+    if failures:
+        status: Status = "refer"
+        reason = "; ".join(failures)
+    elif missing:
+        status = "info_not_found"
+        reason = "a value a required decision needs is missing: " + ", ".join(
+            sorted({gap["item"] for gap in missing})
+        )
+    else:
+        status, reason = "ok", ""
+    event["outcome"] = status
+    if missing:
+        event["missing"] = missing
+    return DecisionStepOutcome(
+        status=status, outputs=outputs, missing=missing, reason=reason, event=event
+    )
+
+
+def evaluate_decision_step(
+    *,
+    models: Mapping[str, str],
+    inputs: Mapping[str, Any],
+    required: list[str],
+    decisions: Optional[list[str]] = None,
+    model_name: str = "",
+    model_ref: str = "",
+    engine: Optional[KieEngine] = None,
+) -> DecisionStepOutcome:
+    """Evaluate a decision step's model against its inputs and apply the required-output rules.
+
+    ``model_ref`` is what the step named (``ruleset:<name>`` or a workflow model) and is
+    recorded with the event. An engine refusal or a model that does not compile refers.
+    """
+    engine = engine or KieEngine()
+    try:
+        evaluation = engine.evaluate_model(
+            models, inputs, decisions=decisions, model_name=model_name
+        )
+    except EngineRefusal as refusal:
+        return DecisionStepOutcome(
+            status="refer",
+            reason=f"the decision engine refused the model: {refusal.code}",
+            event={
+                "type": "decision_evaluated",
+                "model": model_ref,
+                "inputs_used": dict(inputs),
+                "outcome": "refer",
+                "error": {"code": refusal.code, "message": str(refusal), "findings": refusal.findings},
+            },
+        )
+    return interpret(evaluation, required=required, model=model_ref, inputs=inputs)

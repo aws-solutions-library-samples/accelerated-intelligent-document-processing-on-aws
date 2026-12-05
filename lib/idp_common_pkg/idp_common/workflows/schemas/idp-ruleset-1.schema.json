@@ -1,0 +1,167 @@
+{
+  "$defs": {
+    "Citation": {
+      "additionalProperties": false,
+      "description": "Where in a source document a term, row or step comes from.",
+      "properties": {
+        "doc": {
+          "default": "policy",
+          "description": "Which source: policy, sop, \u2026",
+          "title": "Doc",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "quote": {
+          "default": "",
+          "description": "Verbatim text from the cited section.",
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "Term": {
+      "additionalProperties": false,
+      "description": "A typed policy value with the citation it came from.",
+      "properties": {
+        "cite": {
+          "$ref": "#/$defs/Citation"
+        },
+        "type": {
+          "enum": [
+            "money",
+            "percent",
+            "number",
+            "integer",
+            "string",
+            "boolean",
+            "date",
+            "list"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        }
+      },
+      "required": [
+        "type",
+        "value",
+        "cite"
+      ],
+      "title": "Term",
+      "type": "object"
+    },
+    "UnmappedClause": {
+      "additionalProperties": false,
+      "properties": {
+        "classification": {
+          "enum": [
+            "author_decision",
+            "runtime_judgment",
+            "out_of_scope"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "question": {
+          "default": "",
+          "title": "Question",
+          "type": "string"
+        },
+        "quote": {
+          "default": "",
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "classification"
+      ],
+      "title": "UnmappedClause",
+      "type": "object"
+    }
+  },
+  "$id": "urn:idp:workflows:schema:idp-ruleset-1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One revision of a policy form's rules: terms, DMN models and unmapped clauses.",
+  "properties": {
+    "declarationsOverride": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Declarationsoverride",
+      "type": "array"
+    },
+    "dmn": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Dmn",
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "policyForm": {
+      "minLength": 1,
+      "title": "Policyform",
+      "type": "string"
+    },
+    "schema": {
+      "const": "idp-ruleset/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "terms": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Term"
+      },
+      "title": "Terms",
+      "type": "object"
+    },
+    "unmapped": {
+      "items": {
+        "$ref": "#/$defs/UnmappedClause"
+      },
+      "title": "Unmapped",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "policyForm"
+  ],
+  "title": "RuleSet",
+  "type": "object"
+}

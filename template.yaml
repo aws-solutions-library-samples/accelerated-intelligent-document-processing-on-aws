@@ -1194,6 +1194,16 @@ Parameters:
       straight to the Install prompt. Set to 'false' to remove the platform
       entirely (no platform resources are created).
 
+  EnableWorkflows:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to create the workflows stack (nested/workflows): case-level
+      workflows that run documents, DMN decisions and people as one case, and the
+      DMN decision engine they use. 'false' (default) creates none of it and leaves
+      the rest of the stack unchanged. See docs/workflows-design.md.
+
   FeaturePlatformSimulatorEndpoint:
     Type: String
     Default: ''
@@ -1598,6 +1608,7 @@ Conditions:
 
   # Feature Platform
   IsFeaturePlatformEnabled: !Equals [ !Ref EnableFeaturePlatform, 'true' ]
+  IsWorkflowsEnabled: !Equals [ !Ref EnableWorkflows, 'true' ]
   # NB: there is deliberately no "IsAutoSubscribeMode" condition inferring the
   # subscription mode from whether FeaturePlatformSimulatorEndpoint is set.
   # Inferring it coupled two independent choices — WHICH API to call and WHERE
@@ -1768,6 +1779,10 @@ Metadata:
           - DefaultFeatureId
           - ConsoleTitle
       - Label:
+          default: "Workflows (optional)"
+        Parameters:
+          - EnableWorkflows
+      - Label:
           default: "General Configuration"
         Parameters:
           - MaxConcurrentWorkflows
@@ -1783,6 +1798,8 @@ Metadata:
           - ManageApiGatewayAccountSettings
 
     ParameterLabels:
+      EnableWorkflows:
+        default: "Enable Workflows"
       # --- Feature Platform ---
       EnableFeaturePlatform:
         default: "Enable Feature Platform"
@@ -16697,6 +16714,28 @@ Resources:
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
+  # --- Nested stack for workflows (EnableWorkflows=true only) ---
+  # The DMN decision engine, built from source by the nested stack's own
+  # CodeBuild project. See docs/workflows-design.md.
+  WORKFLOWSSTACK:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsWorkflowsEnabled
+    DependsOn:
+      - IsStacknameLengthOK
+    Properties:
+      TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
+      Parameters:
+        StackName: !Ref AWS::StackName
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
+        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
+        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
+        DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
+        DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
+        LambdaArchitecture: !Ref LambdaArchitecture
+
   # --- Step Functions State Machine ---
 
   MultiDocDiscoveryStateMachineRole:
@@ -18522,6 +18561,12 @@ Resources:
 
 
 Outputs:
+  DmnEngineFunctionArn:
+    Condition: IsWorkflowsEnabled
+    Description: >-
+      The workflows DMN engine's live alias (EnableWorkflows=true only). Set it as
+      IDP_DMN_ENGINE_FUNCTION for a caller of idp_common.decision_tables' kie engine.
+    Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
     Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

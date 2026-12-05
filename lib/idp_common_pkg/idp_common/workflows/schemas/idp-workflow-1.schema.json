@@ -1,0 +1,1361 @@
+{
+  "$defs": {
+    "AccumulateStep": {
+      "additionalProperties": false,
+      "description": "Applies accumulator deltas for the case, conditionally and idempotently.",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "deltas": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "Deltas",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "accumulate",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "deltas"
+      ],
+      "title": "AccumulateStep",
+      "type": "object"
+    },
+    "ActionStep": {
+      "additionalProperties": false,
+      "description": "Sends a message to a target bound in the approved revision (M2).",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "payload": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "Payload",
+          "type": "string"
+        },
+        "payloadSchema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchemaRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Target",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "action",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "target",
+        "payload"
+      ],
+      "title": "ActionStep",
+      "type": "object"
+    },
+    "AgentStep": {
+      "additionalProperties": false,
+      "description": "A Bedrock call with a declared prompt, context paths and output schema (M2).",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "output": {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        "prompt": {
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "reads": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Reads",
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "agent",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "prompt",
+        "reads",
+        "output"
+      ],
+      "title": "AgentStep",
+      "type": "object"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "Where in a source document a term, row or step comes from.",
+      "properties": {
+        "doc": {
+          "default": "policy",
+          "description": "Which source: policy, sop, \u2026",
+          "title": "Doc",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "quote": {
+          "default": "",
+          "description": "Verbatim text from the cited section.",
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "Citation",
+      "type": "object"
+    },
+    "CollectSetStep": {
+      "additionalProperties": false,
+      "description": "Waits until the case's documents satisfy a completeness decision (M5).",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "correlateBy": {
+          "minLength": 1,
+          "title": "Correlateby",
+          "type": "string"
+        },
+        "decision": {
+          "minLength": 1,
+          "title": "Decision",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onTimeout": {
+          "default": "",
+          "title": "Ontimeout",
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "default": 1209600,
+          "maximum": 31536000,
+          "minimum": 60,
+          "title": "Timeoutseconds",
+          "type": "integer"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "collect_set",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "correlateBy",
+        "model",
+        "decision"
+      ],
+      "title": "CollectSetStep",
+      "type": "object"
+    },
+    "DecisionStep": {
+      "additionalProperties": false,
+      "description": "Evaluates DMN decisions with FEEL, from the workflow's models or a rule set's.",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "decisions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Decisions",
+          "type": "array"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "forEach": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Foreach"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "Inputs",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onRefer": {
+          "default": "",
+          "title": "Onrefer",
+          "type": "string"
+        },
+        "required": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Required",
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "decision",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "model",
+        "inputs"
+      ],
+      "title": "DecisionStep",
+      "type": "object"
+    },
+    "Export": {
+      "additionalProperties": false,
+      "description": "Merges a step's output into the case context, as the Open Workflow DSL's ``export.as``.",
+      "properties": {
+        "as": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "As",
+          "type": "string"
+        }
+      },
+      "required": [
+        "as"
+      ],
+      "title": "Export",
+      "type": "object"
+    },
+    "ForkBranch": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "accumulate": "#/$defs/AccumulateStep",
+                "action": "#/$defs/ActionStep",
+                "agent": "#/$defs/AgentStep",
+                "collect_set": "#/$defs/CollectSetStep",
+                "decision": "#/$defs/DecisionStep",
+                "fork": "#/$defs/ForkStep",
+                "human_task": "#/$defs/HumanTaskStep",
+                "lookup": "#/$defs/LookupStep",
+                "run_profile": "#/$defs/RunProfileStep",
+                "switch": "#/$defs/SwitchStep",
+                "verdict": "#/$defs/VerdictStep",
+                "wait_document": "#/$defs/WaitDocumentStep"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/RunProfileStep"
+              },
+              {
+                "$ref": "#/$defs/DecisionStep"
+              },
+              {
+                "$ref": "#/$defs/SwitchStep"
+              },
+              {
+                "$ref": "#/$defs/ForkStep"
+              },
+              {
+                "$ref": "#/$defs/HumanTaskStep"
+              },
+              {
+                "$ref": "#/$defs/WaitDocumentStep"
+              },
+              {
+                "$ref": "#/$defs/CollectSetStep"
+              },
+              {
+                "$ref": "#/$defs/LookupStep"
+              },
+              {
+                "$ref": "#/$defs/ActionStep"
+              },
+              {
+                "$ref": "#/$defs/AgentStep"
+              },
+              {
+                "$ref": "#/$defs/AccumulateStep"
+              },
+              {
+                "$ref": "#/$defs/VerdictStep"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "steps"
+      ],
+      "title": "ForkBranch",
+      "type": "object"
+    },
+    "ForkStep": {
+      "additionalProperties": false,
+      "description": "Runs well-nested branches in parallel and continues when all finish.",
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/$defs/ForkBranch"
+          },
+          "minItems": 2,
+          "title": "Branches",
+          "type": "array"
+        },
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "fork",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "branches"
+      ],
+      "title": "ForkStep",
+      "type": "object"
+    },
+    "HumanTaskStep": {
+      "additionalProperties": false,
+      "description": "Creates a case-level review task and waits for its answer (M2).",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onTimeout": {
+          "default": "",
+          "title": "Ontimeout",
+          "type": "string"
+        },
+        "queue": {
+          "default": "",
+          "title": "Queue",
+          "type": "string"
+        },
+        "taskType": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Tasktype",
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "default": 1209600,
+          "maximum": 31536000,
+          "minimum": 60,
+          "title": "Timeoutseconds",
+          "type": "integer"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "human_task",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "taskType"
+      ],
+      "title": "HumanTaskStep",
+      "type": "object"
+    },
+    "LookupStep": {
+      "additionalProperties": false,
+      "description": "Reads a core service: a policy, accumulators, or prior cases.",
+      "properties": {
+        "args": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "Args",
+          "type": "string"
+        },
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onNotFound": {
+          "default": "",
+          "title": "Onnotfound",
+          "type": "string"
+        },
+        "service": {
+          "enum": [
+            "policy",
+            "accumulator",
+            "cases"
+          ],
+          "title": "Service",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "lookup",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "service",
+        "args"
+      ],
+      "title": "LookupStep",
+      "type": "object"
+    },
+    "Requirements": {
+      "additionalProperties": false,
+      "description": "What a workflow template needs from the rule set bound at case start.",
+      "properties": {
+        "decisions": {
+          "description": "Decision names the rule set's models must provide.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Decisions",
+          "type": "array"
+        },
+        "terms": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Term name to its type (money, percent, \u2026).",
+          "title": "Terms",
+          "type": "object"
+        }
+      },
+      "title": "Requirements",
+      "type": "object"
+    },
+    "RunProfileStep": {
+      "additionalProperties": false,
+      "description": "Submits a document to the host pipeline under a profile and waits for its result.",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "document": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "Document",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onTimeout": {
+          "default": "",
+          "title": "Ontimeout",
+          "type": "string"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchemaRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "profile": {
+          "minLength": 1,
+          "title": "Profile",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "timeoutSeconds": {
+          "default": 86400,
+          "maximum": 31536000,
+          "minimum": 60,
+          "title": "Timeoutseconds",
+          "type": "integer"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "run_profile",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "profile",
+        "document"
+      ],
+      "title": "RunProfileStep",
+      "type": "object"
+    },
+    "SchemaRef": {
+      "additionalProperties": false,
+      "description": "A JSON Schema (2020-12), inline or by reference to a file in the revision.",
+      "properties": {
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path of a schema file in the revision.",
+          "title": "Ref"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema"
+        }
+      },
+      "title": "SchemaRef",
+      "type": "object"
+    },
+    "SwitchCase": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "then": {
+          "minLength": 1,
+          "title": "Then",
+          "type": "string"
+        },
+        "when": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "When",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "then"
+      ],
+      "title": "SwitchCase",
+      "type": "object"
+    },
+    "SwitchStep": {
+      "additionalProperties": false,
+      "description": "Takes the first case whose condition holds (a Choice state with JSONata conditions).",
+      "properties": {
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/SwitchCase"
+          },
+          "minItems": 1,
+          "title": "Cases",
+          "type": "array"
+        },
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "default": {
+          "default": "",
+          "title": "Default",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "switch",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "cases"
+      ],
+      "title": "SwitchStep",
+      "type": "object"
+    },
+    "VerdictStep": {
+      "additionalProperties": false,
+      "description": "Ends the case with a named verdict.",
+      "properties": {
+        "amount": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Amount"
+        },
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "currency": {
+          "default": "USD",
+          "pattern": "^[A-Z]{3}$",
+          "title": "Currency",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "reasons": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasons"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "verdict",
+          "title": "Type",
+          "type": "string"
+        },
+        "verdict": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "verdict"
+      ],
+      "title": "VerdictStep",
+      "type": "object"
+    },
+    "WaitDocumentStep": {
+      "additionalProperties": false,
+      "description": "Waits for a correlated document, then runs its profile (M2).",
+      "properties": {
+        "cite": {
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "title": "Cite",
+          "type": "array"
+        },
+        "correlateBy": {
+          "minLength": 1,
+          "title": "Correlateby",
+          "type": "string"
+        },
+        "documentClass": {
+          "default": "",
+          "title": "Documentclass",
+          "type": "string"
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Export"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "next": {
+          "default": "",
+          "title": "Next",
+          "type": "string"
+        },
+        "onError": {
+          "default": "",
+          "title": "Onerror",
+          "type": "string"
+        },
+        "onTimeout": {
+          "default": "",
+          "title": "Ontimeout",
+          "type": "string"
+        },
+        "profile": {
+          "default": "",
+          "title": "Profile",
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "default": 1209600,
+          "maximum": 31536000,
+          "minimum": 60,
+          "title": "Timeoutseconds",
+          "type": "integer"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "wait_document",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "correlateBy"
+      ],
+      "title": "WaitDocumentStep",
+      "type": "object"
+    }
+  },
+  "$id": "urn:idp:workflows:schema:idp-workflow-1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One revision of a workflow.",
+  "properties": {
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "input": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "models": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+    },
+    "name": {
+      "default": "",
+      "title": "Name",
+      "type": "string"
+    },
+    "output": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SchemaRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "refer": {
+      "default": "",
+      "title": "Refer",
+      "type": "string"
+    },
+    "requires": {
+      "$ref": "#/$defs/Requirements"
+    },
+    "schema": {
+      "const": "idp-workflow/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schemas": {
+      "additionalProperties": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Schemas",
+      "type": "object"
+    },
+    "steps": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "accumulate": "#/$defs/AccumulateStep",
+            "action": "#/$defs/ActionStep",
+            "agent": "#/$defs/AgentStep",
+            "collect_set": "#/$defs/CollectSetStep",
+            "decision": "#/$defs/DecisionStep",
+            "fork": "#/$defs/ForkStep",
+            "human_task": "#/$defs/HumanTaskStep",
+            "lookup": "#/$defs/LookupStep",
+            "run_profile": "#/$defs/RunProfileStep",
+            "switch": "#/$defs/SwitchStep",
+            "verdict": "#/$defs/VerdictStep",
+            "wait_document": "#/$defs/WaitDocumentStep"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/RunProfileStep"
+          },
+          {
+            "$ref": "#/$defs/DecisionStep"
+          },
+          {
+            "$ref": "#/$defs/SwitchStep"
+          },
+          {
+            "$ref": "#/$defs/ForkStep"
+          },
+          {
+            "$ref": "#/$defs/HumanTaskStep"
+          },
+          {
+            "$ref": "#/$defs/WaitDocumentStep"
+          },
+          {
+            "$ref": "#/$defs/CollectSetStep"
+          },
+          {
+            "$ref": "#/$defs/LookupStep"
+          },
+          {
+            "$ref": "#/$defs/ActionStep"
+          },
+          {
+            "$ref": "#/$defs/AgentStep"
+          },
+          {
+            "$ref": "#/$defs/AccumulateStep"
+          },
+          {
+            "$ref": "#/$defs/VerdictStep"
+          }
+        ]
+      },
+      "minItems": 1,
+      "title": "Steps",
+      "type": "array"
+    },
+    "version": {
+      "default": "1.0.0",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "steps"
+  ],
+  "title": "WorkflowDefinition",
+  "type": "object"
+}

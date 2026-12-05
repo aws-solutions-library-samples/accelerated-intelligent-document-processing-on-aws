@@ -1,0 +1,74 @@
+{
+  "description" : "Coverage table, dental illness row",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "payable.dmn" ],
+    "decisions" : [ "Coverage" ],
+    "context" : {
+      "Category" : "dental_illness"
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "payable",
+      "namespace" : "urn:idp:workflows:test:payable"
+    },
+    "decisions" : [ {
+      "id" : "coverage",
+      "name" : "Coverage",
+      "status" : "SUCCEEDED",
+      "result" : {
+        "sublimit" : 1000,
+        "covered" : true
+      }
+    }, {
+      "id" : "reimbursed",
+      "name" : "Reimbursed",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "ded_applied",
+      "name" : "Deductible applied",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "after_ded",
+      "name" : "After deductible",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "days_since",
+      "name" : "Days since service",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "payable_amount",
+      "name" : "Payable amount",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    } ],
+    "trace" : [ {
+      "kind" : "decision_table",
+      "node" : "Coverage",
+      "table" : "Coverage",
+      "matchedRules" : [ "coverage-dental-illness" ],
+      "selectedRules" : [ "coverage-dental-illness" ],
+      "matchedRows" : [ 1 ],
+      "selectedRows" : [ 1 ]
+    }, {
+      "kind" : "decision",
+      "id" : "coverage",
+      "name" : "Coverage",
+      "inputs" : {
+        "Category" : "dental_illness"
+      },
+      "status" : "SUCCEEDED",
+      "result" : {
+        "sublimit" : 1000,
+        "covered" : true
+      }
+    } ],
+    "messages" : [ ]
+  }
+}

@@ -113,6 +113,17 @@ MULTI_DOC_DISCOVERY_ZIP_PREFIX = "multi-doc-discovery-source-"
 # template, which is where BuildHash and the source zip's key are written.
 MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP = "multi-doc discovery image inputs (BuildHash)"
 
+# The workflows DMN engine (nested/workflows): a Maven project that the workflows
+# stack's CodeBuild project compiles during deployment, so publishing needs no JDK.
+# Its source zip is content-addressed like the multi-doc discovery one, and the same
+# hash names the jar the stack stores, so an unchanged source rebuilds nothing.
+WORKFLOWS_DMN_ENGINE_DIR = "nested/workflows/src/dmn_engine"
+WORKFLOWS_DMN_ENGINE_EXCLUDED_DIRS = frozenset(
+    {"target", ".idea", ".mvn", "__pycache__"}
+)
+WORKFLOWS_DMN_ENGINE_ZIP_PREFIX = "workflows-dmn-engine-source-"
+WORKFLOWS_DMN_ENGINE_INPUTS_DEP = "workflows DMN engine inputs (BuildHash)"
+
 
 class IDPPublisher:
     def __init__(self, verbose=False):
@@ -1527,6 +1538,83 @@ STDERR:
             )
         return build_hash
 
+    def workflows_dmn_engine_source_members(self):
+        """Every (path, arcname) pair of the DMN engine source zip, sorted.
+
+        Archive names keep the repository path, because the workflows buildspec
+        builds in ``nested/workflows/src/dmn_engine``. Maven output (``target/``) is
+        never included, so a local build cannot change the hash.
+        """
+        members = []
+        for root, dirs, files in os.walk(WORKFLOWS_DMN_ENGINE_DIR):
+            dirs[:] = sorted(
+                d for d in dirs if d not in WORKFLOWS_DMN_ENGINE_EXCLUDED_DIRS
+            )
+            for file in sorted(files):
+                file_path = os.path.join(root, file)
+                members.append(
+                    (file_path, os.path.relpath(file_path, ".").replace(os.sep, "/"))
+                )
+        return sorted(members, key=lambda member: member[1])
+
+    def workflows_dmn_engine_build_hash(self, members=None):
+        """Content hash of the DMN engine source (16 hex chars), as for multi-doc."""
+        if members is None:
+            members = self.workflows_dmn_engine_source_members()
+        digest = hashlib.sha256()
+        for file_path, arcname in members:
+            digest.update(arcname.encode("utf-8") + b"\0")
+            digest.update(self.get_file_checksum(file_path).encode("ascii") + b"\0")
+        return digest.hexdigest()[:16]
+
+    def workflows_dmn_engine_source_zipfile_name(self, members=None):
+        """The content-addressed name of the DMN engine source zip."""
+        build_hash = self.workflows_dmn_engine_build_hash(members)
+        return f"{WORKFLOWS_DMN_ENGINE_ZIP_PREFIX}{build_hash}.zip"
+
+    def package_workflows_dmn_engine_source(self):
+        """Zip the DMN engine source and upload it unless that content is already there.
+
+        The workflows stack's CodeBuild project reads it only when the stack is
+        deployed with EnableWorkflows=true, but it is always published so that a
+        template URL never names a missing object.
+        """
+        members = self.workflows_dmn_engine_source_members()
+        if not members:
+            self.console.print(
+                f"[red]❌ No DMN engine source under {WORKFLOWS_DMN_ENGINE_DIR}[/red]"
+            )
+            sys.exit(1)
+        zipfile_name = self.workflows_dmn_engine_source_zipfile_name(members)
+        zipfile_path = os.path.join(".aws-sam", zipfile_name)
+        os.makedirs(".aws-sam", exist_ok=True)
+        with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
+            for file_path, arcname in members:
+                zipf.write(file_path, arcname)
+        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
+        try:
+            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
+            self.console.print(
+                f"[green]DMN engine source already in S3: {zipfile_name}[/green]"
+            )
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "404":
+                self.console.print(
+                    f"[red]❌ Error checking S3 for the DMN engine source: {e}[/red]"
+                )
+                sys.exit(1)
+            try:
+                self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
+                self.console.print(
+                    f"[green]✅ Uploaded DMN engine source: {zipfile_name}[/green]"
+                )
+            except ClientError as upload_error:
+                self.console.print(
+                    f"[red]❌ Error uploading the DMN engine source: {upload_error}[/red]"
+                )
+                sys.exit(1)
+        return zipfile_name
+
     def multi_doc_discovery_source_zipfile_name(self, members=None):
         """The content-addressed name of the multi-doc discovery source zip."""
         build_hash = self.multi_doc_discovery_build_hash(members)
@@ -2701,6 +2789,7 @@ STDERR:
         sample_features_hash="",
         sample_features_list=None,
         multi_doc_discovery_source_zipfile=None,
+        workflows_dmn_engine_source_zipfile=None,
     ):
         """Build and package main template with smart detection.
 
@@ -2835,6 +2924,14 @@ STDERR:
                 multi_doc_build_hash = self.multi_doc_discovery_build_hash_from_zipfile(
                     multi_doc_discovery_source_zipfile
                 )
+                # The DMN engine's hash and zip key, likewise from the uploaded zip.
+                if workflows_dmn_engine_source_zipfile is None:
+                    workflows_dmn_engine_source_zipfile = (
+                        self.workflows_dmn_engine_source_zipfile_name()
+                    )
+                workflows_dmn_engine_build_hash = workflows_dmn_engine_source_zipfile[
+                    len(WORKFLOWS_DMN_ENGINE_ZIP_PREFIX) : -len(".zip")
+                ]
 
                 # Replace tokens in template
 
@@ -2930,6 +3027,12 @@ STDERR:
                     "<MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>": multi_doc_build_hash,
                     "<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>": (
                         multi_doc_discovery_source_zipfile
+                    ),
+                    "<WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>": (
+                        workflows_dmn_engine_build_hash
+                    ),
+                    "<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>": (
+                        workflows_dmn_engine_source_zipfile
                     ),
                     "<SAMPLE_FEATURES_HASH_TOKEN>": sample_features_hash,
                     "<SAMPLE_FEATURES_LIST_TOKEN>": json.dumps(
@@ -3259,6 +3362,13 @@ STDERR:
                 *MULTI_DOC_DISCOVERY_BUILD_INPUTS,
                 "src/lambda/multi_doc_discovery",
             ],
+            # Workflows (EnableWorkflows=true only): the DMN engine's build
+            # custom resource and template. The engine's Maven source is hashed
+            # separately (WORKFLOWS_DMN_ENGINE_INPUTS_DEP), as multi-doc's image is.
+            "nested/workflows": [
+                "nested/workflows/src/engine_build",
+                "nested/workflows/template.yaml",
+            ],
             # Unified pattern (combines BDA + Pipeline)
             "patterns/unified": [
                 LIB_DEPENDENCY,
@@ -3300,6 +3410,10 @@ STDERR:
                 checksums[dep] = self.get_source_files_checksum(dep)
             elif record_missing:
                 checksums[dep] = ""
+        if component == "nested/workflows":
+            checksums[WORKFLOWS_DMN_ENGINE_INPUTS_DEP] = (
+                self.workflows_dmn_engine_build_hash()
+            )
         if component == "nested/multi-doc-discovery":
             checksums[MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP] = (
                 self.multi_doc_discovery_build_hash(
@@ -4842,6 +4956,15 @@ STDERR:
                 time.time() - step_start
             )
 
+            # Package the workflows DMN engine source for its CodeBuild build
+            step_start = time.time()
+            workflows_dmn_engine_source_zipfile = (
+                self.package_workflows_dmn_engine_source()
+            )
+            timing_breakdown["Package workflows DMN engine source"] = (
+                time.time() - step_start
+            )
+
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`
             # URL the main template references resolves. It carries its own
@@ -4906,6 +5029,7 @@ STDERR:
                 sample_features_hash=sample_features_hash,
                 sample_features_list=sample_features_list,
                 multi_doc_discovery_source_zipfile=multi_doc_discovery_source_zipfile,
+                workflows_dmn_engine_source_zipfile=workflows_dmn_engine_source_zipfile,
             )
             timing_breakdown["Build & upload main template"] = time.time() - step_start
 
