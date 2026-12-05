@@ -185,6 +185,20 @@ def test_the_fold_equals_the_execution_context_at_every_step(world):
         "routed",
         "totals",
     ]
+    # An export is recorded by the next top-level Lambda-backed step (recordedBy),
+    # under the last step whose result or export was applied before it (stepId).
+    # Exports with no such step between them (here the policy lookup, the fork's
+    # branches, whose steps record only their own keys, and the switch) land in one
+    # event under the last of them, as the design documents.
+    attributed = [
+        (e["stepId"], e["output"]["recordedBy"], sorted(e["output"]["values"]))
+        for e in state["events"]
+        if e["type"] == "context_exported"
+    ]
+    assert attributed == [
+        ("route", "assess", ["coverage", "policy", "routed", "totals"]),
+        ("assess", "apply", ["payable"]),
+    ]
     assert "lookup_result" in types and "accumulator_applied" in types
     assert types[-1] == "verdict"
 

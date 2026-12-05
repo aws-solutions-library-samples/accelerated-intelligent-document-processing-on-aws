@@ -253,6 +253,18 @@ keys that branch writes, because a sibling branch's writes are already in the ca
 but not in this branch's context; the join's result is recorded by the next top-level
 step.
 
+**Whose export it was.** The event is recorded by the step after the one that exported,
+so it names both. Every task receives `previousStepId`, the id of the last step whose
+result or export was applied: the state machine keeps it in a `last_step` variable
+(inside a fork branch, the branch's own `last_<n>`, seeded from the outer one), which
+the start state sets to `""` and which each Lambda-backed step, each switch that exports,
+and each fork's join set to their own id. The `context_exported` event's `stepId` is that
+id, and its `output.recordedBy` is the id of the step that recorded it. When no
+Lambda-backed top-level step runs between several exports (a lookup followed directly
+by a fork, whose branch steps record only their own keys, then a switch), they are
+recorded together in one event under the last of those steps. A state machine approved
+before `previousStepId` existed passes none, and its events name no step, as before.
+
 `test_replay_equivalence.py` checks this property: it compiles a definition, runs the
 state machine in a small ASL interpreter whose tasks call the real step runner against
 moto tables and the engine's recorded answers, and compares the fold with `$context` at
@@ -274,6 +286,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
 | `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token once the host has processed the document. See below |
 | `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Creates the case's task and returns; the execution waits until `answerTask` resumes it. See [Human tasks](#human-tasks) |
+| `wait_document` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Registers a waiter for the case's identifier, records `wait_started` and returns; the document signal function resolves the token when a document carrying that identifier has been processed. See [Waiting for a correlated document](#waiting-for-a-correlated-document) |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
 `{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
@@ -474,9 +487,132 @@ result would be larger than a step result can hold (about 240 KB) also refer.
   submitted. When the two differ, the next step records `documents` in branch order
   with a `context_exported` event.
 
+### Waiting for a correlated document
+
+A `wait_document` step waits for a document the case did not submit: one that arrives
+on its own through any ordinary upload to the host (the web UI, the SDK, the CLI, a
+direct S3 upload), and carries the case's identifier. Once the host has processed it,
+the step's result is the one a `run_profile` step gives, and the document is read where
+the host wrote it; nothing is copied.
+
+```json
+{"id": "vet", "type": "wait_document", "title": "Vet notes",
+ "correlateBy": "claim_number", "documentClass": "VetNotes",
+ "matchFact": "claim_number", "timeoutSeconds": 604800, "onTimeout": "ask-again",
+ "export": {"as": "{% $merge([$context, {'vet': $output.facts}]) %}"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `correlateBy` | The case identifier to wait on, a lowercase word (`claim_number`). Validation refuses any other shape, because identifiers are stored lowercase and an attribute key decodes to that shape |
+| `documentClass` | Optional. Only a document whose class (its first section's) is this one, compared without regard to case, resolves the wait |
+| `matchFact` | Optional. The extracted field compared with the identifier when the document carries no attribute for it; empty means the identifier's own name |
+| `timeoutSeconds`, `onTimeout` | The deadline (14 days by default) and where a timeout goes; empty means refer |
+| `profile` | Not used in this release: the document is read as the host processed it, under whatever profile its upload selected |
+
+**Registration.** The step compiles to a `Task` on
+`arn:<partition>:states:::lambda:invoke.waitForTaskToken` with `TimeoutSeconds` set to
+the step's `timeoutSeconds`, as a run_profile step does. The step function reads the
+case's identifier named by `correlateBy`; a case without one refers at once (an `error`
+event, `WaitRefused`, and the token resolved with the refer). Otherwise it writes, in
+`CasesTable`:
+
+* `WAIT#<correlateBy>#<value>` / `CASE#<caseId>#<stepId>`, the **waiter**: `caseId`,
+  `stepId`, the task token, `documentClass`, `matchFact`, `since` and `expiresAt` (the
+  deadline, which is also the table's time to live);
+* `CASE#<caseId>` / `TOKEN#<stepId>` with `kind: wait_document`, the same token item a
+  run_profile step stores, naming the waiter's key;
+* `WAITFACTS` / `<correlateBy>#<matchFact>`, which fields the correlator reads for an
+  extracted match, kept for as long as the longest-lived waiter that needs it.
+
+It records `wait_started` (`{waitingFor, correlateBy, matchFact, documentClass, since,
+expiresAt}`, never the identifier's value), sets the case `waiting` with `waitingOn`
+`{kind: "document", stepId, since, expiresAt, waitingFor: <correlateBy>}`, and returns.
+A retried invoke of the same state renews the token and registers nothing new.
+
+**Correlation (decision D-18).** The OutputBucket rule that serves run_profile steps
+matches every document's run manifest and review status object, not only those under
+`workflows/`. For a document outside `workflows/`, `DocumentSignalFunction` reads the
+document's tracking row with a consistent read and goes on only when its `ObjectStatus`
+is `COMPLETED` with no open review (a review status object saying `complete` or
+`not_reviewed` also counts). A failed, rejected or held document resolves nothing, and
+the wait goes on. It then looks for waiters in two passes:
+
+1. **Identifier.** The host stores the attributes it read at intake on the tracking row
+   as `DocumentAttributes` (`idp_common.dynamodb.service`, written on create and read
+   back into `Document.attributes`). An upload sent with the S3 metadata
+   `idp-attr-claim-number: CLM-7` carries `claim_number: "CLM-7"`, because intake turns
+   `-` in the metadata name into `_` (see [Document attributes](document-attributes.md)).
+   Each attribute whose key is an identifier name and whose value is text or an integer
+   names one partition, `WAIT#<key>#<value>`, which is read.
+2. **Extracted.** Only when the first pass found no live waiter: for each `WAITFACTS`
+   registration, the document's extracted field `matchFact` (a top-level field of its
+   facts, read as a run_profile step reads them) names `WAIT#<correlateBy>#<value>`,
+   and only waiters with that `matchFact` count. A `correlateBy` the document carries
+   as an attribute is skipped here, so an attribute that names another claim is never
+   overruled by an extracted value.
+
+A waiter counts when it is before its deadline and, if it names a `documentClass`, the
+document is of that class. Then:
+
+| Waiters that count | Outcome |
+|---|---|
+| None | Nothing is recorded anywhere; the function logs that no step waits, without any value |
+| Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
+| Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace: the stack name) is incremented, and the log records how many matched, without the value |
+
+Two steps of the same case waiting on the same value count as two, so they are
+ambiguous too. Facts larger than a step result can hold refer, as for run_profile.
+
+**Replay.** The state machine's `Assign` for an `ok` result writes `facts.<stepId>` and
+appends `{stepId, key, class, label, status}` to `documents`, and the case store's fold
+of `document_result` does the same, adding the entry when the case has none for that
+step and key (a run_profile step's entry already exists from `document_submitted`).
+`test_correlation.py` runs a compiled wait, at the top level and inside fork branches,
+through the test interpreter and checks the fold against the execution at every step.
+
+**Timeouts and the sweeper.** Step Functions' own timeout, or the sweeper's
+`DocumentTimedOut`, goes through the step's timeout task to `onTimeout` or refer, and
+that task (like the step's error task) deletes the waiter, so a document arriving later
+resolves nothing. The 15-minute sweep reads the waiters and registrations in the same
+scan as the run_profile items: a waiter past its deadline is claimed and its token
+failed with `DocumentTimedOut`; a waiter whose case has closed or failed, or whose
+token is no longer the step's, is deleted; an expired `WAITFACTS` registration is
+deleted.
+
+**Idempotency** follows the run_profile signal: the claim comes before anything is
+recorded, a claim older than five minutes may be taken again, `wait_resolved` and
+`document_result` are not recorded twice for the same wait, and a spent token is logged
+at warning and swallowed. Nothing logs a token, an identifier value, an object key or a
+fact.
+
+**What an operator needs.** Nothing beyond enabling workflows: correlation reads the
+attributes from the document's own tracking row, so the host's
+[indexed attribute keys](document-attributes.md#choosing-the-indexed-keys) are not
+needed, and indexing `claim_number` changes nothing here (it serves the document
+lookups in the UI and the API). The uploader must send the attribute (or the profile
+must extract the field the step's `matchFact` names), and the host's document versioning
+must be on (the default), because the run manifest is the event that announces a
+completed document; a document that is not reviewed and has no manifest is not seen.
+
+**Not done in this slice.**
+
+* **Triage.** SPEC §6.3 sends a document with no waiting case, or with two or more, to a
+  triage task in the workflow's triage queue, or starts a new case when a trigger
+  accepts its class. Here, no match is ignored and an ambiguous match is counted and
+  logged; the triage queue is a later slice.
+* **A document that arrived first.** Only documents processed after the waiter exists
+  are seen; one processed before the step started is not looked up. A later reprocess
+  of it announces it again, and then it can resolve the wait.
+* **Re-running under the step's `profile`.** The document is read as processed; a
+  profile of the step's own would need a copy under `workflows/`, as run_profile makes.
+* **A sweep for missed events.** The sweeper fails and cleans waiters but cannot find a
+  document whose event was missed, because no index maps a value to documents without
+  the host's attribute index; a reprocess announces the document again.
+
 ### Steps that do not run yet
 
-`wait_document`, `collect_set`, `action` and `agent` steps, a `lookup` of
+`collect_set`, `action` and `agent` steps, a `lookup` of
 `cases`, a decision with `forEach`, and a `human_task` inside a fork branch validate, so a
 definition can be written ahead of them, but this release does not run them. The
 compiler turns each into a `Pass` state that refers with the reason, and approval refuses
@@ -651,11 +787,17 @@ The workflows stack adds:
   stack's key, and may send task success and failure on
   `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*` only;
 * `DocumentResultRule`, the EventBridge rule on the OutputBucket's Object Created events
-  for `workflows/*/runs/*/manifest.json` and `workflows/*/review/status.json`, and
-  `DocumentSweepRule`, its 15-minute schedule.
+  for `*/runs/*/manifest.json` and `*/review/status.json` (every document's, so a
+  correlated document is seen), and `DocumentSweepRule`, its 15-minute schedule. For
+  wait_document steps the signal function's role reads `OutputBucket/*` (read only; a
+  correlated document's results can be at any key). `WorkflowCorrelationAmbiguous` is
+  written in CloudWatch's embedded metric format to the function's own log group, so the
+  role holds no metric grant.
 
 The main stack passes the InputBucket, the OutputBucket, the tracking table and the
-configuration table to the workflows stack as parameters.
+configuration table to the workflows stack as parameters, and the host REST API's base
+URL (the API resolver stack's `HttpApiEndpoint`) as `HostApiUrl`, which the workflows
+stack exports as `<StackName>-WorkflowsApiUrl` for clients of the Cognito route.
 * the `Tasks` index on `CasesTable`, and a policy on the Workflow API function's role
   allowing `dynamodb:Query` on that index and `states:SendTaskSuccess` on
   `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*`, the same
@@ -678,6 +820,7 @@ deleting the stack does not delete them.
 | — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at approval |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |
+| — | A wait_document step resolves on a deployed stack | Unverified. The registrar, the correlator and the sweeper are tested against moto and a stub `SendTaskSuccess`, and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_wait.py` exercises a deployed stack and has not been run. That the EventBridge rule's `*/runs/*/manifest.json` wildcard matches keys at every depth of the OutputBucket is inferred from the EventBridge documentation |
 | — | A human task resumes its execution as the offline tests assume | Unverified. The compiled `.waitForTaskToken` state is checked structurally, and the task operations against moto and a stub `SendTaskSuccess`; `nested/workflows/scripts/e2e_task.py` exercises a deployed stack and has not been run. In particular, that a function error from the `.waitForTaskToken` invoke reaches the state's `Catch`, and that a retried invoke's new token replaces the first, are inferred from the Step Functions documentation |
 | — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
 | — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval; delete `<StackName>-wf-*` state machines by hand |

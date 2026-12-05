@@ -345,9 +345,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         }
 
         # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
-        # it through the UI REST API (APIRESOLVERSTACK) and it DependsOn that
-        # stack, which headless mode removes, so it goes with it; EnableWorkflows
-        # defaults to 'false' in _remove_parameters.
+        # it through the UI REST API (APIRESOLVERSTACK) and it reads that stack's
+        # HttpApiEndpoint output, which headless mode removes, so it goes with it;
+        # EnableWorkflows defaults to 'false' in _remove_parameters.
         self.workflows_resources: Set[str] = {
             "WORKFLOWSSTACK",
         }

@@ -41,6 +41,7 @@ def handler(monkeypatch):
         "CASES_TABLE": "cases",
         "TRACKING_TABLE": "tracking",
         "OUTPUT_BUCKET": "out",
+        "METRIC_NAMESPACE": "idp",
     }.items():
         monkeypatch.setenv(name, value)
     with mock_aws():
@@ -68,6 +69,22 @@ def test_a_manifest_event_with_nothing_waiting_does_nothing(handler):
         _event("out", "workflows/c-1/read/a.pdf/runs/r/manifest.json")
     )
     assert out == {"outcome": "not-waiting"}
+
+
+def test_a_manifest_outside_workflows_goes_to_the_correlator(handler):
+    out = handler.handler(_event("out", "inbox/vet.pdf/runs/r/manifest.json"))
+    assert out == {"outcome": "not-tracked"}
+
+
+def test_the_ambiguity_metric_is_an_embedded_metric_line(handler, capsys):
+    handler._metric("WorkflowCorrelationAmbiguous", 1)
+    line = json.loads(capsys.readouterr().out)
+    (directive,) = line["_aws"]["CloudWatchMetrics"]
+    assert directive["Namespace"] == "idp"
+    assert directive["Metrics"] == [
+        {"Name": "WorkflowCorrelationAmbiguous", "Unit": "Count"}
+    ]
+    assert line["WorkflowCorrelationAmbiguous"] == 1
 
 
 def test_an_event_of_another_bucket_is_ignored(handler):
@@ -132,15 +149,17 @@ STATE_MACHINES = {
 }
 
 
-def test_the_rule_matches_only_manifests_and_review_status_under_workflows(template):
+def test_the_rule_matches_only_manifests_and_review_status(template):
+    """Every document's, not only workflow submissions': any of them may be the one
+    a wait_document step waits for."""
     rule = template["Resources"]["DocumentResultRule"]["Properties"]
     pattern = rule["EventPattern"]
     assert pattern["source"] == ["aws.s3"]
     assert pattern["detail-type"] == ["Object Created"]
     assert pattern["detail"]["bucket"]["name"] == [{"Ref": "OutputBucketName"}]
     assert pattern["detail"]["object"]["key"] == [
-        {"wildcard": "workflows/*/runs/*/manifest.json"},
-        {"wildcard": "workflows/*/review/status.json"},
+        {"wildcard": "*/runs/*/manifest.json"},
+        {"wildcard": "*/review/status.json"},
     ]
     assert rule["Targets"] == [
         {"Id": "DocumentSignal", "Arn": {"GetAtt": "DocumentSignalFunction.Arn"}}
@@ -158,9 +177,13 @@ def test_the_signal_function_has_narrow_grants(template):
     for statement in statements:
         for action in _actions(statement):
             by_action.setdefault(action, []).append(statement["Resource"])
+    # Read only, in the stack's own output bucket: a correlated document can be at
+    # any key there.
     assert by_action["s3:GetObject"] == [
-        {"Sub": "arn:${AWS::Partition}:s3:::${OutputBucketName}/workflows/*"}
+        {"Sub": "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"}
     ]
+    # The ambiguity metric goes through the log group (embedded metric format).
+    assert "cloudwatch:PutMetricData" not in by_action
     assert "s3:PutObject" not in by_action
     assert by_action["states:SendTaskSuccess"] == [STATE_MACHINES]
     assert by_action["dynamodb:DeleteItem"] == [{"GetAtt": "CasesTable.Arn"}]
@@ -194,5 +217,6 @@ def test_the_main_stack_passes_every_new_parameter():
         "OutputBucketName: !Ref OutputBucket",
         "TrackingTableName: !Ref TrackingTable",
         "ConfigurationTableName: !Ref ConfigurationTable",
+        "HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint",
     ):
         assert line in block

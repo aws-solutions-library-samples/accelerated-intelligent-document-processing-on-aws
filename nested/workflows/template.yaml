@@ -90,6 +90,11 @@ Parameters:
     Description: >-
       The main stack's ConfigurationTable, read to check that a run_profile step's
       profile exists
+  HostApiUrl:
+    Type: String
+    Description: >-
+      Base URL of the host's REST API (the API resolver stack's HttpApiEndpoint), where
+      signed-in people call the Workflow API; exported as WorkflowsApiUrl for clients
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
@@ -99,7 +104,7 @@ Conditions:
   # As the host REST API: access logs at DEBUG and INFO only. A REST API stage
   # refuses an access log setting until the Region's API Gateway CloudWatch role
   # is set, which the host's API resolver stack does under the same condition;
-  # the main stack creates that stack first (WORKFLOWSSTACK DependsOn it).
+  # the main stack creates that stack first (WORKFLOWSSTACK reads its output).
   EnableApiAccessLogs:
     !Or [!Equals [!Ref LogLevel, "DEBUG"], !Equals [!Ref LogLevel, "INFO"]]
 
@@ -1005,10 +1010,12 @@ Resources:
               - Effect: Allow
                 Action: dynamodb:GetItem
                 Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
-              # Its results, review status and manifests, under workflows/ only.
+              # A document's results, review status and manifests: under workflows/
+              # for a run_profile step, and anywhere for a document a wait_document
+              # step may be waiting for (read only; the bucket is the stack's own).
               - Effect: Allow
                 Action: s3:GetObject
-                Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/workflows/*"
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
               # The case store: the document_result event, the waiting items it
               # deletes once resolved, and the sweep over them.
               - Effect: Allow
@@ -1047,7 +1054,7 @@ Resources:
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Description: Workflow documents - resolves run_profile steps when the host has processed their document
+      Description: Workflow documents - resolves run_profile and wait_document steps when the host has processed their document
       Handler: index.handler
       Runtime: python3.12
       CodeUri: src/document_signal/
@@ -1066,16 +1073,21 @@ Resources:
           CASES_TABLE: !Ref CasesTable
           TRACKING_TABLE: !Ref TrackingTableName
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # WorkflowCorrelationAmbiguous is published in the embedded metric
+          # format, through the function's own log group: no metric grant.
+          METRIC_NAMESPACE: !Ref StackName
       LoggingConfig:
         LogGroup: !Ref DocumentSignalFunctionLogGroup
 
   # The host writes <document key>/runs/<run_id>/manifest.json when a document's
   # execution succeeds, and <document key>/review/status.json as its review
-  # moves; a submitted document's key is workflows/<case>/<step>/<name>.
+  # moves; a submitted document's key is workflows/<case>/<step>/<name>. Every
+  # other document's objects are matched too, because any of them may be the one
+  # a wait_document step waits for: the function correlates those by identifier.
   DocumentResultRule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Resolve a workflow run_profile step when the host records its document's run or review
+      Description: Resolve workflow run_profile and wait_document steps when the host records a document's run or review
       State: ENABLED
       EventPattern:
         source:
@@ -1088,8 +1100,8 @@ Resources:
               - !Ref OutputBucketName
           object:
             key:
-              - wildcard: "workflows/*/runs/*/manifest.json"
-              - wildcard: "workflows/*/review/status.json"
+              - wildcard: "*/runs/*/manifest.json"
+              - wildcard: "*/review/status.json"
       Targets:
         - Id: DocumentSignal
           Arn: !GetAtt DocumentSignalFunction.Arn
@@ -1241,7 +1253,7 @@ Outputs:
   WorkflowsApiFunctionArn:
     Description: The Workflow API function, which the host dispatcher routes the workflow operations to
     Value: !GetAtt WorkflowsApiFunction.Arn
-  # The six values below are also host exports, `<StackName>-<Name>`, for
+  # The values below are also host exports, `<StackName>-<Name>`, for
   # extensions (docs/workflows-api.md, "Exports"). This stack produces them
   # itself rather than the feature platform's stack because the platform stack
   # cannot depend on this one: this stack deploys after the API stack, which
@@ -1252,6 +1264,11 @@ Outputs:
     Value: !Sub "https://${WorkflowsIamApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
     Export:
       Name: !Sub "${StackName}-WorkflowsIamApiUrl"
+  WorkflowsApiUrl:
+    Description: Base URL of the host REST API's Cognito route; POST {url}/op/{operation} with a user pool token
+    Value: !Ref HostApiUrl
+    Export:
+      Name: !Sub "${StackName}-WorkflowsApiUrl"
   WorkflowsIamApiId:
     Description: REST API id of the IAM route, for execute-api:Invoke grants
     Value: !Ref WorkflowsIamApi

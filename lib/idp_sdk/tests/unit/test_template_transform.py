@@ -740,6 +740,6 @@ def test_headless_post_processing_decompressor_keeps_no_review_table_reference()
 
 
 def test_workflows_stack_is_removed_and_defaults_off():
-    """WORKFLOWSSTACK DependsOn the removed APIRESOLVERSTACK, so headless drops it."""
+    """WORKFLOWSSTACK reads the removed APIRESOLVERSTACK's output, so headless drops it."""
     t = HeadlessTemplateTransformer()
     assert "WORKFLOWSSTACK" in t.all_resources_to_remove

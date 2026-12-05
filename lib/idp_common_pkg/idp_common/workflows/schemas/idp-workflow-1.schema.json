@@ -1191,7 +1191,7 @@
     },
     "WaitDocumentStep": {
       "additionalProperties": false,
-      "description": "Waits for a correlated document, then runs its profile (M2).",
+      "description": "Waits for a correlated document that arrives on its own, and reads its result.\n\n``correlateBy`` names the case identifier the document must carry, as a document\nattribute of the same name or, failing that, as an extracted field named\n``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the\ndocument is read as the host processed it (docs/workflows-design.md).",
       "properties": {
         "cite": {
           "items": {
@@ -1224,6 +1224,11 @@
         "id": {
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
           "title": "Id",
+          "type": "string"
+        },
+        "matchFact": {
+          "default": "",
+          "title": "Matchfact",
           "type": "string"
         },
         "next": {

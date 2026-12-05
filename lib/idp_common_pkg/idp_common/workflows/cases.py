@@ -196,6 +196,21 @@ def fold(
                 if document["key"] == data.get("key"):
                     document["status"] = data.get("status", document["status"])
                     document["class"] = data.get("class") or document["class"]
+            # A wait_document step's document was not submitted by the case, so its
+            # entry is added by its result, as the state machine's Assign adds it.
+            if not any(
+                d["stepId"] == step and d["key"] == data.get("key")
+                for d in context["documents"]
+            ):
+                context["documents"].append(
+                    {
+                        "stepId": step,
+                        "key": data.get("key", ""),
+                        "class": data.get("class", ""),
+                        "label": data.get("label", ""),
+                        "status": data.get("status", ""),
+                    }
+                )
             context["facts"][step] = copy.deepcopy(data.get("facts") or {})
         elif kind == "decision_evaluated":
             context["decisions"][step] = copy.deepcopy(data.get("outputs") or {})
@@ -284,6 +299,11 @@ def summarize(event: Mapping[str, Any]) -> str:
     if kind == "wait_started":
         return f"Waiting for {data.get('waitingFor', 'a document')}"
     if kind == "wait_resolved":
+        method = data.get("method")
+        if method == "identifier":
+            return "The awaited document arrived, matched by its identifier attribute"
+        if method == "extracted":
+            return "The awaited document arrived, matched by its extracted identifier"
         return "The awaited document arrived"
     if kind == "action_sent":
         return f"Sent {title}"

@@ -601,6 +601,10 @@ class DocumentSignal:
     read_json: Callable[[str], Any]
     output_bucket: str
     clock: Callable[[], float] = field(default=time.time, repr=False)
+    #: A ``correlation.DocumentCorrelator``: documents outside ``workflows/`` go to
+    #: it, and the sweeper hands it the waiters of ``wait_document`` steps. None
+    #: where the stack does not correlate documents.
+    waits: Any = None
 
     # --- entry points -------------------------------------------------------------
 
@@ -610,6 +614,8 @@ class DocumentSignal:
             return "ignored"
         document_key, which = document_key_of(key)
         if document_key is None:
+            if self.waits is not None and not key.startswith(KEY_PREFIX):
+                return self.waits.on_object(bucket, key)
             return "ignored"
         item = self.cases.table.get_item(
             Key=docwait_key(document_key), ConsistentRead=True
@@ -627,14 +633,20 @@ class DocumentSignal:
         from boto3.dynamodb.conditions import Attr
 
         counts: dict[str, int] = {}
-        kwargs: dict[str, Any] = {
-            "FilterExpression": Attr("PK").begins_with(DOCWAIT_PREFIX)
-            & Attr("SK").eq(DOCWAIT_SK)
-        }
+        documents = Attr("PK").begins_with(DOCWAIT_PREFIX) & Attr("SK").eq(DOCWAIT_SK)
+        kwargs: dict[str, Any] = {"FilterExpression": documents}
+        if self.waits is not None:
+            # The wait_document waiters (WAIT#…) and their field registrations
+            # (WAITFACTS), in the same scan.
+            kwargs["FilterExpression"] = documents | Attr("PK").begins_with("WAIT")
         while True:
             page = self.cases.table.scan(**kwargs)
             for item in page.get("Items", []):
                 try:
+                    if not str(item.get("PK", "")).startswith(DOCWAIT_PREFIX):
+                        outcome = self.waits.sweep_item(item)
+                        counts[outcome] = counts.get(outcome, 0) + 1
+                        continue
                     outcome = self.resolve(item, swept=True)
                 except Exception:  # noqa: BLE001 - one item must not stop the sweep
                     logger.error(

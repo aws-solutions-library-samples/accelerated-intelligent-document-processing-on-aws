@@ -223,6 +223,9 @@ class StepRunner:
     #: A ``documents.DocumentSubmitter``, for ``run_profile`` steps; None on a stack
     #: that cannot submit documents.
     documents: Any = None
+    #: A ``correlation.WaitRegistrar``, for ``wait_document`` steps; None on a stack
+    #: that cannot correlate documents.
+    waits: Any = None
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -247,7 +250,12 @@ class StepRunner:
         self._task_token = str(event.get("taskToken") or "")
         try:
             self._record_exports(
-                case_id, step_id, events, context, event.get("exportKeys")
+                case_id,
+                step_id,
+                events,
+                context,
+                event.get("exportKeys"),
+                previous=str(event.get("previousStepId") or ""),
             )
         except Exception:  # noqa: BLE001 - a terminal records its verdict regardless
             if not terminal:
@@ -289,7 +297,13 @@ class StepRunner:
         events: list[dict[str, Any]],
         context: Mapping[str, Any],
         keys: Optional[list[str]],
+        previous: str = "",
     ) -> None:
+        """Record what the context gained since the case store last saw it. The
+        export belongs to the step that finished before this one (``previous``, which
+        the state machine passes as ``previousStepId``); ``recordedBy`` is this step.
+        A state machine compiled before ``previousStepId`` existed passes none, and
+        the event then names no step."""
         folded = fold(events)
         names = list(context) if keys is None else [k for k in keys if k in context]
         changed = {
@@ -303,8 +317,8 @@ class StepRunner:
                 case_id,
                 "context_exported",
                 actor=SYSTEM,
-                step_id="",
-                output={"values": storable(changed), "observedBy": step_id},
+                step_id=previous,
+                output={"values": storable(changed), "recordedBy": step_id},
             )
 
     # --- reads ----------------------------------------------------------------------
@@ -889,6 +903,9 @@ class StepRunner:
         )
         if step.get("type") == "human_task":
             self._expire_task(case["caseId"], step_id, "", f"the step failed ({code})")
+        if step.get("type") == "wait_document" and self.waits is not None:
+            # Timed out or failed: no document may resolve this wait afterwards.
+            self.waits.cancel(case["caseId"], step_id)
         return {
             "status": "refer",
             "output": {},
@@ -963,3 +980,15 @@ _KINDS = {
 #: ``run_profile`` waits for a task token (``documents``); registered apart from the
 #: kinds above, which answer in the invoke.
 _KINDS["run_profile"] = StepRunner._run_profile
+
+
+def _wait_document(self, case, step_id, step, args) -> dict[str, Any]:
+    """Register the step's waiter and return; the task waits for its token, which the
+    document correlator resolves (``correlation``)."""
+    if self.waits is None:
+        raise RuntimeError("this stack cannot run wait_document steps")
+    return self.waits.register(case, step_id, step, args)
+
+
+#: ``wait_document`` waits for a task token too (``correlation``).
+_KINDS["wait_document"] = _wait_document

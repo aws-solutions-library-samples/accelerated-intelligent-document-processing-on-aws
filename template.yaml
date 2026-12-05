@@ -16729,9 +16729,10 @@ Resources:
   WORKFLOWSSTACK:
     Type: AWS::CloudFormation::Stack
     Condition: IsWorkflowsEnabled
+    # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
+    # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
     DependsOn:
       - IsStacknameLengthOK
-      - APIRESOLVERSTACK
     Properties:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
@@ -16758,6 +16759,8 @@ Resources:
         OutputBucketName: !Ref OutputBucket
         TrackingTableName: !Ref TrackingTable
         ConfigurationTableName: !Ref ConfigurationTable
+        # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
+        HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
 
   # --- Step Functions State Machine ---
 

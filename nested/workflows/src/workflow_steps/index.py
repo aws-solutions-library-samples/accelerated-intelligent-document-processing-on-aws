@@ -14,7 +14,9 @@ Two events reach it:
 
 A ``run_profile`` step's task waits for a task token: this function submits the
 document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
-``DocumentSignalFunction`` resolves the token when the document is processed.
+``DocumentSignalFunction`` resolves the token when the document is processed. A
+``wait_document`` step registers a waiter for a document that arrives on its own
+(``idp_common.workflows.correlation.WaitRegistrar``), and the same function resolves it.
 
 A transient cause is re-raised as ``TransientError``, the name the compiled Retry lists.
 Nothing here logs a value from a case.
@@ -31,6 +33,7 @@ import boto3
 from idp_common.decision_tables.kie import KieEngine
 from idp_common.utils.transient_errors import raise_if_transient
 from idp_common.workflows.cases import CaseStore
+from idp_common.workflows.correlation import WaitRegistrar
 from idp_common.workflows.definitions import DefinitionStore
 from idp_common.workflows.documents import DocumentSubmitter, TaskTokens
 from idp_common.workflows.policies import PolicyStore
@@ -75,6 +78,7 @@ _RUNNER = StepRunner(
     policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
     engine=KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]),
     documents=_documents(),
+    waits=WaitRegistrar(cases=_CASES, tokens=TaskTokens(boto3.client("stepfunctions"))),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

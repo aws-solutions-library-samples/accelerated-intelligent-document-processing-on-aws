@@ -7,7 +7,9 @@
   floor, and invokes this function with a resolver-shaped event (``arguments``,
   ``identity.claims``, ``info.fieldName``). Errors are raised as exceptions whose class
   NAME the dispatcher maps to a status: ``PermissionError`` 403, ``ResourceNotFound``
-  404, ``ValueError`` 400, and ``Conflict``/``ModelRefused``/``UnknownOperation``.
+  404, ``ValueError`` 400, and ``Conflict``/``ModelRefused``/``UnknownOperation``;
+  ``Unavailable`` (an index still building) is raised as ``ReportedServerError``, whose
+  message the dispatcher passes through.
 * **IAM route.** The workflows stack's REST API authenticates the caller with SigV4 and
   sends an API Gateway proxy event; the caller is ``requestContext.identity.userArn``.
   Errors are returned as HTTP responses with the same ``errorType`` values.
@@ -27,6 +29,7 @@ from typing import Any
 
 import boto3
 
+from idp_common.api_adapter import ReportedServerError
 from idp_common.workflows import api as wf_api
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.definitions import DefinitionStore
@@ -128,6 +131,8 @@ _RAISE_AS = {
     "Conflict": Conflict,
     "ModelRefused": ModelRefused,
     "UnknownOperation": UnknownOperation,
+    # The dispatcher passes a ReportedServerError's message through, as a 500.
+    "Unavailable": ReportedServerError,
 }
 
 

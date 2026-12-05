@@ -152,6 +152,9 @@ WORKFLOWS_EXPORTS = (
     "CasesTableName",
     "DmnEngineFunctionArn",
     "PoliciesTableName",
+    # The host REST API's base URL, for clients of the Cognito route. The value is
+    # the API resolver stack's output, passed in by the main template.
+    "WorkflowsApiUrl",
     "WorkflowsIamApiId",
     "WorkflowsIamApiUrl",
     "WorkflowsTableName",

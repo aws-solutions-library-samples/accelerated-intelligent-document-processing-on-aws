@@ -805,6 +805,7 @@ without workflows:
 
 | Export                                    | For                                                                   |
 | ----------------------------------------- | --------------------------------------------------------------------- |
+| `<MainStackName>-WorkflowsApiUrl`         | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
 | `<MainStackName>-WorkflowsIamApiUrl`      | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
 | `<MainStackName>-WorkflowsIamApiId`       | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
 | `<MainStackName>-WorkflowsTableName`      | Read-only access to workflow definitions and rule sets                |

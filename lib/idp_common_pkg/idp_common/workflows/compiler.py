@@ -27,7 +27,10 @@ the step's export when the status is ``ok`` (always as ``$merge([$context, expor
 an export can add or replace top-level keys but never remove one, and never the keys the
 runtime owns), and a ``Choice`` routes on the status. The step function records the
 exports it sees (``context_exported``) before each step, so replaying the case store gives
-the execution's context. See ``docs/workflows-design.md``.
+the execution's context. Each task also receives ``previousStepId``, the id of the last
+step whose result or export was applied (a ``last_step`` variable, or a fork branch's
+own), so the export is recorded under the step that made it. See
+``docs/workflows-design.md``.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from .models import (
     RunProfileStep,
     SwitchStep,
     VerdictStep,
+    WaitDocumentStep,
     WorkflowDefinition,
     _blank_literals,
     expression_body,
@@ -174,6 +178,9 @@ class _Scope:
     #: Context keys this branch writes, which the step function records; None at top.
     keys: Optional[list[str]] = None
     fails: dict[str, str] = field(default_factory=dict)
+    #: The variable holding the id of the last step whose result or export was
+    #: applied, passed to every task as ``previousStepId`` (a branch's own, as ``var``).
+    last: str = "last_step"
 
     @property
     def ctx(self) -> str:
@@ -307,6 +314,8 @@ class _Compiler:
         arguments: dict[str, Any] = {
             "caseId": _jsonata(f"{scope.ctx}.caseId"),
             "stepId": step_id,
+            # Whose exports the step function records before this step runs.
+            "previousStepId": _jsonata(f"${scope.last}"),
             "kind": kind,
             "step": dict(step),
             "args": args,
@@ -420,6 +429,15 @@ class _Compiler:
             }
             ok_parts += _document_parts(c, step)
             statuses.append(("info_not_found", self._info_not_found(scope)))
+        elif isinstance(step, WaitDocumentStep):
+            kind = "wait_document"
+            args = {
+                # As a run_profile step: the token the document correlator resolves
+                # the task with, and the entry time a retried invoke shares.
+                "taskToken": _jsonata("$states.context.Task.Token"),
+                "enteredTime": _jsonata("$states.context.State.EnteredTime"),
+            }
+            ok_parts += _document_parts(c, step)
         else:  # pragma: no cover - the caller dispatches only these kinds
             raise CompileError(f"step {step.id!r}: no task for {step.type}")
         ok_parts += always
@@ -446,6 +464,8 @@ class _Compiler:
             catch_next=self._error_recorder(scope, step),
             assign=assign,
         )
+        # The next task records this step's export under this step's id.
+        scope.states[step.id].setdefault("Assign", {})[scope.last] = step.id
         scope.states[route] = {
             "Type": "Choice",
             "Comment": f"Route on the outcome of {step.id}",
@@ -458,10 +478,12 @@ class _Compiler:
             ],
             "Default": self._refer(scope, step),
         }
-        if isinstance(step, RunProfileStep):
+        if isinstance(step, (RunProfileStep, WaitDocumentStep)):
             self._wait_for_document(scope, step)
 
-    def _wait_for_document(self, scope: _Scope, step: RunProfileStep) -> None:
+    def _wait_for_document(
+        self, scope: _Scope, step: Union[RunProfileStep, WaitDocumentStep]
+    ) -> None:
         """Make a run_profile task wait for its task token (SPEC section 6.1).
 
         The step function submits the document and returns; the task waits until the
@@ -489,7 +511,11 @@ class _Compiler:
             kind="error",
             step={"type": step.type},
             args={"error": _jsonata(_guarded("$states.input.error"))},
-            comment=f"Record that the document of {step.id} was not processed in time",
+            comment=(
+                f"Record that the document {step.id} waits for did not arrive in time"
+                if isinstance(step, WaitDocumentStep)
+                else f"Record that the document of {step.id} was not processed in time"
+            ),
             next_=step.on_timeout or self._refer(scope, step, explicit=False),
             catch_next=fallback,
             catch_output=_jsonata(
@@ -558,6 +584,7 @@ class _Compiler:
                 "Output": _jsonata("{'error': $states.errorOutput}"),
             },
         )
+        state["Assign"][scope.last] = step.id
         scope.states[step.id] = state
         fallback = (
             self._builtin(REFER)
@@ -613,7 +640,8 @@ class _Compiler:
         parts = self._merge_export(scope, step)
         if parts:
             assign = {
-                scope.var: _jsonata(f"$merge([{', '.join([scope.ctx, *parts])}])")
+                scope.var: _jsonata(f"$merge([{', '.join([scope.ctx, *parts])}])"),
+                scope.last: step.id,
             }
         choices = []
         for case in step.cases:
@@ -661,7 +689,8 @@ class _Compiler:
             document_ids = [
                 s.id
                 for s in _walk_steps(branch.steps)
-                if isinstance(s, RunProfileStep) and s.id not in self.unshipped
+                if isinstance(s, (RunProfileStep, WaitDocumentStep))
+                and s.id not in self.unshipped
             ]
             inner = _Scope(
                 var=f"ctx_{self.branches}",
@@ -670,13 +699,17 @@ class _Compiler:
                 top=False,
                 prefix=f"{step.id}.b{index}",
                 keys=sorted(keys),
+                last=f"last_{self.branches}",
             )
             inner.end = f"{inner.prefix}.end"
             start = f"{inner.prefix}.start"
             inner.states[start] = {
                 "Type": "Pass",
                 "Comment": f"Branch {branch.name} of {step.id}: a context of its own",
-                "Assign": {inner.var: _jsonata(scope.ctx)},
+                "Assign": {
+                    inner.var: _jsonata(scope.ctx),
+                    inner.last: _jsonata(f"${scope.last}"),
+                },
                 "Next": branch.steps[0].id,
             }
             self._sequence(inner, branch.steps)
@@ -723,7 +756,10 @@ class _Compiler:
             scope.states[after] = {
                 "Type": "Pass",
                 "Comment": f"The export of {step.id}, over the joined context",
-                "Assign": {scope.var: _jsonata(f"$merge([{', '.join([c, *parts])}])")},
+                "Assign": {
+                    scope.var: _jsonata(f"$merge([{', '.join([c, *parts])}])"),
+                    scope.last: step.id,
+                },
                 "Next": next_,
             }
         parse = _jsonata("$parse($states.errorOutput.Cause)")
@@ -731,7 +767,7 @@ class _Compiler:
             "Type": "Parallel",
             "Comment": step.title or step.id,
             "Branches": branches,
-            "Assign": {scope.var: _jsonata(merged)},
+            "Assign": {scope.var: _jsonata(merged), scope.last: step.id},
             "Catch": [
                 {
                     "ErrorEquals": [BRANCH_INFO_NOT_FOUND],
@@ -784,7 +820,7 @@ class _Compiler:
         start = {
             "Type": "Pass",
             "Comment": "The case context, as the case store folded it at case start",
-            "Assign": {"context": _jsonata("$states.input")},
+            "Assign": {"context": _jsonata("$states.input"), "last_step": ""},
             "Next": self.definition.steps[0].id,
         }
         self.top.states["Start"] = start
@@ -801,9 +837,10 @@ class _Compiler:
         }
 
 
-def _document_parts(c: str, step: RunProfileStep) -> list[str]:
-    """What a run_profile step's result writes, as the case store's fold does on
-    ``document_result``: ``facts.<stepId>``, and the step's entry in ``documents``."""
+def _document_parts(c: str, step: Union[RunProfileStep, WaitDocumentStep]) -> list[str]:
+    """What a run_profile or wait_document step's result writes, as the case store's
+    fold does on ``document_result``: ``facts.<stepId>``, and the step's entry in
+    ``documents``."""
     result = "$states.result.output"
     entry = (
         "{"

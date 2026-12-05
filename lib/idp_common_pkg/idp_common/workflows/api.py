@@ -32,7 +32,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .cases import CaseError, CaseNotFound, CaseStore
+from .cases import ALL_INDEX, WF_INDEX, CaseError, CaseNotFound, CaseStore
 from .definitions import (
     DefinitionConflict,
     DefinitionError,
@@ -50,6 +50,7 @@ from .service_roles import (
 from .tasks import (
     LIVE_STATUSES,
     MAX_DRAFT_CHARS,
+    TASK_INDEX,
     TASK_STATUSES,
     TaskConflict,
     TaskNotFound,
@@ -93,6 +94,30 @@ class ModelRefused(WorkflowApiError, ValueError):
 
 class UnknownOperation(WorkflowApiError):
     error_type, status = "UnknownOperation", 404
+
+
+class Unavailable(WorkflowApiError):
+    """A read the table cannot serve yet. On the Cognito route it is raised as
+    ``idp_common.api_adapter.ReportedServerError``, so the host dispatcher passes the
+    message through (as a 500); the IAM route answers 503."""
+
+    error_type, status = "Unavailable", 503
+
+
+def index_building(error: Exception, index: str) -> Optional[Unavailable]:
+    """``Unavailable`` when ``error`` is DynamoDB refusing to read a global secondary
+    index that is still backfilling (after a deploy that added it), else None."""
+    response = getattr(error, "response", None)
+    if not isinstance(response, Mapping):
+        return None
+    details = response.get("Error") or {}
+    if details.get("Code") != "ValidationException" or "backfilling" not in str(
+        details.get("Message") or ""
+    ):
+        return None
+    return Unavailable(
+        f"the {index} index is still being built after a deploy; retry in a few minutes"
+    )
 
 
 @dataclass(frozen=True)
@@ -467,12 +492,18 @@ class Api:
             next_key = None
         else:
             start = _decode_token(principal, "listCases", args.get("nextToken"))
-            cases, next_key = self.cases.list_cases(
-                workflow_id,
-                limit=_int(args, "limit") or 50,
-                start_key=start,
-                status=status,
-            )
+            try:
+                cases, next_key = self.cases.list_cases(
+                    workflow_id,
+                    limit=_int(args, "limit") or 50,
+                    start_key=start,
+                    status=status,
+                )
+            except Exception as error:
+                building = index_building(error, WF_INDEX if workflow_id else ALL_INDEX)
+                if building is None:
+                    raise
+                raise building from error
         if status:
             cases = [c for c in cases if c["status"] == status]
         if principal.groups <= {VIEWER}:
@@ -861,13 +892,19 @@ class Api:
         if mine is not None and not isinstance(mine, bool):
             raise BadRequest("mine must be true or false")
         start = _decode_token(principal, "listTasks", args.get("nextToken"))
-        items, position = self._task_store().list(
-            statuses=(status,) if status else LIVE_STATUSES,
-            queue=queue,
-            claimed_by=principal.id if mine else "",
-            limit=_int(args, "limit") or 50,
-            start=start,
-        )
+        try:
+            items, position = self._task_store().list(
+                statuses=(status,) if status else LIVE_STATUSES,
+                queue=queue,
+                claimed_by=principal.id if mine else "",
+                limit=_int(args, "limit") or 50,
+                start=start,
+            )
+        except Exception as error:
+            building = index_building(error, TASK_INDEX)
+            if building is None:
+                raise
+            raise building from error
         return {
             "items": [task_view(task) for task in items],
             "nextToken": _encode_token(principal, "listTasks", position),

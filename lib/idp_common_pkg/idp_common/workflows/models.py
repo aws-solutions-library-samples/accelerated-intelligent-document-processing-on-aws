@@ -182,11 +182,17 @@ class HumanTaskStep(_Step):
 
 
 class WaitDocumentStep(_Step):
-    """Waits for a correlated document, then runs its profile (M2)."""
+    """Waits for a correlated document that arrives on its own, and reads its result.
+
+    ``correlateBy`` names the case identifier the document must carry, as a document
+    attribute of the same name or, failing that, as an extracted field named
+    ``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the
+    document is read as the host processed it (docs/workflows-design.md)."""
 
     type: Literal["wait_document"]
     correlate_by: str = Field(min_length=1, alias="correlateBy")
     document_class: str = Field(default="", alias="documentClass")
+    match_fact: str = Field(default="", alias="matchFact")
     profile: str = ""
     timeout_seconds: int = Field(
         default=1209600, ge=60, le=31536000, alias="timeoutSeconds"
@@ -286,6 +292,7 @@ EXECUTABLE_STEP_TYPES = frozenset(
         "verdict",
         "run_profile",
         "human_task",
+        "wait_document",
     }
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
@@ -817,6 +824,17 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
                     f"step {step.id!r} names model {step.model!r}, which is neither one of "
                     "this definition's models nor ruleset:<name>"
                 )
+    # A wait_document step waits on a case identifier, and identifiers are stored as
+    # lowercase words (cases.normalize_identifiers), which is also the shape a
+    # document attribute key decodes to (idp-attr-claim-number is claim_number).
+    for step in _walk(definition.steps):
+        if isinstance(step, WaitDocumentStep) and not re.fullmatch(
+            r"[a-z][a-z0-9_]{0,62}", step.correlate_by
+        ):
+            problems.append(
+                f"step {step.id!r} correlateBy {step.correlate_by!r} is not an "
+                "identifier name (a lowercase word: letters, digits, _)"
+            )
     for ref in (definition.input, definition.output):
         if ref and ref.ref and ref.ref not in definition.schemas:
             problems.append(f"schema {ref.ref!r} is missing")

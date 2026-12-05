@@ -7,7 +7,8 @@
       "Type": "Pass",
       "Comment": "The case context, as the case store folded it at case start",
       "Assign": {
-        "context": "{% $states.input %}"
+        "context": "{% $states.input %}",
+        "last_step": ""
       },
       "Next": "policy"
     },
@@ -18,6 +19,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "policy",
+        "previousStepId": "{% $last_step %}",
         "kind": "lookup",
         "step": {
           "id": "policy",
@@ -54,7 +56,8 @@
       ],
       "Next": "policy.route",
       "Assign": {
-        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'policy': $states.result.output}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'ruleSet': $states.result.output.ruleSet}]) : $context %}"
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'policy': $states.result.output}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'ruleSet': $states.result.output.ruleSet}]) : $context %}",
+        "last_step": "policy"
       }
     },
     "policy.route": {
@@ -83,6 +86,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "policy",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "lookup"
@@ -129,7 +133,8 @@
               "Type": "Pass",
               "Comment": "Branch totals of gather: a context of its own",
               "Assign": {
-                "ctx_1": "{% $context %}"
+                "ctx_1": "{% $context %}",
+                "last_1": "{% $last_step %}"
               },
               "Next": "totals"
             },
@@ -140,6 +145,7 @@
               "Arguments": {
                 "caseId": "{% $ctx_1.caseId %}",
                 "stepId": "totals",
+                "previousStepId": "{% $last_1 %}",
                 "kind": "lookup",
                 "step": {
                   "id": "totals",
@@ -178,7 +184,8 @@
               ],
               "Next": "totals.route",
               "Assign": {
-                "ctx_1": "{% $states.result.status = 'ok' ? $merge([$ctx_1, ($merge([$ctx_1, {'totals': $states.result.output.accumulators}])), {'caseId': $ctx_1.caseId, 'ruleSet': $ctx_1.ruleSet, 'verdict': $ctx_1.verdict, 'workflow': $ctx_1.workflow}]) : $ctx_1 %}"
+                "ctx_1": "{% $states.result.status = 'ok' ? $merge([$ctx_1, ($merge([$ctx_1, {'totals': $states.result.output.accumulators}])), {'caseId': $ctx_1.caseId, 'ruleSet': $ctx_1.ruleSet, 'verdict': $ctx_1.verdict, 'workflow': $ctx_1.workflow}]) : $ctx_1 %}",
+                "last_1": "totals"
               }
             },
             "totals.route": {
@@ -207,6 +214,7 @@
               "Arguments": {
                 "caseId": "{% $ctx_1.caseId %}",
                 "stepId": "totals",
+                "previousStepId": "{% $last_1 %}",
                 "kind": "error",
                 "step": {
                   "type": "lookup"
@@ -272,7 +280,8 @@
               "Type": "Pass",
               "Comment": "Branch cover of gather: a context of its own",
               "Assign": {
-                "ctx_2": "{% $context %}"
+                "ctx_2": "{% $context %}",
+                "last_2": "{% $last_step %}"
               },
               "Next": "cover"
             },
@@ -283,6 +292,7 @@
               "Arguments": {
                 "caseId": "{% $ctx_2.caseId %}",
                 "stepId": "cover",
+                "previousStepId": "{% $last_2 %}",
                 "kind": "decision",
                 "step": {
                   "id": "cover",
@@ -327,7 +337,8 @@
               ],
               "Next": "cover.route",
               "Assign": {
-                "ctx_2": "{% $states.result.status = 'ok' ? $merge([$ctx_2, ($merge([$ctx_2, {'coverage': $states.result.output.Coverage}])), {'caseId': $ctx_2.caseId, 'ruleSet': $ctx_2.ruleSet, 'verdict': $ctx_2.verdict, 'workflow': $ctx_2.workflow}, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) : $merge([$ctx_2, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) %}"
+                "ctx_2": "{% $states.result.status = 'ok' ? $merge([$ctx_2, ($merge([$ctx_2, {'coverage': $states.result.output.Coverage}])), {'caseId': $ctx_2.caseId, 'ruleSet': $ctx_2.ruleSet, 'verdict': $ctx_2.verdict, 'workflow': $ctx_2.workflow}, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) : $merge([$ctx_2, {'decisions': $merge([$ctx_2.decisions, {'cover': $states.result.output}])}]) %}",
+                "last_2": "cover"
               }
             },
             "cover.route": {
@@ -352,6 +363,7 @@
               "Arguments": {
                 "caseId": "{% $ctx_2.caseId %}",
                 "stepId": "cover",
+                "previousStepId": "{% $last_2 %}",
                 "kind": "error",
                 "step": {
                   "type": "decision"
@@ -412,7 +424,8 @@
         }
       ],
       "Assign": {
-        "context": "{% $merge([$context, $states.result[0].exports, $states.result[1].exports, {'decisions': $merge([$context.decisions, $states.result[0].decisions, $states.result[1].decisions])}]) %}"
+        "context": "{% $merge([$context, $states.result[0].exports, $states.result[1].exports, {'decisions': $merge([$context.decisions, $states.result[0].decisions, $states.result[1].decisions])}]) %}",
+        "last_step": "gather"
       },
       "Catch": [
         {
@@ -446,6 +459,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "gather",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "fork"
@@ -489,13 +503,15 @@
           "Condition": "{% $boolean($context.coverage.covered = true) %}",
           "Next": "assess",
           "Assign": {
-            "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}"
+            "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}",
+            "last_step": "route"
           }
         }
       ],
       "Default": "decline",
       "Assign": {
-        "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}"
+        "context": "{% $merge([$context, ($merge([$context, {'routed': true}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}]) %}",
+        "last_step": "route"
       }
     },
     "assess": {
@@ -505,6 +521,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "assess",
+        "previousStepId": "{% $last_step %}",
         "kind": "decision",
         "step": {
           "id": "assess",
@@ -546,7 +563,8 @@
       ],
       "Next": "assess.route",
       "Assign": {
-        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'payable': $states.result.output.'Payable amount'}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) : $merge([$context, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) %}"
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, ($merge([$context, {'payable': $states.result.output.'Payable amount'}])), {'caseId': $context.caseId, 'ruleSet': $context.ruleSet, 'verdict': $context.verdict, 'workflow': $context.workflow}, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) : $merge([$context, {'decisions': $merge([$context.decisions, {'assess': $states.result.output}])}]) %}",
+        "last_step": "assess"
       }
     },
     "assess.route": {
@@ -571,6 +589,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "assess",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "decision"
@@ -613,6 +632,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "apply",
+        "previousStepId": "{% $last_step %}",
         "kind": "accumulate",
         "step": {
           "id": "apply",
@@ -648,7 +668,8 @@
       ],
       "Next": "apply.route",
       "Assign": {
-        "context": "{% $states.result.status = 'ok' ? $merge([$context, {'accumulators': $merge([$context.accumulators, $states.result.output.accumulators])}]) : $context %}"
+        "context": "{% $states.result.status = 'ok' ? $merge([$context, {'accumulators': $merge([$context.accumulators, $states.result.output.accumulators])}]) : $context %}",
+        "last_step": "apply"
       }
     },
     "apply.route": {
@@ -669,6 +690,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "apply",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "accumulate"
@@ -711,6 +733,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "approve",
+        "previousStepId": "{% $last_step %}",
         "kind": "verdict",
         "step": {
           "id": "approve",
@@ -757,6 +780,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "approve",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "verdict"
@@ -799,6 +823,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "decline",
+        "previousStepId": "{% $last_step %}",
         "kind": "verdict",
         "step": {
           "id": "decline",
@@ -841,6 +866,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "decline",
+        "previousStepId": "{% $last_step %}",
         "kind": "error",
         "step": {
           "type": "verdict"
@@ -883,6 +909,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "",
+        "previousStepId": "{% $last_step %}",
         "kind": "refer",
         "step": {
           "verdict": "refer"
@@ -926,6 +953,7 @@
       "Arguments": {
         "caseId": "{% $context.caseId %}",
         "stepId": "",
+        "previousStepId": "{% $last_step %}",
         "kind": "info_not_found",
         "step": {
           "verdict": "info_not_found"

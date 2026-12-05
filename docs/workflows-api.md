@@ -150,6 +150,7 @@ so the platform stack depending on the workflows stack would be a cycle.)
 
 | Export | Value | Status |
 |---|---|---|
+| `WorkflowsApiUrl` | Base URL of the host REST API, for the Cognito route: `POST {url}/op/{operation}` | M2b |
 | `WorkflowsIamApiUrl` | Base URL of the IAM route | S2c |
 | `WorkflowsIamApiId` | REST API id, for the `execute-api:Invoke` grant | S2c |
 | `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | The definition, case and policy tables, for read-only use | S2c |
@@ -259,6 +260,14 @@ more. A run_profile step records `document_submitted` when it sends the document
 `document_result` (`{"key", "status", "class", "facts", "sections"}`) when the document
 has been processed; the step's result, `{"status", "class", "facts", "documentKey"}`, is
 described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
+A case is likewise `waiting` while a `wait_document` step waits for a correlated
+document, with `waitingOn` `{"kind": "document", "stepId", "since", "expiresAt",
+"waitingFor"}`, where `waitingFor` names the identifier the step correlates by
+(`claim_number`); the step records `wait_started`, then `wait_resolved` (`{"method":
+"identifier" | "extracted", "documentKey", "correlateBy"}`) and `document_result` when a
+document carrying that identifier has been processed, and its result has the
+run_profile shape. See
+[Waiting for a correlated document](workflows-design.md#waiting-for-a-correlated-document).
 A case is likewise `waiting` while a human task of it waits for an answer, with
 `waitingOn` `{"kind": "human_task", "stepId", "since", "expiresAt"}`, and `running`
 again once the task is answered or expires.
@@ -397,10 +406,10 @@ revision stays approved, because running cases pin it.
 It answers `Conflict` when:
 
 * the revision is not a draft, or has problems;
-* the revision uses a step this release does not run (`wait_document`,
-  `collect_set`, `action`, `agent`, a `cases` lookup, a decision with `forEach`, or a
-  `human_task` inside a fork branch). There is no flag that approves such a revision.
-  `run_profile` and `human_task` steps run;
+* the revision uses a step this release does not run (`collect_set`, `action`,
+  `agent`, a `cases` lookup, a decision with `forEach`, or a `human_task` inside a fork
+  branch). There is no flag that approves such a revision. `run_profile`, `human_task`
+  and `wait_document` steps run;
 * the revision's `source` is `designer`. Such a revision needs a passing calibration run
   newer than the revision, and calibration is not available yet, so it cannot be
   approved in this release. A `manual` revision is not subject to this rule;
@@ -503,6 +512,7 @@ extension's API notes sketch the same operations. Four differences are deliberat
 | `Conflict` | 409 | A concurrent change, such as approving a revision that is no longer the draft |
 | `ModelRefused` | 400 | A DMN model names code; the findings say where |
 | `UnknownOperation` | 404 | The operation is declared in the contract but its slice is not deployed on this stack; returned only to a caller whose groups or service roles admit it |
+| `Unavailable` | 503 | IAM route only: a listing (`listCases`, `listTasks`) reads an index that is still being built after a deploy added it; the message names the index. Retry in a few minutes. On the Cognito route the same condition is a 500 with `errorType: "InternalError"` and that message, because the host dispatcher passes a reported server error's message through |
 | `NotFound` | 404 | Cognito route only: workflows are not enabled on this stack (`EnableWorkflows=false`) |
 
 A caller whose groups do not admit an operation gets `Unauthorized` whether or not the

@@ -149,6 +149,31 @@ def test_errors_reach_the_dispatcher_as_the_class_names_it_maps(
         assert isinstance(caught.value, raised)
 
 
+def test_an_index_still_building_reaches_the_dispatcher_as_a_reported_500(
+    handler, monkeypatch
+):
+    """The dispatcher passes a ReportedServerError's message through; any other
+    unexpected error would reach the caller as a generic 500 with no reason."""
+    from botocore.exceptions import ClientError
+
+    def backfilling(*args, **kwargs):
+        raise ClientError(
+            {
+                "Error": {
+                    "Code": "ValidationException",
+                    "Message": "Cannot read from backfilling global secondary index: AllCases",
+                }
+            },
+            "Query",
+        )
+
+    monkeypatch.setattr(handler._API.cases, "list_cases", backfilling)
+    with pytest.raises(Exception) as caught:
+        handler.handler(_user_event("listCases", {"input": {}}, ("Admin",)))
+    assert type(caught.value).__name__ == "ReportedServerError"
+    assert "AllCases index is still being built" in str(caught.value)
+
+
 def test_an_unauthorized_refusal_keeps_the_prefix_the_dispatcher_reads(handler):
     with pytest.raises(PermissionError, match="^Unauthorized"):
         handler.handler(

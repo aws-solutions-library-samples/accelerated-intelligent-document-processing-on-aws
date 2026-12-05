@@ -139,10 +139,17 @@ def test_a_fork_gives_each_branch_its_own_variable_and_joins_their_writes():
     variables = [
         branch["States"][branch["StartAt"]]["Assign"] for branch in fork["Branches"]
     ]
-    assert variables == [{"ctx_1": "{% $context %}"}, {"ctx_2": "{% $context %}"}]
+    # Each branch also has its own last-step variable, seeded from the outer one.
+    assert variables == [
+        {"ctx_1": "{% $context %}", "last_1": "{% $last_step %}"},
+        {"ctx_2": "{% $context %}", "last_2": "{% $last_step %}"},
+    ]
     totals = fork["Branches"][0]["States"]["totals"]
     assert totals["Arguments"]["exportKeys"] == ["totals"]
     assert totals["Arguments"]["context"] == "{% $ctx_1 %}"
+    assert totals["Arguments"]["previousStepId"] == "{% $last_1 %}"
+    assert totals["Assign"]["last_1"] == "totals"
+    assert fork["Assign"]["last_step"] == "gather"
     join = fork["Assign"]["context"]
     assert "$states.result[0].exports, $states.result[1].exports" in join
     catches = [(c["ErrorEquals"], c["Next"]) for c in fork["Catch"]]
@@ -151,6 +158,18 @@ def test_a_fork_gives_each_branch_its_own_variable_and_joins_their_writes():
         ([BRANCH_REFER], REFER),
         (["States.ALL"], "gather.error"),
     ]
+
+
+def test_every_task_names_the_step_before_it():
+    states = _compile()["States"]
+    assert states["Start"]["Assign"]["last_step"] == ""
+    assert states["policy"]["Arguments"]["previousStepId"] == "{% $last_step %}"
+    assert states["policy"]["Assign"]["last_step"] == "policy"
+    # A switch that exports sets it too, so its export is recorded under its id.
+    assert states["route"]["Assign"]["last_step"] == "route"
+    for name, state in _all_states(_compile()):
+        if state["Type"] == "Task":
+            assert "previousStepId" in state["Arguments"], name
 
 
 def test_a_switch_applies_its_export_on_every_path():
@@ -212,8 +231,10 @@ def test_an_unshipped_step_compiles_to_a_refer():
         1,
         {
             "id": "read-bill",
-            "type": "wait_document",
+            "type": "collect_set",
             "correlateBy": "claim_number",
+            "model": "ruleset:claim-assessment",
+            "decision": "complete",
         },
     )
     parsed = parse_definition(definition)

@@ -135,9 +135,15 @@ def test_a_leftover_state_machine_is_updated_not_duplicated(world):
         (
             lambda d: d["steps"].insert(
                 1,
-                {"id": "ask", "type": "wait_document", "correlateBy": "claim_number"},
+                {
+                    "id": "ask",
+                    "type": "collect_set",
+                    "correlateBy": "claim_number",
+                    "model": "ruleset:claim-assessment",
+                    "decision": "complete",
+                },
             ),
-            "wait_document",
+            "collect_set",
         ),
         (lambda d: d.update(id="w" * 64), "80"),
     ],
