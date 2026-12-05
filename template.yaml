@@ -16753,6 +16753,11 @@ Resources:
           - IsFeaturePlatformEnabled
           - !GetAtt FeaturePlatformStack.Outputs.InstalledFeaturesTableName
           - ""
+        # What run_profile steps submit documents to and read their results from.
+        InputBucketName: !Ref InputBucket
+        OutputBucketName: !Ref OutputBucket
+        TrackingTableName: !Ref TrackingTable
+        ConfigurationTableName: !Ref ConfigurationTable
 
   # --- Step Functions State Machine ---
 

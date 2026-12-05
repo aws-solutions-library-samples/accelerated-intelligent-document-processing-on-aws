@@ -212,9 +212,8 @@ def test_an_unshipped_step_compiles_to_a_refer():
         1,
         {
             "id": "read-bill",
-            "type": "run_profile",
-            "profile": "insurance-claims",
-            "document": "{% $input.claim_packet %}",
+            "type": "wait_document",
+            "correlateBy": "claim_number",
         },
     )
     parsed = parse_definition(definition)

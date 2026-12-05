@@ -277,7 +277,7 @@ ForkBranch.model_rebuild()
 #: be authored ahead of them, but approval refuses a revision that uses one, and the
 #: compiler turns one into a refer.
 EXECUTABLE_STEP_TYPES = frozenset(
-    {"decision", "switch", "fork", "lookup", "accumulate", "verdict"}
+    {"decision", "switch", "fork", "lookup", "accumulate", "verdict", "run_profile"}
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
 EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})

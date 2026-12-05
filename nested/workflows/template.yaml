@@ -70,6 +70,26 @@ Parameters:
       The feature platform's InstalledFeatures table, where extensions' Workflow API
       service-role registrations are kept. Empty when the feature platform is off;
       only Admin-registered principals then hold service roles
+  # The host resources run_profile steps use (docs/workflows-design.md,
+  # "Running a profile on a document").
+  InputBucketName:
+    Type: String
+    Description: >-
+      The main stack's InputBucket. run_profile steps submit documents to its
+      workflows/ prefix, and may read their source documents from it
+  OutputBucketName:
+    Type: String
+    Description: >-
+      The main stack's OutputBucket, where the host writes a submitted document's
+      results, run manifests and review status; sources may also be read from it
+  TrackingTableName:
+    Type: String
+    Description: The main stack's TrackingTable, read for a submitted document's status
+  ConfigurationTableName:
+    Type: String
+    Description: >-
+      The main stack's ConfigurationTable, read to check that a run_profile step's
+      profile exists
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
@@ -773,6 +793,10 @@ Resources:
           POLICIES_TABLE: !Ref PoliciesTable
           DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
           STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-"
+          # run_profile steps (WorkflowStepsDocumentsPolicy below).
+          INPUT_BUCKET: !Ref InputBucketName
+          OUTPUT_BUCKET: !Ref OutputBucketName
+          CONFIGURATION_TABLE: !Ref ConfigurationTableName
       LoggingConfig:
         LogGroup: !Ref WorkflowStepsFunctionLogGroup
 
@@ -890,6 +914,199 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: !Sub "events.${AWS::URLSuffix}"
       SourceArn: !GetAtt WorkflowExecutionEndedRule.Arn
+
+  ###########################################################################
+  # Documents (docs/workflows-design.md, "Running a profile on a document").
+  # A run_profile task waits for a task token: the step function copies the
+  # document into InputBucket/workflows/ under its profile and returns, and
+  # DocumentSignalFunction resolves the token when the host has processed it,
+  # announced by the run manifest or review status object the host writes to
+  # the OutputBucket, or found by a sweep every 15 minutes.
+  ###########################################################################
+  WorkflowStepsDocumentsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowDocuments
+      Roles:
+        - !Ref WorkflowStepsFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Sources are read only from the stack's own two buckets. ListBucket
+          # makes a missing source answer 404 rather than 403.
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
+              - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
+              - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
+          # Documents are submitted under the workflows/ prefix only.
+          - Effect: Allow
+            Action: s3:PutObject
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/workflows/*"
+          # Whether the step's profile exists, as the host's ingest checks it.
+          - Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
+          # A refused document resolves its own task token at once.
+          - Effect: Allow
+            Action:
+              - states:SendTaskSuccess
+              - states:SendTaskFailure
+            Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+
+  DocumentSignalFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${StackName}/lambda/DocumentSignalFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  DocumentSignalFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Write-only, for the function's active tracing.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: WorkflowDocumentSignal
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The submitted document's tracking row, read only.
+              - Effect: Allow
+                Action: dynamodb:GetItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+              # Its results, review status and manifests, under workflows/ only.
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/workflows/*"
+              # The case store: the document_result event, the waiting items it
+              # deletes once resolved, and the sweep over them.
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource: !GetAtt CasesTable.Arn
+              # Task tokens authorize against the state machine that issued them.
+              - Effect: Allow
+                Action:
+                  - states:SendTaskSuccess
+                  - states:SendTaskFailure
+                Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DocumentSignalFunctionLogGroup}:*"
+
+  DocumentSignalFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries; a missed signal is resolved by the 15-minute sweep"
+    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3 and Step Functions only; VPC isolation is planned with deployment hardening"
+    # checkov:skip=CKV_AWS_115: "Scales with document results"
+    # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Description: Workflow documents - resolves run_profile steps when the host has processed their document
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: src/document_signal/
+      # No Architectures: the IDP common base layer is built for x86_64 (see
+      # WorkflowsApiFunction).
+      MemorySize: 512
+      # The sweep reads every waiting document.
+      Timeout: 300
+      Role: !GetAtt DocumentSignalFunctionRole.Arn
+      Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          CASES_TABLE: !Ref CasesTable
+          TRACKING_TABLE: !Ref TrackingTableName
+          OUTPUT_BUCKET: !Ref OutputBucketName
+      LoggingConfig:
+        LogGroup: !Ref DocumentSignalFunctionLogGroup
+
+  # The host writes <document key>/runs/<run_id>/manifest.json when a document's
+  # execution succeeds, and <document key>/review/status.json as its review
+  # moves; a submitted document's key is workflows/<case>/<step>/<name>.
+  DocumentResultRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Resolve a workflow run_profile step when the host records its document's run or review
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - Object Created
+        detail:
+          bucket:
+            name:
+              - !Ref OutputBucketName
+          object:
+            key:
+              - wildcard: "workflows/*/runs/*/manifest.json"
+              - wildcard: "workflows/*/review/status.json"
+      Targets:
+        - Id: DocumentSignal
+          Arn: !GetAtt DocumentSignalFunction.Arn
+
+  DocumentResultPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DocumentSignalFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt DocumentResultRule.Arn
+
+  # Documents that end with no run manifest (failed, refused at ingest) and
+  # steps past their deadline.
+  DocumentSweepRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Resolve workflow run_profile steps whose document ended without an event, and fail those past their deadline
+      State: ENABLED
+      ScheduleExpression: rate(15 minutes)
+      Targets:
+        - Id: DocumentSweep
+          Arn: !GetAtt DocumentSignalFunction.Arn
+          Input: '{"sweep": true}'
+
+  DocumentSweepPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DocumentSignalFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt DocumentSweepRule.Arn
 
   ###########################################################################
   # The IAM route: a REST API that admits only SigV4-signed requests from

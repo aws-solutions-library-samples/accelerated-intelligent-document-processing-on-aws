@@ -1178,6 +1178,7 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/decision-model-decider/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/feature-template/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/sample-feature/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider

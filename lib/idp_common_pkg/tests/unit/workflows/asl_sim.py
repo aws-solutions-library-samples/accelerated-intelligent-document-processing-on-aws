@@ -11,7 +11,9 @@ outer variables and refuse to assign one (the Step Functions rule).
 JSONata is evaluated by ``evaluate``, a small evaluator for the subset the compiler and
 these tests write: variables and paths, quoted field names, literals, object and array
 constructors, ``? :``, ``and``/``or``, comparisons, ``in``, ``&``, blocks, lambdas, and
-``$merge``, ``$exists``, ``$boolean``, ``$sift``, ``$string``, ``$parse``, ``$lookup``.
+``$merge``, ``$exists``, ``$boolean``, ``$sift``, ``$string``, ``$parse``, ``$lookup``,
+``$append`` and ``$filter``. ``$states.context`` carries ``State.EnteredTime`` and a
+``Task.Token`` per state entered, for the run_profile tasks that wait for a token.
 Its semantics follow the JSONata documentation as written here; they are NOT Step
 Functions' JSONata, and a test that passes here proves the data flow and the case-store
 recording, not how Step Functions evaluates the same text.
@@ -348,6 +350,29 @@ def _call(name: str, args: list[Any], lookup, local) -> Any:
             if _truthy(_eval(body, lookup, inner)):
                 out[k] = v
         return out if out else UNDEF
+    if name == "append":
+        first, second = args
+        if first is UNDEF:
+            return second
+        if second is UNDEF:
+            return first
+        first = first if isinstance(first, list) else [first]
+        return first + (second if isinstance(second, list) else [second])
+    if name == "filter":
+        items, fn = args
+        if items is UNDEF:
+            return UNDEF
+        _, params, body = fn
+        kept = []
+        for index, item in enumerate(items if isinstance(items, list) else [items]):
+            inner = dict(local)
+            inner.update(dict(zip(params, [item, index])))
+            if _truthy(_eval(body, lookup, inner)):
+                kept.append(item)
+        # JSONata's sequences: none is undefined, one is the item itself.
+        if not kept:
+            return UNDEF
+        return kept[0] if len(kept) == 1 else kept
     raise JsonataError(f"${name} is not in this evaluator's subset")
 
 
@@ -439,7 +464,14 @@ class Machine:
         for _ in range(500):
             state = body["States"][name]
             self.visited.append(name)
-            states: dict[str, Any] = {"input": current, "context": {}}
+            entered = len(self.visited)
+            states: dict[str, Any] = {
+                "input": current,
+                "context": {
+                    "State": {"Name": name, "EnteredTime": f"entered-{entered}"},
+                    "Task": {"Token": f"token-{entered}"},
+                },
+            }
             kind = state["Type"]
             if kind == "Succeed":
                 return current

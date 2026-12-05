@@ -206,6 +206,9 @@ class StepRunner:
     policies: Optional[PolicyStore] = None
     #: A ``KieEngine`` (or anything with its ``evaluate_model``).
     engine: Any = None
+    #: A ``documents.DocumentSubmitter``, for ``run_profile`` steps; None on a stack
+    #: that cannot submit documents.
+    documents: Any = None
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -629,6 +632,24 @@ class StepRunner:
             },
         }
 
+    def _run_profile(self, case, step_id, step, args) -> dict[str, Any]:
+        """Submit the step's document and return; the task waits for its token, which
+        the document signal function resolves (``documents``). A refusal is resolved
+        here, at once, so it is never returned: the task ignores the invoke's result."""
+        if self.documents is None:
+            raise RuntimeError("this stack cannot run run_profile steps")
+        schema = None
+        output = step.get("output")
+        if isinstance(output, Mapping):
+            schema = output.get("schema")
+            if schema is None and output.get("ref"):
+                workflow = case["workflow"]
+                definition = self._revision(
+                    "workflow", workflow["id"], int(workflow["revision"])
+                )["definition"]
+                schema = (definition.get("schemas") or {}).get(output["ref"])
+        return self.documents.submit(case, step_id, step, args, output_schema=schema)
+
     def _close(
         self, case: Mapping[str, Any], step_id: str, verdict: dict[str, Any]
     ) -> dict[str, Any]:
@@ -800,3 +821,6 @@ _KINDS = {
     "info_not_found": StepRunner._info_not_found,
     "error": StepRunner._error,
 }
+#: ``run_profile`` waits for a task token (``documents``); registered apart from the
+#: kinds above, which answer in the invoke.
+_KINDS["run_profile"] = StepRunner._run_profile

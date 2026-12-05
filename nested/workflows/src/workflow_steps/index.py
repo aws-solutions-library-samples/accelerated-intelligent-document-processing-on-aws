@@ -12,6 +12,10 @@ Two events reach it:
 * **An execution status change**, from the EventBridge rule on this stack's workflow
   state machines: a failed, timed-out or aborted execution marks its case failed.
 
+A ``run_profile`` step's task waits for a task token: this function submits the
+document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
+``DocumentSignalFunction`` resolves the token when the document is processed.
+
 A transient cause is re-raised as ``TransientError``, the name the compiled Retry lists.
 Nothing here logs a value from a case.
 """
@@ -28,6 +32,7 @@ from idp_common.decision_tables.kie import KieEngine
 from idp_common.utils.transient_errors import raise_if_transient
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.documents import DocumentSubmitter, TaskTokens
 from idp_common.workflows.policies import PolicyStore
 from idp_common.workflows.steps import StepRunner
 
@@ -35,11 +40,41 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 _resource = boto3.resource("dynamodb")
+_CASES = CaseStore(_resource.Table(os.environ["CASES_TABLE"]))
+
+
+def _documents() -> Any:
+    """The run_profile submitter, or None where the stack names no input bucket."""
+    input_bucket = os.environ.get("INPUT_BUCKET", "")
+    if not input_bucket:
+        return None
+    configuration = _resource.Table(os.environ["CONFIGURATION_TABLE"])
+
+    def profile_exists(profile: str) -> bool:
+        # As the host's ingest asks it (queue_sender): the profile's head item.
+        item = configuration.get_item(
+            Key={"Configuration": f"Config#{profile}"},
+            ProjectionExpression="Configuration",
+        ).get("Item")
+        return bool(item)
+
+    buckets = {input_bucket, os.environ.get("OUTPUT_BUCKET", "")} - {""}
+    return DocumentSubmitter(
+        cases=_CASES,
+        s3=boto3.client("s3"),
+        tokens=TaskTokens(boto3.client("stepfunctions")),
+        input_bucket=input_bucket,
+        source_buckets=frozenset(buckets),
+        profile_exists=profile_exists,
+    )
+
+
 _RUNNER = StepRunner(
-    cases=CaseStore(_resource.Table(os.environ["CASES_TABLE"])),
+    cases=_CASES,
     definitions=DefinitionStore(_resource.Table(os.environ["WORKFLOWS_TABLE"])),
     policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
     engine=KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]),
+    documents=_documents(),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

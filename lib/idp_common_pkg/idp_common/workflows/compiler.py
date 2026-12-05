@@ -46,6 +46,7 @@ from .models import (
     DecisionStep,
     ForkStep,
     LookupStep,
+    RunProfileStep,
     SwitchStep,
     VerdictStep,
     WorkflowDefinition,
@@ -82,6 +83,11 @@ UNRECORDED = "Unrecorded"
 #: Errors a fork branch raises to end the case from inside the branch.
 BRANCH_REFER = "Workflow.Refer"
 BRANCH_INFO_NOT_FOUND = "Workflow.InfoNotFound"
+#: Errors the document signal function fails a ``run_profile`` task with
+#: (``idp_common.workflows.documents``): the document ended in a failure status, or
+#: it was still not processed at the step's deadline.
+DOCUMENT_FAILED = "DocumentFailed"
+DOCUMENT_TIMED_OUT = "DocumentTimedOut"
 
 _TOKEN = re.compile(r"\$(context|input|output)(?![A-Za-z0-9_])")
 
@@ -399,6 +405,20 @@ class _Compiler:
                 + f"{c}.accumulators, {result}.accumulators"
                 + "])}"
             )
+        elif isinstance(step, RunProfileStep):
+            kind = "run_profile"
+            args = {
+                "document": _jsonata(
+                    _guarded(f"({rewrite(step.document, scope.var)})")
+                ),
+                # The token the document signal function resolves the task with, and
+                # when the state was entered, which a retried invoke shares and a
+                # second visit to the step does not.
+                "taskToken": _jsonata("$states.context.Task.Token"),
+                "enteredTime": _jsonata("$states.context.State.EnteredTime"),
+            }
+            ok_parts += _document_parts(c, step)
+            statuses.append(("info_not_found", self._info_not_found(scope)))
         else:  # pragma: no cover - the caller dispatches only these kinds
             raise CompileError(f"step {step.id!r}: no task for {step.type}")
         ok_parts += always
@@ -437,6 +457,52 @@ class _Compiler:
             ],
             "Default": self._refer(scope, step),
         }
+        if isinstance(step, RunProfileStep):
+            self._wait_for_document(scope, step)
+
+    def _wait_for_document(self, scope: _Scope, step: RunProfileStep) -> None:
+        """Make a run_profile task wait for its task token (SPEC section 6.1).
+
+        The step function submits the document and returns; the task waits until the
+        document signal function sends the token's result, which has the shape the
+        step function answers with, so the same ``Assign`` and route apply. The
+        deadline is the step's ``timeoutSeconds``: a timeout (Step Functions' own, or
+        the signal function's sweeper failing the token) is recorded and goes to the
+        step's ``onTimeout``, else to refer. A failed document fails the token with
+        ``DocumentFailed``, which the step's error recorder catches like any error.
+        """
+        state = scope.states[step.id]
+        partition = self.arn.split(":")[1] if self.arn.count(":") >= 2 else "aws"
+        state["Resource"] = f"arn:{partition}:states:::lambda:invoke.waitForTaskToken"
+        state["Arguments"] = {"FunctionName": self.arn, "Payload": state["Arguments"]}
+        state["TimeoutSeconds"] = int(step.timeout_seconds)
+        name = f"{step.id}.timeout"
+        fallback = (
+            self._builtin(REFER)
+            if scope.top
+            else self._branch_fail(scope, BRANCH_REFER)
+        )
+        scope.states[name] = self._task(
+            scope,
+            step_id=step.id,
+            kind="error",
+            step={"type": step.type},
+            args={"error": _jsonata(_guarded("$states.input.error"))},
+            comment=f"Record that the document of {step.id} was not processed in time",
+            next_=step.on_timeout or self._refer(scope, step, explicit=False),
+            catch_next=fallback,
+            catch_output=_jsonata(
+                "{'reason': 'the timeout could not be recorded: ' & $states.errorOutput.Error}"
+            ),
+        )
+        state["Catch"].insert(
+            0,
+            {
+                "ErrorEquals": ["States.Timeout", DOCUMENT_TIMED_OUT],
+                "Next": name,
+                "Output": _jsonata("{'error': $states.errorOutput}"),
+            },
+        )
 
     def _verdict(self, scope: _Scope, step: VerdictStep) -> None:
         args: dict[str, Any] = {}
@@ -501,12 +567,18 @@ class _Compiler:
     def _fork(self, scope: _Scope, step: ForkStep, next_: str) -> None:
         branches = []
         results = []
+        documents_written: list[bool] = []
         for index, branch in enumerate(step.branches):
             self.branches += 1
             keys, _ = sequence_writes(branch.steps)
             keys.discard("decisions")
             decision_ids = [
                 s.id for s in _walk_steps(branch.steps) if isinstance(s, DecisionStep)
+            ]
+            document_ids = [
+                s.id
+                for s in _walk_steps(branch.steps)
+                if isinstance(s, RunProfileStep) and s.id not in self.unshipped
             ]
             inner = _Scope(
                 var=f"ctx_{self.branches}",
@@ -541,6 +613,8 @@ class _Compiler:
                     + _list(decision_ids)
                     + " })"
                 )
+            out += _branch_document_writes(inner.ctx, document_ids)
+            documents_written.append(bool(document_ids))
             inner.states[inner.end] = {
                 "Type": "Pass",
                 "Comment": f"What branch {branch.name} writes",
@@ -555,7 +629,9 @@ class _Compiler:
             + ", ".join(f"{r}.exports" for r in results)
             + ", {'decisions': $merge(["
             + ", ".join([f"{c}.decisions", *(f"{r}.decisions" for r in results)])
-            + "])}])"
+            + "])}"
+            + _join_document_writes(c, results, documents_written)
+            + "])"
         )
         after = next_
         if step.export is not None:
@@ -638,6 +714,61 @@ class _Compiler:
             "StartAt": "Start",
             "States": states,
         }
+
+
+def _document_parts(c: str, step: RunProfileStep) -> list[str]:
+    """What a run_profile step's result writes, as the case store's fold does on
+    ``document_result``: ``facts.<stepId>``, and the step's entry in ``documents``."""
+    result = "$states.result.output"
+    entry = (
+        "{"
+        + f"'stepId': {_literal(step.id)}, 'key': {result}.documentKey, "
+        + f"'class': {result}.class, 'label': {_literal(step.title)}, "
+        + f"'status': {result}.status"
+        + "}"
+    )
+    return [
+        "{'facts': $merge(["
+        + f"{c}.facts, "
+        + "{"
+        + f"{_literal(step.id)}: {result}.facts"
+        + "}])}",
+        "{'documents': $append(" + f"{c}.documents, [{entry}])" + "}",
+    ]
+
+
+def _branch_document_writes(ctx: str, ids: list[str]) -> list[str]:
+    """The facts and documents a fork branch's run_profile steps wrote, for the join."""
+    if not ids:
+        return []
+    return [
+        f"'facts': $sift({ctx}.facts, function($v, $k) "
+        + "{ $k in "
+        + _list(ids)
+        + " })",
+        f"'documents': $append([], $filter({ctx}.documents, function($v) "
+        + "{ $v.stepId in "
+        + _list(ids)
+        + " }))",
+    ]
+
+
+def _join_document_writes(c: str, results: list[str], written: list[bool]) -> str:
+    """The part of a fork's join that merges its branches' document writes; empty
+    when no branch runs a document, so the join of such a fork is unchanged."""
+    mine = [r for r, w in zip(results, written) if w]
+    if not mine:
+        return ""
+    documents = f"{c}.documents"
+    for r in mine:
+        documents = f"$append({documents}, {r}.documents)"
+    return (
+        ", {'facts': $merge(["
+        + ", ".join([f"{c}.facts", *(f"{r}.facts" for r in mine)])
+        + "]), 'documents': "
+        + documents
+        + "}"
+    )
 
 
 _SUFFIXES = ("", ".route", ".nomatch", ".export", ".error")

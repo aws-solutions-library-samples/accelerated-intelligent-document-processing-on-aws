@@ -1,0 +1,198 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The document signal function: an OutputBucket event and the sweep reach the signal,
+and the template wires the function to exactly those events with narrow grants."""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import boto3
+import pytest
+import yaml
+from moto import mock_aws
+
+HANDLER = Path(__file__).resolve().parents[1] / "index.py"
+TEMPLATE = Path(__file__).resolve().parents[3] / "template.yaml"
+MAIN_TEMPLATE = Path(__file__).resolve().parents[5] / "template.yaml"
+
+
+def _table(resource, name):
+    resource.create_table(
+        TableName=name,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+@pytest.fixture
+def handler(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    for name, value in {
+        "CASES_TABLE": "cases",
+        "TRACKING_TABLE": "tracking",
+        "OUTPUT_BUCKET": "out",
+    }.items():
+        monkeypatch.setenv(name, value)
+    with mock_aws():
+        resource = boto3.resource("dynamodb")
+        _table(resource, "cases")
+        _table(resource, "tracking")
+        boto3.client("s3").create_bucket(Bucket="out")
+        spec = importlib.util.spec_from_file_location("document_signal_index", HANDLER)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["document_signal_index"] = module
+        spec.loader.exec_module(module)
+        yield module
+
+
+def _event(bucket, key):
+    return {
+        "source": "aws.s3",
+        "detail-type": "Object Created",
+        "detail": {"bucket": {"name": bucket}, "object": {"key": key}},
+    }
+
+
+def test_a_manifest_event_with_nothing_waiting_does_nothing(handler):
+    out = handler.handler(
+        _event("out", "workflows/c-1/read/a.pdf/runs/r/manifest.json")
+    )
+    assert out == {"outcome": "not-waiting"}
+
+
+def test_an_event_of_another_bucket_is_ignored(handler):
+    out = handler.handler(
+        _event("other", "workflows/c-1/read/a.pdf/runs/r/manifest.json")
+    )
+    assert out == {"outcome": "ignored"}
+
+
+def test_the_sweep_runs_on_its_schedule_input(handler):
+    assert handler.handler({"sweep": True}) == {"swept": {}}
+
+
+def test_any_other_event_is_ignored(handler):
+    assert handler.handler({"source": "aws.states"}) == {"outcome": "ignored"}
+
+
+def test_a_transient_cause_is_raised_under_the_retried_name(handler, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    def throttled():
+        raise ClientError(
+            {"Error": {"Code": "ProvisionedThroughputExceededException"}}, "Scan"
+        )
+
+    monkeypatch.setattr(handler._SIGNAL, "sweep", throttled)
+    with pytest.raises(Exception) as caught:
+        handler.handler({"sweep": True})
+    assert type(caught.value).__name__ == "TransientError"
+
+
+# --- the template ----------------------------------------------------------------------
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+def _tag(loader, suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return {suffix: loader.construct_scalar(node)}
+    if isinstance(node, yaml.SequenceNode):
+        return {suffix: loader.construct_sequence(node, deep=True)}
+    return {suffix: loader.construct_mapping(node, deep=True)}
+
+
+_Loader.add_multi_constructor("!", _tag)
+
+
+@pytest.fixture(scope="module")
+def template():
+    return yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+
+
+def _actions(statement):
+    action = statement["Action"]
+    return [action] if isinstance(action, str) else action
+
+
+STATE_MACHINES = {
+    "Sub": "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+}
+
+
+def test_the_rule_matches_only_manifests_and_review_status_under_workflows(template):
+    rule = template["Resources"]["DocumentResultRule"]["Properties"]
+    pattern = rule["EventPattern"]
+    assert pattern["source"] == ["aws.s3"]
+    assert pattern["detail-type"] == ["Object Created"]
+    assert pattern["detail"]["bucket"]["name"] == [{"Ref": "OutputBucketName"}]
+    assert pattern["detail"]["object"]["key"] == [
+        {"wildcard": "workflows/*/runs/*/manifest.json"},
+        {"wildcard": "workflows/*/review/status.json"},
+    ]
+    assert rule["Targets"] == [
+        {"Id": "DocumentSignal", "Arn": {"GetAtt": "DocumentSignalFunction.Arn"}}
+    ]
+    sweep = template["Resources"]["DocumentSweepRule"]["Properties"]
+    assert sweep["ScheduleExpression"] == "rate(15 minutes)"
+    assert json.loads(sweep["Targets"][0]["Input"]) == {"sweep": True}
+
+
+def test_the_signal_function_has_narrow_grants(template):
+    role = template["Resources"]["DocumentSignalFunctionRole"]["Properties"]
+    (policy,) = role["Policies"]
+    statements = policy["PolicyDocument"]["Statement"]
+    by_action = {}
+    for statement in statements:
+        for action in _actions(statement):
+            by_action.setdefault(action, []).append(statement["Resource"])
+    assert by_action["s3:GetObject"] == [
+        {"Sub": "arn:${AWS::Partition}:s3:::${OutputBucketName}/workflows/*"}
+    ]
+    assert "s3:PutObject" not in by_action
+    assert by_action["states:SendTaskSuccess"] == [STATE_MACHINES]
+    assert by_action["dynamodb:DeleteItem"] == [{"GetAtt": "CasesTable.Arn"}]
+    tracking = by_action["dynamodb:GetItem"]
+    assert {
+        "Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+    } in tracking
+    assert not any(a.endswith("*") and ":" not in a[:-1] for a in by_action)
+
+
+def test_the_step_function_submits_only_under_the_workflow_prefix(template):
+    policy = template["Resources"]["WorkflowStepsDocumentsPolicy"]["Properties"]
+    assert policy["Roles"] == [{"Ref": "WorkflowStepsFunctionRole"}]
+    by_action = {}
+    for statement in policy["PolicyDocument"]["Statement"]:
+        for action in _actions(statement):
+            by_action.setdefault(action, []).append(statement["Resource"])
+    assert by_action["s3:PutObject"] == [
+        {"Sub": "arn:${AWS::Partition}:s3:::${InputBucketName}/workflows/*"}
+    ]
+    assert by_action["states:SendTaskFailure"] == [STATE_MACHINES]
+    assert "dynamodb:DeleteItem" not in by_action
+
+
+def test_the_main_stack_passes_every_new_parameter():
+    text = MAIN_TEMPLATE.read_text()
+    start = text.index("\n  WORKFLOWSSTACK:")
+    block = text[start : text.index("\n  # ---", start)]
+    for line in (
+        "InputBucketName: !Ref InputBucket",
+        "OutputBucketName: !Ref OutputBucket",
+        "TrackingTableName: !Ref TrackingTable",
+        "ConfigurationTableName: !Ref ConfigurationTable",
+    ):
+        assert line in block
