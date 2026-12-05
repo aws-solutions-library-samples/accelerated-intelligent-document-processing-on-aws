@@ -640,7 +640,8 @@
           "type": "accumulate"
         },
         "args": "{% $exists(({'deductible': $context.decisions.assess.'Deductible applied', 'limit': $context.payable, 'wellness': '0'})) ? ({'deductible': $context.decisions.assess.'Deductible applied', 'limit': $context.payable, 'wellness': '0'}) : null %}",
-        "context": "{% $context %}"
+        "context": "{% $context %}",
+        "enteredTime": "{% $states.context.State.EnteredTime %}"
       },
       "Retry": [
         {

@@ -214,6 +214,53 @@ def test_reverse_removes_one_case_and_is_idempotent(store):
     }
 
 
+def _apply(store, case_id, amount, visit=""):
+    v = store.read("HPM-1001", "2026-03-10", ["limit_used"])["versions"]
+    return store.apply(
+        "HPM-1001",
+        "2026-03-10",
+        case_id,
+        {"limit_used": amount},
+        expected_versions=v,
+        visit=visit,
+    )
+
+
+def test_each_visit_of_a_case_is_its_own_entry_and_applies_once(store):
+    assert _apply(store, "c-1", "10", "apply#t1")["applied"] is True
+    assert _apply(store, "c-1", "20", "apply#t2")["applied"] is True
+    assert _apply(store, "c-1", "20", "apply#t2")["applied"] is False  # a retry
+    read = store.read("HPM-1001", "2026-03-10", ["limit_used"], case_id="c-1")
+    assert read["values"] == {"limit_used": "30"}
+    assert read["entries"]["limit_used"] == {"c-1#apply#t1": "10", "c-1#apply#t2": "20"}
+
+
+def test_reverse_removes_every_visit_and_a_legacy_entry_of_the_case_only(store):
+    _apply(store, "c-1", "30")  # as the per-case code stored it: the bare case id
+    _apply(store, "c-1", "10", "apply#t1")
+    _apply(store, "c-1", "5", "again#t2")
+    _apply(store, "c-12", "7", "apply#t1")  # a case id that c-1 is a prefix of
+    _apply(store, "c-2", "100")
+    out = store.reverse("HPM-1001", "2026-03-10", "c-1", ["limit_used", "never"])
+    assert out["reversed"] is True
+    assert out["totals"] == {
+        "limit_used": {
+            "amount": "45",
+            "entries": ["c-1", "c-1#again#t2", "c-1#apply#t1"],
+        }
+    }
+    read = store.read("HPM-1001", "2026-03-10", ["limit_used"], case_id="c-12")
+    assert read["values"] == {"limit_used": "107"}
+    assert read["entries"]["limit_used"] == {"c-12#apply#t1": "7"}
+    again = store.reverse("HPM-1001", "2026-03-10", "c-1", ["limit_used"])
+    assert again == {"periodStart": "2026-01-15", "reversed": False, "totals": {}}
+
+
+def test_a_case_id_with_a_separator_is_refused(store):
+    with pytest.raises(PolicyError, match="not usable"):
+        _apply(store, "c#1", "1", "apply#t1")
+
+
 def test_a_float_delta_is_refused(store):
     with pytest.raises(PolicyError, match="decimal text"):
         store.apply(
