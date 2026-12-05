@@ -2339,7 +2339,9 @@ class TestPublicObjectFallback:
             tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3)
         message = str(info.value)
         assert "signed S3 read" in message and "unsigned read" in message
-        assert "neither readable by your identity nor public" in message
+        assert "neither readable by your identity nor public, or it does not exist" in (
+            message
+        )
         assert PUBLIC_URL in message
         assert info.value.__cause__ is unsigned_error
 

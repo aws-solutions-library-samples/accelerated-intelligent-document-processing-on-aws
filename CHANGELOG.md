@@ -86,7 +86,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **`idp-cli deploy --terraform` deploys a public module when your identity policy does not grant `s3:GetObject` on its bucket.** A signed S3 read that S3 refuses with `AccessDenied` or 403 is retried unsigned, and an error names both attempts when neither works. Terraform now runs the module `idp-cli` downloaded and checked, extracted into `.idp-module/` in the deployment directory, instead of downloading it again through the `s3::` getter. See [With `idp-cli deploy --terraform`](docs/terraform.md#with-idp-cli-deploy---terraform).
+- **`idp-cli deploy --terraform` reads a public module zip when your identity policy does not grant `s3:GetObject` on its bucket.** A signed S3 read that S3 refuses with `AccessDenied` or 403 is retried unsigned, and an error names both attempts when neither works. Terraform now runs the module `idp-cli` downloaded and checked, extracted into `.idp-module/` in the deployment directory, instead of downloading it again through the `s3::` getter. See [With `idp-cli deploy --terraform`](docs/terraform.md#with-idp-cli-deploy---terraform) ([#2421](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2421)).
 
 - **parse5 is 8.1.1 in the Web UI and the docs site**, which fixes an uncaught exception in its preprocessor (GHSA-wp8c-jm64-5g84). It arrives through newer `hast-util-raw` and `hast-util-from-html` releases, with no override.
 

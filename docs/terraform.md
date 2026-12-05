@@ -81,8 +81,7 @@ You need the following before you deploy:
   model your own configuration names.
 - Read access to the S3 bucket the module was published to. The module refers to the
   Lambda code and other artifacts that the CloudFormation publish uploaded beside it,
-  exactly as the CloudFormation template does. The published release buckets are
-  public, so an anonymous read is enough for them.
+  exactly as the CloudFormation template does.
 - For the `idp-cli` route, `idp-cli` installed from a checkout of this repository, as
   described in [IDP CLI](./idp-cli.md#installation).
 
@@ -302,11 +301,11 @@ idp-cli deploy --terraform --terraform-module-version 0.6.15 \
 The CLI looks the version up in the Region's versions index (the headless or GovCloud
 index with `--headless` or `--govcloud`), downloads the zip at that entry's key, and
 refuses to continue if the zip's SHA-256 differs from the index entry. It writes
-nothing before that check. The check covers the copy the CLI downloads. `terraform init`
-then downloads the module from the same URL again and does not verify it, which is
-also true of the default latest-pointer deploy. To apply exactly the bytes you
-verified, use an extracted copy as the source, as in
-[Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
+nothing before that check. Terraform then runs the copy the CLI checked, extracted
+into `.idp-module/` in the deployment directory, as on the default latest-pointer
+deploy. In your own root configuration, `terraform init` downloads the module itself
+and does not verify it; to apply exactly the bytes you verified there, use an
+extracted copy as the source, as in [Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
 `--terraform-module-url` or with `--from-code`, which name the module themselves.
 In the SDK, pass `module_version` to `client.stack.deploy_terraform` together with
 `pointer_url`. The index is read from beside the pointer.
@@ -617,6 +616,9 @@ variable can be named differently from the root input that feeds it):
 grep -rho 'variable "[a-z0-9_]*__cond"' --include=variables.tf .terraform/modules/idp | sort -u
 ```
 
+In a directory `idp-cli deploy --terraform` wrote, the module is in `.idp-module`
+instead of `.terraform/modules/idp`.
+
 Those `__cond` variables are how the module passes known values to its nested
 modules, and setting one yourself is not a dependable way around the rule: it is read
 only by the conditions of the module that declares it, and the input still reaches
@@ -673,13 +675,24 @@ The module zip is downloaded once, by `idp-cli`, and extracted into `.idp-module
 that directory, which `main.tf` names as the module's `source`. Terraform reads a
 local module in place, so `terraform init` downloads nothing, needs no access to the
 module's bucket, and runs exactly the bytes `idp-cli` checked against the pointer's or
-the versions index's `sha256`. An S3 module URL is read with your AWS credentials
+the versions index's `sha256` (a module named with `--terraform-module-url` has no
+checksum to check against). An S3 module URL is read with your AWS credentials
 first, so a module in a private bucket works; if S3 refuses that read (`AccessDenied`
 or 403), the same object is read again unsigned, so a public module works even when
 your identity policy grants no `s3:GetObject` on another account's bucket. If both
-reads fail, the error names both. A redeploy replaces `.idp-module/` whole. A
-directory an earlier `idp-cli` initialised from an `s3::` source switches to the local
-copy on its next deploy, and `terraform init` makes that switch without `-upgrade`.
+reads fail, the error names both. A redeploy replaces `.idp-module/` whole. `.idp-module/` belongs to the deployment
+directory as `.terraform/` does: keep it with the directory, because
+`delete --terraform` runs `terraform init` against it. A directory an earlier
+`idp-cli` initialised from an `s3::` source switches to the local copy on its next
+deploy, and `terraform init` makes that switch without `-upgrade`. The module's path
+changes with it, so the first plan after the switch can show in-place updates to the
+`filename` of Lambda functions whose code ships inside the module; the code itself is
+unchanged.
+
+This changes only how the module zip is read. The S3 objects the module refers to,
+such as the Lambda code published beside it, are read during `apply` by the AWS
+services that use them, as for a CloudFormation deployment, so the prerequisite
+above still applies to them.
 
 It then runs, in that directory:
 

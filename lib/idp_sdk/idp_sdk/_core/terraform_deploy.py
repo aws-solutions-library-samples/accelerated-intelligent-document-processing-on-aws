@@ -849,7 +849,7 @@ def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> by
         except Exception as signed_error:  # noqa: BLE001 - re-raised unless denied
             if not _is_s3_access_denied(signed_error):
                 raise
-            logger.info(
+            logger.warning(
                 "S3 refused a signed read of s3://%s/%s (%s); reading it unsigned, "
                 "as a public object",
                 bucket,
@@ -863,7 +863,7 @@ def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> by
                     f"cannot read {url}: the signed S3 read with your AWS "
                     f"credentials failed ({signed_error}), and the unsigned read "
                     f"failed too ({unsigned_error}). The object is neither readable "
-                    "by your identity nor public."
+                    "by your identity nor public, or it does not exist."
                 ) from unsigned_error
     if not url.startswith("https://"):
         raise IDPConfigurationError(f"module URL must be HTTPS: {url}")
@@ -1927,8 +1927,13 @@ def install_module(directory: Path, data: bytes) -> Path:
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    shutil.rmtree(target, ignore_errors=True)
-    staging.rename(target)
+    try:
+        if target.exists():
+            shutil.rmtree(target)
+        staging.rename(target)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return target
 
 
