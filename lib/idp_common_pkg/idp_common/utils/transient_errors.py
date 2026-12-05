@@ -81,7 +81,11 @@ from typing import Iterable
 
 import botocore.exceptions
 
-from idp_common.bedrock.model_utils import bare_http_server_status
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    bare_http_server_status,
+    is_certificate_verification_failure,
+)
 from idp_common.utils.bedrock_utils import DEFAULT_RETRYABLE_ERRORS
 from idp_common.utils.metering import attach_failure_metering
 
@@ -254,14 +258,20 @@ MODEL_TOOL_USE_SEQUENCE_MARKER = "invalid sequence as part of tooluse"
 DETERMINISTIC_MESSAGE_MARKERS: tuple[str, ...] = (MODEL_TOOL_USE_SEQUENCE_MARKER,)
 
 #: Exception TYPES that are transient wherever they appear in the followed chain.
+#:
+#: botocore's half is ``model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``, the two
+#: base classes botocore's own ``standard`` retry mode treats as transient and the
+#: same tuple every Bedrock retry ladder catches. This used to list some of their
+#: subclasses, so a failure in the rest — ``SSLError`` for a TLS session that broke,
+#: a bare ``ConnectionError``, and the ``HTTPClientError`` botocore raises for any
+#: urllib3 failure it has no class for — outlasted a ladder and was then judged
+#: permanent here too, with no task-level retry (#2386). A certificate that failed
+#: verification shares the ``SSLError`` class and is not transient: ``_verdict``
+#: applies ``is_certificate_verification_failure`` before this tuple, as the
+#: ladders do. ``IncompleteReadError`` is not under either base, so it stays listed.
 TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
-    botocore.exceptions.ReadTimeoutError,
-    botocore.exceptions.ConnectTimeoutError,
-    botocore.exceptions.EndpointConnectionError,
-    botocore.exceptions.ConnectionClosedError,
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     botocore.exceptions.IncompleteReadError,
-    botocore.exceptions.ResponseStreamingError,
-    botocore.exceptions.ProxyConnectionError,
     ConnectionError,  # Reset / Aborted / Refused / BrokenPipe
     RemoteDisconnected,
     socket.timeout,
@@ -322,6 +332,14 @@ def _verdict(node: BaseException) -> bool | None:
         return own_verdict
     if isinstance(node, TransientError):
         return True
+    # A certificate that failed verification arrives as botocore's ``SSLError``,
+    # which is under a transient base, and fails the same way on every attempt: a
+    # deterministic verdict that ends the walk, the rule every Bedrock ladder
+    # applies to the same tuple (#2386).
+    if isinstance(
+        node, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS
+    ) and is_certificate_verification_failure(node):
+        return False
     if isinstance(node, TRANSIENT_EXCEPTION_TYPES):
         return True
     code = _client_error_code(node)

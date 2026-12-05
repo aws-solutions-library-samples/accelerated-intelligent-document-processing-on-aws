@@ -915,7 +915,10 @@ states (`ExtractionStep`, `ExtractionPlanStep`, `ShardExtractionStep`,
 definition, search `patterns/unified/statemachine/workflow.asl.json` for the
 retriers that name `TransientError`. That is the one name their handlers re-raise a
 transient cause under when it arrives as an ordinary Python exception (a botocore
-read or connect timeout, a dropped connection, a Strands wrapper around one). This
+read or connect timeout, a dropped connection, a TLS session that broke, a Strands
+wrapper around one). The transport failures it recognises are the ones the Bedrock
+client's own retries catch, so one that outlasts those retries is retried by the
+task as well; a TLS certificate that fails verification is retried by neither. This
 includes a failure the service records instead of raising: an OCR page whose
 Textract or Bedrock call failed transiently, and a summarization section whose
 model call did, now fail their step with `TransientError` and are retried, where

@@ -1186,17 +1186,17 @@ def check_circuit_breaker() -> tuple[bool, str]:
     under a queue already deep from a saturated gate, is where the two add up.
 
     **The classifier is conservative in the admitting direction**, and that is
-    worth knowing when reading an incident. Several genuinely transient
-    transport failures are judged terminal — ``botocore.exceptions.SSLError``, a
-    bare botocore ``ConnectionError``, an opaque ``HTTPClientError``, and the
-    ``Throttling`` / ``ThrottledException`` / ``RequestThrottled`` /
-    ``InternalFailure`` code spellings (DynamoDB itself returns
-    ``ThrottlingException`` and ``ProvisionedThroughputExceededException``, which
-    ARE recognised) — so they take the admitting branch. Widening the shared
-    vocabulary in ``idp_common.utils.transient_errors`` to cover them would
-    change retry behaviour for every task handler that consults it, which is not
-    this function's call to make. The bound below is what makes it tolerable:
-    unless the fault is single-shot, ``update_counter`` fails the message anyway.
+    worth knowing when reading an incident. It recognises botocore's whole
+    transient transport set — including a TLS session that broke
+    (``botocore.exceptions.SSLError``), a bare botocore ``ConnectionError`` and an
+    opaque ``HTTPClientError`` (#2386) — and botocore's throttling spellings
+    (#1132), but a code it does not know, such as ``InternalFailure``, takes the
+    admitting branch, as does a certificate that failed verification, which no
+    retry fixes. Widening the shared vocabulary in
+    ``idp_common.utils.transient_errors`` changes retry behaviour for every task
+    handler that consults it, which is not this function's call to make. The
+    bound below is what makes it tolerable: unless the fault is single-shot,
+    ``update_counter`` fails the message anyway.
 
     A *terminal* failure — ``AccessDeniedException``, ``ResourceNotFoundException``,
     a malformed request — **allows admission**, loudly. It cannot be retried
