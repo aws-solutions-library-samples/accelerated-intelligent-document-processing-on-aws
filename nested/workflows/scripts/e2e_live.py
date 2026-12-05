@@ -30,6 +30,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
 
 PAYABLE = (
@@ -43,6 +44,13 @@ INPUTS = {
     "limit_remaining": "15000",
 }
 EXPECTED = ("approve", "486")
+
+
+def _same_amount(actual: object, expected: str) -> bool:
+    try:
+        return Decimal(str(actual)) == Decimal(expected)
+    except (ArithmeticError, ValueError):
+        return False
 
 
 def definition(workflow_id: str) -> dict:
@@ -188,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if (verdict.get("verdict"), amount) != EXPECTED:
+    # Compared as decimals: the deployed engine returns the amount at its own scale
+    # (486.00), and 486 and 486.00 are the same amount.
+    if verdict.get("verdict") != EXPECTED[0] or not _same_amount(amount, EXPECTED[1]):
         print(f"expected verdict {EXPECTED[0]} {EXPECTED[1]}", file=sys.stderr)
         return 1
     return 0
