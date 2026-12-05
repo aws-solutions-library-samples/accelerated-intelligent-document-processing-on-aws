@@ -320,8 +320,12 @@ number of (service, unit) rows a doc touched.
 - **Columns**: `hour_ts`, `function_name`, `component`, `invocations`,
   `duration_ms_sum`, `est_lambda_cost`, plus partition keys `date` (VARCHAR YYYY-MM-DD) and `hour` (VARCHAR HH)
 - **Use for**: Lambda compute cost of pipeline Lambdas (OCR/Classification/Extraction/etc.).
-  Bedrock and Textract API cost for these Lambdas is already in `metering_hourly` per doc,
-  so this table intentionally omits those to avoid double-count.
+  Bedrock and Textract API cost for these Lambdas is in `metering_hourly` per doc,
+  so this table omits it. `metering_hourly` ALSO carries part of this Lambda compute
+  per doc, as `service_api` rows matching `'%/lambda/%'` (`OCR/lambda/duration`,
+  `Extraction/lambda/requests`, ...). When a total adds this table to metering cost,
+  exclude those rows from the metering side
+  (`WHERE service_api NOT LIKE '%/lambda/%'`), or that compute is counted twice.
 - **Combine with `control_plane_hourly` for total Lambda compute:**
   `SUM(est_lambda_cost)` over both tables.
 - **Partitioned by**: `date`, `hour`.
@@ -1074,7 +1078,7 @@ Table name: `control_plane_hourly`
 **Column scopes differ, so always `SUM()` with `GROUP BY`**: compute columns are per (function, hour), Athena columns per (function, component), Bedrock columns per (function, component, model). A single row showing `invocations = 0` means the compute was counted on a sibling row, NOT that the function was idle.
 
 Table name: `data_plane_lambda_hourly`
-**Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is already in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes.
+**Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes. `metering_hourly` also holds part of that compute per doc, as `service_api LIKE '%/lambda/%'` rows: an all-in total that adds this table to metering cost MUST exclude them (`service_api NOT LIKE '%/lambda/%'`) or it double-counts.
 **Key columns**: `function_name`, `component`, `invocations`, `duration_ms_sum`, `est_lambda_cost`. Partition: `date`, `hour`.
 **Total-compute query**: SUM(est_lambda_cost) across `control_plane_hourly` + `data_plane_lambda_hourly` gives full Lambda spend.
 

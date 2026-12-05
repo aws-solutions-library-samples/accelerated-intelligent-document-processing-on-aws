@@ -37,7 +37,7 @@ Related module docs (developer tier):
 | 3 | `metering_docs_hourly` | hour × config_version | Same rollup Lambda, `INSERT INTO` from raw `metering` via a MAX-per-doc subquery |
 | 4 | `metering_docs_daily` | date × config_version | Same rollup Lambda, `INSERT INTO` from `metering_docs_hourly` |
 | 5 | `control_plane_hourly` | hour × function_name × component × bedrock_model | Same rollup Lambda, writes Parquet directly from CloudWatch data |
-| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are already in `metering_hourly` per-doc, so they are omitted here to avoid double-count) |
+| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are in `metering_hourly` per doc and are not repeated here; the same Lambdas' compute is *also* metered per doc, see below) |
 
 **Column split — cost vs docs (Phase 1 change).** Cost columns
 (`sum_value`, `sum_cost`) live on `metering_hourly` / `metering_daily`
@@ -50,6 +50,37 @@ of (service_api, unit) combinations a doc touched (e.g. a 10-page doc
 touching 6 service rows would report 60 pages). The `metering_docs_*`
 tables aggregate via a `MAX(number_of_pages) GROUP BY document_id`
 subquery to collapse the fan-out.
+
+**`metering` holds Lambda compute rows as well as API cost.** Besides the
+Bedrock, Textract and BDA rows, the pipeline's processing Lambdas record their own
+invocation on the document they processed, as
+`<context>/lambda/requests` (unit `requests`) and `<context>/lambda/duration`
+(unit `gb_seconds`) — `OCR/lambda/duration`, `Extraction/lambda/requests` and
+so on — and those rows are priced from the `lambda/requests` and
+`lambda/duration` entries in `config_library/pricing.yaml`. The functions that
+do are the ones calling `idp_common.utils.lambda_metering.calculate_lambda_metering`
+(`git grep -l calculate_lambda_metering -- patterns/` lists them). Other
+`idp:plane=data` Lambdas do not: in the pattern stack the BDA-branch Lambdas, the
+results-processing Lambda and the pipeline-hooks dispatcher, and every data-plane
+Lambda in the main stack (the queue sender and processor, the workflow and job
+trackers, the batch pre-processor, the decompressor, the reporting-data saver and
+the section-review completer).
+So `metering`, `metering_hourly` and `metering_daily` carry *part* of the
+data-plane Lambda cost per document, and `data_plane_lambda_hourly` carries all
+of it, measured from CloudWatch. Do not add the two together. For an all-in
+total that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+metering cost, leave the Lambda rows out of the metering side:
+
+```sql
+SELECT SUM(sum_cost) AS api_cost
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND service_api NOT LIKE '%/lambda/%'
+```
+
+The pattern matches `/lambda/` with both slashes, so it does not exclude
+LambdaHook OCR rows (`<context>/lambda_hook/<function>`), which are the cost of
+an external OCR provider rather than of the pipeline's own compute.
 
 **Columns on `metering_hourly` / `metering_daily`** (cost per service/unit):
 `hour_ts` (or `day`), `config_version`, `service_api`, `unit`,
