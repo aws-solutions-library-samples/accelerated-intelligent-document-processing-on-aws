@@ -45,15 +45,16 @@ labels for evaluating OCR, classification, and extraction:
 
 ## Where to use it
 
-Once installed, the generator is reachable three ways:
+Once installed, the generator is reachable from:
 
-- **Test Studio → Test Sets → Generate Test Set** — a modal (shown only
-  when this extension is installed) to generate from a description or a
-  configuration profile/class, with scenario, quality, and document-count
-  controls. Choose a **destination**: create a new test set (a unique name is
-  required — a name that already exists is rejected) or add the generated
-  documents to an existing test set. A new set is created, as **Generating**, when
-  the job is submitted, so a second request for the same name, or a Test Studio
+- **Test Studio → Test Sets → Create test set → Generate synthetic documents** —
+  a wizard option (shown only when this extension is installed) to generate from a
+  description or a configuration profile/class, with scenario, quality, and
+  document-count controls. Choose a **destination**: create a new test set (a
+  unique name is required — a name that already exists is rejected) or add the
+  generated documents to an existing test set. A new set is created, as
+  **Generating**, when the job is submitted, and its status shows the job's
+  progress while it runs. A second request for the same name, or a Test Studio
   create under it, is refused while the job runs. If the job finishes without
   starting generation (for example, the class is not in the chosen configuration
   profile), the set is marked **Failed** with the reason, and can be deleted to
@@ -62,8 +63,10 @@ Once installed, the generator is reachable three ways:
   created later under the same name. The documents appear when the background job
   completes; click a test set's name to preview its documents without running a
   test execution.
+- **A test set's page → Add documents → Generate synthetic documents** — the same
+  form, already pointed at that set, to generate more documents into it.
 - **View/Edit Configuration → Document Schema** — a **Generate test set** button
-  deep-links into Test Studio with the modal pre-filled for the current
+  deep-links into Test Studio with the generation form pre-filled for the current
   configuration profile.
 - **Quick Start** — the onboarding agent discovers the extension and can
   generate synthetic documents directly (including passing a scenario).
