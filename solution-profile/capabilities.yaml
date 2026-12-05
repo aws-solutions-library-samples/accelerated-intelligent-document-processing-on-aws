@@ -779,7 +779,8 @@ capabilities:
       models can be used too, and any other endpoint is reached through a Lambda hook
       that speaks the Converse API. Each selectable model is listed in this item's model tags. The shipped defaults are
       Amazon Nova 2 Lite for classification, Claude Sonnet 5 for extraction, Amazon Nova
-      Lite for confidence and Claude Sonnet 5 (1M context) for summarization; model
+      Lite for confidence and Claude Sonnet 5 in its 1M-token context variant (base
+      model anthropic.claude-sonnet-5, profile suffix :1m) for summarization; model
       availability differs by Region, with EU and Canada mappings documented.
     evidence:
       - docs/configuration.md

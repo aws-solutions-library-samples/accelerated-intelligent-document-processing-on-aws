@@ -2131,27 +2131,28 @@ class BedrockClient:
         # Whatever the CALLER was handling when it called in. Not ours to touch.
         caller_exception = sys.exc_info()[1]
         try:
-            # Create a copy of the messages to sanitize for logging
-            sanitized_params = copy.deepcopy(converse_params)
-            if "messages" in sanitized_params:
-                sanitized_params["messages"] = self._sanitize_messages_for_logging(
-                    sanitized_params["messages"]
-                )
-
-            # Log detailed request parameters
+            # Log detailed request parameters. The system prompt, the messages and
+            # the tool configuration carry document content (OCR text, extracted
+            # values), so they are logged at DEBUG only; INFO keeps the model and
+            # inference settings.
             logger.info(f"Bedrock request attempt {retry_count + 1}/{max_retries}:")
             logger.info(f"  - model: {converse_params['modelId']}")
             logger.info(f"  - inferenceConfig: {converse_params['inferenceConfig']}")
-            logger.info(f"  - system: {converse_params['system']}")
-            logger.info(f"  - messages: {sanitized_params['messages']}")
             logger.info(
                 f"  - additionalModelRequestFields: {converse_params['additionalModelRequestFields']}"
             )
-
-            # Log the tool configuration when tool use is in play. Only emitted
-            # for tool-enabled calls, so existing log output is unchanged.
-            if "toolConfig" in converse_params:
-                logger.info(f"  - toolConfig: {converse_params['toolConfig']}")
+            if logger.isEnabledFor(logging.DEBUG):
+                # Copy the messages to sanitize them for logging; skipped entirely
+                # when nothing would be logged.
+                sanitized_params = copy.deepcopy(converse_params)
+                if "messages" in sanitized_params:
+                    sanitized_params["messages"] = self._sanitize_messages_for_logging(
+                        sanitized_params["messages"]
+                    )
+                logger.debug(f"  - system: {converse_params['system']}")
+                logger.debug(f"  - messages: {sanitized_params['messages']}")
+                if "toolConfig" in converse_params:
+                    logger.debug(f"  - toolConfig: {converse_params['toolConfig']}")
 
             # Log guardrail usage if configured
             if "guardrailConfig" in converse_params:

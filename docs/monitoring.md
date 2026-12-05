@@ -777,6 +777,26 @@ recommended `WARN` or `ERROR` for production and why the default was changed fro
 deployed with — CloudFormation preserves the previous parameter value on update —
 so this only affects new stacks and updates that re-specify the parameter.
 
+The Bedrock client's logger follows the same level. The prompt itself (the system
+prompt, the messages with the page's OCR text, and the tool configuration) is logged
+only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
+and token usage but not the document. When a model's output cannot be parsed, the
+error line no longer carries a preview of that output; the preview is logged at
+`DEBUG`. The same holds for the other places a model's output used to reach the logs
+above `DEBUG`: the LLM comparator's reason, class discovery's responses, the
+assessment and Z3 value-extraction errors, Z3's extracted values, the agents' message
+and tool content, and the BDA human-review item.
+
+Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
+the Bedrock client's level for that function. A function reads it only if its
+`index.py` names `BEDROCK_LOG_LEVEL`, so
+`git grep -l BEDROCK_LOG_LEVEL -- '*/index.py'` lists them; any other function, such
+as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only. No
+stack parameter sets the variable, so add it to the function's environment variables
+in the Lambda console. A value set there lasts only until the next stack update,
+which rewrites the function's environment from the template, so set it again after
+an update.
+
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
 

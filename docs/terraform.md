@@ -184,8 +184,12 @@ an object that is publicly readable. For a module you published to a private buc
 prefix the URL with `s3::` and use the dash form of the S3 host
 (`s3::https://s3-<region>.amazonaws.com/<bucket>/<key>`), which makes Terraform fetch
 it with your AWS credentials. Terraform's S3 getter reads the dotted form
-(`s3.<region>.amazonaws.com`) as a bucket named `s3`; `idp-cli deploy --terraform`
-writes the dash form for you.
+(`s3.<region>.amazonaws.com`) as a bucket named `s3`. The `s3::` getter signs every
+request, so for an object in another account's public bucket it needs your own
+identity policy to allow `s3:GetObject` on it; use the plain HTTPS URL for a public
+module. `idp-cli deploy --terraform` needs neither: it downloads the module itself
+and points Terraform at the extracted copy (see
+[With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
 ### Verifying the archive
 
@@ -297,11 +301,11 @@ idp-cli deploy --terraform --terraform-module-version 0.6.15 \
 The CLI looks the version up in the Region's versions index (the headless or GovCloud
 index with `--headless` or `--govcloud`), downloads the zip at that entry's key, and
 refuses to continue if the zip's SHA-256 differs from the index entry. It writes
-nothing before that check. The check covers the copy the CLI downloads. `terraform init`
-then downloads the module from the same URL again and does not verify it, which is
-also true of the default latest-pointer deploy. To apply exactly the bytes you
-verified, use an extracted copy as the source, as in
-[Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
+nothing before that check. Terraform then runs the copy the CLI checked, extracted
+into `.idp-module/` in the deployment directory, as on the default latest-pointer
+deploy. In your own root configuration, `terraform init` downloads the module itself
+and does not verify it; to apply exactly the bytes you verified there, use an
+extracted copy as the source, as in [Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
 `--terraform-module-url` or with `--from-code`, which name the module themselves.
 In the SDK, pass `module_version` to `client.stack.deploy_terraform` together with
 `pointer_url`. The index is read from beside the pointer.
@@ -612,6 +616,9 @@ variable can be named differently from the root input that feeds it):
 grep -rho 'variable "[a-z0-9_]*__cond"' --include=variables.tf .terraform/modules/idp | sort -u
 ```
 
+In a directory `idp-cli deploy --terraform` wrote, the module is in `.idp-module`
+instead of `.terraform/modules/idp`.
+
 Those `__cond` variables are how the module passes known values to its nested
 modules, and setting one yourself is not a dependable way around the rule: it is read
 only by the conditions of the module that declares it, and the input still reaches
@@ -662,8 +669,34 @@ The command writes a directory, `./idp-terraform/<stack-name>` by default, conta
 a `main.tf` with the `aws` and `awscc` providers configured for the Region and a
 `module "idp"` block, plus a `terraform.tfvars` holding your settings and an
 `idp-cli-parameters.json` recording them by CloudFormation parameter name. Both files
-can hold sensitive values and are created readable by their owner only. It then runs,
-in that directory:
+can hold sensitive values and are created readable by their owner only.
+
+The module zip is downloaded once, by `idp-cli`, and extracted into `.idp-module/` in
+that directory, which `main.tf` names as the module's `source`. Terraform reads a
+local module in place, so `terraform init` downloads nothing, needs no access to the
+module's bucket, and runs exactly the bytes `idp-cli` checked against the pointer's or
+the versions index's `sha256` (a module named with `--terraform-module-url` has no
+checksum to check against). An S3 module URL is read with your AWS credentials
+first, so a module in a private bucket works; if S3 refuses that read (`AccessDenied`
+or 403), the same object is read again unsigned, so a public module works even when
+your identity policy grants no `s3:GetObject` on another account's bucket. If both
+reads fail, the error names both. A redeploy replaces `.idp-module/` whole, by extracting the new module beside it, rewriting `main.tf` to record
+its sha256, and only then swapping the two with renames. If a deploy is interrupted,
+the next deploy or `delete --terraform` first makes `.idp-module/` the module
+`main.tf` records, finishing the swap or undoing it, before running `terraform init`. `.idp-module/` belongs to the deployment
+directory as `.terraform/` does: keep it with the directory, because
+`delete --terraform` runs `terraform init` against it. A directory an earlier
+`idp-cli` initialised from an `s3::` source switches to the local copy on its next
+deploy, and `terraform init` makes that switch without `-upgrade`. The module's path
+changes with it, so the first plan after the switch can show in-place updates to the
+`filename` of Lambda functions whose code ships inside the module; the code itself is
+unchanged.
+
+This changes only how the module zip is read. The S3 objects the module refers to,
+such as the Lambda code published beside it, are read during `apply` by the AWS
+services that use them, as for a CloudFormation deployment, so the [prerequisite](#prerequisites) about reading the module's bucket still applies to them.
+
+It then runs, in that directory:
 
 1. `terraform init`, with `-upgrade` only when the module source differs from the one
    the directory was last initialised with. Otherwise the providers stay at the

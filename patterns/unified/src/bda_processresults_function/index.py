@@ -36,7 +36,7 @@ from idp_common.utils import (
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -1509,7 +1509,9 @@ def process_segments(
         document.hitl_metadata.append(hitl_metadata)
 
         if table_name:
-            logger.info(f"Saving to DynamoDB: {json.dumps(item, default=str)}")
+            # The item carries BDA's extracted values: DEBUG only.
+            logger.info(f"Saving the HITL item to DynamoDB ({len(item)} attributes)")
+            logger.debug(f"HITL item: {json.dumps(item, default=str)}")
             try:
                 table.put_item(Item=item)
             except Exception as e:
