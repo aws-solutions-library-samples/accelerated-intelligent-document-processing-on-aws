@@ -2307,6 +2307,41 @@ STDERR:
             sys.exit(1)
         return mode
 
+    # Mirrors SERVICE_ROLES in idp_common.workflows.api and the manifest schema.
+    _WORKFLOW_SERVICE_ROLES = (
+        "case-starter",
+        "designer",
+        "policy-librarian",
+        "verdict-confirmer",
+    )
+
+    def _marketplace_workflow_service_roles(self, item):
+        """``{"workflowServiceRoles": [...]}`` for one marketplace entry, or ``{}``.
+
+        Absent means the extension declares none, so its entry carries no list. An
+        unrecognised or repeated role is a hard error: the list is what the host
+        checks a registration against, and a silently dropped entry would refuse a
+        role the extension needs, while a silently kept one would grant one nobody
+        reviewed.
+        """
+        raw = item.get("workflowServiceRoles")
+        if raw is None or raw == []:
+            return {}
+        if (
+            not isinstance(raw, list)
+            or not all(isinstance(r, str) for r in raw)
+            or len(set(raw)) != len(raw)
+            or not set(raw) <= set(self._WORKFLOW_SERVICE_ROLES)
+        ):
+            self.log_error(
+                f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                f"{item.get('featureId')!r} has workflowServiceRoles={raw!r}; it "
+                f"must be a list of distinct values from "
+                f"{', '.join(self._WORKFLOW_SERVICE_ROLES)}."
+            )
+            sys.exit(1)
+        return {"workflowServiceRoles": sorted(raw)}
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2380,6 +2415,9 @@ STDERR:
                     # authority; the extension degrades to serving so it can't lock
                     # a paying customer out. See docs/feature-platform.md.
                     "licenseMode": self._marketplace_license_mode(item),
+                    # The Workflow API service roles the extension declares; the
+                    # host's registerFeature refuses a request beyond them.
+                    **self._marketplace_workflow_service_roles(item),
                     # Schema 1.1: explicit per-region bucket + version-free
                     # template key. Always present (possibly empty) so the host
                     # reads exactly one shape.
@@ -2609,7 +2647,20 @@ STDERR:
             "artifactBucket": self.bucket,
             "artifactPrefix": f"{self.prefix}/extensions/{manifest.featureId}",
         }
+        catalog_entry.update(self._oss_workflow_service_roles(manifest))
         return file_list, catalog_entry
+
+    @staticmethod
+    def _oss_workflow_service_roles(manifest):
+        """``{"workflowServiceRoles": [...]}`` from a validated manifest, or ``{}``.
+
+        The Workflow API service roles the extension declares, which the host's
+        registerFeature reads as the set it may register. Present only when the
+        manifest declares some, so an entry without it means "declares none". The
+        manifest schema has already refused an unknown or repeated role.
+        """
+        roles = list(manifest.workflowServiceRoles or [])
+        return {"workflowServiceRoles": sorted(roles)} if roles else {}
 
     def _upload_sample_feature_artifacts(
         self, feature_dir, manifest, bundle_path, packaged_template_path=None
