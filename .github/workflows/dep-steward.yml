@@ -222,7 +222,7 @@ jobs:
           permission-pull-requests: write
 
       # Anonymous and credential-free: the token never reaches .git/config. The
-      # one push passes it per command (dep_steward.py `_authed_git`).
+      # one push passes it per command (dep_steward.py `git_auth_env`).
       - name: Checkout develop
         if: steps.app.outputs.configured == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1

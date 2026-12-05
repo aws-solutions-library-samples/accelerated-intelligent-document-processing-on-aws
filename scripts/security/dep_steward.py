@@ -1039,23 +1039,68 @@ def dependabot_bump(title: str) -> Optional[Tuple[List[str], str]]:
     return names, m.group("dir").rstrip("/") or "/"
 
 
+_TITLE_TARGET = re.compile(
+    r"\bbump\s+(?P<name>\S+)\s+from\s+\S+\s+to\s+v?(?P<to>[\w.\-]+)", re.IGNORECASE
+)
+_BODY_TARGET = re.compile(
+    r"updates\s+`(?P<name>[^`]+)`\s+from\s+\S+\s+to\s+v?(?P<to>[\w.\-]+)",
+    re.IGNORECASE,
+)
+
+
+def dependabot_targets(title: str, body: str) -> Dict[str, str]:
+    """Package -> the version a Dependabot pull request would install.
+
+    A single bump states it in the title; a grouped one ("bump a and b in /x")
+    only in the body's "Updates `a` from 1 to 2" lines.
+    """
+    found = {
+        m.group("name"): m.group("to").rstrip(".") for m in _BODY_TARGET.finditer(body)
+    }
+    m = _TITLE_TARGET.search(title)
+    if m:
+        found.setdefault(m.group("name"), m.group("to").rstrip("."))
+    return found
+
+
+def superseded(title: str, body: str, merged: Dict[Tuple[str, str], str]) -> bool:
+    """Whether every package the pull request bumps was merged at a version at
+    least as high as the one it would install. An unreadable target, or one
+    higher than ours, leaves the pull request open: closing it would discard a
+    fix this run did not make."""
+    bumped = dependabot_bump(title)
+    if not bumped:
+        return False
+    names, directory = bumped
+    targets = dependabot_targets(title, body)
+    for name in names:
+        ours = merged.get((name, directory))
+        theirs = parse_version(targets.get(name, ""))
+        mine = parse_version(ours or "")
+        if mine is None or theirs is None or mine < theirs:
+            return False
+    return True
+
+
 def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> None:
     # A grouped pull request is closed only when every package it bumps is
     # covered, so a bump this run did not make is not thrown away with it.
     merged = {
-        (it["package"], ("/" + str(Path(it["lockfile"]).parent)).rstrip("/.") or "/")
+        (
+            it["package"],
+            ("/" + str(Path(it["lockfile"]).parent)).rstrip("/.") or "/",
+        ): it["to"]
         for it in items
         if it["class"] == "auto"
     }
     open_prs = json.loads(
         _run(
             "gh", "pr", "list", "--author", "app/dependabot", "--state", "open",
-            "--json", "number,title",
+            "--json", "number,title,body",
         )
     )  # fmt: skip
     for pr in open_prs:
-        bumped = dependabot_bump(pr["title"])
-        if bumped and all((name, bumped[1]) in merged for name in bumped[0]):
+        if superseded(pr["title"], pr.get("body") or "", merged):
             _run(
                 "gh", "pr", "close", str(pr["number"]), "--comment",
                 f"Superseded by #{number}, which the dependency steward merged.",
