@@ -219,3 +219,26 @@ def test_a_float_delta_is_refused(store):
         store.apply(
             "HPM-1001", "2026-03-10", "c-1", {"limit_used": 486.0}, expected_versions={}
         )
+
+
+def test_display_fields_are_kept_and_bounded(store):
+    insured = {
+        "id": "pet-1",
+        "name": "Biscuit",
+        "details": {"species": "dog", "breed": "corgi"},
+    }
+    store.put_policy(
+        {**POLICY, "holder": {"name": "Sam Lee"}, "insured": insured}, by=BY
+    )
+    got = store.get_policy("HPM-1001")
+    assert got["holder"] == {"name": "Sam Lee"}
+    assert got["insured"]["details"] == {"species": "dog", "breed": "corgi"}
+    with pytest.raises(PolicyError, match="1 KB"):
+        store.put_policy(
+            {**POLICY, "insured": {"id": "pet-1", "details": {"notes": "x" * 2000}}},
+            by=BY,
+        )
+    with pytest.raises(PolicyError, match="text"):
+        store.put_policy(
+            {**POLICY, "insured": {"id": "pet-1", "details": {"age": 3}}}, by=BY
+        )

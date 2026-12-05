@@ -571,3 +571,22 @@ def test_an_unregistered_role_is_refused():
 def test_claims_without_a_subject_are_refused():
     with pytest.raises(wf.Unauthorized):
         wf.principal_from_claims({"cognito:groups": ["Admin"]})
+
+
+def test_identifiers_the_definition_declares_are_indexed_from_inputs(api):
+    _draft(api, identifiers=["policy_number"])
+    case = api.call(
+        AUTHOR,
+        "startCase",
+        {
+            "workflowId": "pet-reimbursement",
+            "test": True,
+            "inputs": {"policy_number": "HPM-9"},
+            "identifiers": {"claim_number": "C-9"},
+        },
+    )
+    assert case["identifiers"] == {"policy_number": "HPM-9", "claim_number": "C-9"}
+    found = api.call(
+        AUTHOR, "searchCases", {"identifier": "policy_number", "value": "HPM-9"}
+    )
+    assert [c["caseId"] for c in found["items"]] == [case["caseId"]]

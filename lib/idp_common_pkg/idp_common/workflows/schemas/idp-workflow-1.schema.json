@@ -1227,6 +1227,14 @@
       "title": "Id",
       "type": "string"
     },
+    "identifiers": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Identifiers",
+      "type": "array"
+    },
     "input": {
       "anyOf": [
         {

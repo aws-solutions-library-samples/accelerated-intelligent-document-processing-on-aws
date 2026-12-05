@@ -325,12 +325,22 @@ class Api:
         schema = (rev["definition"].get("input") or {}).get("schema")
         if schema:
             _validate_json(inputs, schema, rev["definition"].get("schemas") or {})
+        identifiers = args.get("identifiers") or {}
+        if not isinstance(identifiers, Mapping):
+            raise BadRequest("identifiers must be an object")
+        declared = {
+            name: inputs[name]
+            for name in rev["definition"].get("identifiers") or []
+            if inputs.get(name) not in (None, "")
+        }
+        # Explicit identifiers win over the ones the definition reads from inputs.
+        identifiers = {**declared, **identifiers}
         try:
             case, created = self.cases.start_case(
                 workflow={"id": workflow_id, "revision": revision},
                 rule_set=None,
                 inputs=inputs,
-                identifiers=args.get("identifiers"),
+                identifiers=identifiers,
                 started_by=principal.actor(),
                 idempotency_key=_str(
                     args, "idempotencyKey", required=False, max_len=256

@@ -303,6 +303,9 @@ class WorkflowDefinition(_Strict):
     input: Optional[SchemaRef] = None
     output: Optional[SchemaRef] = None
     requires: Requirements = Field(default_factory=Requirements)
+    #: Inputs whose values identify the case (claim number, policy number): indexed at
+    #: case start for search and correlation, as if passed in ``startCase.identifiers``.
+    identifiers: list[str] = Field(default_factory=list, max_length=10)
     #: DMN 1.3–1.5 models owned by this workflow, by name.
     models: dict[str, str] = Field(default_factory=dict)
     #: Schema files referenced by ``SchemaRef.ref``, by path.

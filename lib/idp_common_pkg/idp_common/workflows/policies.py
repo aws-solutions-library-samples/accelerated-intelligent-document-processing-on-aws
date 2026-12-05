@@ -22,6 +22,7 @@ anniversary on 28 February in years that have none.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
@@ -116,6 +117,16 @@ def validate_policy(record: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in declarations.items():
         if isinstance(value, float):
             raise PolicyError(f"declaration {key!r} must be decimal text, not a float")
+    details = insured.get("details") or {}
+    if not isinstance(details, Mapping) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in details.items()
+    ):
+        raise PolicyError("insured.details must map names to text")
+    if len(json.dumps(details)) > 1024:
+        raise PolicyError("insured.details must be at most 1 KB")
+    holder = record.get("holder") or {}
+    if not isinstance(holder, Mapping) or not isinstance(holder.get("name", ""), str):
+        raise PolicyError("holder must be {name}")
     rule_set = record.get("ruleSet")
     if rule_set is not None and (
         not isinstance(rule_set, Mapping) or not isinstance(rule_set.get("id"), str)
@@ -126,7 +137,9 @@ def validate_policy(record: Mapping[str, Any]) -> dict[str, Any]:
         "insured": {
             "id": str(insured["id"]).strip(),
             "name": str(insured.get("name") or ""),
+            "details": dict(details),
         },
+        "holder": {"name": str(holder.get("name") or "")},
         "startDate": start.isoformat(),
         "endDate": end.isoformat(),
         "status": status,
@@ -199,6 +212,7 @@ class PolicyStore:
         keys = (
             "policyNumber",
             "insured",
+            "holder",
             "startDate",
             "endDate",
             "status",
