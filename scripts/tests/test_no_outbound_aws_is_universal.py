@@ -314,7 +314,7 @@ def test_every_root_in_the_universe_is_covered_by_a_refusal(root: Path):
 
     A root reaches this either through the repository-root `conftest.py` — which is
     every root whose rootdir is the repository — or through a conftest of its own,
-    which is how the three packages shipping a `pytest.ini` are covered. A root
+    which is how every package shipping its own `pytest.ini` is covered. A root
     covered by neither is a suite that can transact with a real AWS account, and
     nothing will report it: these calls sit inside production `except Exception`
     handlers, which is why five roots were doing it unnoticed.

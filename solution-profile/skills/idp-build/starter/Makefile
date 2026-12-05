@@ -77,7 +77,8 @@ need = @test -n "$($(1))" || { echo "set $(1)=..."; exit 2; }
 deploy: ## Live: create or update the stack with this configuration
 	$(call need,STACK)
 	$(call need,ADMIN_EMAIL)
-	$(call live,$(IDP_CLI) deploy --stack-name $(STACK) --region $(REGION) --admin-email $(ADMIN_EMAIL) --custom-config $(CONFIG) $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) --wait)
+	$(call need,TEMPLATE_URL)
+	$(call live,$(IDP_CLI) deploy --stack-name $(STACK) --region $(REGION) --admin-email $(ADMIN_EMAIL) --custom-config $(CONFIG) --template-url $(TEMPLATE_URL) --wait)
 
 update-config: ## Live: upload the configuration to a profile of a deployed stack
 	$(call need,STACK)
