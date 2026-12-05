@@ -46,7 +46,7 @@ On the Cognito route the caller is the signed-in person and their Cognito groups
 host's default-deny group check applies before the operation runs. In this release a
 person's access is by group only: workflows and cases are not narrowed by the
 configuration-version scope (`allowedConfigVersions`) that limits document operations,
-and scoping by workflow is deferred. A Viewer does not see test cases.
+and scoping by workflow is deferred. Only Admin and Author see test cases, and only when they ask for them.
 
 On the IAM route the caller is the IAM principal that signed the request. API Gateway
 reports it as `requestContext.identity.userArn`; for an assumed role this is the
@@ -305,8 +305,11 @@ Request `{"input": {"workflowId": "pet-reimbursement", "status": "waiting", "lim
 workflow's cases; without it, the cases of every workflow. Either way they come newest
 first, `limit` (1 to 100, default 50) at a time, with a `nextToken` to pass back for the
 next page. A `nextToken` is accepted only from the caller and operation it was issued to.
-A Viewer is not shown test cases. `identifier` and `value` together search by identifier
-instead of paging, narrowed to `workflowId` when it is given.
+Test cases (`test: true`, which includes every calibration case) are left out unless the
+request sets `"includeTest": true` and the caller is in Admin or Author; nobody else is
+ever shown one, by any operation, whatever other groups they hold. `identifier` and
+`value` together search by identifier instead of paging, narrowed to `workflowId` when it
+is given. `searchCases` takes `includeTest` the same way. Test cases are left out after a page is read, so a page can hold fewer than `limit` cases while a `nextToken` says more follow.
 
 The list across workflows reads one index partition that every case is written to. That
 suits the volumes of this preview, and it is a known limit: the partition caps the rate at
@@ -620,7 +623,7 @@ a workflow revision that uses a step this release does not run, and a draft whos
 machine name would exceed 80 characters; `BadRequest` for a set with no cases and for
 `cases` naming a case the set does not have; and `UnknownOperation` on a stack without
 the workflow runtime (a workflow run) or the decision engine (a rule set run). A
-calibration run's cases are test cases: a Viewer does not see them, and they expire seven
+calibration run's cases are test cases: only an Admin or Author asking for them sees them, and they expire seven
 days after the run started.
 
 **Where this differs from what the insurance claims extension expects.** Its API notes

@@ -446,13 +446,19 @@ def test_list_and_search_find_cases_and_page_with_caller_bound_tokens(api):
         for n in range(3)
     ]
     page = api.call(
-        AUTHOR, "listCases", {"workflowId": "pet-reimbursement", "limit": 2}
+        AUTHOR,
+        "listCases",
+        {"workflowId": "pet-reimbursement", "limit": 2, "includeTest": True},
     )
     assert len(page["items"]) == 2 and page["nextToken"]
     rest = api.call(
         AUTHOR,
         "listCases",
-        {"workflowId": "pet-reimbursement", "nextToken": page["nextToken"]},
+        {
+            "workflowId": "pet-reimbursement",
+            "nextToken": page["nextToken"],
+            "includeTest": True,
+        },
     )
     assert {c["caseId"] for c in page["items"] + rest["items"]} == set(ids)
     with pytest.raises(wf.BadRequest, match="another caller"):
@@ -462,7 +468,9 @@ def test_list_and_search_find_cases_and_page_with_caller_bound_tokens(api):
             {"workflowId": "pet-reimbursement", "nextToken": page["nextToken"]},
         )
     found = api.call(
-        AUTHOR, "searchCases", {"identifier": "claim_number", "value": "C-1"}
+        AUTHOR,
+        "searchCases",
+        {"identifier": "claim_number", "value": "C-1", "includeTest": True},
     )
     assert [c["caseId"] for c in found["items"]] == [ids[1]]
 
@@ -550,9 +558,43 @@ def test_a_viewer_does_not_see_test_cases(api):
         api.call(VIEWER, "listCases", {"workflowId": "pet-reimbursement"})["items"]
         == []
     )
+    listed = api.call(
+        AUTHOR, "listCases", {"workflowId": "pet-reimbursement", "includeTest": True}
+    )
+    assert len(listed["items"]) == 1
+
+
+def test_test_cases_are_listed_only_when_asked_for_by_an_author_or_admin(api):
+    _draft(api)
+    case = api.call(
+        AUTHOR,
+        "startCase",
+        {
+            "workflowId": "pet-reimbursement",
+            "test": True,
+            "inputs": {"policy_number": "x"},
+        },
+    )
+    adjuster = wf.Principal("user", "sub-adj", frozenset({"Reviewer", "Viewer"}))
+    asked = {"workflowId": "pet-reimbursement", "includeTest": True}
+    # Not by default, for anyone: a listing shows real work.
+    for who in (ADMIN, AUTHOR, VIEWER, adjuster):
+        assert (
+            api.call(who, "listCases", {"workflowId": "pet-reimbursement"})["items"]
+            == []
+        )
+    # Asked for: an Admin or Author gets them, and nobody else does.
+    for who in (ADMIN, AUTHOR):
+        assert [c["caseId"] for c in api.call(who, "listCases", asked)["items"]] == [
+            case["caseId"]
+        ]
+    for who in (VIEWER, adjuster):
+        assert api.call(who, "listCases", asked)["items"] == []
+        with pytest.raises(wf.NotFound):
+            api.call(who, "getCase", {"caseId": case["caseId"]})
     assert (
-        len(api.call(AUTHOR, "listCases", {"workflowId": "pet-reimbursement"})["items"])
-        == 1
+        api.call(AUTHOR, "getCase", {"caseId": case["caseId"]})["caseId"]
+        == (case["caseId"])
     )
 
 
@@ -632,7 +674,9 @@ def test_identifiers_the_definition_declares_are_indexed_from_inputs(api):
     )
     assert case["identifiers"] == {"policy_number": "HPM-9", "claim_number": "C-9"}
     found = api.call(
-        AUTHOR, "searchCases", {"identifier": "policy_number", "value": "HPM-9"}
+        AUTHOR,
+        "searchCases",
+        {"identifier": "policy_number", "value": "HPM-9", "includeTest": True},
     )
     assert [c["caseId"] for c in found["items"]] == [case["caseId"]]
 
@@ -700,7 +744,7 @@ def test_list_cases_without_a_workflow_lists_every_readable_case_newest_first(ap
         "startCase",
         {"workflowId": "pet-reimbursement", "inputs": {"policy_number": "y"}},
     )["caseId"]
-    everything = api.call(AUTHOR, "listCases", {})["items"]
+    everything = api.call(AUTHOR, "listCases", {"includeTest": True})["items"]
     assert [c["caseId"] for c in everything] == [latest, test_case, live]
     # A Viewer does not see the test case.
     assert [c["caseId"] for c in api.call(VIEWER, "listCases", {})["items"]] == [
@@ -708,9 +752,11 @@ def test_list_cases_without_a_workflow_lists_every_readable_case_newest_first(ap
         live,
     ]
     # Paged, and the token is bound to the caller.
-    page = api.call(AUTHOR, "listCases", {"limit": 2})
+    page = api.call(AUTHOR, "listCases", {"limit": 2, "includeTest": True})
     assert len(page["items"]) == 2 and page["nextToken"]
-    rest = api.call(AUTHOR, "listCases", {"nextToken": page["nextToken"]})
+    rest = api.call(
+        AUTHOR, "listCases", {"nextToken": page["nextToken"], "includeTest": True}
+    )
     assert [c["caseId"] for c in page["items"] + rest["items"]] == [
         latest,
         test_case,

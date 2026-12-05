@@ -68,6 +68,8 @@ from .tasks import (
 )
 
 ADMIN, AUTHOR, VIEWER = "Admin", "Author", "Viewer"
+#: The groups that author and test workflows, and so may see test cases.
+TEST_CASE_GROUPS = frozenset({ADMIN, AUTHOR})
 PEOPLE_ALL = frozenset({ADMIN, AUTHOR, VIEWER})
 PEOPLE_WRITE = frozenset({ADMIN, AUTHOR})
 
@@ -344,7 +346,7 @@ class Api:
                 and case["startedBy"] != principal.actor()
             ):
                 raise NotFound(f"case {case_id} not found")
-        elif case["test"] and principal.groups <= {VIEWER}:
+        elif case["test"] and not sees_test_cases(principal):
             raise NotFound(f"case {case_id} not found")
         return case
 
@@ -526,8 +528,7 @@ class Api:
                 raise building from error
         if status:
             cases = [c for c in cases if c["status"] == status]
-        if principal.groups <= {VIEWER}:
-            cases = [c for c in cases if not c["test"]]
+        cases = _without_test_cases(principal, args, cases)
         return {
             "items": [_case_summary(c) for c in cases],
             "nextToken": _encode_token(principal, "listCases", next_key),
@@ -545,8 +546,7 @@ class Api:
         workflow_id = _str(args, "workflowId", required=False)
         if workflow_id:
             cases = [c for c in cases if c["workflow"].get("id") == workflow_id]
-        if principal.groups <= {VIEWER}:
-            cases = [c for c in cases if not c["test"]]
+        cases = _without_test_cases(principal, args, cases)
         return {"items": [_case_summary(c) for c in cases]}
 
     def list_workflows(
@@ -1887,3 +1887,20 @@ def _approved_bindings(document: Mapping[str, Any]) -> dict[str, Any]:
     from .models import WorkflowDefinition
 
     return approved_bindings(WorkflowDefinition.model_validate(document))
+
+
+def sees_test_cases(principal: Principal) -> bool:
+    """Whether the caller may see test cases (``test: true``, which includes every
+    calibration case): a person in Admin or Author. A Viewer, a Reviewer, and anyone
+    holding those with other groups do not, and neither does a service role."""
+    return principal.kind == "user" and bool(principal.groups & TEST_CASE_GROUPS)
+
+
+def _without_test_cases(
+    principal: Principal, args: Mapping[str, Any], cases: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A listing holds test cases only when the caller asks (``includeTest: true``)
+    and may see them; otherwise they are left out, so a listing shows real work."""
+    if args.get("includeTest") is True and sees_test_cases(principal):
+        return cases
+    return [c for c in cases if not c["test"]]
