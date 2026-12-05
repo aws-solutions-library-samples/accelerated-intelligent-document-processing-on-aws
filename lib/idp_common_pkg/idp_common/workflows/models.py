@@ -396,6 +396,20 @@ def binding_arn(binding: Any) -> str:
     )
 
 
+class TaskOverride(_Strict):
+    """When a person's answer to a task of this type overrides what the workflow routed.
+
+    ``when`` is evaluated in the state machine once the task is answered, over the
+    context with the answer merged (``$context.answers.<stepId>``, and the outcome that
+    routed the case to the task, such as ``$context.decisions.<stepId>``) and the answer
+    itself as ``$output``. True counts one ``ReviewerOverride`` metric; a condition that
+    fails or is not true counts nothing and never fails the case."""
+
+    when: Expression
+
+    _check = field_validator("when")(_jsonata)
+
+
 class TaskType(_Strict):
     """A kind of case-level human task: what it shows and what it asks (SPEC H-3)."""
 
@@ -416,6 +430,8 @@ class TaskType(_Strict):
     #: When a task is due, in seconds after it is created. A due date only: a task
     #: expires when its step's ``timeoutSeconds`` passes.
     sla_seconds: Optional[int] = Field(default=None, ge=60, le=31536000)
+    #: When an answer counts as a reviewer override (the ``ReviewerOverride`` metric).
+    override: Optional[TaskOverride] = None
 
     _check_questionnaire = field_validator("questionnaire", mode="before")(
         _questionnaire
@@ -820,6 +836,13 @@ def _check_task_types(definition: WorkflowDefinition, problems: list[str]) -> No
             problems.append(
                 f"task type {type_id!r} has no questions; a task is answered by its "
                 "questionnaire"
+            )
+        if task_type.override is not None and references(
+            task_type.override.when, "states"
+        ):
+            problems.append(
+                f"task type {type_id!r} override.when reads $states, which is not part "
+                "of the definition language; use $context, $input or $output"
             )
     for step in _walk(definition.steps):
         if not isinstance(step, HumanTaskStep):

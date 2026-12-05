@@ -1081,6 +1081,23 @@
       "title": "SwitchStep",
       "type": "object"
     },
+    "TaskOverride": {
+      "additionalProperties": false,
+      "description": "When a person's answer to a task of this type overrides what the workflow routed.\n\n``when`` is evaluated in the state machine once the task is answered, over the\ncontext with the answer merged (``$context.answers.<stepId>``, and the outcome that\nrouted the case to the task, such as ``$context.decisions.<stepId>``) and the answer\nitself as ``$output``. True counts one ``ReviewerOverride`` metric; a condition that\nfails or is not true counts nothing and never fails the case.",
+      "properties": {
+        "when": {
+          "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+          "pattern": "^\\{%[\\s\\S]*%\\}$",
+          "title": "When",
+          "type": "string"
+        }
+      },
+      "required": [
+        "when"
+      ],
+      "title": "TaskOverride",
+      "type": "object"
+    },
     "TaskType": {
       "additionalProperties": false,
       "description": "A kind of case-level human task: what it shows and what it asks (SPEC H-3).",
@@ -1102,6 +1119,17 @@
           "maxItems": 8,
           "title": "Content",
           "type": "array"
+        },
+        "override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskOverride"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "questionnaire": {
           "description": "A questionnaire in the host review queues' format: {questions: [...]}, as docs/review-queues.md describes.",

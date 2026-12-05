@@ -115,8 +115,14 @@ def state_machine_name(
     return name
 
 
-def rewrite(expression: str, context_var: str = "context") -> str:
-    """The JSONata of a definition expression with its bindings rewritten, undelimited."""
+def rewrite(
+    expression: str,
+    context_var: str = "context",
+    output: str = "$states.result.output",
+) -> str:
+    """The JSONata of a definition expression with its bindings rewritten, undelimited.
+    ``output`` is what ``$output`` reads: the step's result in an export, the answered
+    task's result (the state's input) in a task type's ``override.when``."""
     body = expression_body(expression)
     code = _blank_literals(body)
     out, last = [], 0
@@ -128,7 +134,7 @@ def rewrite(expression: str, context_var: str = "context") -> str:
         elif name == "input":
             out.append(f"${context_var}.inputs")
         else:
-            out.append("$states.result.output")
+            out.append(output)
         last = match.end()
     out.append(body[last:])
     return "".join(out).strip()
@@ -634,6 +640,9 @@ class _Compiler:
         )
         state["Assign"][scope.last] = step.id
         scope.states[step.id] = state
+        task_type = self.definition.task_types.get(step.task_type)
+        if task_type is not None and task_type.override is not None:
+            state["Next"] = self._override(scope, step, task_type.override.when, route)
         fallback = (
             self._builtin(REFER)
             if scope.top
@@ -661,6 +670,61 @@ class _Compiler:
             ],
             "Default": self._refer(scope, step),
         }
+
+    def _override(
+        self, scope: _Scope, step: HumanTaskStep, when: str, route: str
+    ) -> str:
+        """The states between an answered task and its route that evaluate the task
+        type's ``override.when`` and report it to the step function, which counts a
+        ``ReviewerOverride`` metric when it is true. Both states pass the task's result
+        through unchanged, and both catch everything and continue to the route: a
+        condition that fails, or a failed invoke, never fails the case. A condition that
+        fails is reported by the second state, so the step function logs it."""
+        check, failed = f"{step.id}.override", f"{step.id}.override.error"
+        condition = rewrite(when, scope.var, output="$states.input.output")
+        described = {"type": step.type, "taskType": step.task_type}
+
+        def invoke(args: dict[str, Any], comment: str, catch_output: str) -> dict:
+            return {
+                "Type": "Task",
+                "Comment": comment,
+                "Resource": self.arn,
+                "Arguments": {
+                    "caseId": _jsonata(f"{scope.ctx}.caseId"),
+                    "stepId": step.id,
+                    "kind": "task_override",
+                    "step": dict(described),
+                    "args": args,
+                },
+                "Output": _jsonata("$states.input"),
+                "Retry": copy.deepcopy(RETRY),
+                "Catch": [
+                    {
+                        "ErrorEquals": ["States.ALL"],
+                        "Next": route,
+                        "Output": _jsonata(catch_output),
+                    }
+                ],
+                "Next": route,
+            }
+
+        scope.states[check] = invoke(
+            {
+                "override": _jsonata(
+                    f"$states.input.status = 'ok' ? ({condition}) = true : false"
+                )
+            },
+            f"Whether the answer to {step.id} overrides what the case routed",
+            "{'error': $states.errorOutput, 'result': $states.input}",
+        )
+        scope.states[check]["Catch"][0]["Next"] = failed
+        scope.states[failed] = invoke(
+            {"error": _jsonata(_guarded("$states.input.error.Error"))},
+            f"The override condition of {step.id} could not be evaluated",
+            "$states.input.result",
+        )
+        scope.states[failed]["Output"] = _jsonata("$states.input.result")
+        return check
 
     def _verdict(self, scope: _Scope, step: VerdictStep) -> None:
         args: dict[str, Any] = {}
@@ -883,6 +947,47 @@ class _Compiler:
             "StartAt": "Start",
             "States": states,
         }
+
+
+def refers_by_default(
+    definition: WorkflowDefinition, step_id: str, path: str = "refer"
+) -> bool:
+    """Whether a step that ends in ``path`` reaches a refer the definition did not name.
+
+    ``path`` is ``refer`` (the step's result routed to refer: its ``onRefer``, else its
+    ``onError``), ``error`` (the step failed: its ``onError``) or ``timeout`` (its time
+    passed: its ``onTimeout``). A step that names a target is explicit. One that names
+    none refers by default at the top level (to the definition's ``refer`` step or the
+    built-in refer, as ``_Compiler._refer`` and ``_error`` route it); inside a fork it
+    ends its branch, and the fork routes that like a refer of its own, so the fork's
+    ``onRefer`` or ``onError`` decides, outward to the top. False for a step id the
+    definition does not have."""
+    chain = _enclosing_forks(definition.steps, step_id, [])
+    if chain is None:
+        return False
+    *forks, step = chain
+    if path == "refer":
+        explicit = getattr(step, "on_refer", "") or step.on_error
+    elif path == "error":
+        explicit = step.on_error
+    else:
+        explicit = getattr(step, "on_timeout", "")
+    if explicit:
+        return False
+    return not any(getattr(f, "on_refer", "") or f.on_error for f in forks)
+
+
+def _enclosing_forks(steps: list[Any], step_id: str, above: list[Any]):
+    """The forks enclosing ``step_id``, outermost first, then the step; or None."""
+    for step in steps:
+        if step.id == step_id:
+            return [*above, step]
+        if isinstance(step, ForkStep):
+            for branch in step.branches:
+                found = _enclosing_forks(branch.steps, step_id, [*above, step])
+                if found is not None:
+                    return found
+    return None
 
 
 def _context_path(c: str, path: str) -> str:
