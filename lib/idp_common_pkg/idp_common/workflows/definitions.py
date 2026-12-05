@@ -18,19 +18,23 @@ problems, so an author can save work in progress; approval refuses it until it h
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Optional
 
 from pydantic import ValidationError
 
 from .cases import now_iso
+from .issues import Issue, as_posted, schema_issue
 from .models import (
     ID_PATTERN,
     RuleSet,
     WorkflowDefinition,
     WorkflowFormatError,
-    validate_definition,
-    validate_rule_set,
+    definition_issues,
+    field_names_by_alias,
+    rule_set_issues,
 )
 
 KINDS = {"workflow": "WF", "ruleSet": "RS"}
@@ -54,28 +58,47 @@ def rev_sk(revision: int) -> str:
     return f"REV#{revision:08d}"
 
 
-def problems_of(
+def issues_of(
     kind: str, document: Mapping[str, Any]
-) -> tuple[Optional[str], list[str]]:
-    """(id, problems) for a document of ``kind``. The id is None when it cannot be read."""
+) -> tuple[Optional[str], list[Issue]]:
+    """(id, issues) for a document of ``kind``. The id is None when it cannot be read.
+
+    One issue per problem, in ``problems_of``'s order, each with a JSON Pointer into
+    ``document`` as posted (see ``issues``)."""
     model = WorkflowDefinition if kind == "workflow" else RuleSet
     try:
         parsed = model.model_validate(document)
     except ValidationError as error:
-        problems = [
-            f"{'/'.join(str(p) for p in item['loc']) or '(document)'}: {item['msg']}"
+        issues = [
+            schema_issue(
+                document,
+                item,
+                f"{'/'.join(str(p) for p in item['loc']) or '(document)'}: {item['msg']}",
+            )
             for item in error.errors()
         ]
         raw_id = document.get("id") if isinstance(document, Mapping) else None
-        import re
-
         ok_id = (
             raw_id if isinstance(raw_id, str) and re.match(ID_PATTERN, raw_id) else None
         )
-        return ok_id, problems
-    if kind == "workflow":
-        return parsed.id, validate_definition(parsed)  # type: ignore[arg-type]
-    return parsed.id, validate_rule_set(parsed)  # type: ignore[arg-type]
+        return ok_id, issues
+    found = (
+        definition_issues(parsed)  # type: ignore[arg-type]
+        if kind == "workflow"
+        else rule_set_issues(parsed)  # type: ignore[arg-type]
+    )
+    names = field_names_by_alias()
+    return parsed.id, [
+        replace(issue, path=as_posted(document, issue.path, names)) for issue in found
+    ]
+
+
+def problems_of(
+    kind: str, document: Mapping[str, Any]
+) -> tuple[Optional[str], list[str]]:
+    """(id, problems) for a document of ``kind``. The id is None when it cannot be read."""
+    item_id, issues = issues_of(kind, document)
+    return item_id, [issue.message for issue in issues]
 
 
 def flatten_steps(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -162,7 +185,8 @@ class DefinitionStore:
             raise DefinitionError(
                 f"the {kind} and its report exceed {MAX_DOCUMENT_CHARS} characters"
             )
-        item_id, problems = problems_of(kind, document)
+        item_id, issues = issues_of(kind, document)
+        problems = [issue.message for issue in issues]
         if item_id is None:
             raise DefinitionError(
                 f"the {kind} has no usable id: " + "; ".join(problems[:5])
@@ -249,7 +273,12 @@ class DefinitionStore:
                     f"revision {revision} of {item_id!r} is no longer a draft"
                 ) from error
             raise
-        return self._revision_out(item)
+        # The issues are computed with the problems and returned, not stored: a stored
+        # revision carries problems only (see validate_document_issues).
+        return {
+            **self._revision_out(item),
+            "issues": [issue.to_dict() for issue in issues],
+        }
 
     def get(self, kind: str, item_id: str) -> dict[str, Any]:
         meta = self._meta(kind, item_id)
@@ -480,10 +509,16 @@ class DefinitionStore:
 
 def validate_document(kind: str, document: Mapping[str, Any]) -> list[str]:
     """Problems with a document, without storing it."""
+    return [issue.message for issue in validate_document_issues(kind, document)]
+
+
+def validate_document_issues(kind: str, document: Mapping[str, Any]) -> list[Issue]:
+    """The problems with a document as issues (one each, in the same order), without
+    storing it."""
     if kind not in KINDS:
         raise DefinitionError(f"unknown kind {kind!r}")
-    _, problems = problems_of(kind, document)
-    return problems
+    _, issues = issues_of(kind, document)
+    return issues
 
 
 __all__ = [
@@ -493,5 +528,7 @@ __all__ = [
     "DefinitionStore",
     "WorkflowFormatError",
     "flatten_steps",
+    "issues_of",
     "validate_document",
+    "validate_document_issues",
 ]

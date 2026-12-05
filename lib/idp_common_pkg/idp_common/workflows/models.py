@@ -12,6 +12,8 @@ and not the Open Workflow Specification DSL.
 
 ``validate_definition`` and ``validate_rule_set`` add the checks a schema cannot express
 (references between steps resolve, every path ends, a template's requirements are met).
+``definition_issues`` and ``rule_set_issues`` return the same problems as ``issues.Issue``
+values, each with a JSON Pointer to the member it is about and a stable code.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .issues import Issue, append, pointer
 
 WORKFLOW_FORMAT = "idp-workflow/1"
 RULE_SET_FORMAT = "idp-ruleset/1"
@@ -564,18 +568,44 @@ def _walk(steps: list[Any]):
                 yield from _walk(branch.steps)
 
 
-def _targets(step: Any) -> list[tuple[str, str]]:
-    """Every (field, step id) a step can transfer to."""
-    out = []
+def _walk_located(steps: list[Any], base: str = "/steps"):
+    """``(step, pointer)`` for every step, branches included, as ``_walk`` orders them."""
+    for index, step in enumerate(steps):
+        here = f"{base}/{index}"
+        yield step, here
+        if isinstance(step, ForkStep):
+            for number, branch in enumerate(step.branches):
+                yield from _walk_located(
+                    branch.steps, f"{here}/branches/{number}/steps"
+                )
+
+
+def _alias(model: Any, attribute: str) -> str:
+    """The member name a field has in the document (its alias, or its own name)."""
+    info = type(model).model_fields.get(attribute)
+    return (info.alias if info is not None else None) or attribute
+
+
+def _target_fields(step: Any) -> list[tuple[str, tuple[Any, ...], str]]:
+    """Every (field, pointer tokens under the step, step id) a step can transfer to."""
+    out: list[tuple[str, tuple[Any, ...], str]] = []
     for field in ("next", "on_error", "on_timeout", "on_refer", "on_not_found"):
         value = getattr(step, field, "")
         if value:
-            out.append((field, value))
+            out.append((field, (_alias(step, field),), value))
     if isinstance(step, SwitchStep):
-        out.extend((f"cases[{case.name}].then", case.then) for case in step.cases)
+        out.extend(
+            (f"cases[{case.name}].then", ("cases", index, "then"), case.then)
+            for index, case in enumerate(step.cases)
+        )
         if step.default:
-            out.append(("default", step.default))
+            out.append(("default", ("default",), step.default))
     return out
+
+
+def _targets(step: Any) -> list[tuple[str, str]]:
+    """Every (field, step id) a step can transfer to."""
+    return [(field, target) for field, _, target in _target_fields(step)]
 
 
 #: Context keys the runtime owns. No export may write them.
@@ -690,37 +720,55 @@ def static_export_keys(expression: str) -> Optional[list[str]]:
     return keys
 
 
-def step_expressions(step: Any) -> list[tuple[str, str]]:
-    """Every (field, JSONata expression) a step carries."""
-    out = [
-        (field, getattr(step, field))
+def _expression_fields(step: Any) -> list[tuple[str, tuple[Any, ...], str]]:
+    """Every (field, pointer tokens under the step, JSONata expression) a step carries."""
+    out: list[tuple[str, tuple[Any, ...], str]] = [
+        (field, (_alias(step, field),), getattr(step, field))
         for field in _EXPRESSION_FIELDS
         if isinstance(getattr(step, field, None), str)
     ]
     if step.export is not None:
-        out.append(("export.as", step.export.as_))
+        out.append(("export.as", ("export", "as"), step.export.as_))
     if isinstance(step, SwitchStep):
-        out.extend((f"cases[{case.name}].when", case.when) for case in step.cases)
+        out.extend(
+            (f"cases[{case.name}].when", ("cases", index, "when"), case.when)
+            for index, case in enumerate(step.cases)
+        )
     return out
+
+
+def step_expressions(step: Any) -> list[tuple[str, str]]:
+    """Every (field, JSONata expression) a step carries."""
+    return [(field, expression) for field, _, expression in _expression_fields(step)]
+
+
+def _sequence_writers(
+    steps: list[Any],
+) -> tuple[list[tuple[str, Any, tuple[Any, ...]]], list[Any]]:
+    """``(key, step, pointer tokens under the step)`` for every top-level context key a
+    sequence (and the forks in it) writes, in order, and the steps whose export keys
+    cannot be read statically."""
+    writers: list[tuple[str, Any, tuple[Any, ...]]] = []
+    dynamic: list[Any] = []
+    for step in _walk(steps):
+        if step.export is not None:
+            found = static_export_keys(step.export.as_)
+            if found is None:
+                dynamic.append(step)
+            else:
+                writers.extend((key, step, ("export", "as")) for key in found)
+        if isinstance(step, AccumulateStep):
+            writers.append(("accumulators", step, ("deltas",)))
+        if isinstance(step, LookupStep) and step.service == "policy":
+            writers.append(("ruleSet", step, ("service",)))
+    return writers, dynamic
 
 
 def sequence_writes(steps: list[Any]) -> tuple[set[str], list[str]]:
     """Top-level context keys a sequence (and the forks in it) writes, and the ids of
     steps whose export keys cannot be read statically."""
-    keys: set[str] = set()
-    dynamic: list[str] = []
-    for step in _walk(steps):
-        if step.export is not None:
-            found = static_export_keys(step.export.as_)
-            if found is None:
-                dynamic.append(step.id)
-            else:
-                keys.update(found)
-        if isinstance(step, AccumulateStep):
-            keys.add("accumulators")
-        if isinstance(step, LookupStep) and step.service == "policy":
-            keys.add("ruleSet")
-    return keys, dynamic
+    writers, dynamic = _sequence_writers(steps)
+    return {key for key, _, _ in writers}, [step.id for step in dynamic]
 
 
 def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
@@ -773,97 +821,163 @@ def _unshipped_actions_and_agents(
             )
 
 
-def _check_expressions(definition: WorkflowDefinition, problems: list[str]) -> None:
+class _Found:
+    """The issues one validation finds, with the pointer of every step it can name."""
+
+    def __init__(self, definition: Optional[WorkflowDefinition] = None) -> None:
+        self.items: list[Issue] = []
+        self.paths: dict[int, str] = (
+            {id(step): path for step, path in _walk_located(definition.steps)}
+            if definition is not None
+            else {}
+        )
+
+    def at(self, step: Any, *tokens: Any) -> str:
+        """The pointer of ``step``, or of a member under it."""
+        return append(self.paths[id(step)], *tokens)
+
+    def add(
+        self, path: str, code: str, message: str, step: Optional[Any] = None
+    ) -> None:
+        self.items.append(
+            Issue(path, code, message, step.id if step is not None else None)
+        )
+
+
+def _check_expressions(definition: WorkflowDefinition, found: _Found) -> None:
     for step in _walk(definition.steps):
-        for field, expression in step_expressions(step):
+        for field, tokens, expression in _expression_fields(step):
             if references(expression, "states"):
-                problems.append(
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.states",
                     f"step {step.id!r} {field} reads $states, which is not part of the "
-                    "definition language; use $context, $input or $output"
+                    "definition language; use $context, $input or $output",
+                    step,
                 )
             if references(expression, "output") and (
                 field != "export.as" or step.type not in STEPS_WITH_OUTPUT
             ):
-                problems.append(
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.output",
                     f"step {step.id!r} {field} reads $output, which only the export of "
-                    "a step with a result can read"
+                    "a step with a result can read",
+                    step,
                 )
         if step.export is not None:
             keys = static_export_keys(step.export.as_) or []
             reserved = sorted(set(keys) & RESERVED_CONTEXT_KEYS)
             if reserved:
-                problems.append(
-                    f"step {step.id!r} exports {', '.join(reserved)}, which the runtime owns"
+                found.add(
+                    found.at(step, "export", "as"),
+                    "export.reserved_key",
+                    f"step {step.id!r} exports {', '.join(reserved)}, which the runtime owns",
+                    step,
                 )
 
 
-def _check_forks(steps: list[Any], problems: list[str]) -> None:
+def _check_forks(steps: list[Any], found: _Found) -> None:
     for step in steps:
         if not isinstance(step, ForkStep):
             continue
         names = [branch.name for branch in step.branches]
         for name in sorted({n for n in names if names.count(n) > 1}):
-            problems.append(f"fork {step.id!r} has two branches named {name!r}")
+            second = [i for i, n in enumerate(names) if n == name][1]
+            found.add(
+                found.at(step, "branches", second, "name"),
+                "fork.duplicate_branch",
+                f"fork {step.id!r} has two branches named {name!r}",
+                step,
+            )
         owner: dict[str, str] = {}
         for branch in step.branches:
-            keys, dynamic = sequence_writes(branch.steps)
-            for sid in dynamic:
-                problems.append(
-                    f"fork {step.id!r} branch {branch.name!r}: step {sid!r} exports with "
-                    "an expression whose keys are not literal; inside a fork write "
-                    "$merge([$context, {'key': …}]) so the join knows what each branch writes"
+            writers, dynamic = _sequence_writers(branch.steps)
+            keys = {key for key, _, _ in writers}
+            for inner in dynamic:
+                found.add(
+                    found.at(inner, "export", "as"),
+                    "fork.dynamic_export",
+                    f"fork {step.id!r} branch {branch.name!r}: step {inner.id!r} exports "
+                    "with an expression whose keys are not literal; inside a fork write "
+                    "$merge([$context, {'key': …}]) so the join knows what each branch "
+                    "writes",
+                    inner,
                 )
             if "decisions" in keys:
-                problems.append(
+                _, writer, tokens = next(w for w in writers if w[0] == "decisions")
+                found.add(
+                    found.at(writer, *tokens),
+                    "fork.writes_decisions",
                     f"fork {step.id!r} branch {branch.name!r} exports decisions, which "
-                    "the runtime writes"
+                    "the runtime writes",
+                    writer,
                 )
             for key in sorted(keys - {"decisions"}):
                 if key in owner:
-                    problems.append(
+                    _, writer, tokens = next(w for w in writers if w[0] == key)
+                    found.add(
+                        found.at(writer, *tokens),
+                        "fork.key_conflict",
                         f"fork {step.id!r}: branches {owner[key]!r} and {branch.name!r} "
                         f"both write {key!r}; the join merges branch exports, so each key "
-                        "has one writer"
+                        "has one writer",
+                        writer,
                     )
                 else:
                     owner[key] = branch.name
-            _check_forks(branch.steps, problems)
+            _check_forks(branch.steps, found)
 
 
-def _check_task_types(definition: WorkflowDefinition, problems: list[str]) -> None:
+def _check_task_types(definition: WorkflowDefinition, found: _Found) -> None:
     for type_id, task_type in definition.task_types.items():
         if not task_type.questionnaire.questions:
-            problems.append(
+            found.add(
+                pointer("taskTypes", type_id, "questionnaire"),
+                "task.no_questions",
                 f"task type {type_id!r} has no questions; a task is answered by its "
-                "questionnaire"
+                "questionnaire",
             )
         if task_type.override is not None and references(
             task_type.override.when, "states"
         ):
-            problems.append(
+            found.add(
+                pointer("taskTypes", type_id, "override", "when"),
+                "expr.states",
                 f"task type {type_id!r} override.when reads $states, which is not part "
-                "of the definition language; use $context, $input or $output"
+                "of the definition language; use $context, $input or $output",
             )
     for step in _walk(definition.steps):
         if not isinstance(step, HumanTaskStep):
             continue
         task_type = definition.task_types.get(step.task_type)
         if task_type is None:
-            problems.append(
+            found.add(
+                found.at(step, "taskType"),
+                "ref.unknown_task_type",
                 f"step {step.id!r} names taskType {step.task_type!r}, which is not "
-                "one of this definition's taskTypes"
+                "one of this definition's taskTypes",
+                step,
             )
             continue
         if step.queue and not re.match(TASK_QUEUE_PATTERN, step.queue):
-            problems.append(
+            found.add(
+                found.at(step, "queue"),
+                "value.queue",
                 f"step {step.id!r} queue {step.queue!r} is not a review queue id "
-                "(lowercase letters, digits, _ . -)"
+                "(lowercase letters, digits, _ . -)",
+                step,
             )
         if task_type.sla_seconds and task_type.sla_seconds > step.timeout_seconds:
-            problems.append(
+            # The task type's sla_seconds is always in the document; the step's
+            # timeoutSeconds may be its default, and so absent.
+            found.add(
+                pointer("taskTypes", step.task_type, "sla_seconds"),
+                "task.sla_after_timeout",
                 f"step {step.id!r}: task type {step.task_type!r} is due after "
                 f"{task_type.sla_seconds}s, later than the step's timeoutSeconds "
-                f"({step.timeout_seconds}s), when the task expires"
+                f"({step.timeout_seconds}s), when the task expires",
+                step,
             )
 
 
@@ -884,6 +998,14 @@ def _resolve_schema(definition: WorkflowDefinition, ref: SchemaRef) -> Any:
     )
 
 
+def _schema_at(found: _Found, step: Any, field: str, ref: SchemaRef) -> str:
+    """Where the schema a step's ``SchemaRef`` resolves to is written: inline under the
+    step, or in the definition's ``schemas``."""
+    if ref.schema_ is not None:
+        return found.at(step, _alias(step, field), "schema")
+    return pointer("schemas", ref.ref or "")
+
+
 def _schema_problems(schema: Any) -> list[str]:
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import SchemaError
@@ -895,50 +1017,79 @@ def _schema_problems(schema: Any) -> list[str]:
     return []
 
 
-def _check_actions_and_agents(
-    definition: WorkflowDefinition, problems: list[str]
-) -> None:
+def _check_actions_and_agents(definition: WorkflowDefinition, found: _Found) -> None:
     for step in _walk(definition.steps):
         if step.export is not None and AGENT_OUTPUTS_KEY in (
             static_export_keys(step.export.as_) or []
         ):
-            problems.append(
-                f"step {step.id!r} exports {AGENT_OUTPUTS_KEY}, which the runtime writes"
+            found.add(
+                found.at(step, "export", "as"),
+                "export.reserved_key",
+                f"step {step.id!r} exports {AGENT_OUTPUTS_KEY}, which the runtime writes",
+                step,
             )
         if isinstance(step, ActionStep):
             if step.target not in definition.bindings:
-                problems.append(
+                found.add(
+                    found.at(step, "target"),
+                    "ref.unknown_binding",
                     f"step {step.id!r} names target {step.target!r}, which is not one "
-                    "of this definition's bindings"
+                    "of this definition's bindings",
+                    step,
                 )
             if step.payload_schema is not None:
                 schema = _resolve_schema(definition, step.payload_schema)
                 if schema is not None:
-                    problems.extend(
-                        f"step {step.id!r} payloadSchema {p}"
-                        for p in _schema_problems(schema)
+                    where = _schema_at(
+                        found, step, "payload_schema", step.payload_schema
                     )
+                    for p in _schema_problems(schema):
+                        found.add(
+                            where,
+                            "json_schema.invalid",
+                            f"step {step.id!r} payloadSchema {p}",
+                            step,
+                        )
         elif isinstance(step, AgentStep):
             dupes = sorted({r for r in step.reads if step.reads.count(r) > 1})
             if dupes:
-                problems.append(f"step {step.id!r} reads {', '.join(dupes)} twice")
+                second = [i for i, r in enumerate(step.reads) if r == dupes[0]][1]
+                found.add(
+                    found.at(step, "reads", second),
+                    "agent.duplicate_read",
+                    f"step {step.id!r} reads {', '.join(dupes)} twice",
+                    step,
+                )
             for name in PROMPT_PLACEHOLDER.findall(step.prompt):
                 if name not in step.reads:
-                    problems.append(
+                    found.add(
+                        found.at(step, "prompt"),
+                        "agent.unknown_placeholder",
                         f"step {step.id!r} prompt places {{{{ {name} }}}}, which is not "
-                        "one of the step's reads"
+                        "one of the step's reads",
+                        step,
                     )
             schema = _resolve_schema(definition, step.output)
             if schema is None:
                 continue
-            found = _schema_problems(schema)
-            if found:
-                problems.extend(f"step {step.id!r} output {p}" for p in found)
+            where = _schema_at(found, step, "output", step.output)
+            problems = _schema_problems(schema)
+            if problems:
+                for p in problems:
+                    found.add(
+                        where,
+                        "json_schema.invalid",
+                        f"step {step.id!r} output {p}",
+                        step,
+                    )
                 continue
             if not isinstance(schema, dict) or schema.get("type") != "object":
-                problems.append(
+                found.add(
+                    where,
+                    "agent.output_not_object",
                     f"step {step.id!r} output must be an object schema "
-                    '({"type": "object", ...}): the model answers with a tool input'
+                    '({"type": "object", ...}): the model answers with a tool input',
+                    step,
                 )
                 continue
             bad = sorted(
@@ -947,58 +1098,86 @@ def _check_actions_and_agents(
                 if not _TOOL_PROPERTY.match(k)
             )
             if bad:
-                problems.append(
+                found.add(
+                    append(where, "properties", bad[0]),
+                    "agent.output_property_name",
                     f"step {step.id!r} output property names {', '.join(map(repr, bad))} "
                     "are not accepted by Bedrock tool use (letters, digits, _ . -, at "
-                    "most 64)"
+                    "most 64)",
+                    step,
                 )
 
 
-def validate_definition(definition: WorkflowDefinition) -> list[str]:
-    """Problems a schema cannot catch. An empty list means the definition is usable."""
+def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
+    """``validate_definition``'s problems as issues, one each and in the same order.
+
+    Pointers name members by their aliases (``onError``); ``definitions.issues_of``
+    rewrites one to the field name when the posted document used that instead."""
     from .dmn_guard import check_models
 
-    problems: list[str] = []
+    found = _Found(definition)
 
-    # Ids are unique across the whole definition, branches included.
-    seen: dict[str, int] = {}
-    for step in _walk(definition.steps):
-        seen[step.id] = seen.get(step.id, 0) + 1
-    problems.extend(
-        f"step id {sid!r} is used {n} times" for sid, n in seen.items() if n > 1
-    )
+    # Ids are unique across the whole definition, branches included. The pointer is the
+    # id of the second step that uses one; the others are found by stepId.
+    occurrences: dict[str, list[str]] = {}
+    for step, path in _walk_located(definition.steps):
+        occurrences.setdefault(step.id, []).append(path)
+    for sid, paths in occurrences.items():
+        if len(paths) > 1:
+            found.items.append(
+                Issue(
+                    append(paths[1], "id"),
+                    "id.duplicate",
+                    f"step id {sid!r} is used {len(paths)} times",
+                    sid,
+                )
+            )
 
     def check_scope(steps: list[Any], where: str) -> None:
         ids = {step.id for step in steps}
         for index, step in enumerate(steps):
-            for field, target in _targets(step):
+            for field, tokens, target in _target_fields(step):
                 if target not in ids:
-                    problems.append(
+                    found.add(
+                        found.at(step, *tokens),
+                        "ref.unknown_step",
                         f"{where}step {step.id!r} {field} names {target!r}, "
-                        "which is not a step in the same sequence"
+                        "which is not a step in the same sequence",
+                        step,
                     )
             last = index == len(steps) - 1
             ends = isinstance(step, (VerdictStep, SwitchStep)) or step.next
             if last and not ends and where == "":
-                problems.append(
+                found.add(
+                    found.at(step),
+                    "flow.no_end",
                     f"step {step.id!r} is the last step and does not end the case: "
-                    "make it a verdict or give it next"
+                    "make it a verdict or give it next",
+                    step,
                 )
             if isinstance(step, ForkStep):
                 for branch in step.branches:
                     check_scope(
                         branch.steps, f"fork {step.id!r} branch {branch.name!r}: "
                     )
-                    if any(isinstance(s, VerdictStep) for s in branch.steps):
-                        problems.append(
+                    verdict = next(
+                        (s for s in branch.steps if isinstance(s, VerdictStep)), None
+                    )
+                    if verdict is not None:
+                        found.add(
+                            found.at(verdict),
+                            "fork.verdict_in_branch",
                             f"fork {step.id!r} branch {branch.name!r} contains a verdict; "
-                            "a branch rejoins the fork, so only the main sequence ends a case"
+                            "a branch rejoins the fork, so only the main sequence ends a case",
+                            verdict,
                         )
 
     check_scope(definition.steps, "")
     if definition.refer and definition.refer not in {s.id for s in definition.steps}:
-        problems.append(
-            f"refer names {definition.refer!r}, which is not a top-level step"
+        found.add(
+            pointer("refer"),
+            "ref.unknown_step",
+            f"refer names {definition.refer!r}, which is not a top-level step",
         )
 
     # Every SchemaRef.ref resolves, and every decision step names a model that exists.
@@ -1010,17 +1189,23 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
                 and ref.ref
                 and ref.ref not in definition.schemas
             ):
-                problems.append(
-                    f"step {step.id!r} {field} names schema {ref.ref!r}, which is missing"
+                found.add(
+                    found.at(step, _alias(step, field), "ref"),
+                    "ref.unknown_schema",
+                    f"step {step.id!r} {field} names schema {ref.ref!r}, which is missing",
+                    step,
                 )
         if isinstance(step, (DecisionStep, CollectSetStep)):
             if (
                 not RULESET_REF.match(step.model)
                 and step.model not in definition.models
             ):
-                problems.append(
+                found.add(
+                    found.at(step, "model"),
+                    "ref.unknown_model",
                     f"step {step.id!r} names model {step.model!r}, which is neither one of "
-                    "this definition's models nor ruleset:<name>"
+                    "this definition's models nor ruleset:<name>",
+                    step,
                 )
     # A wait_document step waits on a case identifier, and identifiers are stored as
     # lowercase words (cases.normalize_identifiers), which is also the shape a
@@ -1029,65 +1214,121 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
         if isinstance(step, WaitDocumentStep) and not re.fullmatch(
             r"[a-z][a-z0-9_]{0,62}", step.correlate_by
         ):
-            problems.append(
+            found.add(
+                found.at(step, "correlateBy"),
+                "value.identifier",
                 f"step {step.id!r} correlateBy {step.correlate_by!r} is not an "
-                "identifier name (a lowercase word: letters, digits, _)"
+                "identifier name (a lowercase word: letters, digits, _)",
+                step,
             )
-    for ref in (definition.input, definition.output):
+    for member, ref in (("input", definition.input), ("output", definition.output)):
         if ref and ref.ref and ref.ref not in definition.schemas:
-            problems.append(f"schema {ref.ref!r} is missing")
+            found.add(
+                pointer(member, "ref"),
+                "ref.unknown_schema",
+                f"schema {ref.ref!r} is missing",
+            )
 
-    _check_task_types(definition, problems)
-    _check_actions_and_agents(definition, problems)
+    _check_task_types(definition, found)
+    _check_actions_and_agents(definition, found)
 
-    _check_expressions(definition, problems)
-    _check_forks(definition.steps, problems)
-    problems.extend(finding.message for finding in check_models(definition.models))
-    return problems
+    _check_expressions(definition, found)
+    _check_forks(definition.steps, found)
+    for finding in check_models(definition.models):
+        found.add(
+            pointer("models", finding.model), f"dmn.{finding.code}", finding.message
+        )
+    return found.items
+
+
+def validate_definition(definition: WorkflowDefinition) -> list[str]:
+    """Problems a schema cannot catch. An empty list means the definition is usable."""
+    return [issue.message for issue in definition_issues(definition)]
+
+
+def rule_set_issues(
+    rule_set: RuleSet, requires: Optional[Requirements] = None
+) -> list[Issue]:
+    """``validate_rule_set``'s problems as issues, one each and in the same order.
+
+    ``requires.missing_decision`` has no location in the rule set (no one model is where
+    the decision belongs), so its path is ``""``."""
+    from .dmn_guard import check_models, decision_names
+
+    found = _Found()
+    for finding in check_models(rule_set.dmn):
+        found.add(pointer("dmn", finding.model), f"dmn.{finding.code}", finding.message)
+    for index, name in enumerate(rule_set.declarations_override):
+        if name not in rule_set.terms:
+            found.add(
+                pointer("declarationsOverride", index),
+                "ref.unknown_term",
+                f"declarationsOverride names {name!r}, which is not a term",
+            )
+    for name, declaration in rule_set.accumulators.items():
+        term = rule_set.terms.get(declaration.term)
+        if term is None:
+            found.add(
+                pointer("accumulators", name, "term"),
+                "ref.unknown_term",
+                f"accumulator {name!r} names term {declaration.term!r}, which is not a term",
+            )
+        elif term.type != "money":
+            found.add(
+                pointer("accumulators", name, "term"),
+                "accumulator.term_not_money",
+                f"accumulator {name!r} names term {declaration.term!r}, which is "
+                f"{term.type}; an accumulator's plan amount is a money term",
+            )
+    if requires is not None:
+        for name, type_ in requires.terms.items():
+            term = rule_set.terms.get(name)
+            if term is None:
+                found.add(
+                    pointer("terms", name),
+                    "requires.missing_term",
+                    f"the template requires term {name!r}, which the rule set lacks",
+                )
+            elif term.type != type_:
+                found.add(
+                    pointer("terms", name, "type"),
+                    "requires.term_type",
+                    f"the template requires term {name!r} as {type_}; the rule set has {term.type}",
+                )
+        if not found.items:
+            available = set()
+            for xml in rule_set.dmn.values():
+                available.update(decision_names(xml))
+            for name in requires.decisions:
+                if name not in available:
+                    found.add(
+                        "",
+                        "requires.missing_decision",
+                        f"the template requires decision {name!r}, which no model in the rule set defines",
+                    )
+    return found.items
 
 
 def validate_rule_set(
     rule_set: RuleSet, requires: Optional[Requirements] = None
 ) -> list[str]:
     """Problems a schema cannot catch, including a template's requirements when given."""
-    from .dmn_guard import check_models, decision_names
+    return [issue.message for issue in rule_set_issues(rule_set, requires)]
 
-    problems = [finding.message for finding in check_models(rule_set.dmn)]
-    for name in rule_set.declarations_override:
-        if name not in rule_set.terms:
-            problems.append(f"declarationsOverride names {name!r}, which is not a term")
-    for name, declaration in rule_set.accumulators.items():
-        term = rule_set.terms.get(declaration.term)
-        if term is None:
-            problems.append(
-                f"accumulator {name!r} names term {declaration.term!r}, which is not a term"
-            )
-        elif term.type != "money":
-            problems.append(
-                f"accumulator {name!r} names term {declaration.term!r}, which is "
-                f"{term.type}; an accumulator's plan amount is a money term"
-            )
-    if requires is not None:
-        for name, type_ in requires.terms.items():
-            term = rule_set.terms.get(name)
-            if term is None:
-                problems.append(
-                    f"the template requires term {name!r}, which the rule set lacks"
-                )
-            elif term.type != type_:
-                problems.append(
-                    f"the template requires term {name!r} as {type_}; the rule set has {term.type}"
-                )
-        if not problems:
-            available = set()
-            for xml in rule_set.dmn.values():
-                available.update(decision_names(xml))
-            for name in requires.decisions:
-                if name not in available:
-                    problems.append(
-                        f"the template requires decision {name!r}, which no model in the rule set defines"
-                    )
-    return problems
+
+def field_names_by_alias() -> dict[str, tuple[str, ...]]:
+    """Each alias the formats use, with the field names it stands for. Both are accepted
+    in a document (``populate_by_name``), so a pointer built from the alias is rewritten
+    to the field name when that is what a document wrote (``issues.as_posted``)."""
+    out: dict[str, set[str]] = {}
+    pending: list[type] = [_Strict]
+    while pending:
+        model = pending.pop()
+        pending.extend(model.__subclasses__())
+        for name, info in getattr(model, "model_fields", {}).items():
+            if info.alias and info.alias != name:
+                out.setdefault(info.alias, set()).add(name)
+    return {alias: tuple(sorted(names)) for alias, names in out.items()}
 
 
 def parse_definition(data: dict[str, Any]) -> WorkflowDefinition:
